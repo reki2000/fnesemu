@@ -18,6 +18,31 @@ This project is experimental.
 - Set the BIOS of each system from the 'Core setup' menu (the gear icon).
 - The files are saved on your browser's IndexDB and used each time the system starts
 
+## JIT and GPU
+
+The emulator supports JIT CPU recompilation (`packages/mp_jit_recompiler`) and GPU compute rendering (`packages/mp_compute`) for heavier cores.
+
+### Supported cores
+
+| Feature | Cores | Default |
+|---|---|---|
+| JIT | PS1 (R3000), N64 (VR4300), 32X (SH-2), GBA (ARM7TDMI), PS2 (R5900, IOP, VU0/VU1), DC (SH-4, ARM7DI), PSP (Allegrex) | Enabled on supported hosts |
+| JIT (optional) | SS (SH-2) | Disabled (`--dart-define=JIT=true`) |
+| GPU compute | N64 (RDP), PS2 (GS), DC (GPU), PSP (GE) | Software (switchable in UI) |
+
+### How to try on each platform
+
+| Platform | JIT backend | GPU compute backend | How to try |
+|---|---|---|---|
+| Linux (x64, arm64) | x86-64, ARM64 | Vulkan | JIT runs by default; open 'Core setup' -> 'GPU' -> 'Compute' (or pick an adapter) for GPU compute. |
+| Windows (x64, arm64) | x86-64, ARM64 | Direct3D 12, Vulkan | JIT runs by default; open 'Core setup' -> 'GPU' -> 'Compute' (or pick an adapter) for GPU compute. |
+| macOS (arm64, x64) | ARM64 (x64 uses interpreter) | Metal | JIT runs by default on arm64; open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
+| Android (arm64, x64) | ARM64, x86-64 | Vulkan | JIT runs by default; open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
+| iOS | Interpreter only | Metal | Open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
+| Web | WebAssembly | WebGPU | JIT runs by default in browsers that allow Wasm compilation; open 'Core setup' -> 'GPU' -> 'Compute' in a WebGPU-capable browser for GPU compute. |
+
+To compare against the interpreter when building or running from source, pass `--dart-define=JIT=false` (or per-core flags `SH2_JIT_32X=false`, `GBA_JIT=false`, `DC_JIT=false`, `VU_JIT=false`).
+
 ## Benchmark
 
 - 'Benchmark...' in the 'Core setup' menu runs the saved states of a benchmark archive, a `.7z` or `.zip` file, one after another at full speed, and shows the frame rate of each.
@@ -77,7 +102,7 @@ dependency rules.
 
 ### Recompiler
 
-Some CPUs use `packages/mp_jit_recompiler` by default, translating the CPU's code to x86-64 on Linux, Android and Windows x64 hosts, or to WebAssembly on the Web. For example, `flutter build web --wasm` includes the Web backend. WebAssembly is also used when the app itself is compiled to JavaScript. Build or run with `--dart-define=JIT=false` to use the interpreter explicitly. Other hosts, browser policies that prohibit compiling Wasm, and `PS_TRACE=true` builds keep the interpreter automatically. Linux and Windows x64 CI exercise the native backend, and browser tests exercise Wasm. `packages/fnesemu_core/tool/ps_jit_bench.dart` compares the interpreter with the recompiler.
+Some CPUs use `packages/mp_jit_recompiler` by default, translating guest code to x86-64 on Linux, Android and Windows x64 hosts, to ARM64 on macOS, Linux, Windows and Android ARM64 hosts, or to WebAssembly on the Web. For example, `flutter build web --wasm` includes the Web backend, and WebAssembly is also used when the app is compiled to JavaScript. Build or run with `--dart-define=JIT=false` (or `SH2_JIT_32X=false`, `GBA_JIT=false`, `DC_JIT=false`, `VU_JIT=false`) to use the interpreter explicitly, or `--dart-define=JIT=true` to enable SS recompilation. Unsupported hosts, browser policies that prohibit compiling Wasm, and `PS_TRACE=true` builds keep the interpreter automatically. See `packages/mp_jit_recompiler/README.md` and `packages/mp_compute/README.md` for backend and build details.
 
 Device accesses and writes to translated RAM pages return to the interpreter before the instruction executes, preserving device clocks, interrupts and self-modifying code. Ordinary RAM accesses remain native. A debugger step that stops at a branch delay slot completes that slot before entering compiled code.
 
