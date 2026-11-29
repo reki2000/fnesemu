@@ -37,6 +37,7 @@ class Bus implements BusR3000 {
 
   final Uint8List mem;
   late final Uint32List mem32 = Uint32List.sublistView(mem);
+  void Function(int offset)? onRamWrite;
   late final Uint16List mem16 = Uint16List.sublistView(mem);
   static const mem32Mask = 0x7ffff;
 
@@ -242,6 +243,7 @@ class Bus implements BusR3000 {
     final offset = addr & segMask[addr.shr29];
     if (offset < 0x00800000) {
       mem[offset & 0x1fffff] = v;
+      onRamWrite?.call(offset);
       return;
     }
     _write8Full(addr, offset, v);
@@ -377,6 +379,7 @@ class Bus implements BusR3000 {
     final offset = addr & 0x1fffffff;
     if (offset < 0x800000) {
       mem32[offset.shr2 & mem32Mask] = v;
+      onRamWrite?.call(offset);
       return;
     }
     _write32Full(addr, v);
