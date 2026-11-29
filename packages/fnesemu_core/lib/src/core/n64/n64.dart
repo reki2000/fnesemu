@@ -82,8 +82,11 @@ class N64 extends Core {
   int get jitClocks => jit?.compiledClocks ?? 0;
   late final graphics = N64Graphics(bus);
   late final audio = N64Audio(bus);
+  /// On the Web the default stays off even with WASM_JIT, as the decoded block
+  /// runner is faster there than the Wasm JIT.
   N64(
-      {bool jit = const bool.fromEnvironment('JIT', defaultValue: defaultCoreJit),
+      {bool jit = const bool.fromEnvironment('JIT',
+          defaultValue: defaultCoreJit && !coreOnWeb),
       bool jitStatistics = const bool.fromEnvironment('N64_JIT_STATS'),
       int? compileThreshold,
       int? maxBlockInstructions,
