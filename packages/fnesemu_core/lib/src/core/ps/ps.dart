@@ -26,6 +26,7 @@ import 'mdec.dart';
 import 'memory_card.dart';
 import 'pad.dart';
 import 'r3000/disasm.dart';
+import 'r3000/decoded_block_runner.dart';
 import 'r3000/r3000.dart';
 import 'serial.dart';
 import 'spu/spu.dart';
@@ -61,6 +62,7 @@ class Ps extends Core {
   /// the recompiler, or null when the interpreter runs every instruction;
   /// it is off while tracing, which hooks every BIOS call
   final PsJit? jit;
+  PsDecodedBlockRunner? blockRunner;
 
   @override
   Iterable<JitDiagnostics> get jitDiagnostics =>
@@ -116,6 +118,9 @@ class Ps extends Core {
     bus.cdrom = cdrom;
     bus.mdec = mdec;
     jit?.attach(cpu, bus);
+    if (jit == null && !psTrace) {
+      blockRunner = PsDecodedBlockRunner(cpu, bus);
+    }
   }
 
   static const _systemClockHz = 33868800; // 33.8688MHz
@@ -227,6 +232,7 @@ class Ps extends Core {
       _cpuLimit = nextDmaClock;
     }
     jit?.yieldForDevice();
+    blockRunner?.yieldForDevice();
   }
 
   /// Runs one CPU batch and the device events due after it.
@@ -238,20 +244,30 @@ class Ps extends Core {
       cpu.step();
     } else {
       // the clock up to which none of the checks below fires
-      int limit = nextTimerClock;
-      if (nextScanlineClock < limit) limit = nextScanlineClock;
+      int limit = nextScanlineClock;
+      final timerActive = (bus.timer.timers[0].mode_ & 0x30) != 0 ||
+          (bus.timer.timers[1].mode_ & 0x30) != 0 ||
+          (bus.timer.timers[2].mode_ & 0x30) != 0;
+      if (timerActive && nextTimerClock < limit) limit = nextTimerClock;
       if (_waitFinishLine && nextScanlineClock - 201 < limit) {
         limit = nextScanlineClock - 201;
       }
       if (dma.active && nextDmaClock < limit) limit = nextDmaClock;
-      if (nextSpuClock < limit) limit = nextSpuClock;
-      if (nextSerialClock < limit) limit = nextSerialClock;
-      if (nextCdromClock < limit) limit = nextCdromClock;
+      if (serial.irqDelay > 0 && nextSerialClock < limit) {
+        limit = nextSerialClock;
+      }
+      final cdActive = cdrom.cmdResults.isNotEmpty ||
+          cdrom.isReading ||
+          cdrom.isPlaying ||
+          cdrom.cmdDelay > 0;
+      if (cdActive && nextCdromClock < limit) limit = nextCdromClock;
 
       // A DMA register write can shorten this batch through _scheduleDma.
       _cpuLimit = limit;
       if (jit != null && !jit.suspended) {
         jit.run(limit);
+      } else if (blockRunner case final runner?) {
+        runner.run(limit);
       } else {
         do {
           cpu.step();
@@ -260,7 +276,8 @@ class Ps extends Core {
     }
 
     if (cpu.clocks > nextTimerClock) {
-      nextTimerClock += 100;
+      final skip = (cpu.clocks - nextTimerClock) ~/ 100 + 1;
+      nextTimerClock += skip * 100;
       bus.timer.catchUp();
     }
 
@@ -283,7 +300,7 @@ class Ps extends Core {
       dma.exec(_dmaClocks);
     }
 
-    if (cpu.clocks > nextSpuClock) {
+    while (cpu.clocks > nextSpuClock) {
       nextSpuClock += 768; // master clock 33.8688MHz / 44100Hz
       spu.renderSample();
       audioBuffer[audioBufferIndex + 0] = spu.outLeft;
@@ -296,13 +313,17 @@ class Ps extends Core {
     }
 
     if (cpu.clocks > nextSerialClock) {
-      nextSerialClock += 100;
-      bus.serial.exec(100);
+      final skip = (cpu.clocks - nextSerialClock) ~/ 100 + 1;
+      final dt = skip * 100;
+      nextSerialClock += dt;
+      bus.serial.exec(dt);
     }
 
     if (cpu.clocks > nextCdromClock) {
-      nextCdromClock += 200;
-      bus.cdrom.exec(200);
+      final skip = (cpu.clocks - nextCdromClock) ~/ 200 + 1;
+      final dt = skip * 200;
+      nextCdromClock += dt;
+      bus.cdrom.exec(dt);
     }
 
     debugStatus.clock = cpu.clocks;
@@ -408,12 +429,14 @@ class Ps extends Core {
     mdec.loadState(s);
     s.end();
     cpu.setInterruptPending(bus.interrupt.mask & bus.interrupt.status != 0);
+    blockRunner?.invalidateAll();
   }
 
   @override
   void reset() {
     cpu.reset();
     jit?.reset();
+    blockRunner?.invalidateAll();
 
     nextScanlineClock = 0;
     nextTimerClock = 0;
