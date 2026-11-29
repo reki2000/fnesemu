@@ -110,6 +110,19 @@ void main() {
     expect(other.saveState(), before);
   });
 
+  test('a state with a different iNES mapper header fails before mutation', () {
+    final original = _system(_nrom());
+    _frames(original, 1);
+    final state = original.saveState();
+    final cnrom = _nrom();
+    cnrom[6] = 0x30; // iNES mapper 3 (CNROM) with identical PRG/CHR data
+    final other = _system(cnrom);
+    _frames(other, 1);
+    final before = other.saveState();
+    expect(() => other.loadState(state), throwsA(isA<StateMismatch>()));
+    expect(other.saveState(), before);
+  });
+
   test('FDS restores the adapter RAM, timer and drive state', () {
     Uint8List bios() {
       final result = Uint8List(8192);
