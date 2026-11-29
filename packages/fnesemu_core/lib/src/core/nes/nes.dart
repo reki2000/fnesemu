@@ -241,19 +241,23 @@ class Nes extends Core {
     }
     bus.mapper = mapper;
     _diskMapper = mapper;
+    _mapperId = -1;
     reset();
   }
 
   @override
   void dispose() {}
 
-  static const _stateVersion = 1;
+  static const _stateVersion = 2;
 
-  // The media identity folds the ROM or disk CRC the loader computed, the disk system mode, the BIOS and the cartridge bank layout, so a state only loads on the same media and configuration.
+  int _mapperId = -1;
+
+  // The media identity folds the ROM or disk CRC the loader computed, the disk system mode, the iNES mapper number, the BIOS and the cartridge bank layout, so a state only loads on the same media and configuration.
   int get _stateMedia {
     var hash = stateMediaHash(crc.codeUnits);
     hash = stateMediaHashAll(hash, [
       diskSystem ? 1 : 0,
+      _mapperId,
       bus.mapper.prgRoms.length,
       bus.mapper.chrRoms.length,
       for (final bank in bus.mapper.prgRoms) bank.length,
@@ -289,7 +293,7 @@ class Nes extends Core {
     return w.take();
   }
 
-  /// The header, media and mapper type are validated before any component is applied; a failure after that leaves a partially restored core, so reset it before running again.
+  /// The header and media are validated before any component is applied; a failure after that leaves a partially restored core, so reset it before running again.
   @override
   void loadState(Uint8List state) {
     final s = StateReader(state, 'nes', _stateVersion, _stateMedia);
@@ -341,6 +345,7 @@ class Nes extends Core {
     final nesFile = NesFile();
     nesFile.load(body);
     crc = nesFile.crc;
+    _mapperId = nesFile.mapper;
     final hasBatteryBackup = nesFile.hasBatteryBackup;
 
     bus.mirror(nesFile.mirrorVertical ? Mirror.vertical : Mirror.horizontal);

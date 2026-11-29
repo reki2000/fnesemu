@@ -57,21 +57,16 @@ abstract class Mapper {
 
   Float32List handleApu(int cycles) => Float32List(0);
 
-  /// Saves the mapper type and the shared fetch state, then the concrete mapper state written by [saveMapperState]; the type name lets a reader reject a state of another mapper before any register is applied.
+  /// Saves the shared fetch state and the concrete mapper state written by [saveMapperState].
   void saveState(StateWriter w) {
     w.section('nes-mapper');
-    w.string(runtimeType.toString());
     w.ints([fetchPhase, ppuCtl, ppuMask]);
     saveMapperState(w);
   }
 
-  /// Restores the state written by [saveState], checking the mapper type first.
+  /// Restores the state written by [saveState].
   void loadState(StateReader s) {
     s.section('nes-mapper');
-    final type = s.string();
-    if (type != runtimeType.toString()) {
-      throw StateMismatch('state of mapper $type, not $runtimeType');
-    }
     final v = s.ints();
     if (v.length != 3) throw const StateMismatch('mapper state layout');
     fetchPhase = v[0];
