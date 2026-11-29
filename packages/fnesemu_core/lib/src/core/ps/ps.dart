@@ -11,6 +11,7 @@ import '../../types.dart';
 import '../../util/debug.dart';
 import '../../util/disasm.dart';
 import '../../util/int.dart';
+import '../../util/jit_adapter.dart';
 import '../../util/uint8list.dart';
 import '../../video_debug.dart';
 import 'bus.dart';
@@ -36,7 +37,7 @@ final _log = DebugLog('ps');
 const _fastboot = bool.fromEnvironment("FASTBOOT", defaultValue: false);
 
 /// runs the cpu with the recompiler where the host supports it
-const _jit = bool.fromEnvironment("JIT", defaultValue: true);
+const _jit = bool.fromEnvironment("JIT", defaultValue: defaultCoreJit);
 
 class Ps extends Core {
   @override

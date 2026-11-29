@@ -12,6 +12,7 @@ import '../../types.dart';
 import '../../util/debug.dart';
 import '../../util/disasm.dart';
 import '../../util/int.dart';
+import '../../util/jit_adapter.dart';
 import '../../util/register_dump.dart';
 import 'bus.dart';
 import 'disasm.dart';
@@ -77,7 +78,9 @@ class Ps2 extends Core {
   /// a polling loop of the EE that [runFrame] skips
   late final _idle = EeIdleLoop(cpu);
 
-  Ps2({bool jit = const bool.fromEnvironment('JIT', defaultValue: true)})
+  Ps2(
+      {bool jit = const bool.fromEnvironment('JIT',
+          defaultValue: defaultCoreJit)})
       : this._(jit ? Ps2Jit.create() : null, jit ? IopJit.create() : null,
             jit && _vuJit ? VuJit.create() : null,
             jit && _vuJit ? VuJit.create(index: 0) : null);

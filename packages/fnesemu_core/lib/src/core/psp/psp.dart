@@ -12,6 +12,7 @@ import '../../trace_flow.dart';
 import '../../types.dart';
 import '../../util/debug.dart';
 import '../../util/disasm.dart';
+import '../../util/jit_adapter.dart';
 import '../../util/state.dart';
 import 'allegrex.dart';
 import 'disasm.dart';
@@ -68,7 +69,9 @@ class Psp extends Core {
   int _nextLineAt = 0;
   final _pixels = Uint32List(480 * 272);
 
-  Psp({bool jit = const bool.fromEnvironment('JIT', defaultValue: true)})
+  Psp(
+      {bool jit = const bool.fromEnvironment('JIT',
+          defaultValue: defaultCoreJit)})
       : this._(jit ? PspJit.create() : null);
 
   Psp._(this._jit) : mem = _jit?.memory ?? PspMemory();
