@@ -35,6 +35,13 @@ class N64Bus {
   void Function(int, int)? _settleRdramRange;
   void Function(int, int)? onRdramWatch;
   void Function()? onRdramUnwatch;
+  void Function(int, int)? onRdramWrite;
+
+  bool get hasRdramWatch => _watchedStart < _watchedEnd;
+
+  @pragma('vm:prefer-inline')
+  bool isWatched(int start, int size) =>
+      start < _watchedEnd && start + size > _watchedStart;
 
   void watchRdram(int start, int end, void Function() settle,
       {void Function(int, int)? settleRange}) {
@@ -398,6 +405,7 @@ class N64Bus {
         touchRdram(p, 8);
         ramData.setUint32(p, value >>> 32);
         ramData.setUint32(p + 4, value & 0xffffffff);
+        onRdramWrite?.call(p, 8);
         return;
       }
     }
@@ -419,14 +427,17 @@ class N64Bus {
     touchRdram(a, size);
     if (size == 4) {
       ramData.setUint32(a, value);
+      onRdramWrite?.call(a, 4);
       return;
     }
     if (size == 2) {
       ramData.setUint16(a, value);
+      onRdramWrite?.call(a, 2);
       return;
     }
     if (size == 1) {
       ram[a] = value;
+      onRdramWrite?.call(a, 1);
       return;
     }
     throw ArgumentError('RAM access size $size');
@@ -437,6 +448,7 @@ class N64Bus {
     if (a < ram.length) {
       touchRdram(a, 1);
       ram[a] = value;
+      onRdramWrite?.call(a, 1);
       return;
     }
     if (a >= 0x04000000 && a < 0x04002000) {
@@ -583,6 +595,7 @@ class N64Bus {
           } else {
             _pifCommands(); // A repeated SI read polls the cached controller command again.
             ram.setRange(dram, dram + 64, pif);
+            onRdramWrite?.call(dram, 64);
           }
           si[6] = 0x1000;
           interrupt(2);
@@ -618,6 +631,7 @@ class N64Bus {
           ram[dram + i] = sp[target];
         }
       }
+      if (!intoSp) onRdramWrite?.call(dram, length);
       mem = bank | (mem + length).mask12;
       dram += length + skip;
     }
@@ -636,6 +650,7 @@ class N64Bus {
         intoRam &&
         cart - 0x10000000 + length <= rom.length) {
       _piRomDma(dram, cart, length);
+      onRdramWrite?.call(dram, length);
       interrupt(16);
       return;
     } else if (_flashActive && cart >= 0x08000000 && cart < 0x08020000) {

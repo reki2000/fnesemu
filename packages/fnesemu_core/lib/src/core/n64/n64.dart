@@ -19,6 +19,7 @@ import '../../video_debug.dart';
 import 'audio.dart';
 import 'bus.dart';
 import 'cpu.dart';
+import 'decoded_block_runner.dart';
 import 'disasm.dart';
 import 'graphics.dart';
 import 'jit/n64_jit.dart';
@@ -64,6 +65,7 @@ class N64 extends Core {
   final N64Bus bus;
   late final Vr4300 cpu;
   final N64Jit? jit;
+  N64DecodedBlockRunner? blockRunner;
   @override
   Iterable<JitDiagnostics> get jitDiagnostics =>
       jit == null ? const [] : [jit!.diagnostics];
@@ -104,6 +106,9 @@ class N64 extends Core {
     bus.pad = padPort;
     cpu = Vr4300(bus, registers: jit?.regs, fpu: jit?.fpu);
     jit?.attach(cpu, bus);
+    if (jit == null) {
+      blockRunner = N64DecodedBlockRunner(cpu, bus);
+    }
     bus.onRdramWatch = jit?.watchRdram;
     bus.onRdramUnwatch = jit?.unwatchRdram;
     bus.onDp = (start, end) => graphics.commands(start, end, defer: true);
@@ -265,15 +270,21 @@ class N64 extends Core {
     if (!step && cpu.idleLoop) {
       cpu.idle(_nextLine - cpu.clocks);
       jit?.recordIdle(cpu.clocks - before);
-    } else if (step || !compiled || jit == null || jit!.suspended) {
-      cpu.step();
-    } else {
+    } else if (!step && compiled && jit != null && !jit!.suspended) {
       var budget = math.min(_nextLine - cpu.clocks, cpu.clocksUntilCompare);
       if (bus.audioCycles > 0) budget = math.min(budget, bus.audioCycles);
       if (!jit!.run(budget)) {
         jit!.recordCpuFallback();
         cpu.step();
       }
+    } else if (!step && compiled && blockRunner != null) {
+      var budget = math.min(_nextLine - cpu.clocks, cpu.clocksUntilCompare);
+      if (bus.audioCycles > 0) budget = math.min(budget, bus.audioCycles);
+      if (!blockRunner!.run(budget)) {
+        cpu.step();
+      }
+    } else {
+      cpu.step();
     }
     bus.tick(cpu.clocks - before);
     var line = false;
@@ -348,6 +359,7 @@ class N64 extends Core {
     graphics.syncCompute();
     // Compiled blocks and code protection belong to the replaced memory.
     jit?.reset();
+    blockRunner?.invalidateAll();
     s.section('n64');
     _nextLine = s.int64();
     _frame = s.int64();
