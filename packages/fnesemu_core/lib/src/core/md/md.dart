@@ -17,6 +17,7 @@ import '../../util/debug.dart';
 import '../../util/disasm.dart';
 import '../../util/double.dart';
 import '../../util/int.dart';
+import '../../util/jit_adapter.dart';
 import '../../util/state.dart';
 import '../../video_debug.dart';
 import '32x/bus_m68.dart';
@@ -160,8 +161,8 @@ class Md extends Core {
   Md(
       {this.cdBoot = false,
       this.expansionBoot = false,
-      this.sh2Jit =
-          const bool.fromEnvironment('SH2_JIT_32X', defaultValue: true),
+      this.sh2Jit = const bool.fromEnvironment('SH2_JIT_32X',
+          defaultValue: defaultCoreJit),
       this.sh2SliceClocks = 64}) {
     if (sh2SliceClocks <= 0) {
       throw RangeError.value(sh2SliceClocks, 'sh2SliceClocks');

@@ -16,7 +16,7 @@ import '../tool/headless/jit_metrics.dart';
 void main() {
 
   test('each core supplies runtime metadata in CPU order', () {
-    final ps = Ps(), n64 = N64(), ss = Ss(jit: true);
+    final ps = Ps(jit: true), n64 = N64(jit: true), ss = Ss(jit: true);
     final md = Md(expansionBoot: true, sh2Jit: true);
     for (final core in [ps, n64, ss, md]) {
       addTearDown(core.dispose);

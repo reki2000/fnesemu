@@ -12,6 +12,7 @@ import '../../state.dart';
 import '../../types.dart';
 import '../../util/disasm.dart';
 import '../../util/int.dart';
+import '../../util/jit_adapter.dart';
 import '../../util/register_dump.dart';
 import '../../video_debug.dart';
 import 'aica.dart';
@@ -34,7 +35,8 @@ class Dc extends Core {
   /// [jit] compiles SH-4 code when the host supports it.
   Dc(
       {this.bootBringUp = const bool.fromEnvironment('DC_BOOT_BRINGUP'),
-      bool jit = const bool.fromEnvironment('DC_JIT', defaultValue: true)})
+      bool jit = const bool.fromEnvironment('DC_JIT',
+          defaultValue: defaultCoreJit)})
       : _jits = _createJits(jit) {
     try {
       bus.onDeviceAccess = _syncDevices;

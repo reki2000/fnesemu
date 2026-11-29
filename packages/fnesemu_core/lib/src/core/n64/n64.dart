@@ -13,6 +13,7 @@ import '../../types.dart';
 import '../../util/debug.dart';
 import '../../util/disasm.dart';
 import '../../util/int.dart';
+import '../../util/jit_adapter.dart';
 import '../../util/register_dump.dart';
 import '../../video_debug.dart';
 import 'audio.dart';
@@ -80,7 +81,7 @@ class N64 extends Core {
   late final graphics = N64Graphics(bus);
   late final audio = N64Audio(bus);
   N64(
-      {bool jit = const bool.fromEnvironment('JIT', defaultValue: true),
+      {bool jit = const bool.fromEnvironment('JIT', defaultValue: defaultCoreJit),
       bool jitStatistics = const bool.fromEnvironment('N64_JIT_STATS'),
       int? compileThreshold,
       int? maxBlockInstructions,

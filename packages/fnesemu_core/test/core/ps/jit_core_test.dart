@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/ps/ps.dart';
 import 'package:fnesemu_core/src/sram.dart';
+import 'package:fnesemu_core/src/util/jit_adapter.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 
@@ -81,7 +82,7 @@ void main() {
   }
 
   aggCase('the default backend follows build flags and explicit overrides', () {
-    const enabled = bool.fromEnvironment('JIT', defaultValue: true);
+    const enabled = bool.fromEnvironment('JIT', defaultValue: defaultCoreJit);
     const trace = bool.fromEnvironment('PS_TRACE');
     final ps = Ps();
     addTearDown(ps.dispose);
