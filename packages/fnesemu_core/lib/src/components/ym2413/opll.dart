@@ -14,9 +14,21 @@ class Opll {
   /// the output sample rate
   final int sampleRate;
 
-  Opll({this.sampleRate = 3579545 ~/ 72});
+  Opll({int sampleRate = 3579545 ~/ 72})
+      : this._(sampleRate, Uint8List(0x40));
 
-  final regs = Uint8List(0x40);
+  Opll._(this.sampleRate, this.regs)
+      : _user = Uint8List.sublistView(regs, 0, 8);
+
+  final Uint8List regs;
+
+  // the user tone registers 0-7, a view of [regs]
+  final Uint8List _user;
+
+  // the instrument table, read per sample through a field instead of the
+  // lazily initialized static
+  final _tones = _rom;
+
   int _address = 0;
 
   final _channels = List.generate(9, (_) => _Channel());
@@ -107,7 +119,7 @@ class Opll {
 
   // the instrument bytes, in the layout of the user tone registers 0-7
   Uint8List _patch(int no) =>
-      no == 0 ? Uint8List.sublistView(regs, 0, 8) : _rom[no];
+      no == 0 ? _user : _tones[no];
 
   /// renders [samples] samples into [out] from [offset]
   void renderTo(Float32List out, int offset, int samples) {
@@ -161,12 +173,12 @@ class Opll {
     // bass drum: a normal 2-operator voice on channel 6
     final bd = _channels[6];
     bd.mod
-      ..configure(_rom[16], 0, _fnum(6), _block(6), s6, am, vib, dt)
-      ..totalLevel = (_rom[16][2] & 0x3f) * 0.75;
+      ..configure(_tones[16], 0, _fnum(6), _block(6), s6, am, vib, dt)
+      ..totalLevel = (_tones[16][2] & 0x3f) * 0.75;
     bd.car
-      ..configure(_rom[16], 1, _fnum(6), _block(6), s6, am, vib, dt)
+      ..configure(_tones[16], 1, _fnum(6), _block(6), s6, am, vib, dt)
       ..totalLevel = (regs[0x36] & 15) * 3.0;
-    final fb = _rom[16][3] & 7;
+    final fb = _tones[16][3] & 7;
     final bdMod =
         bd.mod.output(fb == 0 ? 0 : pi / 16 * (1 << (fb - 1)) * bd.mod.last);
     sum += bd.car.output(bdMod * 4 * pi);
@@ -176,20 +188,20 @@ class Opll {
 
     // high hat (channel 7 modulator) and snare drum (channel 7 carrier)
     final hh = _channels[7].mod
-      ..configure(_rom[17], 0, _fnum(7), _block(7), s7, am, vib, dt)
+      ..configure(_tones[17], 0, _fnum(7), _block(7), s7, am, vib, dt)
       ..totalLevel = (regs[0x37] >> 4) * 3.0;
     final sd = _channels[7].car
-      ..configure(_rom[17], 1, _fnum(7), _block(7), s7, am, vib, dt)
+      ..configure(_tones[17], 1, _fnum(7), _block(7), s7, am, vib, dt)
       ..totalLevel = (regs[0x37] & 15) * 3.0;
     sum += hh.noiseOutput(noise, 0.75);
     sum += sd.noiseOutput(noise, 0.5);
 
     // tom-tom (channel 8 modulator) and top cymbal (channel 8 carrier)
     final tom = _channels[8].mod
-      ..configure(_rom[18], 0, _fnum(8), _block(8), s8, am, vib, dt)
+      ..configure(_tones[18], 0, _fnum(8), _block(8), s8, am, vib, dt)
       ..totalLevel = (regs[0x38] >> 4) * 3.0;
     final cym = _channels[8].car
-      ..configure(_rom[18], 1, _fnum(8), _block(8), s8, am, vib, dt)
+      ..configure(_tones[18], 1, _fnum(8), _block(8), s8, am, vib, dt)
       ..totalLevel = (regs[0x38] & 15) * 3.0;
     sum += tom.output(0);
     sum += cym.noiseOutput(noise, 0.25);

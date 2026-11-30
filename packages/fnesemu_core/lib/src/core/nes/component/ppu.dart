@@ -54,6 +54,9 @@ class Ppu {
 
   final spriteLine = Uint16List(256);
 
+  /// the sprites of the current scanline, used by the renderer
+  final objs = List.generate(8, (_) => PpuObj(), growable: false);
+
   /// Saves the registers, the address and scroll latches, OAM, the palette, the prepared sprite line and the rendered output.
   void saveState(StateWriter w) {
     w.section('nes-ppu');

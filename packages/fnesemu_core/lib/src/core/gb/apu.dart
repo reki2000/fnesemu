@@ -590,7 +590,7 @@ class Apu {
 
   /// returns the rendered samples and clears the buffer
   Float32List takeBuffer() {
-    final out = Float32List.fromList(buffer.sublist(0, bufferIndex));
+    final out = buffer.sublist(0, bufferIndex);
     bufferIndex = 0;
     return out;
   }

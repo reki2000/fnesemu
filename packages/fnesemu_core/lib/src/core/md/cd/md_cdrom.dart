@@ -439,10 +439,15 @@ class MdCdrom {
     _sram?.data.setAll(0, backupRam);
   }
 
-  (double, double) sample(int outputHz) {
-    final (pl, pr) = pcm.sample(outputHz);
-    final (cl, cr) = drive.sample(outputHz);
-    return (pl + cl, pr + cr);
+  /// the output of the last [sample] call
+  double sampleLeft = 0, sampleRight = 0;
+
+  /// mixes the next output sample into [sampleLeft] and [sampleRight]
+  void sample(int outputHz) {
+    pcm.sample(outputHz);
+    drive.sample(outputHz);
+    sampleLeft = pcm.left + drive.sampleLeft;
+    sampleRight = pcm.right + drive.sampleRight;
   }
 }
 

@@ -379,14 +379,15 @@ class Ss extends Core {
       if (cdblock.cddaRead != cdblock.cddaWrite) {
         final s = cdblock.cdda[cdblock.cddaRead] / 32768.0;
         cdblock.cddaRead = (cdblock.cddaRead + 1) % cdblock.cdda.length;
-        _audioBuffer[i] = (_audioBuffer[i] + s).clamp(-1.0, 1.0);
+        final v = _audioBuffer[i] + s;
+        _audioBuffer[i] = v < -1.0 ? -1.0 : (v > 1.0 ? 1.0 : v);
       }
     }
 
     // flush before the buffer overflows in the next slice
     if (_audioIndex >= _audioBuffer.length - 64) {
       _onAudio(AudioBuffer(Scsp.sampleHz, 2,
-          Float32List.fromList(_audioBuffer.sublist(0, _audioIndex))));
+          _audioBuffer.sublist(0, _audioIndex)));
       _audioIndex = 0;
     }
   }

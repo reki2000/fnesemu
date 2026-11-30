@@ -428,8 +428,11 @@ class DcAicaSound {
       if (_onAudio != null) {
         final gain = _send(control & 15);
         final upper = control & 0x100 != 0 ? 131071 / 131072 : 32767 / 32768;
-        _output[_outputPosition++] = (left * gain).clamp(-1.0, upper);
-        _output[_outputPosition++] = (right * gain).clamp(-1.0, upper);
+        final outL = left * gain, outR = right * gain;
+        _output[_outputPosition++] =
+            outL < -1.0 ? -1.0 : (outL > upper ? upper : outL);
+        _output[_outputPosition++] =
+            outR < -1.0 ? -1.0 : (outR > upper ? upper : outR);
         if (_outputPosition == _output.length) {
           final packet = _output;
           _output = Float32List(packetFrames * 2);

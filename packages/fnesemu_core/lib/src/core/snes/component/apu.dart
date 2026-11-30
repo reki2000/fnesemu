@@ -24,15 +24,18 @@ class Apu {
   int _spcCycleBudget = 0; // in units of (spc-cycles * mainCpuClockHz)
   int _dspCycleAccum = 0; // real spc-cycles toward the next output sample
 
-  final _bufL = <double>[];
-  final _bufR = <double>[];
+  // the samples not yet flushed. Float64List keeps the values of the DSP
+  // unrounded until the flush, as the saved state holds them.
+  var _bufL = Float64List(256);
+  var _bufR = Float64List(256);
+  int _bufLength = 0;
 
   /// Saves the SPC700 and DSP state, the clock cross-multiplication accumulators and the samples not yet flushed.
   void saveState(StateWriter w) {
     w.section('snes-apu');
     w.ints([_spcCycleBudget, _dspCycleAccum]);
-    w.floats(_bufL);
-    w.floats(_bufR);
+    w.floats(Float64List.sublistView(_bufL, 0, _bufLength));
+    w.floats(Float64List.sublistView(_bufR, 0, _bufLength));
     spc.saveState(w);
   }
 
@@ -43,12 +46,17 @@ class Apu {
     if (v.length != 2) throw const StateMismatch('snes apu state layout');
     _spcCycleBudget = v[0];
     _dspCycleAccum = v[1];
-    _bufL
-      ..clear()
-      ..addAll(s.floats());
-    _bufR
-      ..clear()
-      ..addAll(s.floats());
+    final left = s.floats();
+    final right = s.floats();
+    if (left.length != right.length) {
+      throw const StateMismatch('snes apu sample buffers');
+    }
+    while (_bufL.length < left.length) {
+      _grow();
+    }
+    _bufL.setAll(0, left);
+    _bufR.setAll(0, right);
+    _bufLength = left.length;
     spc.loadState(s);
   }
 
@@ -57,8 +65,13 @@ class Apu {
     dsp.reset();
     _spcCycleBudget = 0;
     _dspCycleAccum = 0;
-    _bufL.clear();
-    _bufR.clear();
+    _bufLength = 0;
+  }
+
+  void _grow() {
+    final n = _bufL.length * 2;
+    _bufL = Float64List(n)..setAll(0, _bufL);
+    _bufR = Float64List(n)..setAll(0, _bufR);
   }
 
   /// call from the main bus when the 65816 writes $2140-2143.
@@ -90,22 +103,24 @@ class Apu {
     while (_dspCycleAccum >= _spcCyclesPerSample) {
       _dspCycleAccum -= _spcCyclesPerSample;
       final (l, r) = dsp.mixSample();
-      _bufL.add(l);
-      _bufR.add(r);
+      if (_bufLength == _bufL.length) _grow();
+      _bufL[_bufLength] = l;
+      _bufR[_bufLength] = r;
+      _bufLength++;
     }
   }
 
   /// returns accumulated samples as an interleaved stereo Float32List and
   /// clears the internal buffer. empty if nothing has accumulated yet.
   Float32List flush() {
-    final n = _bufL.length;
+    final n = _bufLength;
     final out = Float32List(n * 2);
+    final bufL = _bufL, bufR = _bufR;
     for (int i = 0; i < n; i++) {
-      out[i * 2] = _bufL[i];
-      out[i * 2 + 1] = _bufR[i];
+      out[i * 2] = bufL[i];
+      out[i * 2 + 1] = bufR[i];
     }
-    _bufL.clear();
-    _bufR.clear();
+    _bufLength = 0;
     return out;
   }
 }
