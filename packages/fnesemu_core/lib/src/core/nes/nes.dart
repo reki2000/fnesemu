@@ -1,4 +1,3 @@
-import 'dart:math';
 import 'dart:typed_data';
 
 import '../../cdrom_drive.dart';
@@ -21,6 +20,7 @@ import 'component/ppu.dart';
 import 'component/ppu_debug.dart';
 import 'component/video_debug.dart';
 import 'constants.dart' as hardware;
+import 'expansion_mixer.dart';
 import 'fds/fds_bios.dart';
 import 'fds/fds_image.dart';
 import 'fds/fds_mapper.dart';
@@ -139,21 +139,10 @@ class Nes extends Core {
     }
 
     // when mapper has an aux buffer, mix with apu buffer
-    final buf = Float32List(auxBuf.length);
-
-    // mix apu.buffer + aux with normalization
-    var maxVolume = 1.0;
-    for (int i = 0; i < auxBuf.length; i++) {
-      maxVolume = max(maxVolume, (auxBuf[i] + apuBuf[i]).abs());
-    }
-
-    for (int i = 0; i < buf.length; i++) {
-      buf[i] = (auxBuf[i] + apuBuf[i]) / maxVolume;
-    }
-
-    _onAudio(AudioBuffer(apuClock, 1, buf));
-    return;
+    _onAudio(AudioBuffer(apuClock, 1, _mixer.mix(apuBuf, auxBuf)));
   }
+
+  final _mixer = ExpansionMixer(apuClock);
 
   /// returns screen buffer as 250 240 argb
   @override
@@ -172,6 +161,7 @@ class Nes extends Core {
     _flipDiskHeld = false;
     _nextPpuCycle = cpuCyclesInScanline;
     _nextApuCycle = scanlinesInFrame * cpuCyclesInScanline;
+    _mixer.reset();
     bus.onReset();
   }
 
@@ -321,6 +311,7 @@ class Nes extends Core {
     _nextPpuCycle = clocks[0];
     _nextApuCycle = clocks[1];
     _flipDiskHeld = flipDiskHeld;
+    _mixer.reset();
   }
 
   @override
