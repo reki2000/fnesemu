@@ -264,6 +264,14 @@ class N64 extends Core {
     return _result..linesLeft = 0;
   }
 
+  /// the clocks a compiled or decoded batch may run before the next
+  /// scanline, COMPARE match or audio event
+  int get _batchBudget {
+    var budget = math.min(_nextLine - cpu.clocks, cpu.clocksUntilCompare);
+    if (bus.audioCycles > 0) budget = math.min(budget, bus.audioCycles);
+    return budget;
+  }
+
   @pragma('vm:prefer-inline')
   bool _advance(bool step, {bool compiled = false}) {
     final before = cpu.clocks;
@@ -271,18 +279,12 @@ class N64 extends Core {
       cpu.idle(_nextLine - cpu.clocks);
       jit?.recordIdle(cpu.clocks - before);
     } else if (!step && compiled && jit != null && !jit!.suspended) {
-      var budget = math.min(_nextLine - cpu.clocks, cpu.clocksUntilCompare);
-      if (bus.audioCycles > 0) budget = math.min(budget, bus.audioCycles);
-      if (!jit!.run(budget)) {
+      if (!jit!.run(_batchBudget)) {
         jit!.recordCpuFallback();
         cpu.step();
       }
     } else if (!step && compiled && blockRunner != null) {
-      var budget = math.min(_nextLine - cpu.clocks, cpu.clocksUntilCompare);
-      if (bus.audioCycles > 0) budget = math.min(budget, bus.audioCycles);
-      if (!blockRunner!.run(budget)) {
-        cpu.step();
-      }
+      if (!blockRunner!.run(_batchBudget)) cpu.step();
     } else {
       cpu.step();
     }

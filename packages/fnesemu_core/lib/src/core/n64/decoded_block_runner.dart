@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../util/decoded_code_map.dart';
 import 'bus.dart';
 import 'cpu.dart';
 
@@ -9,7 +10,6 @@ import 'cpu.dart';
 ///   w1: sign/zero-extended immediate, branch target PC, or raw COP1 word
 final class _N64Block {
   final int startPc;
-  final int page;
   final int pageVer;
   final Int32List code;
   final Uint8List guestOff;
@@ -22,7 +22,6 @@ final class _N64Block {
 
   _N64Block(
       this.startPc,
-      this.page,
       this.pageVer,
       this.code,
       this.guestOff,
@@ -124,15 +123,13 @@ final class N64DecodedBlockRunner {
   static const int _opJalr = 83;
 
   static const int _ramSize = 0x800000; // 8 MiB
-  static const int _ramPages = _ramSize >> 12; // 2048 pages
   static const int _maxBlockInsts = 40;
 
   final Vr4300 cpu;
   final N64Bus bus;
   final List<_N64Block?> _cache =
       List<_N64Block?>.filled(_ramSize >> 2, null);
-  final Uint32List _pageVer = Uint32List(_ramPages);
-  final Uint8List _hasCode = Uint8List(_ramPages);
+  final _code = DecodedCodeMap(_ramSize);
   final Int64List _snap = Int64List(32);
 
   int blockInsts = 0;
@@ -140,33 +137,11 @@ final class N64DecodedBlockRunner {
   int blocksDecoded = 0;
 
   N64DecodedBlockRunner(this.cpu, this.bus) {
-    bus.onRdramWrite = invalidateRange;
+    bus.decodedCode = _code;
   }
 
-  void invalidateRange(int start, int length) {
-    if (length <= 0) return;
-    final first = (start & 0x7fffff) >>> 12;
-    final last = ((start + length - 1) & 0x7fffff) >>> 12;
-    if (first <= last) {
-      for (var p = first; p <= last; p++) {
-        if (_hasCode[p] != 0) {
-          _pageVer[p]++;
-          _hasCode[p] = 0;
-        }
-      }
-    } else {
-      invalidateAll();
-    }
-  }
-
-  void invalidateAll() {
-    for (var i = 0; i < _ramPages; i++) {
-      if (_hasCode[i] != 0) {
-        _pageVer[i]++;
-        _hasCode[i] = 0;
-      }
-    }
-  }
+  /// Drops every decoded block, for a reset or a loaded state.
+  void invalidateAll() => _code.invalidateAll();
 
   static int _pack(int op, int rd, int rs, int rt, int shamt) =>
       op | (rd << 8) | (rs << 13) | (rt << 18) | (shamt << 23);
@@ -424,12 +399,12 @@ final class N64DecodedBlockRunner {
     }
 
     if (n == 0) return null;
-    _hasCode[page] = 1;
+    _code.mark(phys0, phys0 + g * 4);
     blocksDecoded++;
     final code = Int32List(n * 2)..setRange(0, n * 2, buf);
     final guestOff = Uint8List(n)..setRange(0, n, offs);
     final block = _N64Block(
-        startPc, page, _pageVer[page], code, guestOff, pc, g, usesCop1, isPure);
+        startPc, _code.versions[page], code, guestOff, pc, g, usesCop1, isPure);
     _cache[phys0 >>> 2] = block;
     return block;
   }
@@ -446,8 +421,8 @@ final class N64DecodedBlockRunner {
     final ram = bus.ram;
     final ramData = bus.ramData;
     final cache = _cache;
-    final pageVer = _pageVer;
-    final hasCode = _hasCode;
+    final pageVer = _code.versions;
+    final codeLines = _code.lines;
     final snap = _snap;
     final cu1 = (cpu.cop0[12] & (1 << 29)) != 0;
     final hasWatch = bus.hasRdramWatch;
@@ -723,7 +698,7 @@ final class N64DecodedBlockRunner {
             final addr = (r[rs] + w1) & 0xffffffff;
             if ((addr & 0xc0000000) != 0x80000000) { bailed = true; bailIdx = i >>> 1; break; }
             final p = addr & 0x1fffffff;
-            if (p >= _ramSize || hasCode[p >>> 12] != 0 || (hasWatch && bus.isWatched(p, 1))) {
+            if (p >= _ramSize || codeLines[p >>> DecodedCodeMap.lineShift] != 0 || (hasWatch && bus.isWatched(p, 1))) {
               bailed = true; bailIdx = i >>> 1; break;
             }
             ram[p] = r[rt] & 0xff;
@@ -733,7 +708,7 @@ final class N64DecodedBlockRunner {
             final addr = (r[rs] + w1) & 0xffffffff;
             if ((addr & 0xc0000001) != 0x80000000) { bailed = true; bailIdx = i >>> 1; break; }
             final p = addr & 0x1fffffff;
-            if (p >= _ramSize || hasCode[p >>> 12] != 0 || (hasWatch && bus.isWatched(p, 2))) {
+            if (p >= _ramSize || codeLines[p >>> DecodedCodeMap.lineShift] != 0 || (hasWatch && bus.isWatched(p, 2))) {
               bailed = true; bailIdx = i >>> 1; break;
             }
             ramData.setUint16(p, r[rt] & 0xffff);
@@ -743,7 +718,7 @@ final class N64DecodedBlockRunner {
             final addr = (r[rs] + w1) & 0xffffffff;
             if ((addr & 0xc0000003) != 0x80000000) { bailed = true; bailIdx = i >>> 1; break; }
             final p = addr & 0x1fffffff;
-            if (p >= _ramSize || hasCode[p >>> 12] != 0 || (hasWatch && bus.isWatched(p, 4))) {
+            if (p >= _ramSize || codeLines[p >>> DecodedCodeMap.lineShift] != 0 || (hasWatch && bus.isWatched(p, 4))) {
               bailed = true; bailIdx = i >>> 1; break;
             }
             ramData.setUint32(p, r[rt] & 0xffffffff);
@@ -753,7 +728,7 @@ final class N64DecodedBlockRunner {
             final addr = (r[rs] + w1) & 0xffffffff;
             if ((addr & 0xc0000007) != 0x80000000) { bailed = true; bailIdx = i >>> 1; break; }
             final p = addr & 0x1fffffff;
-            if (p >= _ramSize || hasCode[p >>> 12] != 0 || (hasWatch && bus.isWatched(p, 8))) {
+            if (p >= _ramSize || codeLines[p >>> DecodedCodeMap.lineShift] != 0 || (hasWatch && bus.isWatched(p, 8))) {
               bailed = true; bailIdx = i >>> 1; break;
             }
             final v = r[rt];
@@ -859,7 +834,7 @@ final class N64DecodedBlockRunner {
             final addr = (r[rs] + w1) & 0xffffffff;
             if ((addr & 0xc0000003) != 0x80000000) { bailed = true; bailIdx = i >>> 1; break; }
             final p = addr & 0x1fffffff;
-            if (p >= _ramSize || hasCode[p >>> 12] != 0 || (hasWatch && bus.isWatched(p, 4))) {
+            if (p >= _ramSize || codeLines[p >>> DecodedCodeMap.lineShift] != 0 || (hasWatch && bus.isWatched(p, 4))) {
               bailed = true; bailIdx = i >>> 1; break;
             }
             ramData.setUint32(p, fpu.word(rt) & 0xffffffff);
@@ -869,7 +844,7 @@ final class N64DecodedBlockRunner {
             final addr = (r[rs] + w1) & 0xffffffff;
             if ((addr & 0xc0000007) != 0x80000000) { bailed = true; bailIdx = i >>> 1; break; }
             final p = addr & 0x1fffffff;
-            if (p >= _ramSize || hasCode[p >>> 12] != 0 || (hasWatch && bus.isWatched(p, 8))) {
+            if (p >= _ramSize || codeLines[p >>> DecodedCodeMap.lineShift] != 0 || (hasWatch && bus.isWatched(p, 8))) {
               bailed = true; bailIdx = i >>> 1; break;
             }
             final v = fpu.long(rt);

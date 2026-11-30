@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../util/debug.dart';
+import '../../util/decoded_code_map.dart';
 import '../../util/int.dart';
 import 'cdrom.dart';
 import 'dma.dart';
@@ -37,7 +38,9 @@ class Bus implements BusR3000 {
 
   final Uint8List mem;
   late final Uint32List mem32 = Uint32List.sublistView(mem);
-  void Function(int offset)? onRamWrite;
+
+  /// the decoded code of the block interpreter, told of every ram write
+  DecodedCodeMap? decodedCode;
   late final Uint16List mem16 = Uint16List.sublistView(mem);
   static const mem32Mask = 0x7ffff;
 
@@ -243,7 +246,7 @@ class Bus implements BusR3000 {
     final offset = addr & segMask[addr.shr29];
     if (offset < 0x00800000) {
       mem[offset & 0x1fffff] = v;
-      onRamWrite?.call(offset);
+      decodedCode?.write(offset, 1);
       return;
     }
     _write8Full(addr, offset, v);
@@ -291,6 +294,7 @@ class Bus implements BusR3000 {
     if (!addr.bit0) {
       if (offset < 0x00800000) {
         mem16[(addr & 0x1fffff).shr1] = v;
+        decodedCode?.write(addr, 2);
         return;
       }
       if (offset >= _scratchPadStart && offset < _scratchPadEnd) {
@@ -379,7 +383,7 @@ class Bus implements BusR3000 {
     final offset = addr & 0x1fffffff;
     if (offset < 0x800000) {
       mem32[offset.shr2 & mem32Mask] = v;
-      onRamWrite?.call(offset);
+      decodedCode?.write(offset, 4);
       return;
     }
     _write32Full(addr, v);

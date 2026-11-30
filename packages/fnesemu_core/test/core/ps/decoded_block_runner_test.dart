@@ -14,7 +14,7 @@ Ps _psWithCode(List<int> words, {required bool useBlocks}) {
   ps.reset();
   ps.bus.useScratchPad = true;
   if (!useBlocks) {
-    ps.bus.onRamWrite = null;
+    ps.bus.decodedCode = null;
     ps.blockRunner = null;
   }
   const base = 0x80010000;
@@ -75,5 +75,23 @@ void main() {
     expect(opt.cpu.r[8], 0x80020017); // SMC took effect (+7, not +1)
     expect(opt.blockRunner, isA<PsDecodedBlockRunner>());
     expect(opt.blockRunner!.blockInsts, greaterThan(0));
+  });
+
+  test('a halfword write outside the blocks drops the decoded code', () {
+    final words = [
+      _i(0x09, 8, 8, 1), // addiu t0, t0, 1
+      _i(0x04, 0, 0, -2), // beq r0, r0, -2
+      0, // nop
+    ];
+    final ps = _psWithCode(words, useBlocks: true);
+    addTearDown(ps.dispose);
+    ps.runFrame(1);
+    expect(ps.cpu.r[8], greaterThan(0));
+
+    // Patch the immediate of the addiu to 0, as a CD-ROM DMA does.
+    ps.bus.write16(0x80010000, 0);
+    ps.cpu.r[8] = 0;
+    ps.runFrame(1);
+    expect(ps.cpu.r[8], 0);
   });
 }

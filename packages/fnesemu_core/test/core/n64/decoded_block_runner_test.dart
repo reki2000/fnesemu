@@ -25,7 +25,7 @@ Uint8List _romWith(List<int> words) {
 N64 _n64With(Uint8List rom, List<int> words, {required bool useBlocks}) {
   final n64 = N64(jit: false);
   if (!useBlocks) {
-    n64.bus.onRdramWrite = null;
+    n64.bus.decodedCode = null;
     n64.blockRunner = null;
   }
   n64.setRom(rom);
