@@ -442,6 +442,7 @@ final class N64DecodedBlockRunner {
 
   /// Runs compiled blocks up to [budget] clocks. Returns true if at least one
   /// instruction ran, false if the caller should fall back to [Vr4300.step].
+  @pragma('vm:unsafe:no-bounds-checks')
   bool run(int budget) {
     if (budget <= 0) return false;
     final cpu = this.cpu;

@@ -408,6 +408,7 @@ final class PsDecodedBlockRunner {
     return block;
   }
 
+  @pragma('vm:unsafe:no-bounds-checks')
   void run(int limit) {
     final cpu = this.cpu;
     final r = cpu.r;
@@ -416,6 +417,8 @@ final class PsDecodedBlockRunner {
     final mem32 = bus.mem32;
     final sp = bus.scratchPad;
     final sp32 = bus.scratchPad32;
+    final mem16 = bus.mem16;
+    final sp16 = bus.scratchPad16;
     // A store to the cache control register in the interpreter changes it.
     var useSp = bus.useScratchPad;
     final cache = _cache;
@@ -679,10 +682,9 @@ final class PsDecodedBlockRunner {
             if ((addr & 1) != 0) { bailed = true; bailIdx = i >>> 1; break; }
             int h;
             if (p < _ramSize) {
-              h = mem[p] | (mem[p + 1] << 8);
+              h = mem16[p >>> 1];
             } else if (useSp && (addr & 0x20000000) == 0 && p >= 0x1f800000 && p < 0x1f800400) {
-              final o = p & 0x3ff;
-              h = sp[o] | (sp[o + 1] << 8);
+              h = sp16[(p & 0x3ff) >>> 1];
             } else {
               bailed = true; bailIdx = i >>> 1; break;
             }
@@ -696,10 +698,9 @@ final class PsDecodedBlockRunner {
             if ((addr & 1) != 0) { bailed = true; bailIdx = i >>> 1; break; }
             int v;
             if (p < _ramSize) {
-              v = mem[p] | (mem[p + 1] << 8);
+              v = mem16[p >>> 1];
             } else if (useSp && (addr & 0x20000000) == 0 && p >= 0x1f800000 && p < 0x1f800400) {
-              final o = p & 0x3ff;
-              v = sp[o] | (sp[o + 1] << 8);
+              v = sp16[(p & 0x3ff) >>> 1];
             } else {
               bailed = true; bailIdx = i >>> 1; break;
             }
@@ -759,10 +760,9 @@ final class PsDecodedBlockRunner {
             if ((addr & 1) != 0) { bailed = true; bailIdx = i >>> 1; break; }
             int h;
             if (p < _ramSize) {
-              h = mem[p] | (mem[p + 1] << 8);
+              h = mem16[p >>> 1];
             } else if (useSp && (addr & 0x20000000) == 0 && p >= 0x1f800000 && p < 0x1f800400) {
-              final o = p & 0x3ff;
-              h = sp[o] | (sp[o + 1] << 8);
+              h = sp16[(p & 0x3ff) >>> 1];
             } else {
               bailed = true; bailIdx = i >>> 1; break;
             }
@@ -777,10 +777,9 @@ final class PsDecodedBlockRunner {
             final p = addr & 0x1fffffff;
             if ((addr & 1) != 0) { bailed = true; bailIdx = i >>> 1; break; }
             if (p < _ramSize) {
-              nextVal = mem[p] | (mem[p + 1] << 8);
+              nextVal = mem16[p >>> 1];
             } else if (useSp && (addr & 0x20000000) == 0 && p >= 0x1f800000 && p < 0x1f800400) {
-              final o = p & 0x3ff;
-              nextVal = sp[o] | (sp[o + 1] << 8);
+              nextVal = sp16[(p & 0x3ff) >>> 1];
             } else {
               bailed = true; bailIdx = i >>> 1; break;
             }
@@ -843,12 +842,9 @@ final class PsDecodedBlockRunner {
             final v = r[rt];
             if (p < _ramSize) {
               if (codeLines[p >>> DecodedCodeMap.lineShift] != 0) { bailed = true; bailIdx = i >>> 1; break; }
-              mem[p] = v & 0xff;
-              mem[p + 1] = (v >>> 8) & 0xff;
+              mem16[p >>> 1] = v & 0xffff;
             } else if (useSp && (addr & 0x20000000) == 0 && p >= 0x1f800000 && p < 0x1f800400) {
-              final o = p & 0x3ff;
-              sp[o] = v & 0xff;
-              sp[o + 1] = (v >>> 8) & 0xff;
+              sp16[(p & 0x3ff) >>> 1] = v & 0xffff;
             } else {
               bailed = true; bailIdx = i >>> 1; break;
             }
