@@ -1,11 +1,8 @@
 import 'dart:typed_data';
 
-import 'package:fnesemu_core/core_factory.dart';
 import 'package:fnesemu_core/src/cdrom.dart';
-import 'package:fnesemu_core/src/core/md/cd/cdc.dart';
 import 'package:fnesemu_core/src/core/md/cd/cdd.dart';
 import 'package:fnesemu_core/src/core/md/cd/md_cdrom.dart';
-import 'package:fnesemu_core/src/core/md/cd/pcm.dart';
 import 'package:fnesemu_core/src/core/md/md.dart';
 import 'package:fnesemu_core/src/sram.dart';
 import 'package:fnesemu_core/src/util/state.dart';

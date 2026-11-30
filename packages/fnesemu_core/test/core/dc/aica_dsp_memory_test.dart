@@ -1,9 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:fnesemu_core/src/core/dc/aica.dart';
 import 'package:fnesemu_core/src/core/dc/aica_dsp.dart';
-import 'package:fnesemu_core/src/core/dc/aica_sound.dart';
-import 'package:fnesemu_core/src/types.dart';
 import 'package:test/test.dart';
 
 void main() {

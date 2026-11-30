@@ -1,8 +1,6 @@
 import 'dart:math';
 
 import 'package:fnesemu_core/src/core/dc/bsc.dart';
-import 'package:fnesemu_core/src/core/dc/bus.dart';
-import 'package:fnesemu_core/src/core/dc/fault.dart';
 import 'package:test/test.dart';
 
 void main() {

@@ -1,7 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:fnesemu_core/core_factory.dart';
-import 'package:fnesemu_core/src/core/nes/fds/fds_audio.dart';
 import 'package:fnesemu_core/src/core/nes/fds/fds_image.dart';
 import 'package:fnesemu_core/src/core/nes/fds/fds_mapper.dart';
 import 'package:fnesemu_core/src/core/nes/nes.dart';

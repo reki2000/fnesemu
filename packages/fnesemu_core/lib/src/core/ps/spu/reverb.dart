@@ -37,7 +37,7 @@ extension IntVolume on int {
   // apply signed 16-bit volume
   int vol16(int vol) => (this * vol).shr15;
 
-  int volClip() => this.clip(-0x8000, 0x7fff);
+  int volClip() => clip(-0x8000, 0x7fff);
 }
 
 class FirFilter {

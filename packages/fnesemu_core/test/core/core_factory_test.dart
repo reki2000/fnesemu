@@ -2,10 +2,6 @@ import 'dart:typed_data';
 
 import 'package:fnesemu_core/core_factory.dart';
 import 'package:fnesemu_core/src/cdrom_drive.dart';
-import 'package:fnesemu_core/src/core/md/module.dart';
-import 'package:fnesemu_core/src/core/pce/module.dart';
-import 'package:fnesemu_core/src/core/ps/module.dart';
-import 'package:fnesemu_core/src/core/ss/module.dart';
 import 'package:test/test.dart';
 
 /// a ready drive whose sectors are filled with zero except [sectors]

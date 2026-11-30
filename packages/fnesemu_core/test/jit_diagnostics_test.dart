@@ -1,8 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:fnesemu_core/src/components/sh2/jit/jit.dart';
-import 'package:fnesemu_core/src/components/sh2/jit/translator.dart';
-import 'package:fnesemu_core/src/core.dart';
 import 'package:fnesemu_core/src/core/md/md.dart';
 import 'package:fnesemu_core/src/core/n64/n64.dart';
 import 'package:fnesemu_core/src/core/ps/ps.dart';

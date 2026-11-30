@@ -1,6 +1,5 @@
 import 'dart:math';
 
-import 'package:fnesemu_core/src/core/pce/component/vdc.dart';
 import 'package:fnesemu_core/src/core/pce/component/vdc_render.dart';
 import 'package:fnesemu_core/src/core/pce/pce.dart';
 import 'package:test/test.dart';

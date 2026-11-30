@@ -1,15 +1,8 @@
 import 'dart:typed_data';
 
-import 'package:fnesemu_core/src/core/n64/audio.dart';
 import 'package:fnesemu_core/src/core/n64/bus.dart';
-import 'package:fnesemu_core/src/core/n64/cpu.dart';
-import 'package:fnesemu_core/src/core/n64/fpu.dart';
 import 'package:fnesemu_core/src/core/n64/graphics.dart';
-import 'package:fnesemu_core/src/pad_button.dart';
-import 'package:fnesemu_core/src/pad_source.dart';
 import 'package:fnesemu_core/src/sram.dart';
-import 'package:fnesemu_core/src/util/int.dart';
-import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 
 void main() {

@@ -5,7 +5,6 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cdrom_image/cdrom_image.dart';
 import 'package:fnesemu_core/src/cdrom.dart';
 import 'package:test/test.dart';
 

@@ -4,16 +4,9 @@ import 'package:fnesemu_core/src/cdrom_drive.dart';
 import 'package:fnesemu_core/src/core/dc/bus.dart';
 import 'package:fnesemu_core/src/core/dc/dc.dart';
 import 'package:fnesemu_core/src/core/dc/disc.dart';
-import 'package:fnesemu_core/src/core/dc/fault.dart';
-import 'package:fnesemu_core/src/core/dc/optical_drive.dart';
-import 'package:fnesemu_core/src/core/dc/sh4.dart';
-import 'package:fnesemu_core/src/types.dart';
-import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
 
-import '../../support/cdda_fixture.dart';
 import '../../support/fake_cdrom_drive.dart';
-import '../../support/subcode_fixture.dart';
 
 void main() {
   const base = 0xa05f7000;

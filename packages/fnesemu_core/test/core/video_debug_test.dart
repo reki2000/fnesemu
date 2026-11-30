@@ -1,4 +1,3 @@
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/app_api.dart';
@@ -9,7 +8,6 @@ import 'package:fnesemu_core/src/core/n64/n64.dart';
 import 'package:fnesemu_core/src/core/nes/mapper/mmc2.dart';
 import 'package:fnesemu_core/src/core/nes/mapper/mmc3.dart';
 import 'package:fnesemu_core/src/core/nes/nes.dart';
-import 'package:fnesemu_core/src/core/pce/component/vdc_render.dart';
 import 'package:fnesemu_core/src/core/pce/pce.dart';
 import 'package:fnesemu_core/src/core/ps/ps.dart';
 import 'package:fnesemu_core/src/core/snes/snes.dart';

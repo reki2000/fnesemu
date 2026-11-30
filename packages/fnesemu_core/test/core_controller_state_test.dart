@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/app_api.dart';
-import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
 // a ROM whose entry point loops on itself

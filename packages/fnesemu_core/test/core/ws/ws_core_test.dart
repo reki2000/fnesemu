@@ -1,7 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:fnesemu_core/src/core/ws/bus.dart';
-import 'package:fnesemu_core/src/core/ws/v30mz/disasm.dart';
 import 'package:fnesemu_core/src/core/ws/ws.dart';
 import 'package:fnesemu_core/src/pad_button.dart';
 import 'package:fnesemu_core/src/types.dart';

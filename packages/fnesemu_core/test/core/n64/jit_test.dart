@@ -3,7 +3,6 @@ import 'dart:math';
 import 'package:fnesemu_core/src/core/n64/bus.dart';
 import 'package:fnesemu_core/src/core/n64/cpu.dart';
 import 'package:fnesemu_core/src/core/n64/jit/n64_jit.dart';
-import 'package:fnesemu_core/src/core/n64/jit/vr4300_translator.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 

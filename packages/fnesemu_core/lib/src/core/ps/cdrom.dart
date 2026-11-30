@@ -23,7 +23,7 @@ class CmdResult {
 }
 
 extension IntBcd on int {
-  int get asBcd => this.mask4 + (this & 0xf0).shr4 * 10;
+  int get asBcd => mask4 + (this & 0xf0).shr4 * 10;
   int get toBcd => (this ~/ 10).shl4 | (this % 10);
 }
 

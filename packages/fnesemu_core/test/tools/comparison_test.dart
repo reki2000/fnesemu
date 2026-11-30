@@ -1,8 +1,6 @@
-import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../../tool/headless/benchmark_lock.dart';
 import '../../tool/headless/comparison.dart';
 
 void main() {

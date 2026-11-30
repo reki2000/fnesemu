@@ -1,10 +1,8 @@
 import 'dart:typed_data';
 
-import 'package:fnesemu_core/src/core/ss/sh2/sh2.dart';
 import 'package:fnesemu_core/src/core/ss/ss.dart';
 import 'package:fnesemu_core/src/sram.dart';
 import 'package:fnesemu_core/src/state.dart';
-import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 
 /// A BIOS whose master CPU counts in r2 and stores the count to work RAM.

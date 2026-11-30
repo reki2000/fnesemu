@@ -1,15 +1,9 @@
-import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/dc/bus.dart';
 import 'package:fnesemu_core/src/core/dc/dc.dart';
-import 'package:fnesemu_core/src/core/dc/dmac.dart';
-import 'package:fnesemu_core/src/core/dc/fault.dart';
-import 'package:fnesemu_core/src/core/dc/g2.dart';
 import 'package:fnesemu_core/src/core/dc/sh4.dart';
-import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
 
-import '../../support/fake_cdrom_drive.dart';
 
 void main() {
   const base = 0xa05f7800, source = 0x0c020000, target = 0x00802000;
