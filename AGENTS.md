@@ -15,6 +15,7 @@ python3 -m venv .venv
 ```
 
 `.venv/` must stay out of Git.
+`docs/local-e2e` is a local case tree that is not in Git (`docs/` is ignored); when it does not exist, omit `--root` to use the cases of the repository under `packages/fnesemu_core/test/e2e`.
 
 When you try inputs by trial and error, do not rerun the case from frame 1 each time.
 Use the session mode of `scripts/e2e.py`, which keeps the emulator running between steps:

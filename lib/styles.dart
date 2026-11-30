@@ -11,17 +11,6 @@ const denseTextDecoration = InputDecoration(
   contentPadding: EdgeInsets.symmetric(vertical: 2),
 );
 
-IconButton iconButton(IconData icon, String tooltip, void Function() onPress) {
-  return IconButton(icon: Icon(icon), tooltip: tooltip, onPressed: onPress);
-}
-
-final textButtonMinimum = TextButton.styleFrom(
-    minimumSize: Size.zero,
-    padding: const EdgeInsets.all(3.0),
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(0))));
-
 /// Compact, neutral controls shared by every debugger view.
 ThemeData debugTheme(ThemeData base) {
   final dark = base.brightness == Brightness.dark;

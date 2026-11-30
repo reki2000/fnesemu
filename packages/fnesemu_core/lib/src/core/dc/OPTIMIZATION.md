@@ -6,12 +6,12 @@ Follow the Dart AOT performance notes (`packages/fnesemu_core/tool/dart_aot_tips
 
 ## Measurement
 
-Build the headless tool with `dart compile exe tool/core_headless.dart -o /tmp/dc-headless`. The current Dart 3.13.5 SDK accepts this build; retain native assets alongside a CLI bundle when benchmarking a core that uses the native recompiler.
+Build the headless tool in `packages/fnesemu_core` with `dart build cli -t tool/core_headless.dart -o /tmp/dc-headless`, as the [tool README](../../../../tool/README.md) and the [Dart AOT notes](../../../../tool/dart_aot_tips.md) describe. The bundle is an AOT executable and includes the native helper of the recompiler; keep `bundle/lib` alongside `bundle/bin`. `dart compile exe` does not package that helper.
 
 The DC positional media is the boot ROM, `--bios` supplies the flash image, and the optional second positional media is the disc. For example:
 
 ```sh
-/tmp/dc-headless bench dc BOOT_ROM DISC --bios FLASH \
+/tmp/dc-headless/bundle/bin/core_headless bench dc BOOT_ROM DISC --bios FLASH \
   --load-state CHECKPOINT --frame-runner --warmup 2 --measure 5 --checksum
 ```
 
