@@ -602,20 +602,12 @@ class Vr4300 {
           final offset = a % size;
           final left = code == 26 || code == 34;
           final base = a - offset;
-          final bytes = List<int>.generate(
-              size, (i) => (r[t] >>> (size - 1 - i) * 8).mask8);
-          if (left) {
-            for (var i = offset; i < size; i++) {
-              bytes[i - offset] = _read8(base + i);
-            }
-          } else {
-            for (var i = 0; i <= offset; i++) {
-              bytes[size - 1 - offset + i] = _read8(base + i);
-            }
-          }
-          var value = 0;
-          for (final b in bytes) {
-            value = value.shl8 | b;
+          // replaces the register bytes in big-endian order: the left forms
+          // from the most significant byte, the right forms up to the least
+          var value = size == 8 ? r[t] : r[t].mask32;
+          for (var i = left ? offset : 0; i < (left ? size : offset + 1); i++) {
+            final shift = (left ? offset + size - 1 - i : offset - i) * 8;
+            value = value & ~(0xff << shift) | _read8(base + i) << shift;
           }
           if (size == 4) {
             putWord(t, value);
