@@ -17,6 +17,12 @@ class SoundPlayer {
   final _buf = Float32List(_bufferLength);
   int _bufIndex = 0;
 
+  // the input position of the next output sample, in input frames from the
+  // start of the next push; it keeps the fraction between pushes so that
+  // the output follows the input rate exactly
+  double _phase = 0.0;
+  int _inputSampleRate = 0, _inputChannels = 0;
+
   Future<void> resume() async {
     if (!_initialized) {
       final result = _audioStream.init(
@@ -35,6 +41,7 @@ class SoundPlayer {
     if (_initialized) _audioStream.uninit();
     _initialized = false;
     _bufIndex = 0;
+    _phase = 0.0;
   }
 
   void dispose() => pause();
@@ -45,7 +52,14 @@ class SoundPlayer {
       return;
     }
 
-    double index = 0.0;
+    if (inputSampleRate != _inputSampleRate ||
+        inputChannels != _inputChannels) {
+      _inputSampleRate = inputSampleRate;
+      _inputChannels = inputChannels;
+      _phase = 0.0;
+    }
+
+    double index = _phase;
     final skip = inputSampleRate / _outputSampleRate;
 
     if (inputChannels == 1 && _channels == 2) {
@@ -61,6 +75,7 @@ class SoundPlayer {
         }
         index += skip;
       }
+      _phase = index - input.length;
     } else if (inputChannels == 2 && _channels == 2) {
       while (index < input.length / _channels) {
         final i = index.toInt() * 2;
@@ -74,6 +89,7 @@ class SoundPlayer {
         }
         index += skip;
       }
+      _phase = index - input.length ~/ _channels;
     }
   }
 }
