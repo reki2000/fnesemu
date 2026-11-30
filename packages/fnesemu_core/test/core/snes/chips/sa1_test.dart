@@ -1,5 +1,3 @@
-import 'package:fnesemu_core/src/core/snes/component/bus.dart';
-import 'package:fnesemu_core/src/core/snes/rom/snes_file.dart';
 import 'package:fnesemu_core/src/core/snes/snes.dart';
 import 'package:test/test.dart';
 
@@ -24,22 +22,5 @@ void main() {
       snes.runFrame(10);
       expect(snes.bus.read(0x003000), 0x42);
     });
-
-    Bus sa1Bus() =>
-        Bus()..setRom(SnesFile()..load(loRom(romType: 0x34, sramSizeByte: 3)));
-
-    void writeWord(Bus bus, int reg, int v) {
-      bus.write(reg, v & 0xff);
-      bus.write(reg + 1, (v >> 8) & 0xff);
-    }
-
-    int result(Bus bus, int bytes) {
-      var v = 0;
-      for (var i = 0; i < bytes; i++) {
-        v |= bus.read(0x2306 + i) << (i * 8);
-      }
-      return v;
-    }
-
   });
 }

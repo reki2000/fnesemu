@@ -21,16 +21,6 @@ class _TestCpu extends NullCpu {
   void nmi() => nmiCount++;
 }
 
-class _SliceCpu extends _TestCpu {
-  _SliceCpu(super.bus, {super.master});
-  final budgets = <int>[];
-  @override
-  bool run(int targetClocks) {
-    budgets.add(targetClocks - clocks);
-    return super.run(targetClocks);
-  }
-}
-
 Ss _newSs() {
   final ss = Ss(cpuFactory: (bus, master) => _TestCpu(bus, master: master))
     ..setSram(Sram())

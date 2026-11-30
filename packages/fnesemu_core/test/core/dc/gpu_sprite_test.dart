@@ -123,11 +123,6 @@ void main() {
     bus.tickMasterClocks(2);
   }
 
-  void objectSet(int pointer) {
-    packet([0x40000000, pointer, 0, 0, 0, 0, 0, 0]);
-    packet([0]);
-  }
-
   test('TA sprite input spans two bursts and emits a flat Quad Array record',
       () {
     init();

@@ -12,34 +12,7 @@ void main() {
   int clocks(int samples) => (samples * DcAica.masterHz + 44099) ~/ 44100;
   void write(int offset, int value) => core.bus.write32(base + offset, value);
   int read(int offset) => core.bus.read32(base + offset);
-  int mix(int index) =>
-      (read(0x4500 + index * 8) | (read(0x4504 + index * 8) << 4)).toSigned(20);
-  void configure(int slot,
-      {int sample = 16384,
-      int input = 0,
-      int dspSend = 15,
-      int directSend = 0,
-      int pan = 0,
-      int level = 0,
-      int end = 255}) {
-    final offset = slot * 0x80, start = 0x1000 + slot * 0x400;
-    write(offset, 0x4000 | (start >> 16));
-    write(offset + 4, start & 0xffff);
-    write(offset + 12, end);
-    write(offset + 0x10, 31);
-    write(offset + 0x14, 15 << 10);
-    write(offset + 0x20, (dspSend << 4) | input);
-    write(offset + 0x24, (directSend << 8) | pan);
-    write(offset + 0x28, (level << 8) | 4);
-    for (var reg = 0x2c; reg <= 0x3c; reg += 4) {
-      write(offset + reg, 0x1ff8);
-    }
-    for (var i = 0; i <= end; i++) {
-      getChip().memory.setUint16LE(start + i * 2, sample);
-    }
-  }
 
-  void key([int slot = 0]) => write(slot * 0x80, read(slot * 0x80) | 0x8000);
   void frames([int count = 256]) => core.bus.tickMasterClocks(clocks(count));
   setUp(() {
     core = Dc();

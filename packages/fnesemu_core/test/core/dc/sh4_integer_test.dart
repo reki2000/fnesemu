@@ -7,7 +7,7 @@ import 'package:test/test.dart';
 void main() {
   late DcBus bus;
   late Sh4 cpu;
-  const code = 0x0c010000, data = 0x0c020000;
+  const code = 0x0c010000;
   void execute(int op) {
     bus.write16(code, op);
     cpu.pc = code;

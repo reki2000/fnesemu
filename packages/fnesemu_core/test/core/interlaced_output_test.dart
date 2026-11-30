@@ -4,9 +4,6 @@ import 'package:fnesemu_core/src/core/snes/snes.dart';
 import 'package:test/test.dart';
 
 void main() {
-  for (final mode in [1, 3]) {
-  }
-
   test('SNES retains fields, reports field parity and keeps the display size', () {
     final core = Snes();
     final ppu = core.ppu;
@@ -29,11 +26,4 @@ void main() {
     ppu.reset();
     expect((core.imageBuffer().height, ppu.oddField), (224, false));
   });
-
-  for (final mode in [1, 3]) {
-  }
-
-  for (final mode in [1, 3]) {
-  }
-
 }

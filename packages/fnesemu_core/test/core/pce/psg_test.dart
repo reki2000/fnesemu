@@ -55,6 +55,4 @@ void main() {
       }
     }
   });
-  for (final divisor in [1, 7, 31]) {
-  }
 }

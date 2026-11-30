@@ -63,10 +63,3 @@ void main() {
     expect(audio.takeStatus(), 0x15);
   });
 }
-
-class _PendingDrive extends FakeCdromDrive {
-  _PendingDrive(super.sectors) : super(audioTracks: {1});
-  bool pending = true;
-  @override
-  Uint8List? read(int lba) => pending ? null : super.read(lba);
-}

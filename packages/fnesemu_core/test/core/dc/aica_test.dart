@@ -8,8 +8,6 @@ import 'package:test/test.dart';
 
 void main() {
   const registers = 0xa0700000, wave = 0xa0800000, rtc = 0xa0710000;
-  int sampleClocks(int samples) =>
-      (samples * DcAica.masterHz + DcAica.sampleHz - 1) ~/ DcAica.sampleHz;
 
   test('retail wave RAM has direct aliases, boundaries and longword cycles',
       () {

@@ -6,10 +6,7 @@ import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
 
 void main() {
-  const reg = 0xa05f8000,
-      object = 0x100000,
-      copy = 0x20800000,
-      alpha = 0x94900000;
+  const reg = 0xa05f8000, object = 0x100000, copy = 0x20800000;
   late DcBus bus;
   final lists = <int>{};
   setUp(() {

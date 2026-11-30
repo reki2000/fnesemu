@@ -73,14 +73,6 @@ void main() {
   });
 
 
-  void dma(int channel, int source, int target, int count, int control) {
-    final registers = 0xffa00000 + channel * 16;
-    bus.write32(registers, source);
-    bus.write32(registers + 4, target);
-    bus.write32(registers + 8, count);
-    bus.write32(registers + 12, control);
-  }
-
 
 
 

@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/dc/bus.dart';
-import 'package:fnesemu_core/src/core/dc/gpu_texture.dart';
 import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
 
@@ -19,8 +18,6 @@ void main() {
     }
   }
 
-  DcGpuTexture texture({int tcw = 0x2800c000, int tsp = copy}) =>
-      DcGpuTexture(bus.gpu.vram, tcw: tcw, tsp: tsp, palette: bus.gpu.palette);
   int bits(double value) {
     final data = ByteData(4)..setFloat32(0, value, Endian.little);
     return data.getUint32(0, Endian.little);

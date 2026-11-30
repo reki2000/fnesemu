@@ -164,10 +164,3 @@ void main() {
   });
 
 }
-
-class _PendingDrive extends FakeCdromDrive {
-  _PendingDrive(super.sectors);
-  bool pending = true;
-  @override
-  Uint8List? read(int lba) => pending ? null : super.read(lba);
-}

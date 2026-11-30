@@ -29,7 +29,4 @@ void main() {
     expect(ss.jitDiagnostics.first.instructionBytes, 2);
     expect(md.jitDiagnostics.first.instructionBytes, 2);
   }, skip: JitRuntime.nativeSupported ? false : 'No compiled backend');
-
-  for (final enabled in [false, true]) {
-  }
 }
