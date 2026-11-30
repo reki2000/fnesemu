@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:typed_data';
 
 import '../../util/debug.dart';
 import '../../util/int.dart';
@@ -29,6 +30,9 @@ class Mdec {
       6, (_) => List<int>.filled(64, 0)); // 0:Cr  1:Cb 2:Y1 3:Y2 4:Y3 5:Y4
 
   final output = ListQueue<int>();
+
+  /// the colors of a macroblock in the 24-bit format, for [Decoder.yuvToRgb]
+  final _rgb = Int32List(16 * 16);
   bool dataInRequest = false;
   bool dataOutRequest = false;
 
@@ -199,7 +203,7 @@ class Mdec {
     }
 
     if (blockType == blockTypeY4) {
-      final rgb = List<Color>.filled(16 * 16, Color(0, 0, 0));
+      final rgb = _rgb;
       final cbBuf = buf[Mdec.blockTypeCb];
       final crBuf = buf[Mdec.blockTypeCr];
       decoder.yuvToRgb(rgb, cbBuf, crBuf, buf[Mdec.blockTypeY1], 0, 0);
@@ -211,7 +215,7 @@ class Mdec {
         final xor = signed ? 0 : 0x42104210;
         final bit15 = bit15Set ? 0x80008000 : 0;
         for (int i = 0; i < 16 * 16; i += 2) {
-          output.add((rgb[i].c15 | rgb[i + 1].c15.shl16 | bit15) ^ xor);
+          output.add((_c15(rgb[i]) | _c15(rgb[i + 1]).shl16 | bit15) ^ xor);
         }
         // _log.debugc(() => "output a 15bpp block\n"
         //     " [${output.toList().sublist(0, 128).map((i) => i.x8).join(" ")}]");
@@ -222,9 +226,9 @@ class Mdec {
             continue;
           }
           final value = switch (i % 4) {
-            0 => rgb[i].c24 | rgb[i + 1].c24.mask8.shl24,
-            1 => rgb[i].c24.shr8.mask16 | rgb[i + 1].c24.mask16.shl16,
-            2 => rgb[i].c24.shr16.mask8 | rgb[i + 1].c24.shl8,
+            0 => rgb[i] | rgb[i + 1].mask8.shl24,
+            1 => rgb[i].shr8.mask16 | rgb[i + 1].mask16.shl16,
+            2 => rgb[i].shr16.mask8 | rgb[i + 1].shl8,
             _ => 0
           };
           output.add(value ^ xor);
@@ -243,6 +247,11 @@ class Mdec {
       _ => blockTypeCr,
     };
   }
+
+  /// The 15-bit color of the 24-bit color [c24]: the top five bits of each
+  /// component.
+  static int _c15(int c24) =>
+      c24 >> 9 & 0x7c00 | c24 >> 6 & 0x3e0 | c24 >> 3 & 0x1f;
 
   void setQuant() {
     for (var qt in [decoder.qtY, decoder.qtC]) {
@@ -322,12 +331,12 @@ class Decoder {
 
   // the IDCT scale factors and the zigzag order of
   // https://psx-spx.consoledev.net/macroblockdecodermdec/
-  static List<double> scaleFactors = [
+  static final scaleFactors = Float64List.fromList([
     1.000000000, 1.387039845, 1.306562965, 1.175875602, //
     1.000000000, 0.785694958, 0.541196100, 0.275899379 //
-  ];
+  ]);
 
-  static List<int> zigZag = [
+  static final zigZag = Uint8List.fromList([
     0, 1, 5, 6, 14, 15, 27, 28, //
     2, 4, 7, 13, 16, 26, 29, 42, //
     3, 8, 12, 17, 25, 30, 41, 43, //
@@ -336,16 +345,28 @@ class Decoder {
     20, 22, 33, 38, 46, 51, 55, 60, //
     21, 34, 37, 47, 50, 56, 59, 61, //
     35, 36, 48, 49, 57, 58, 62, 63 //
-  ];
-  static List<int> zagZig = List<int>.filled(64, 0);
-  static List<double> scaleZag = List<double>.filled(64, 0);
+  ]);
+  static final zagZig = _zagZig();
+  static final scaleZag = _scaleZag();
 
-  Decoder() {
+  static Uint8List _zagZig() {
+    final table = Uint8List(64);
     for (int i = 0; i < 64; i++) {
-      zagZig[zigZag[i]] = i;
-      scaleZag[zigZag[i]] = scaleFactors[i % 8] * scaleFactors[i ~/ 8] / 8;
+      table[zigZag[i]] = i;
     }
+    return table;
   }
+
+  static Float64List _scaleZag() {
+    final table = Float64List(64);
+    for (int i = 0; i < 64; i++) {
+      table[zigZag[i]] = scaleFactors[i % 8] * scaleFactors[i ~/ 8] / 8;
+    }
+    return table;
+  }
+
+  /// the intermediate block of [fastIdct]
+  final _idct = Int64List(64);
 
   // RLE decoding state
   int outputIndex = -1;
@@ -392,8 +413,9 @@ class Decoder {
     return false;
   }
 
-  // 8x8: Cr+Cb+(Y1, Y3, Y2, Y4) -->to RGB 8x8x4
-  void yuvToRgb(List<Color> out, List<int> cbBuf, List<int> crBuf,
+  // 8x8: Cr+Cb+(Y1, Y3, Y2, Y4) -->to RGB 8x8x4, each color in the 24-bit
+  // format
+  void yuvToRgb(Int32List out, List<int> cbBuf, List<int> crBuf,
       List<int> yBuf, int xOffset, int yOffset) {
     for (int y = 0; y < 8; y++) {
       final y1 = y * 8;
@@ -401,26 +423,26 @@ class Decoder {
       final y3 = (yOffset + y) * 16 + xOffset;
 
       for (int x = 0; x < 8; x++) {
-        final yy = yBuf.elementAt(x + y1);
-        final cr = crBuf.elementAt(x.shr1 + y2);
-        final cb = cbBuf.elementAt(x.shr1 + y2);
+        final yy = yBuf[x + y1];
+        final cr = crBuf[x.shr1 + y2];
+        final cb = cbBuf[x.shr1 + y2];
 
         final r = yy + 1.402 * cr;
         final g = yy - 0.344136 * cb - 0.714136 * cr;
         final b = yy + 1.772 * cb;
 
-        out[y3 + x] = Color(r.round().clip(-128, 127),
-            g.round().clip(-128, 127), b.round().clip(-128, 127));
-        // if (yBlock == Mdec.blockTypeY2) {
-        //   out[y3 + x] = Color(-128, -128, -128);
-        // }
+        out[y3 + x] = b.round().clip(-128, 127).mask8.shl16 |
+            g.round().clip(-128, 127).mask8.shl8 |
+            r.round().clip(-128, 127).mask8;
       }
     }
   }
 
   void fastIdct(List<int> block) {
+    // the first pass writes every element of the intermediate block, and
+    // the second pass writes the result back to [block]
     List<int> src = block;
-    List<int> dst = List<int>.filled(64, 0);
+    List<int> dst = _idct;
     for (int pass = 0; pass < 2; pass++) {
       for (int i = 0; i < 8; i++) {
         if (src[1 * 8 + i] == 0 &&
@@ -473,15 +495,4 @@ class Decoder {
       dst = tmp;
     }
   }
-}
-
-class Color {
-  final int r;
-  final int g;
-  final int b;
-
-  Color(this.r, this.g, this.b);
-
-  int get c24 => b.mask8.shl16 | g.mask8.shl8 | r.mask8;
-  int get c15 => b.shl7 & 0x7c00 | g.shl2 & 0x3e0 | r.shr3.mask5;
 }

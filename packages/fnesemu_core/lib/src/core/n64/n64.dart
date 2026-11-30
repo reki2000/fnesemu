@@ -191,6 +191,8 @@ class N64 extends Core {
     if (rom == null) throw StateError('N64 ROM not loaded');
     graphics.syncCompute();
     jit?.reset();
+    // The RAM is cleared and loaded below without reporting the writes.
+    blockRunner?.invalidateAll();
     bus.reset();
     graphics.reset();
     audio.reset();

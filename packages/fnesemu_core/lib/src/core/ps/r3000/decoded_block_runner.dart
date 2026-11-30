@@ -4,7 +4,7 @@ import '../../../util/decoded_code_map.dart';
 import '../bus.dart';
 import 'r3000.dart';
 
-/// Compact pre-decoded basic-block interpreter prototype for R3000 (PS1).
+/// Compact pre-decoded basic-block interpreter for R3000 (PS1).
 /// Each IR instruction is packed into 2 int32 words:
 ///   w0: op (0..7) | rd (8..12) | rs (13..17) | rt (18..22) | shamt (23..27)
 ///   w1: pre-extended immediate, branch target address, or raw COP2 command
@@ -31,6 +31,23 @@ final class _DecodedBlock {
       this.guestCount,
       this.hasDelay,
       this.isPure);
+
+  /// A block for a start address whose first instruction cannot be decoded,
+  /// so that later visits run it in the interpreter without decoding again.
+  _DecodedBlock.undecodable(this.startPc, this.pageVer)
+      : code = _noCode,
+        guestOff = _noOffsets,
+        endPc = startPc,
+        clocks = 0,
+        guestCount = 0,
+        hasDelay = false,
+        isPure = false;
+
+  static final _noCode = Int32List(0);
+  static final _noOffsets = Uint8List(0);
+
+  /// Whether this block stands for an address that cannot be decoded.
+  bool get undecodable => guestCount == 0;
 }
 
 final class PsDecodedBlockRunner {
@@ -112,11 +129,16 @@ final class PsDecodedBlockRunner {
       List<_DecodedBlock?>.filled(_ramSize >> 2, null);
   final _code = DecodedCodeMap(_ramSize);
   final Uint32List _snap = Uint32List(32);
+  final Int32List _buf = Int32List(_maxBlockInsts * 2);
+  final Uint8List _offs = Uint8List(_maxBlockInsts);
   bool _yielded = false;
 
   int blockInsts = 0;
   int fallbackInsts = 0;
   int blocksDecoded = 0;
+
+  /// the start addresses that were found not decodable
+  int undecodableBlocks = 0;
 
   PsDecodedBlockRunner(this.cpu, this.bus) {
     bus.decodedCode = _code;
@@ -255,13 +277,16 @@ final class PsDecodedBlockRunner {
     }
   }
 
-  _DecodedBlock? _decodeBlock(int startPc) {
+  /// Decodes the block at [startPc] and caches it. When the first
+  /// instruction cannot be decoded, the result is an undecodable block, which
+  /// the cache keeps until the page is written.
+  _DecodedBlock _decodeBlock(int startPc) {
     final phys0 = startPc & 0x1fffffff;
     final page = phys0 >>> 12;
     final pageEnd = (page + 1) << 12;
     final mem32 = bus.mem32;
-    final buf = Int32List(_maxBlockInsts * 2);
-    final offs = Uint8List(_maxBlockInsts);
+    final buf = _buf;
+    final offs = _offs;
     var n = 0; // IR op count
     var g = 0; // guest instruction count
     var pc = startPc;
@@ -365,7 +390,14 @@ final class PsDecodedBlockRunner {
       pc = (pc + 4) & 0xffffffff;
     }
 
-    if (n == 0) return null;
+    if (n == 0) {
+      // Mark the instruction so that a write to it drops the failure.
+      _code.mark(phys0, phys0 + 4);
+      undecodableBlocks++;
+      final block = _DecodedBlock.undecodable(startPc, _code.versions[page]);
+      _cache[phys0 >>> 2] = block;
+      return block;
+    }
     _code.mark(phys0, phys0 + g * 4);
     blocksDecoded++;
     final code = Int32List(n * 2)..setRange(0, n * 2, buf);
@@ -384,7 +416,8 @@ final class PsDecodedBlockRunner {
     final mem32 = bus.mem32;
     final sp = bus.scratchPad;
     final sp32 = bus.scratchPad32;
-    final useSp = bus.useScratchPad;
+    // A store to the cache control register in the interpreter changes it.
+    var useSp = bus.useScratchPad;
     final cache = _cache;
     final pageVer = _code.versions;
     final codeLines = _code.lines;
@@ -404,15 +437,23 @@ final class PsDecodedBlockRunner {
         _interpret(clocks, pc);
         clocks = cpu.clocks;
         pc = cpu.pc;
+        useSp = bus.useScratchPad;
         prevBlock = null;
         continue;
       }
 
       final phys = pc & 0x1fffffff;
-      if ((pc & 3) != 0 || phys >= _ramSize || phys == 0xa0 || phys == 0xb0 || phys == 0xc0) {
+      // The interpreter runs the hooks of R3000.step, the same addresses as PsJit.
+      if ((pc & 3) != 0 ||
+          phys >= _ramSize ||
+          phys == 0xa0 ||
+          phys == 0xb0 ||
+          phys == 0xc0 ||
+          pc == 0x80030000) {
         _interpret(clocks, pc);
         clocks = cpu.clocks;
         pc = cpu.pc;
+        useSp = bus.useScratchPad;
         prevBlock = null;
         continue;
       }
@@ -426,13 +467,14 @@ final class PsDecodedBlockRunner {
         block = cache[slot];
         if (block == null || block.startPc != pc || block.pageVer != pageVer[page]) {
           block = _decodeBlock(pc);
-          if (block == null) {
-            _interpret(clocks, pc);
-            clocks = cpu.clocks;
-            pc = cpu.pc;
-            prevBlock = null;
-            continue;
-          }
+        }
+        if (block.undecodable) {
+          _interpret(clocks, pc);
+          clocks = cpu.clocks;
+          pc = cpu.pc;
+          useSp = bus.useScratchPad;
+          prevBlock = null;
+          continue;
         }
         if (prevBlock != null) {
           if (prevTaken) {
@@ -448,6 +490,7 @@ final class PsDecodedBlockRunner {
         _interpret(clocks, pc);
         clocks = cpu.clocks;
         pc = cpu.pc;
+        useSp = bus.useScratchPad;
         prevBlock = null;
         idleCheckPc = -1;
         continue;
@@ -1025,6 +1068,7 @@ final class PsDecodedBlockRunner {
           cpu.step();
           clocks = cpu.clocks;
           pc = cpu.pc;
+          useSp = bus.useScratchPad;
           fallbackInsts++;
           break;
         }

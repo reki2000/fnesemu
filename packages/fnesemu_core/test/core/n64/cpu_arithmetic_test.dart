@@ -132,6 +132,25 @@ void main() {
     }
   });
 
+  test('sdc1 stores the 64-bit register big-endian and requires alignment', () {
+    final cpu = Vr4300(N64Bus());
+    // sdc1 f2, 0(t0) and sdc1 f2, 4(t0)
+    cpu.bus.ramWrite(0x1000, 0x3d << 26 | 8 << 21 | 2 << 16, 4);
+    cpu.bus.ramWrite(0x1004, 0x3d << 26 | 8 << 21 | 2 << 16 | 4, 4);
+    cpu.reset(0x80001000);
+    cpu.r[8] = 0x80002000.toSigned(32);
+    cpu.fpu.setLong(2, 0x0123456789abcdef);
+    cpu.step();
+    expect(cpu.bus.ram.sublist(0x2000, 0x2008),
+        [0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]);
+    expect(cpu.stopReason, isNull);
+
+    cpu.step();
+    expect(cpu.stopReason, isNotNull);
+    expect(cpu.pc, 0x80001004);
+    expect(cpu.bus.ram.sublist(0x2008, 0x200c), [0, 0, 0, 0]);
+  });
+
 
 
 }

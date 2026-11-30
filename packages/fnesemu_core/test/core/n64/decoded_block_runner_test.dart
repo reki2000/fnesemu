@@ -87,4 +87,64 @@ void main() {
     expect(opt.blockRunner, isA<N64DecodedBlockRunner>());
     expect(opt.blockRunner!.blockInsts, greaterThan(0));
   });
+
+  test('a reset drops the blocks of the code it replaces', () {
+    // two programs at the same address: a loop on t0, then a loop on t1
+    final first = [
+      _i(0x09, 8, 8, 1), // addiu t0, t0, 1
+      _i(0x04, 0, 0, -2), // beq r0, r0, -2
+      0, // nop
+    ];
+    final second = [
+      _i(0x09, 9, 9, 1), // addiu t1, t1, 1
+      _i(0x04, 0, 0, -2), // beq r0, r0, -2
+      0, // nop
+    ];
+    final n64 = N64(jit: false);
+    addTearDown(n64.dispose);
+    n64.setRom(_romWith(first));
+    n64.reset();
+    n64.runFrame(4);
+    expect(n64.cpu.r[8], greaterThan(0));
+    expect(n64.blockRunner!.blockInsts, greaterThan(0));
+
+    n64.setRom(_romWith(second));
+    n64.reset();
+    n64.runFrame(4);
+    expect(n64.cpu.r[8], 0);
+    expect(n64.cpu.r[9], greaterThan(0));
+  });
+
+  test('an undecodable start address is decoded once until it is written',
+      () {
+    final words = [
+      _i(0x09, 0, 9, 1), // addiu t1, r0, 1
+      _r(8, 9, 8, 0, 0x20), // add t0, t0, t1: not decodable
+      _i(0x04, 0, 0, -2), // beq r0, r0, -2
+      0, // nop
+    ];
+    final rom = _romWith(words);
+    final ref = _n64With(rom, words, useBlocks: false);
+    final opt = _n64With(rom, words, useBlocks: true);
+    addTearDown(ref.dispose);
+    addTearDown(opt.dispose);
+
+    ref.runFrame(4);
+    opt.runFrame(4);
+    final runner = opt.blockRunner!;
+    expect(opt.cpu.r.values.toList(), ref.cpu.r.values.toList());
+    expect(opt.cpu.r[8], greaterThan(100));
+    expect(runner.undecodableBlocks, 1);
+
+    // Replace the add by an addu, which the blocks run.
+    for (final n64 in [ref, opt]) {
+      n64.bus.ramWrite(0x80000404, _r(8, 9, 8, 0, 0x21), 4);
+    }
+    final decoded = runner.blocksDecoded;
+    ref.runFrame(4);
+    opt.runFrame(4);
+    expect(opt.cpu.r.values.toList(), ref.cpu.r.values.toList());
+    expect(runner.undecodableBlocks, 1);
+    expect(runner.blocksDecoded, greaterThan(decoded));
+  });
 }

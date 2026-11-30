@@ -29,6 +29,22 @@ final class _N64Block {
       this.guestCount,
       this.usesCop1,
       this.isPure);
+
+  /// A block for a start address whose first instruction cannot be decoded,
+  /// so that later visits leave to the interpreter without decoding again.
+  _N64Block.undecodable(this.startPc, this.pageVer)
+      : code = _noCode,
+        guestOff = _noOffsets,
+        endPc = startPc,
+        guestCount = 0,
+        usesCop1 = false,
+        isPure = false;
+
+  static final _noCode = Int32List(0);
+  static final _noOffsets = Uint8List(0);
+
+  /// Whether this block stands for an address that cannot be decoded.
+  bool get undecodable => guestCount == 0;
 }
 
 final class N64DecodedBlockRunner {
@@ -131,10 +147,15 @@ final class N64DecodedBlockRunner {
       List<_N64Block?>.filled(_ramSize >> 2, null);
   final _code = DecodedCodeMap(_ramSize);
   final Int64List _snap = Int64List(32);
+  final Int32List _buf = Int32List(_maxBlockInsts * 2);
+  final Uint8List _offs = Uint8List(_maxBlockInsts);
 
   int blockInsts = 0;
   int fallbackInsts = 0;
   int blocksDecoded = 0;
+
+  /// the start addresses that were found not decodable
+  int undecodableBlocks = 0;
 
   N64DecodedBlockRunner(this.cpu, this.bus) {
     bus.decodedCode = _code;
@@ -301,13 +322,16 @@ final class N64DecodedBlockRunner {
     }
   }
 
-  _N64Block? _decodeBlock(int startPc) {
+  /// Decodes the block at [startPc] and caches it. When the first
+  /// instruction cannot be decoded, the result is an undecodable block, which
+  /// the cache keeps until the page is written.
+  _N64Block _decodeBlock(int startPc) {
     final phys0 = startPc & 0x1fffffff;
     final page = phys0 >>> 12;
     final pageEnd = (page + 1) << 12;
     final ramData = bus.ramData;
-    final buf = Int32List(_maxBlockInsts * 2);
-    final offs = Uint8List(_maxBlockInsts);
+    final buf = _buf;
+    final offs = _offs;
     var n = 0;
     var g = 0;
     var pc = startPc;
@@ -398,7 +422,14 @@ final class N64DecodedBlockRunner {
       pc = (pc + 4) & 0xffffffff;
     }
 
-    if (n == 0) return null;
+    if (n == 0) {
+      // Mark the instruction so that a write to it drops the failure.
+      _code.mark(phys0, phys0 + 4);
+      undecodableBlocks++;
+      final block = _N64Block.undecodable(startPc, _code.versions[page]);
+      _cache[phys0 >>> 2] = block;
+      return block;
+    }
     _code.mark(phys0, phys0 + g * 4);
     blocksDecoded++;
     final code = Int32List(n * 2)..setRange(0, n * 2, buf);
@@ -448,8 +479,8 @@ final class N64DecodedBlockRunner {
         block = cache[slot];
         if (block == null || block.startPc != pc || block.pageVer != pageVer[page]) {
           block = _decodeBlock(pc);
-          if (block == null) break;
         }
+        if (block.undecodable) break;
         if (prevBlock != null) {
           if (prevTaken) {
             prevBlock.nextTaken = block;

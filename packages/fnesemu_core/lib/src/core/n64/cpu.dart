@@ -37,7 +37,7 @@ class Vr4300 {
   int _lastCount = 0;
   bool _timerIrq = false;
   final N64Registers r;
-  final cop0 = List<int>.filled(32, 0);
+  final cop0 = Int64List(32);
   int pc = 0, nextPc = 4, clocks = 0;
   int get hi => _values[32];
   set hi(int value) => _values[32] = value;
@@ -45,9 +45,10 @@ class Vr4300 {
   set lo(int value) => _values[33] = value;
   String? stopReason;
 
-  Vr4300(this.bus, {N64Registers? registers, N64Fpu? fpu})
-      : r = registers ?? N64Registers(),
-        fpu = fpu ?? N64Fpu();
+  Vr4300(N64Bus bus, {N64Registers? registers, N64Fpu? fpu})
+      : this._(bus, registers ?? N64Registers(), fpu ?? N64Fpu());
+
+  Vr4300._(this.bus, this.r, this.fpu) : _values = r.values;
 
   void reset(int entry) {
     r.fillRange(0, 32, 0);
@@ -77,7 +78,7 @@ class Vr4300 {
 
   /// the register storage behind [r]; the interpreter's hot path works on
   /// it directly and keeps the r0 rule by hand
-  late final Int64List _values = r.values;
+  final Int64List _values;
 
   void put(int index, int value) {
     if (index != 0) _values[index] = value;
@@ -681,9 +682,7 @@ class Vr4300 {
           _write(a, fpu.word(t), 4);
         case 61:
           aligned(a, 8);
-          for (var i = 0; i < 8; i++) {
-            _write8(a + i, (fpu.long(t) >>> (7 - i) * 8).mask8);
-          }
+          _write64(a, fpu.long(t));
         case 40:
           _store(a, t, 1);
         case 41:

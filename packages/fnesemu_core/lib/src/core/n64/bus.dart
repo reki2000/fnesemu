@@ -27,9 +27,11 @@ class N64AddressFault implements Exception {
 class N64Bus {
   final Uint8List ram;
 
-  N64Bus({Uint8List? ram}) : ram = ram ?? Uint8List(0x800000);
+  N64Bus({Uint8List? ram}) : this._(ram ?? Uint8List(0x800000));
+
+  N64Bus._(this.ram) : ramData = ByteData.sublistView(ram);
   final sp = Uint8List(0x2000);
-  late final ramData = ByteData.sublistView(ram);
+  final ByteData ramData;
 
   int _watchedStart = 0, _watchedEnd = 0;
   void Function()? _settleRdram;
@@ -654,7 +656,6 @@ class N64Bus {
         intoRam &&
         cart - 0x10000000 + length <= rom.length) {
       _piRomDma(dram, cart, length);
-      decodedCode?.write(dram, length);
       interrupt(16);
       return;
     } else if (_flashActive && cart >= 0x08000000 && cart < 0x08020000) {
@@ -722,6 +723,9 @@ class N64Bus {
       odd = block.isOdd;
     }
 
+    // the copies may run a few bytes past the length after a misaligned
+    // start or an odd block
+    decodedCode?.write(dram, max(length, to - dram));
     pi[0] = to & 0xfffffe;
     pi[1] = (0x10000000 + rom0 + (odd ? 1 : 0)) & 0xfffffffe;
     pi[4] = 0;
