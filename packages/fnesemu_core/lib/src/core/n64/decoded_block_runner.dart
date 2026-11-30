@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../util/decoded_block.dart';
 import '../../util/decoded_code_map.dart';
 import 'bus.dart';
 import 'cpu.dart';
@@ -8,43 +9,15 @@ import 'cpu.dart';
 /// Each IR instruction is packed into 2 int32 words:
 ///   w0: op (0..7) | rd (8..12) | rs (13..17) | rt (18..22) | shamt (23..27)
 ///   w1: sign/zero-extended immediate, branch target PC, or raw COP1 word
-final class _N64Block {
-  final int startPc;
-  final int pageVer;
-  final Int32List code;
-  final Uint8List guestOff;
-  final int endPc;
-  final int guestCount;
+final class _N64Block extends DecodedBlock<_N64Block> {
   final bool usesCop1;
-  final bool isPure;
-  _N64Block? nextTaken;
-  _N64Block? nextFallthrough;
 
-  _N64Block(
-      this.startPc,
-      this.pageVer,
-      this.code,
-      this.guestOff,
-      this.endPc,
-      this.guestCount,
-      this.usesCop1,
-      this.isPure);
+  _N64Block(super.startPc, super.pageVersion, super.code, super.guestOff,
+      super.endPc, super.guestCount, this.usesCop1, super.isPure);
 
-  /// A block for a start address whose first instruction cannot be decoded,
-  /// so that later visits leave to the interpreter without decoding again.
-  _N64Block.undecodable(this.startPc, this.pageVer)
-      : code = _noCode,
-        guestOff = _noOffsets,
-        endPc = startPc,
-        guestCount = 0,
-        usesCop1 = false,
-        isPure = false;
-
-  static final _noCode = Int32List(0);
-  static final _noOffsets = Uint8List(0);
-
-  /// Whether this block stands for an address that cannot be decoded.
-  bool get undecodable => guestCount == 0;
+  _N64Block.undecodable(super.startPc, super.pageVersion)
+      : usesCop1 = false,
+        super.undecodable();
 }
 
 final class N64DecodedBlockRunner {
@@ -143,10 +116,8 @@ final class N64DecodedBlockRunner {
 
   final Vr4300 cpu;
   final N64Bus bus;
-  final List<_N64Block?> _cache =
-      List<_N64Block?>.filled(_ramSize >> 2, null);
-  final _code = DecodedCodeMap(_ramSize);
-  final Int64List _snap = Int64List(32);
+  final _blocks = DecodedBlockCache<_N64Block>(_ramSize);
+  final _idle = SelfLoopDetector(Int64List(32));
   final Int32List _buf = Int32List(_maxBlockInsts * 2);
   final Uint8List _offs = Uint8List(_maxBlockInsts);
 
@@ -158,14 +129,11 @@ final class N64DecodedBlockRunner {
   int undecodableBlocks = 0;
 
   N64DecodedBlockRunner(this.cpu, this.bus) {
-    bus.decodedCode = _code;
+    bus.decodedCode = _blocks.code;
   }
 
   /// Drops every decoded block, for a reset or a loaded state.
-  void invalidateAll() => _code.invalidateAll();
-
-  static int _pack(int op, int rd, int rs, int rt, int shamt) =>
-      op | (rd << 8) | (rs << 13) | (rt << 18) | (shamt << 23);
+  void invalidateAll() => _blocks.code.invalidateAll();
 
   static bool _isBranch(int op) => op >= _opBeq;
   static bool _isCop1Op(int op) =>
@@ -173,7 +141,7 @@ final class N64DecodedBlockRunner {
       (op >= _opBc1f && op <= _opBc1tl);
 
   (int, int)? _decodeWord(int word, int pc) {
-    if (word == 0) return (_pack(_opNop, 0, 0, 0, 0), 0);
+    if (word == 0) return (packMips(_opNop, 0, 0, 0, 0), 0);
     final primary = word >>> 26;
     final rs = (word >>> 21) & 31;
     final rt = (word >>> 16) & 31;
@@ -186,137 +154,137 @@ final class N64DecodedBlockRunner {
     switch (primary) {
       case 0x00:
         return switch (funct) {
-          0x00 => (_pack(_opSll, rd, 0, rt, shamt), 0),
-          0x02 => (_pack(_opSrl, rd, 0, rt, shamt), 0),
-          0x03 => (_pack(_opSra, rd, 0, rt, shamt), 0),
-          0x04 => (_pack(_opSllv, rd, rs, rt, 0), 0),
-          0x06 => (_pack(_opSrlv, rd, rs, rt, 0), 0),
-          0x07 => (_pack(_opSrav, rd, rs, rt, 0), 0),
-          0x08 => (_pack(_opJr, 0, rs, 0, 0), 0),
-          0x09 => (_pack(_opJalr, rd, rs, 0, 0), (pc + 8) & 0xffffffff),
-          0x10 => (_pack(_opMfhi, rd, 0, 0, 0), 0),
-          0x11 => (_pack(_opMthi, 0, rs, 0, 0), 0),
-          0x12 => (_pack(_opMflo, rd, 0, 0, 0), 0),
-          0x13 => (_pack(_opMtlo, 0, rs, 0, 0), 0),
-          0x14 => (_pack(_opDsllv, rd, rs, rt, 0), 0),
-          0x16 => (_pack(_opDsrlv, rd, rs, rt, 0), 0),
-          0x17 => (_pack(_opDsrav, rd, rs, rt, 0), 0),
-          0x18 => (_pack(_opMult, 0, rs, rt, 0), 0),
-          0x19 => (_pack(_opMultu, 0, rs, rt, 0), 0),
-          0x1a => (_pack(_opDiv, 0, rs, rt, 0), 0),
-          0x1b => (_pack(_opDivu, 0, rs, rt, 0), 0),
-          0x21 => (_pack(_opAddu, rd, rs, rt, 0), 0),
-          0x23 => (_pack(_opSubu, rd, rs, rt, 0), 0),
-          0x24 => (_pack(_opAnd, rd, rs, rt, 0), 0),
-          0x25 => (_pack(_opOr, rd, rs, rt, 0), 0),
-          0x26 => (_pack(_opXor, rd, rs, rt, 0), 0),
-          0x27 => (_pack(_opNor, rd, rs, rt, 0), 0),
-          0x2a => (_pack(_opSlt, rd, rs, rt, 0), 0),
-          0x2b => (_pack(_opSltu, rd, rs, rt, 0), 0),
-          0x2d => (_pack(_opDaddu, rd, rs, rt, 0), 0),
-          0x2f => (_pack(_opDsubu, rd, rs, rt, 0), 0),
-          0x38 => (_pack(_opDsll, rd, 0, rt, shamt), 0),
-          0x3a => (_pack(_opDsrl, rd, 0, rt, shamt), 0),
-          0x3b => (_pack(_opDsra, rd, 0, rt, shamt), 0),
-          0x3c => (_pack(_opDsll32, rd, 0, rt, shamt), 0),
-          0x3e => (_pack(_opDsrl32, rd, 0, rt, shamt), 0),
-          0x3f => (_pack(_opDsra32, rd, 0, rt, shamt), 0),
+          0x00 => (packMips(_opSll, rd, 0, rt, shamt), 0),
+          0x02 => (packMips(_opSrl, rd, 0, rt, shamt), 0),
+          0x03 => (packMips(_opSra, rd, 0, rt, shamt), 0),
+          0x04 => (packMips(_opSllv, rd, rs, rt, 0), 0),
+          0x06 => (packMips(_opSrlv, rd, rs, rt, 0), 0),
+          0x07 => (packMips(_opSrav, rd, rs, rt, 0), 0),
+          0x08 => (packMips(_opJr, 0, rs, 0, 0), 0),
+          0x09 => (packMips(_opJalr, rd, rs, 0, 0), (pc + 8) & 0xffffffff),
+          0x10 => (packMips(_opMfhi, rd, 0, 0, 0), 0),
+          0x11 => (packMips(_opMthi, 0, rs, 0, 0), 0),
+          0x12 => (packMips(_opMflo, rd, 0, 0, 0), 0),
+          0x13 => (packMips(_opMtlo, 0, rs, 0, 0), 0),
+          0x14 => (packMips(_opDsllv, rd, rs, rt, 0), 0),
+          0x16 => (packMips(_opDsrlv, rd, rs, rt, 0), 0),
+          0x17 => (packMips(_opDsrav, rd, rs, rt, 0), 0),
+          0x18 => (packMips(_opMult, 0, rs, rt, 0), 0),
+          0x19 => (packMips(_opMultu, 0, rs, rt, 0), 0),
+          0x1a => (packMips(_opDiv, 0, rs, rt, 0), 0),
+          0x1b => (packMips(_opDivu, 0, rs, rt, 0), 0),
+          0x21 => (packMips(_opAddu, rd, rs, rt, 0), 0),
+          0x23 => (packMips(_opSubu, rd, rs, rt, 0), 0),
+          0x24 => (packMips(_opAnd, rd, rs, rt, 0), 0),
+          0x25 => (packMips(_opOr, rd, rs, rt, 0), 0),
+          0x26 => (packMips(_opXor, rd, rs, rt, 0), 0),
+          0x27 => (packMips(_opNor, rd, rs, rt, 0), 0),
+          0x2a => (packMips(_opSlt, rd, rs, rt, 0), 0),
+          0x2b => (packMips(_opSltu, rd, rs, rt, 0), 0),
+          0x2d => (packMips(_opDaddu, rd, rs, rt, 0), 0),
+          0x2f => (packMips(_opDsubu, rd, rs, rt, 0), 0),
+          0x38 => (packMips(_opDsll, rd, 0, rt, shamt), 0),
+          0x3a => (packMips(_opDsrl, rd, 0, rt, shamt), 0),
+          0x3b => (packMips(_opDsra, rd, 0, rt, shamt), 0),
+          0x3c => (packMips(_opDsll32, rd, 0, rt, shamt), 0),
+          0x3e => (packMips(_opDsrl32, rd, 0, rt, shamt), 0),
+          0x3f => (packMips(_opDsra32, rd, 0, rt, shamt), 0),
           _ => null,
         };
       case 0x01:
         final target = (pc + 4 + (simm << 2)) & 0xffffffff;
         return switch (rt) {
-          0x00 => (_pack(_opBltz, 0, rs, 0, 0), target),
-          0x01 => (_pack(_opBgez, 0, rs, 0, 0), target),
-          0x02 => (_pack(_opBltzl, 0, rs, 0, 0), target),
-          0x03 => (_pack(_opBgezl, 0, rs, 0, 0), target),
+          0x00 => (packMips(_opBltz, 0, rs, 0, 0), target),
+          0x01 => (packMips(_opBgez, 0, rs, 0, 0), target),
+          0x02 => (packMips(_opBltzl, 0, rs, 0, 0), target),
+          0x03 => (packMips(_opBgezl, 0, rs, 0, 0), target),
           _ => null,
         };
       case 0x02:
         final target = ((pc + 4) & 0xf0000000) | ((word & 0x03ffffff) << 2);
-        return (_pack(_opJ, 0, 0, 0, 0), target);
+        return (packMips(_opJ, 0, 0, 0, 0), target);
       case 0x03:
         final target = ((pc + 4) & 0xf0000000) | ((word & 0x03ffffff) << 2);
-        return (_pack(_opJal, 31, 0, 0, 0), target);
+        return (packMips(_opJal, 31, 0, 0, 0), target);
       case 0x04:
-        return (_pack(_opBeq, 0, rs, rt, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
+        return (packMips(_opBeq, 0, rs, rt, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
       case 0x05:
-        return (_pack(_opBne, 0, rs, rt, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
+        return (packMips(_opBne, 0, rs, rt, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
       case 0x06:
-        return (_pack(_opBlez, 0, rs, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
+        return (packMips(_opBlez, 0, rs, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
       case 0x07:
-        return (_pack(_opBgtz, 0, rs, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
+        return (packMips(_opBgtz, 0, rs, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
       case 0x09:
-        return (_pack(_opAddiu, rt, rs, 0, 0), simm);
+        return (packMips(_opAddiu, rt, rs, 0, 0), simm);
       case 0x0a:
-        return (_pack(_opSlti, rt, rs, 0, 0), simm);
+        return (packMips(_opSlti, rt, rs, 0, 0), simm);
       case 0x0b:
-        return (_pack(_opSltiu, rt, rs, 0, 0), simm);
+        return (packMips(_opSltiu, rt, rs, 0, 0), simm);
       case 0x0c:
-        return (_pack(_opAndi, rt, rs, 0, 0), uimm);
+        return (packMips(_opAndi, rt, rs, 0, 0), uimm);
       case 0x0d:
-        return (_pack(_opOri, rt, rs, 0, 0), uimm);
+        return (packMips(_opOri, rt, rs, 0, 0), uimm);
       case 0x0e:
-        return (_pack(_opXori, rt, rs, 0, 0), uimm);
+        return (packMips(_opXori, rt, rs, 0, 0), uimm);
       case 0x0f:
-        return (_pack(_opLui, rt, 0, 0, 0), uimm << 16);
+        return (packMips(_opLui, rt, 0, 0, 0), uimm << 16);
       case 0x11: // COP1 (FPU)
         return switch (rs) {
-          0x00 => (_pack(_opMfc1, rd, 0, rt, 0), 0),
-          0x01 => (_pack(_opDmfc1, rd, 0, rt, 0), 0),
-          0x02 => (_pack(_opCfc1, rd, 0, rt, 0), 0),
-          0x04 => (_pack(_opMtc1, rd, 0, rt, 0), 0),
-          0x05 => (_pack(_opDmtc1, rd, 0, rt, 0), 0),
-          0x06 => (_pack(_opCtc1, rd, 0, rt, 0), 0),
+          0x00 => (packMips(_opMfc1, rd, 0, rt, 0), 0),
+          0x01 => (packMips(_opDmfc1, rd, 0, rt, 0), 0),
+          0x02 => (packMips(_opCfc1, rd, 0, rt, 0), 0),
+          0x04 => (packMips(_opMtc1, rd, 0, rt, 0), 0),
+          0x05 => (packMips(_opDmtc1, rd, 0, rt, 0), 0),
+          0x06 => (packMips(_opCtc1, rd, 0, rt, 0), 0),
           0x08 => switch (rt & 3) {
-              0 => (_pack(_opBc1f, 0, 0, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff),
-              1 => (_pack(_opBc1t, 0, 0, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff),
-              2 => (_pack(_opBc1fl, 0, 0, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff),
-              _ => (_pack(_opBc1tl, 0, 0, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff),
+              0 => (packMips(_opBc1f, 0, 0, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff),
+              1 => (packMips(_opBc1t, 0, 0, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff),
+              2 => (packMips(_opBc1fl, 0, 0, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff),
+              _ => (packMips(_opBc1tl, 0, 0, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff),
             },
-          >= 0x10 => (_pack(_opCop1Exec, 0, 0, 0, 0), word),
+          >= 0x10 => (packMips(_opCop1Exec, 0, 0, 0, 0), word),
           _ => null,
         };
       case 0x14:
-        return (_pack(_opBeql, 0, rs, rt, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
+        return (packMips(_opBeql, 0, rs, rt, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
       case 0x15:
-        return (_pack(_opBnel, 0, rs, rt, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
+        return (packMips(_opBnel, 0, rs, rt, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
       case 0x16:
-        return (_pack(_opBlezl, 0, rs, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
+        return (packMips(_opBlezl, 0, rs, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
       case 0x17:
-        return (_pack(_opBgtzl, 0, rs, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
+        return (packMips(_opBgtzl, 0, rs, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
       case 0x19:
-        return (_pack(_opDaddiu, rt, rs, 0, 0), simm);
+        return (packMips(_opDaddiu, rt, rs, 0, 0), simm);
       case 0x20:
-        return (_pack(_opLb, 0, rs, rt, 0), simm);
+        return (packMips(_opLb, 0, rs, rt, 0), simm);
       case 0x21:
-        return (_pack(_opLh, 0, rs, rt, 0), simm);
+        return (packMips(_opLh, 0, rs, rt, 0), simm);
       case 0x23:
-        return (_pack(_opLw, 0, rs, rt, 0), simm);
+        return (packMips(_opLw, 0, rs, rt, 0), simm);
       case 0x24:
-        return (_pack(_opLbu, 0, rs, rt, 0), simm);
+        return (packMips(_opLbu, 0, rs, rt, 0), simm);
       case 0x25:
-        return (_pack(_opLhu, 0, rs, rt, 0), simm);
+        return (packMips(_opLhu, 0, rs, rt, 0), simm);
       case 0x27:
-        return (_pack(_opLwu, 0, rs, rt, 0), simm);
+        return (packMips(_opLwu, 0, rs, rt, 0), simm);
       case 0x28:
-        return (_pack(_opSb, 0, rs, rt, 0), simm);
+        return (packMips(_opSb, 0, rs, rt, 0), simm);
       case 0x29:
-        return (_pack(_opSh, 0, rs, rt, 0), simm);
+        return (packMips(_opSh, 0, rs, rt, 0), simm);
       case 0x2b:
-        return (_pack(_opSw, 0, rs, rt, 0), simm);
+        return (packMips(_opSw, 0, rs, rt, 0), simm);
       case 0x31:
-        return (_pack(_opLwc1, 0, rs, rt, 0), simm);
+        return (packMips(_opLwc1, 0, rs, rt, 0), simm);
       case 0x35:
-        return (_pack(_opLdc1, 0, rs, rt, 0), simm);
+        return (packMips(_opLdc1, 0, rs, rt, 0), simm);
       case 0x37:
-        return (_pack(_opLd, 0, rs, rt, 0), simm);
+        return (packMips(_opLd, 0, rs, rt, 0), simm);
       case 0x39:
-        return (_pack(_opSwc1, 0, rs, rt, 0), simm);
+        return (packMips(_opSwc1, 0, rs, rt, 0), simm);
       case 0x3d:
-        return (_pack(_opSdc1, 0, rs, rt, 0), simm);
+        return (packMips(_opSdc1, 0, rs, rt, 0), simm);
       case 0x3f:
-        return (_pack(_opSd, 0, rs, rt, 0), simm);
+        return (packMips(_opSd, 0, rs, rt, 0), simm);
       default:
         return null;
     }
@@ -392,17 +360,9 @@ final class N64DecodedBlockRunner {
       if (op == _opLui) {
         final nextPhys = (pc + 4) & 0x1fffffff;
         if (nextPhys < pageEnd && nextPhys < _ramSize) {
-          final nextWord = ramData.getUint32(nextPhys);
-          final nextPrim = nextWord >>> 26;
-          final rd = (w0 >>> 8) & 31;
-          if (rd != 0 &&
-              (nextPrim == 0x0d || nextPrim == 0x09) &&
-              ((nextWord >>> 21) & 31) == rd &&
-              ((nextWord >>> 16) & 31) == rd) {
-            final lo = nextPrim == 0x0d
-                ? (nextWord & 0xffff)
-                : (nextWord & 0xffff).toSigned(16);
-            final combined = nextPrim == 0x0d ? (w1 | lo) : ((w1 + lo) & 0xffffffff);
+          final combined =
+              fuseMipsLui((w0 >>> 8) & 31, w1, ramData.getUint32(nextPhys));
+          if (combined != null) {
             buf[n * 2] = w0;
             buf[n * 2 + 1] = combined;
             offs[n] = g;
@@ -424,19 +384,19 @@ final class N64DecodedBlockRunner {
 
     if (n == 0) {
       // Mark the instruction so that a write to it drops the failure.
-      _code.mark(phys0, phys0 + 4);
+      _blocks.code.mark(phys0, phys0 + 4);
       undecodableBlocks++;
-      final block = _N64Block.undecodable(startPc, _code.versions[page]);
-      _cache[phys0 >>> 2] = block;
+      final block = _N64Block.undecodable(startPc, _blocks.code.versions[page]);
+      _blocks.store(phys0, block);
       return block;
     }
-    _code.mark(phys0, phys0 + g * 4);
+    _blocks.code.mark(phys0, phys0 + g * 4);
     blocksDecoded++;
     final code = Int32List(n * 2)..setRange(0, n * 2, buf);
     final guestOff = Uint8List(n)..setRange(0, n, offs);
     final block = _N64Block(
-        startPc, _code.versions[page], code, guestOff, pc, g, usesCop1, isPure);
-    _cache[phys0 >>> 2] = block;
+        startPc, _blocks.code.versions[page], code, guestOff, pc, g, usesCop1, isPure);
+    _blocks.store(phys0, block);
     return block;
   }
 
@@ -452,10 +412,9 @@ final class N64DecodedBlockRunner {
     final fpu = cpu.fpu;
     final ram = bus.ram;
     final ramData = bus.ramData;
-    final cache = _cache;
-    final pageVer = _code.versions;
-    final codeLines = _code.lines;
-    final snap = _snap;
+    final blocks = _blocks;
+    final codeLines = _blocks.code.lines;
+    final idle = _idle..reset();
     final cu1 = (cpu.cop0[12] & (1 << 29)) != 0;
     final hasWatch = bus.hasRdramWatch;
 
@@ -463,7 +422,6 @@ final class N64DecodedBlockRunner {
     var spent = 0;
     _N64Block? prevBlock;
     var prevTaken = false;
-    var idleCheckPc = -1;
 
     while (spent < budget) {
       if ((pc & 0xc0000003) != 0x80000000) break;
@@ -471,25 +429,12 @@ final class N64DecodedBlockRunner {
       if (phys >= _ramSize) break;
       if (hasWatch) bus.touchRdram(phys, 4);
 
-      var block = prevBlock == null
-          ? null
-          : (prevTaken ? prevBlock.nextTaken : prevBlock.nextFallthrough);
-      final page = phys >>> 12;
-      if (block == null || block.startPc != pc || block.pageVer != pageVer[page]) {
-        final slot = phys >>> 2;
-        block = cache[slot];
-        if (block == null || block.startPc != pc || block.pageVer != pageVer[page]) {
-          block = _decodeBlock(pc);
-        }
-        if (block.undecodable) break;
-        if (prevBlock != null) {
-          if (prevTaken) {
-            prevBlock.nextTaken = block;
-          } else {
-            prevBlock.nextFallthrough = block;
-          }
-        }
+      var block = blocks.lookup(prevBlock, prevTaken, pc, phys);
+      if (block == null) {
+        block = _decodeBlock(pc);
+        DecodedBlockCache.link(prevBlock, prevTaken, block);
       }
+      if (block.undecodable) break;
 
       if (block.usesCop1 && !cu1) break;
       if (spent + block.guestCount > budget) break;
@@ -987,32 +932,14 @@ final class N64DecodedBlockRunner {
       blockInsts += ran;
 
       if (taken && targetPc == pc && block.isPure) {
-        if (idleCheckPc == pc) {
-          var same = true;
-          for (var k = 1; k < 32; k++) {
-            if (snap[k] != r[k]) {
-              same = false;
-              break;
-            }
-          }
-          if (same && spent + ran <= budget) {
-            final rem = budget - spent;
-            final iters = rem ~/ ran;
-            spent += iters * ran;
-            idleCheckPc = -1;
-          } else {
-            for (var k = 1; k < 32; k++) {
-              snap[k] = r[k];
-            }
-          }
-        } else {
-          idleCheckPc = pc;
-          for (var k = 1; k < 32; k++) {
-            snap[k] = r[k];
-          }
+        if (idle.repeats(pc, r) && spent + ran <= budget) {
+          final rem = budget - spent;
+          final iters = rem ~/ ran;
+          spent += iters * ran;
+          idle.reset();
         }
       } else {
-        idleCheckPc = -1;
+        idle.reset();
       }
 
       pc = targetPc;
