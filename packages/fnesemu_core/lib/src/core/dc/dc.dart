@@ -100,8 +100,6 @@ class Dc extends Core {
   static const programAddress = 0x8c010000;
   static const programOffset = 0x10000;
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => 200000000;
@@ -340,6 +338,9 @@ class Dc extends Core {
     }
     return stateMediaHash(writer.take());
   }
+
+  @override
+  int get stateMedia => _stateMedia;
 
   @override
   Uint8List saveState() {

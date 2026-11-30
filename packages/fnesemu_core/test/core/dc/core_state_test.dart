@@ -197,6 +197,7 @@ void main() {
     }
     target.bus.ram[0x12345] = 0x56;
     final before = target.saveState(), bytes = source.saveState();
+    expect(source.stateMedia, StateHeader.of(bytes).media);
     expect(
         () =>
             target.loadState(Uint8List.sublistView(bytes, 0, bytes.length - 1)),

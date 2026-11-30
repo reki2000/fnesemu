@@ -189,8 +189,6 @@ class Ss extends Core {
     _masterClockHz = next;
   }
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => _masterClockHz;
@@ -470,6 +468,9 @@ class Ss extends Core {
       ],
     ]);
   }
+
+  @override
+  int get stateMedia => _media;
 
   @override
   Uint8List saveState() {

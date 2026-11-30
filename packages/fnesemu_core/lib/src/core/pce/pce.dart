@@ -53,8 +53,6 @@ class Pce extends Core {
 
   static const systemClockHz_ = hardware.systemClockHz;
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => systemClockHz_;
@@ -233,6 +231,9 @@ class Pce extends Core {
     }
     return hash;
   }
+
+  @override
+  int get stateMedia => _stateMedia;
 
   @override
   Uint8List saveState() {

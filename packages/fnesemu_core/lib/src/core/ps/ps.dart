@@ -125,8 +125,6 @@ class Ps extends Core {
 
   static const _systemClockHz = 33868800; // 33.8688MHz
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => _systemClockHz;
@@ -347,6 +345,9 @@ class Ps extends Core {
     h = stateMediaHashAll(h, cpu.exe);
     return stateMediaHashAll(h, [cdrom.driveMedia]);
   }
+
+  @override
+  int get stateMedia => _media;
 
   @override
   Uint8List saveState() {

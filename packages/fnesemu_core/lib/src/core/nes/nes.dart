@@ -68,8 +68,6 @@ class Nes extends Core {
   @override
   int get clocksInScanline => cpuCyclesInScanline;
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => cpuClock;
@@ -274,6 +272,9 @@ class Nes extends Core {
 
   // The cartridge RAM behind the mapper callbacks: its size is the mapper default, which the loader also used for the battery-backed store.
   int get _sramSize => bus.mapper.defaultSram().length;
+
+  @override
+  int get stateMedia => _stateMedia;
 
   @override
   Uint8List saveState() {

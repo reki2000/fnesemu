@@ -137,8 +137,6 @@ class Md extends Core {
   static const _regionOversea = 0x80;
   static const _regionOverseaPal = 0xc0;
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => m68ClockHz;
@@ -511,6 +509,9 @@ class Md extends Core {
     }
     return stateMediaHash(w.take());
   }
+
+  @override
+  int get stateMedia => _stateMedia;
 
   @override
   Uint8List saveState() {

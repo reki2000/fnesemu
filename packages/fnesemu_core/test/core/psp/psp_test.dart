@@ -5,6 +5,7 @@ import 'package:fnesemu_core/src/core/psp/memory.dart';
 import 'package:fnesemu_core/src/core/psp/psp.dart';
 import 'package:fnesemu_core/src/pad_button.dart';
 import 'package:fnesemu_core/src/pad_source.dart';
+import 'package:fnesemu_core/src/state.dart';
 import 'package:fnesemu_core/src/types.dart';
 import 'package:test/test.dart';
 
@@ -168,6 +169,7 @@ void main() {
     expect(core.cpu.clocks, greaterThan(1 << 32));
     // Save before the second core: on the Web its JIT takes the memory.
     final state = core.saveState();
+    expect(core.stateMedia, StateHeader.of(state).media);
     final restored = Psp()..setRom(rom);
     addTearDown(restored.dispose);
     restored.loadState(state);

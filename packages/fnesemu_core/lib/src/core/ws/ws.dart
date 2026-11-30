@@ -30,8 +30,6 @@ class Ws extends Core {
   static const clockHz = 3072000;
   static const clocksInLine = 256;
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => clockHz;
@@ -175,6 +173,9 @@ class Ws extends Core {
   void _requireRom() {
     if (crc.isEmpty) throw StateError('WS ROM not loaded');
   }
+
+  @override
+  int get stateMedia => _stateMedia;
 
   @override
   Uint8List saveState() {

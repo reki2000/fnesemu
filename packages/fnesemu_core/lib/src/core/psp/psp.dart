@@ -107,8 +107,6 @@ class Psp extends Core {
   @override
   int get clocksInScanline =>
       systemClockHz ~/ PspKernel.displayHz ~/ scanlinesInFrame;
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   List<CpuInfo> get cpuInfos => [CpuInfo.ofR3000(0, 'main')];
@@ -417,6 +415,9 @@ class Psp extends Core {
         return 0xff000000 | v;
     }
   }
+
+  @override
+  int get stateMedia => _mediaId;
 
   @override
   Uint8List saveState() {

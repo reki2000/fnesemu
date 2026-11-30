@@ -76,13 +76,11 @@ void main() {
     expect(ss.smpc.is352, isFalse);
   });
 
-  for (final jit in [false, true]) {
-  }
-
   test('core states round trip and reject a different BIOS', () {
     final original = _ss(false);
     _frames(original, 2);
     final state = original.saveState();
+    expect(original.stateMedia, StateHeader.of(state).media);
     _frames(original, 2);
     final restored = _ss(false)..loadState(state);
     _frames(restored, 2);

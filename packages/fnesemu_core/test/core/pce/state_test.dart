@@ -52,6 +52,7 @@ void main() {
     expect(original.cpu.regs.mpr[1], 0xf8);
     expect(original.bus.ram[0][0x10], isNonZero);
     final state = original.saveState();
+    expect(original.stateMedia, StateHeader.of(state).media);
 
     final restored = _system();
     final ram = restored.bus.ram, vram = restored.vdc.vram;

@@ -73,8 +73,6 @@ class Snes extends Core {
   // hblank covers roughly the last 67 of the 341 dots of a scanline
   static const _cpuCyclesInHBlank = cpuCyclesInScanline * 67 ~/ 341;
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => masterClock;
@@ -216,9 +214,14 @@ class Snes extends Core {
 
   static const _stateVersion = 1;
 
+  int get _stateMedia => stateMediaHash(crc.codeUnits);
+
+  @override
+  int get stateMedia => _stateMedia;
+
   @override
   Uint8List saveState() {
-    final w = StateWriter('snes', _stateVersion, stateMediaHash(crc.codeUnits));
+    final w = StateWriter('snes', _stateVersion, _stateMedia);
     w.section('snes');
     w.ints([_scanline, _frames, _nextScanlineCycle, _lastApuCycle, _nextAudioFlushCycle]);
     w.boolean(_timerFiredThisLine);
@@ -245,7 +248,7 @@ class Snes extends Core {
   /// The header and media are validated before any component is applied, and the cartridge chip set must match before the chip sections are read; a failure after that leaves a partially restored core, so reset it before running again.
   @override
   void loadState(Uint8List state) {
-    final s = StateReader(state, 'snes', _stateVersion, stateMediaHash(crc.codeUnits));
+    final s = StateReader(state, 'snes', _stateVersion, _stateMedia);
     s.section('snes');
     final v = s.ints();
     if (v.length != 5) throw const StateMismatch('snes state layout');

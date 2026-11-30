@@ -156,8 +156,6 @@ class N64 extends Core {
   int _nextLine = 0, _frame = 0;
   final _result = ExecResult(0, false, false);
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => 93750000;
@@ -338,6 +336,9 @@ class N64 extends Core {
     if (rom == null) throw StateError('N64 ROM not loaded');
     return _mediaHash ??= stateMediaHash(rom.bytes);
   }
+
+  @override
+  int get stateMedia => _media;
 
   @override
   Uint8List saveState() {

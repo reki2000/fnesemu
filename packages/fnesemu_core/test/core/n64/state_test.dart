@@ -62,6 +62,7 @@ void main() {
       // The handler has rearmed Compare, so timer interrupts were taken.
       expect(original.cpu.cop0[11], isNot(5000));
       final state = original.saveState();
+      expect(original.stateMedia, StateHeader.of(state).media);
       _frames(original, 4);
 
       final restored = _core(jit);

@@ -30,7 +30,7 @@ class Core extends CoreDebug {
   int get clocksInScanline => throw UnimplementedError('Core.clocksInScanline');
 
   /// System clocks per frame in the current execution model and video mode.
-  int get clocksPerFrame => throw UnimplementedError('Core.clocksPerFrame');
+  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   /// exec 1 cpu instruction and render image/audio if it passed enough cycles
   /// returns current elapsed system clocks and bool - false when unimplemented instruction is found

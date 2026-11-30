@@ -102,6 +102,7 @@ void _roundTrip(Uint8List rom) {
   final original = _system(rom);
   _frames(original, 2);
   final state = original.saveState();
+  expect(original.stateMedia, StateHeader.of(state).media);
 
   final restored = _system(rom);
   final wram = restored.bus.wram, vram = restored.ppu.vram;

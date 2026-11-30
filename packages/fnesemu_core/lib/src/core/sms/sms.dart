@@ -36,8 +36,6 @@ class Sms extends Core {
   static const _decimation = 5;
   static const sampleRate = clockHz ~/ (_psgClocks * _decimation);
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => clockHz;
@@ -197,6 +195,9 @@ class Sms extends Core {
   void _requireRom() {
     if (crc.isEmpty) throw StateError('SMS ROM not loaded');
   }
+
+  @override
+  int get stateMedia => _stateMedia;
 
   @override
   Uint8List saveState() {
