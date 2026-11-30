@@ -184,7 +184,7 @@ class Sms extends Core {
     _sram = sram;
   }
 
-  static const _stateVersion = 1;
+  static const _stateVersion = 2;
 
   int get _stateMedia {
     final w = StateWriter('sms-media', 1, stateMediaHash(bus.rom));
