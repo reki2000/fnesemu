@@ -40,11 +40,11 @@ N64 blocks use native i64 values, big-endian memory, and register and FPU views 
 
 ### Integer coverage
 
-Besides the integer ALU, shifts, branches and aligned memory access, the frontend translates MULT, MULTU, MFHI, MFLO, MTHI and MTLO. HI and LO live in the register storage that the interpreter shares (`N64Registers`), so exits and the interpreter see them without copying. The 64-bit multiplies and COP0 moves still use the CPU fallback. DIV/DIVU and DDIV/DDIVU now translate through the shared IR, preserving HI/LO zero-divisor and overflow behavior.
+Besides the integer ALU, shifts, branches and aligned memory access, the frontend translates MULT, MULTU, MFHI, MFLO, MTHI and MTLO. HI and LO live in the register storage that the interpreter shares (`N64Registers`), so exits and the interpreter see them without copying. The COP0 registers also live in the context that the CPU shares. MFC0 and DMFC0 of registers other than Count and Cause translate to context loads, and MTC0 of Status to a store; MTC0 of Status leaves for the CPU first when it changes the FR, CU1, KSU, ERL or EXL bits or lets a pending interrupt in. The 64-bit multiplies and the other COP0 moves still use the CPU fallback. DIV/DIVU and DDIV/DDIVU now translate through the shared IR, preserving HI/LO zero-divisor and overflow behavior.
 
 ### COP1 coverage
 
-The default native path supports transfers, aligned memory access, branches, ADD/SUB/MUL, finite C.EQ/C.LT/C.LE comparisons, supported word rounding and conversion, CVT.S from double and CVT.D from single. Nonfinite operands, out-of-range word conversions and unsupported rounding modes use CPU fallback. Additional architectural floating-point exceptions and rounding modes are not implemented.
+The default native path supports transfers, aligned memory access, branches, ADD/SUB/MUL/DIV/SQRT/ABS/MOV/NEG, finite C.EQ/C.LT/C.LE comparisons, supported word rounding and conversion, CVT.S and CVT.D from word, CVT.S from double and CVT.D from single. A word converts exactly to binary64 through the bits of 2^52 + 2^31 + word. Nonfinite operands, zero divisors, negative square roots, out-of-range word conversions and unsupported rounding modes use CPU fallback. Additional architectural floating-point exceptions and rounding modes are not implemented.
 
 `--jit-cop1 off|transfers|native|helpers` selects the coverage in `core_headless`; `helpers` uses Dart arithmetic callbacks. The `N64` constructor parameters `jitCop1`, `jitNativeFpu` and `jitFpu` select the same coverage for tests and tools; there are no build defines for them. Untaken branch-likely continuations use linked precise exits after snapshot stores and cost refunds.
 

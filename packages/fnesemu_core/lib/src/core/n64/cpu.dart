@@ -37,7 +37,7 @@ class Vr4300 {
   int _lastCount = 0;
   bool _timerIrq = false;
   final N64Registers r;
-  final cop0 = Int64List(32);
+  final Int64List cop0;
   int pc = 0, nextPc = 4, clocks = 0;
   int get hi => _values[32];
   set hi(int value) => _values[32] = value;
@@ -45,10 +45,11 @@ class Vr4300 {
   set lo(int value) => _values[33] = value;
   String? stopReason;
 
-  Vr4300(N64Bus bus, {N64Registers? registers, N64Fpu? fpu})
-      : this._(bus, registers ?? N64Registers(), fpu ?? N64Fpu());
+  Vr4300(N64Bus bus, {N64Registers? registers, N64Fpu? fpu, Int64List? cop0})
+      : this._(bus, registers ?? N64Registers(), fpu ?? N64Fpu(),
+            cop0 ?? Int64List(32));
 
-  Vr4300._(this.bus, this.r, this.fpu) : _values = r.values;
+  Vr4300._(this.bus, this.r, this.fpu, this.cop0) : _values = r.values;
 
   void reset(int entry) {
     r.fillRange(0, 32, 0);
