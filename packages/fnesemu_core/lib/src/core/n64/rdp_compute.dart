@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
+
 import '../../compute_sink.dart';
 import 'bus.dart';
 import 'rdp_compute_shader.dart';
@@ -385,7 +387,7 @@ class N64RdpCompute {
     final base = _inputUsed;
     for (final row in rowOffsets.entries) {
       final at = base * 4 + row.value;
-      _inputBytes.setRange(at, at + rowBytes, bus.ram, row.key);
+      _inputBytes.setBytes(at, bus.ram, row.key, rowBytes);
     }
     _inputUsed += words;
     _params[p + 5] = size;
@@ -422,7 +424,7 @@ class N64RdpCompute {
     final pixels = Uint32List.sublistView(_pixels, 0, words);
     final snapshot = Uint8List.view(pixels.buffer, 4, length);
     pixels[0] = 0;
-    snapshot.setRange(0, length, ram, start);
+    snapshot.setBytes(0, ram, start, length);
 
     _growInput(40 + columns.length + rows.length);
     final params = _params;
@@ -1005,7 +1007,7 @@ class N64RdpCompute {
       for (var dy = 0; dy < _tileSide; dy++, dst += _tileSide * 2,
           src += target.stride * 2) {
         final length = math.min(rowBytes, ram.length - src) & ~1;
-        if (length > 0) bytes.setRange(dst, dst + length, ram, src);
+        if (length > 0) bytes.setBytes(dst, ram, src, length);
       }
     }
   }
