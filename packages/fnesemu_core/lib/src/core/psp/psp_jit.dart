@@ -126,7 +126,11 @@ final class PspJit extends JitAdapter {
         !identical(cpu.r, regs) ||
         cpu.pc < 0 ||
         cpu.pc > 0xffffffff ||
-        cpu.nextPc != cpu.pc + 4) {
+        cpu.nextPc != cpu.pc + 4 ||
+        // Compiled VFPU operations assume the default prefixes.
+        cpu.vpfxs != AllegrexState.pfxDefault ||
+        cpu.vpfxt != AllegrexState.pfxDefault ||
+        cpu.vpfxd != AllegrexState.pfxdDefault) {
       return;
     }
     final ctx = rt.ctx;
@@ -135,6 +139,10 @@ final class PspJit extends JitAdapter {
     ctx[AllegrexTranslator.ctxLinked] = cpu.linked ? 1 : 0;
     ctx[AllegrexTranslator.ctxFcc] = cpu.fcc;
     ctx[AllegrexTranslator.ctxVfpuZeroLanes] = cpu.vfpuZeroLanes;
+    ctx[AllegrexTranslator.ctxVcc] = cpu.vcc;
+    ctx[AllegrexTranslator.ctxPrefixS] = AllegrexState.pfxDefault;
+    ctx[AllegrexTranslator.ctxPrefixT] = AllegrexState.pfxDefault;
+    ctx[AllegrexTranslator.ctxPrefixD] = AllegrexState.pfxdDefault;
     final reason = _driver.runBudgeted(cpu.pc, 0, budget);
     final spent = _driver.lastClocks;
     if (spent > 0) {
@@ -145,6 +153,10 @@ final class PspJit extends JitAdapter {
       cpu.linked = ctx[AllegrexTranslator.ctxLinked] != 0;
       cpu.fcc = ctx[AllegrexTranslator.ctxFcc];
       cpu.vfpuZeroLanes = ctx[AllegrexTranslator.ctxVfpuZeroLanes];
+      cpu.vcc = ctx[AllegrexTranslator.ctxVcc];
+      cpu.vpfxs = ctx[AllegrexTranslator.ctxPrefixS];
+      cpu.vpfxt = ctx[AllegrexTranslator.ctxPrefixT];
+      cpu.vpfxd = ctx[AllegrexTranslator.ctxPrefixD];
     }
     if (reason == AllegrexTranslator.reasonStore) {
       _code.noteStoreExit(ctx[JitCtx.faultAddr]);
