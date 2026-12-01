@@ -47,6 +47,32 @@ void main() {
     expect(words[1], 0xfedcba98);
   });
 
+  test('a function computes in Wasm instead of its fallback', () {
+    final f = IrBuilder(0);
+    final x = f.sext32(f.ctxLoad(8));
+    f.ctxStore(9, f.trunc32(f.shrS(f.mul(x, x), f.c32(4))));
+    f.ctxStore(10, f.add(f.ctxLoad(10), f.c32(1)));
+    var fallbacks = 0;
+    final id = rt.addFunction(
+        f.finish(const IrExitTerm(IrExit(0, 0)), cost: 0), (_, __, ___) {
+      fallbacks++;
+      return 0;
+    });
+    final b = IrBuilder(0x100);
+    b.call(id);
+    b.call(id);
+    rt.install(
+        b.finish(const IrExitTerm(IrExit(JitReason.user, 0x104)), cost: 1));
+    rt.ctx[8] = 0xfffff000;
+    rt.ctx[10] = 5;
+    rt.ctx[JitCtx.budget] = 100;
+    expect(rt.run(0x100, 0), JitReason.user);
+    expect(rt.ctx[9], 0x100000);
+    expect(rt.ctx[10], 7);
+    expect(rt.exitPc, 0x104);
+    expect(fallbacks, 0);
+  });
+
   test('allocation and cache zeroing preserve neighbouring guest memory', () {
     final first = rt.alloc(4096);
     first.fillRange(0, first.length, 0xa5);

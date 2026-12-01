@@ -71,8 +71,20 @@ abstract final class WasmBackend {
     return _module(c, 2, const [], const []);
   }
 
-  static Uint8List compile(IrBlock block, WasmEnv env) {
+  /// Compiles [block] to a module exporting `run`. A [function] is a
+  /// helper with the type of the helpers instead, see
+  /// [JitRuntime.addFunction]: it has no entry checks, does not take its
+  /// cost and returns 0 after the stores of its exit term.
+  static Uint8List compile(IrBlock block, WasmEnv env,
+      {bool function = false}) {
     final c = _Code();
+    if (function) {
+      // the three helper parameters come before the locals
+      c.localBase = 3;
+      if (block.exits.isNotEmpty || block.term is! IrExitTerm) {
+        throw ArgumentError('A function leaves only through its exit term');
+      }
+    }
     final importMap = <int, int>{};
     final importIds = <int>[];
     int importIndex(int id) => importMap.putIfAbsent(id, () {
@@ -610,14 +622,17 @@ abstract final class WasmBackend {
       c.simd(0x4f);
     }
 
-    ctxLoad(JitCtx.stop);
-    ctxLoad(JitCtx.budget);
-    c.i32(0);
-    c.op(0x4c, 0x72);
-    c.op(0x04, 0x40);
-    exit(JitReason.budget, block.pc, block.tag);
-    c.op(0x0b);
-    if (block.guards.isNotEmpty) {
+    // a function has no entry checks
+    if (!function) {
+      ctxLoad(JitCtx.stop);
+      ctxLoad(JitCtx.budget);
+      c.i32(0);
+      c.op(0x4c, 0x72);
+      c.op(0x04, 0x40);
+      exit(JitReason.budget, block.pc, block.tag);
+      c.op(0x0b);
+    }
+    if (!function && block.guards.isNotEmpty) {
       int guardWord(IrGuard g) {
         final v = g.value;
         return g.endian == IrEndian.big
@@ -690,18 +705,20 @@ abstract final class WasmBackend {
       exit(JitReason.invalid, block.pc, block.tag);
       c.op(0x0b); // end $ok
     }
-    if (env.profileBlocks) {
+    if (!function && env.profileBlocks) {
       c.i32(0);
       c.i32(0);
       c.i32(0);
       c.call(importIndex(2 + env.helperCount));
       c.op(0x1a);
     }
-    ctxStore(JitCtx.budget, () {
-      ctxLoad(JitCtx.budget);
-      c.i32(block.cost);
-      c.op(0x6b);
-    });
+    if (!function) {
+      ctxStore(JitCtx.budget, () {
+        ctxLoad(JitCtx.budget);
+        c.i32(block.cost);
+        c.op(0x6b);
+      });
+    }
 
     for (final (i, inst) in insts.indexed) {
       if (fused[i] >= 0) continue;
@@ -1342,12 +1359,24 @@ abstract final class WasmBackend {
         } else {
           c.op(0x0f);
         }
+      case IrExitTerm(:final exit) when function:
+        for (final (word, v) in exit.stores) {
+          if (vector(v.index)) {
+            c.i32(env.ctxOffset + 4 * word);
+            get(v.index);
+            c.simd(0x0b);
+            c.u(2);
+            c.u(0);
+          } else {
+            ctxStore(word, () => get(v.index), wide: wide(v.index));
+          }
+        }
       case IrExitTerm(:final exit):
         sideExit(exit);
     }
     c.i32(0);
     c.op(0x0b);
-    return _module(c, 0, [
+    return _module(c, function ? 1 : 0, [
       (locals32, 0x7f),
       (locals64, 0x7e),
       (locals128, 0x7b),
@@ -1468,9 +1497,13 @@ final class _Code {
     }
   }
 
+  /// the index of local 0 of [get], [set] and [tee]: the parameters of a
+  /// function come before them
+  int localBase = 0;
+
   void get(int index) {
     op(0x20);
-    u(index);
+    u(localBase + index);
   }
 
   /// a SIMD instruction
@@ -1491,12 +1524,12 @@ final class _Code {
 
   void set(int index) {
     op(0x21);
-    u(index);
+    u(localBase + index);
   }
 
   void tee(int index) {
     op(0x22);
-    u(index);
+    u(localBase + index);
   }
 
   void call(int index) {

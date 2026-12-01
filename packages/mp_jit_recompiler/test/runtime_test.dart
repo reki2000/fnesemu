@@ -623,6 +623,69 @@ void main() {
     });
   }
 
+  for (final MapEntry(key: name, value: factory) in _factories.entries) {
+    test('$name runtime computes a function in the IR', () {
+      if (factory == null) {
+        markTestSkipped('no native runtime on this host');
+        return;
+      }
+      final env = _env(factory);
+      final rt = env.rt;
+      final f = IrBuilder(0);
+      final x = f.sext32(f.ctxLoad(8));
+      f.ctxStore(9, f.trunc32(f.shrS(f.mul(x, x), f.c32(4))));
+      f.ctxStore(10, f.add(f.ctxLoad(10), f.c32(1)));
+      // many values, to use the registers that the calling block keeps
+      var sum = f.c32(0);
+      final x32 = f.ctxLoad(8);
+      final terms = [for (var k = 0; k < 12; k++) f.add(x32, f.c32(k))];
+      for (final t in terms) {
+        sum = f.xor(f.mul(sum, f.c32(3)), t);
+      }
+      f.ctxStore(11, sum);
+      var fallbacks = 0;
+      final id = rt.addFunction(
+          f.finish(const IrExitTerm(IrExit(0, 0)), cost: 0), (_, __, ___) {
+        fallbacks++;
+        return 0;
+      });
+      final b = IrBuilder(0x100);
+      // values that live across the calls
+      final kept = [
+        for (var k = 0; k < 8; k++) b.add(b.ctxLoad(12), b.c32(k * 0x111))
+      ];
+      b.call(id);
+      b.call(id);
+      var all = b.c32(0);
+      for (final v in kept) {
+        all = b.add(b.mul(all, b.c32(5)), v);
+      }
+      b.ctxStore(13, all);
+      rt.install(
+          b.finish(const IrExitTerm(IrExit(JitReason.user, 0x104)), cost: 1));
+      rt.ctx[8] = 0xfffff000;
+      rt.ctx[10] = 5;
+      rt.ctx[12] = 0x1234;
+      rt.ctx[JitCtx.budget] = 100;
+      expect(rt.run(0x100, 0), JitReason.user);
+      expect(rt.ctx[9], 0x100000);
+      expect(rt.ctx[10], 7);
+      var expected = 0;
+      for (var k = 0; k < 12; k++) {
+        expected = ((expected * 3) ^ (0xfffff000 + k)) & 0xffffffff;
+      }
+      expect(rt.ctx[11], expected);
+      var all2 = 0;
+      for (var k = 0; k < 8; k++) {
+        all2 = (all2 * 5 + 0x1234 + k * 0x111) & 0xffffffff;
+      }
+      expect(rt.ctx[13], all2);
+      expect(rt.exitPc, 0x104);
+      expect(fallbacks, 0);
+      env.dispose();
+    });
+  }
+
   test('a disposed native runtime cannot execute or install code', () {
     final factory = _factories['native'];
     if (factory == null) {

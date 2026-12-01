@@ -435,7 +435,8 @@ class Cop2 implements R3000Cop2 {
       _ir0, _ir1, _ir2, _ir3, //
       _mac0, _mac1, _mac2, _mac3, //
       rgbc, rgb0, rgb1, rgb2, res1, //
-      lzcs, lzcr, flag, cmd, shift,
+      // FLAG from the register, which the JIT's commands write by themselves
+      lzcs, lzcr, _regs[63] & 0x7ffff000, cmd, shift,
     ]);
     w.boolean(lm);
     w.boolean(sf);

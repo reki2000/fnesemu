@@ -25,7 +25,6 @@ import 'log.dart';
 import 'mdec.dart';
 import 'memory_card.dart';
 import 'pad.dart';
-import 'r3000/decoded_block_runner.dart';
 import 'r3000/disasm.dart';
 import 'r3000/r3000.dart';
 import 'serial.dart';
@@ -37,10 +36,8 @@ final _log = DebugLog('ps');
 
 const _fastboot = bool.fromEnvironment("FASTBOOT", defaultValue: false);
 
-/// runs the cpu with the recompiler where the host supports it; on the Web the
-/// decoded block runner is faster than the Wasm JIT, so the default stays off
-const _jit =
-    bool.fromEnvironment("JIT", defaultValue: defaultCoreJit && !coreOnWeb);
+/// runs the cpu with the recompiler where the host supports it
+const _jit = bool.fromEnvironment("JIT", defaultValue: defaultCoreJit);
 
 class Ps extends Core {
   @override
@@ -64,7 +61,6 @@ class Ps extends Core {
   /// the recompiler, or null when the interpreter runs every instruction;
   /// it is off while tracing, which hooks every BIOS call
   final PsJit? jit;
-  PsDecodedBlockRunner? blockRunner;
 
   @override
   Iterable<JitDiagnostics> get jitDiagnostics =>
@@ -120,9 +116,6 @@ class Ps extends Core {
     bus.cdrom = cdrom;
     bus.mdec = mdec;
     jit?.attach(cpu, bus);
-    if (jit == null && !psTrace) {
-      blockRunner = PsDecodedBlockRunner(cpu, bus);
-    }
   }
 
   static const _systemClockHz = 33868800; // 33.8688MHz
@@ -232,7 +225,6 @@ class Ps extends Core {
       _cpuLimit = nextDmaClock;
     }
     jit?.yieldForDevice();
-    blockRunner?.yieldForDevice();
   }
 
   /// Runs one CPU batch and the device events due after it.
@@ -253,8 +245,11 @@ class Ps extends Core {
         limit = nextScanlineClock - 201;
       }
       if (dma.active && nextDmaClock < limit) limit = nextDmaClock;
-      if (serial.irqDelay > 0 && nextSerialClock < limit) {
-        limit = nextSerialClock;
+      // The serial port runs in steps of 100 clocks, so its interrupt comes
+      // after the step that covers its delay.
+      if (serial.irqDelay > 0) {
+        final at = nextSerialClock + (serial.irqDelay + 99) ~/ 100 * 100 - 100;
+        if (at < limit) limit = at;
       }
       final cdActive = cdrom.cmdResults.isNotEmpty ||
           cdrom.isReading ||
@@ -266,8 +261,6 @@ class Ps extends Core {
       _cpuLimit = limit;
       if (jit != null && !jit.suspended) {
         jit.run(limit);
-      } else if (blockRunner case final runner?) {
-        runner.run(limit);
       } else {
         do {
           cpu.step();
@@ -432,14 +425,12 @@ class Ps extends Core {
     mdec.loadState(s);
     s.end();
     cpu.setInterruptPending(bus.interrupt.mask & bus.interrupt.status != 0);
-    blockRunner?.invalidateAll();
   }
 
   @override
   void reset() {
     cpu.reset();
     jit?.reset();
-    blockRunner?.invalidateAll();
 
     nextScanlineClock = 0;
     nextTimerClock = 0;
