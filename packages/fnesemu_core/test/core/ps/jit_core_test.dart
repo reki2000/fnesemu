@@ -82,8 +82,7 @@ void main() {
   }
 
   aggCase('the default backend follows build flags and explicit overrides', () {
-    const enabled = bool.fromEnvironment('JIT',
-        defaultValue: defaultCoreJit && !coreOnWeb);
+    const enabled = bool.fromEnvironment('JIT', defaultValue: defaultCoreJit);
     const trace = bool.fromEnvironment('PS_TRACE');
     final ps = Ps();
     addTearDown(ps.dispose);
