@@ -287,12 +287,17 @@ class CdDrive {
     response[9] = (~response.take(9).fold<int>(0, (a, b) => a + b)).mask4;
   }
 
-  (double, double) sample(int outputHz) {
-    if (!playingAudio) return (0, 0);
+  /// the output of the last [sample] call
+  double sampleLeft = 0, sampleRight = 0;
+
+  /// computes the next output sample into [sampleLeft] and [sampleRight]
+  void sample(int outputHz) {
+    sampleLeft = sampleRight = 0;
+    if (!playingAudio) return;
     final lba = _currentLba;
     if (_sectorAudioLba != lba) {
       final data = disc.read(lba);
-      if (data == null) return (0, 0); // not read yet: silence, retry
+      if (data == null) return; // not read yet: silence, retry
       _sectorAudioLba = lba;
       _audio = data;
       _audioPhase = (_audioPhase - 588 * outputHz).clamp(0, outputHz);
@@ -300,11 +305,10 @@ class CdDrive {
     final frame = _audioPhase ~/ outputHz;
     _audioPhase += 44100;
     final offset = frame * 4;
-    if (offset + 3 >= _audio.length) return (0, 0);
-    int signed(int i) => (_audio[i] | _audio[i + 1].shl8).rel16;
-    return (
-      signed(offset) / 32768 * volume,
-      signed(offset + 2) / 32768 * volume
-    );
+    if (offset + 3 >= _audio.length) return;
+    sampleLeft = _signed(offset) / 32768 * volume;
+    sampleRight = _signed(offset + 2) / 32768 * volume;
   }
+
+  int _signed(int i) => (_audio[i] | _audio[i + 1].shl8).rel16;
 }

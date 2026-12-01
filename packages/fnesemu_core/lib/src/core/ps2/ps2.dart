@@ -210,8 +210,6 @@ class Ps2 extends Core {
     return io;
   }
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => _systemClockHz;
@@ -360,6 +358,9 @@ class Ps2 extends Core {
   /// Saves the state at a frame boundary. The drive's sector cache is not
   /// saved, so a restored run may wait for sectors that the original run
   /// had cached.
+  @override
+  int get stateMedia => _media;
+
   @override
   Uint8List saveState() {
     final w = StateWriter('ps2', _stateVersion, _media);

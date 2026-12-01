@@ -78,6 +78,7 @@ void main() {
     _frames(original, 3);
     expect(original.bus.ram[0x100], greaterThanOrEqualTo(2));
     final state = original.saveState();
+    expect(original.stateMedia, StateHeader.of(state).media);
 
     final restored = Ws(color: false)..setRom(rom);
     final ram = restored.bus.ram, io = restored.bus.io;

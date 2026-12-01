@@ -137,8 +137,6 @@ class Md extends Core {
   static const _regionOversea = 0x80;
   static const _regionOverseaPal = 0xc0;
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => m68ClockHz;
@@ -398,19 +396,33 @@ class Md extends Core {
     _psgBufferIndex += psgSamples;
     final rendered = fm.render(fmSamples);
     final adapter = expansion;
+    final cd = cdrom;
+    final outputHz = fm.sampleHz;
     if (adapter == null || !adapter.enabled || !adapter.released) {
       for (int i = 0; i < rendered.length; i += 2) {
-        final (left, right) = cdrom?.sample(fm.sampleHz) ?? (0.0, 0.0);
+        var left = 0.0, right = 0.0;
+        if (cd != null) {
+          cd.sample(outputHz);
+          left = cd.sampleLeft;
+          right = cd.sampleRight;
+        }
         _fmBuffer[_fmBufferIndex++] = rendered[i] + left / 2;
         _fmBuffer[_fmBufferIndex++] = rendered[i + 1] + right / 2;
       }
       return;
     }
+    final pwm = adapter.pwm;
     for (int i = 0; i < rendered.length; i += 2) {
-      final (left, right) = cdrom?.sample(fm.sampleHz) ?? (0.0, 0.0);
-      final (pwmLeft, pwmRight) = adapter.pwm.sample();
-      _fmBuffer[_fmBufferIndex++] = rendered[i] + (left + pwmLeft) / 2;
-      _fmBuffer[_fmBufferIndex++] = rendered[i + 1] + (right + pwmRight) / 2;
+      var left = 0.0, right = 0.0;
+      if (cd != null) {
+        cd.sample(outputHz);
+        left = cd.sampleLeft;
+        right = cd.sampleRight;
+      }
+      pwm.sample();
+      _fmBuffer[_fmBufferIndex++] = rendered[i] + (left + pwm.sampleLeft) / 2;
+      _fmBuffer[_fmBufferIndex++] =
+          rendered[i + 1] + (right + pwm.sampleRight) / 2;
     }
   }
 
@@ -499,6 +511,9 @@ class Md extends Core {
   }
 
   @override
+  int get stateMedia => _stateMedia;
+
+  @override
   Uint8List saveState() {
     final w = StateWriter(_stateCore, _stateVersion, _stateMedia);
     w.section('md');
@@ -570,7 +585,7 @@ class Md extends Core {
     busM68.onReset();
     busZ80.onReset();
     _clocks = 0;
-    _nextScanClock = scanlinesInFrame;
+    _nextScanClock = 0;
     _waitHBlank = false;
     _fmBufferIndex = _psgBufferIndex = 0;
   }

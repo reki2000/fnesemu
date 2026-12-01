@@ -2,10 +2,8 @@ import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/dc/bus.dart';
 import 'package:fnesemu_core/src/core/dc/dc.dart';
-import 'package:fnesemu_core/src/core/dc/fault.dart';
 import 'package:fnesemu_core/src/core/dc/maple_controller.dart';
 import 'package:fnesemu_core/src/core/dc/maple_device.dart';
-import 'package:fnesemu_core/src/pad_button.dart';
 import 'package:fnesemu_core/src/pad_source.dart';
 import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
@@ -20,16 +18,6 @@ void main() {
     bus.write32(base + 0x8c, protection);
     bus.write32(base + 0xe8, selection);
     bus.write32(base + 4, 0x0c010000);
-  }
-
-  void descriptor(
-      int offset, int instruction, int destination, List<int> packet,
-      {int selection = 0}) {
-    bus.ram.setUint32LE(offset, instruction);
-    bus.ram.setUint32LE(offset + 4, destination);
-    for (var i = 0; i < packet.length; i++) {
-      bus.ram[offset + 8 + (selection == 0 ? i ^ 3 : i)] = packet[i];
-    }
   }
 
   void start() {
@@ -107,14 +95,6 @@ void main() {
 
 
 
-  void hardware({int system = 0x3a980000}) {
-    configure();
-    descriptor(0x10000, 0x80000000, 0x0c020000, [3, 0x20, 0, 0]);
-    bus.write32(base + 0x80, system);
-    bus.write32(base + 0x10, 1);
-    bus.write32(base + 0x14, 1);
-  }
-
 
 
 
@@ -145,10 +125,6 @@ void main() {
   });
 
   group('electrical RESET control pattern', () {
-    Uint8List identify(int port) =>
-        Uint8List.fromList([1, (port << 6) | 32, port << 6, 0]);
-    Uint8List condition(int port) =>
-        Uint8List.fromList([9, (port << 6) | 32, port << 6, 1, 0, 0, 0, 1]);
     void resetPattern({int port = 0, int instruction = 0x80000300}) {
       configure();
       bus.ram.setUint32LE(0x10000, instruction | (port << 16));

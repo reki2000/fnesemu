@@ -1,11 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/dc/dc.dart';
-import 'package:fnesemu_core/src/core/dc/maple_controller.dart';
 import 'package:fnesemu_core/src/core/dc/memory_card.dart';
-import 'package:fnesemu_core/src/core/dc/memory_card_timer.dart';
-import 'package:fnesemu_core/src/core/dc/storage.dart';
-import 'package:fnesemu_core/src/pad_button.dart';
 import 'package:fnesemu_core/src/sram.dart';
 import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';

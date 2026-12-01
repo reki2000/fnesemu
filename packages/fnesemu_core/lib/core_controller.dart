@@ -13,7 +13,6 @@ import 'src/media_decoder.dart';
 import 'src/pad_button.dart';
 import 'src/pad_source.dart';
 import 'src/sram.dart';
-import 'src/state.dart';
 import 'src/types.dart';
 import 'src/util/debug.dart';
 
@@ -293,7 +292,18 @@ class CoreController {
 
   /// the media identity of the loaded core ([Core.stateMedia]); the
   /// emulation is stopped while it is read, and resumed if it was running
-  Future<int> stateMedia() async => StateHeader.of(await saveState()).media;
+  Future<int> stateMedia() async {
+    if (_system.isEmpty) {
+      throw StateError('CoreController.stateMedia: no core is loaded');
+    }
+    final wasRunning = _state.running;
+    await stop();
+    try {
+      return _core.stateMedia;
+    } finally {
+      if (wasRunning) run();
+    }
+  }
 
   /// stop emulation
   Future<void> stop() {

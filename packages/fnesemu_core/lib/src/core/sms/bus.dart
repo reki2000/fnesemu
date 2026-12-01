@@ -51,7 +51,9 @@ class Bus implements Z80Bus {
   Bus(this.model)
       : vdp = Vdp(tms: model == SmsModel.tms, gg: model == SmsModel.gg),
         psg = Sn76489(lfsr15: model == SmsModel.tms),
-        fm = model == SmsModel.mk3 ? Opll(sampleRate: 3579545 ~/ 80) : null;
+        fm = model == SmsModel.mk3
+            ? Opll(OpllVariant.ym2413, clocksPerSample: 80)
+            : null;
 
   /// the FM sound chip of the domestic console, at the ports 0xf0-0xf2
   final Opll? fm;

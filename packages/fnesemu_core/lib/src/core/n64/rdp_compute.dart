@@ -458,6 +458,7 @@ class N64RdpCompute {
       _program.read(1, 0, pixels);
       if (pixels[0] != count) return false;
       ram.setRange(start, end, snapshot);
+      bus.decodedCode?.write(start, end - start);
       return true;
     } on Exception {
       enabled = false;
@@ -1093,6 +1094,7 @@ class N64RdpCompute {
       final length =
           remaining < width ? remaining ~/ pixelBytes * pixelBytes : width;
       ram.setRange(dst, dst + length, bytes, src);
+      bus.decodedCode?.write(dst, length);
     }
   }
 

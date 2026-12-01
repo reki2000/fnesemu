@@ -29,9 +29,7 @@ class PspMemory {
   static const ramEnd = ramAt + ramSize;
 
   final Uint8List scratch, vram, ram;
-  late final ByteData _scratchData = ByteData.sublistView(scratch);
-  late final ByteData _vramData = ByteData.sublistView(vram);
-  late final ByteData _ramData = ByteData.sublistView(ram);
+  final ByteData _scratchData, _vramData, _ramData;
 
   /// The owner of the video memory while the GPU has it, and the states of
   /// its pages; null while the CPU has it.
@@ -39,9 +37,13 @@ class PspMemory {
   Uint8List? vramPages;
 
   PspMemory({Uint8List? scratch, Uint8List? vram, Uint8List? ram})
-      : scratch = scratch ?? Uint8List(scratchSize),
-        vram = vram ?? Uint8List(vramSize),
-        ram = ram ?? Uint8List(ramSize);
+      : this._(scratch ?? Uint8List(scratchSize), vram ?? Uint8List(vramSize),
+            ram ?? Uint8List(ramSize));
+
+  PspMemory._(this.scratch, this.vram, this.ram)
+      : _scratchData = ByteData.sublistView(scratch),
+        _vramData = ByteData.sublistView(vram),
+        _ramData = ByteData.sublistView(ram);
 
   void clear() {
     scratch.fillRange(0, scratch.length, 0);
@@ -78,37 +80,71 @@ class PspMemory {
     return (_ramData, -1);
   }
 
+  // Each accessor tests the main RAM first and leaves the other regions to
+  // [_region]; an access that runs past the end of the RAM goes there too.
+
   int read8(int addr) {
-    final (data, at) = _region(physical(addr));
+    final phys = physical(addr);
+    final offset = phys - ramAt;
+    if (offset >= 0 && offset < ramSize) return _ramData.getUint8(offset);
+    final (data, at) = _region(phys);
     return at < 0 ? 0 : data.getUint8(at);
   }
 
   int read16(int addr) {
-    final (data, at) = _region(physical(addr));
+    final phys = physical(addr);
+    final offset = phys - ramAt;
+    if (offset >= 0 && offset < ramSize - 1) {
+      return _ramData.getUint16(offset, Endian.little);
+    }
+    final (data, at) = _region(phys);
     if (at < 0 || at + 1 >= data.lengthInBytes) return 0;
     return data.getUint16(at, Endian.little);
   }
 
   int read32(int addr) {
-    final (data, at) = _region(physical(addr));
+    final phys = physical(addr);
+    final offset = phys - ramAt;
+    if (offset >= 0 && offset < ramSize - 3) {
+      return _ramData.getUint32(offset, Endian.little);
+    }
+    final (data, at) = _region(phys);
     if (at < 0 || at + 3 >= data.lengthInBytes) return 0;
     return data.getUint32(at, Endian.little);
   }
 
   void write8(int addr, int value) {
-    final (data, at) = _region(physical(addr), true);
+    final phys = physical(addr);
+    final offset = phys - ramAt;
+    if (offset >= 0 && offset < ramSize) {
+      _ramData.setUint8(offset, value & 0xff);
+      return;
+    }
+    final (data, at) = _region(phys, true);
     if (at >= 0) data.setUint8(at, value & 0xff);
   }
 
   void write16(int addr, int value) {
-    final (data, at) = _region(physical(addr), true);
+    final phys = physical(addr);
+    final offset = phys - ramAt;
+    if (offset >= 0 && offset < ramSize - 1) {
+      _ramData.setUint16(offset, value & 0xffff, Endian.little);
+      return;
+    }
+    final (data, at) = _region(phys, true);
     if (at >= 0 && at + 1 < data.lengthInBytes) {
       data.setUint16(at, value & 0xffff, Endian.little);
     }
   }
 
   void write32(int addr, int value) {
-    final (data, at) = _region(physical(addr), true);
+    final phys = physical(addr);
+    final offset = phys - ramAt;
+    if (offset >= 0 && offset < ramSize - 3) {
+      _ramData.setUint32(offset, value, Endian.little);
+      return;
+    }
+    final (data, at) = _region(phys, true);
     if (at >= 0 && at + 3 < data.lengthInBytes) {
       data.setUint32(at, value, Endian.little);
     }

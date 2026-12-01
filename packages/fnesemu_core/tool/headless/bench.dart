@@ -24,7 +24,7 @@ bench <core> <media...> [options]: times the frames after a warmup
   --measure N        frames in a timed block (default: 600)
   --repetitions N    timed blocks one after another (default: 1)
   --lock FILE        hold flock(1) on FILE during each timed block (a shared lock,
-                     e.g. /tmp/claude-1000/fnesemu-bench.lock)
+                     e.g. \$TMPDIR/fnesemu-bench.lock)
   --sync DIR         instead of --lock: write DIR/ready.<pid> before the first
                      block and wait for DIR/go (a runner times two builds side by side)
   --profile-blocks   diagnostic executed-block cycle histogram; timing is perturbed

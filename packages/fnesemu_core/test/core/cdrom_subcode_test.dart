@@ -1,4 +1,3 @@
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/cdrom_drive.dart';

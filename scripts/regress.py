@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""軽い回帰 / 実 ROM の画像・音声フル回帰。
+"""Quick regression, or the full image and audio regression on real ROMs.
 
-  scripts/regress.py run                 # quick: 合成データの全テスト (55秒予算)
-  scripts/regress.py run quick           # 同上、ROM・正本・numpy/Pillow は不要
-  scripts/regress.py run full            # 全実 ROM case の正本比較 (長時間)
-  scripts/regress.py run all             # full の別名
+  scripts/regress.py run                 # quick: all synthetic-data tests (55-second budget)
+  scripts/regress.py run quick           # the same; needs no ROMs, baselines, numpy or Pillow
+  scripts/regress.py run full            # compare every real-ROM case with its baseline (long running)
+  scripts/regress.py run all             # an alias of full
   scripts/regress.py run <case> [--update]
   scripts/regress.py list
   scripts/regress.py compare <case> <out-dir>
   scripts/regress.py update <case> <out-dir>
 
-フル回帰には docs/baseline/cases.json と正本、ROM、Pillow、numpy が必要。
---update は正本の変更を確認したときだけ指定する。
+The full regression needs docs/baseline/cases.json with its baselines, the ROMs, Pillow and numpy.
+docs/baseline is a local directory that is not in Git; without it, the full regression is skipped with exit code 2.
+The worktree of a case is under .worktrees/ of the repository.
+Pass --update only after checking a change of the baselines.
 """
 import argparse
 import hashlib
@@ -28,17 +30,22 @@ import wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BASE = ROOT / "docs" / "baseline"
-WT_ROOT = ROOT.parent / "fnesemu-wt"  # worktree 置き場 (docs/TEST.md 参照)
+BASE = ROOT / "docs" / "baseline"  # local only, not in Git
+WT_ROOT = ROOT / ".worktrees"  # the Git worktrees of the cases (see AGENTS.md)
 
-PIXEL_TOL = 0.0  # 差分ピクセル率の許容 (0: 完全一致)
-AUDIO_RMS_TOL = 0.05  # 窓ごとの RMS 差 (フルスケール比)
-AUDIO_BAND_TOL = 0.10  # 窓ごとの帯域エネルギー比の差
+PIXEL_TOL = 0.0  # the allowed ratio of differing pixels (0: exact match)
+AUDIO_RMS_TOL = 0.05  # the RMS difference per window (relative to full scale)
+AUDIO_BAND_TOL = 0.10  # the difference of the band energy ratios per window
 WINDOW_SEC = 0.1
 
 
 def load_cases():
-    return {c["name"]: c for c in json.loads((BASE / "cases.json").read_text())}
+    path = BASE / "cases.json"
+    if not path.exists():
+        print(f"SKIP ROM regression: {path} not found "
+              "(the baseline is a local directory that is not in Git)")
+        sys.exit(2)
+    return {c["name"]: c for c in json.loads(path.read_text())}
 
 
 def case_dir(c):
@@ -92,7 +99,7 @@ def audio_features(path):
         pcm = w.readframes(w.getnframes())
     x = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768
     mono = x.reshape(-1, ch).mean(axis=1)
-    if rate > 48000:  # NES / PCE は 400kHz 超のレートで出力されるので間引く
+    if rate > 48000:  # NES and PCE output above 400kHz; decimate them
         k = rate // 44100
         mono = mono[:len(mono) // k * k].reshape(-1, k).mean(axis=1)
         rate //= k
@@ -102,7 +109,7 @@ def audio_features(path):
         w_ = mono[i:i + n]
         rms.append(round(float(np.sqrt((w_ ** 2).mean())), 4))
         spec = np.abs(np.fft.rfft(w_ * np.hanning(n))) ** 2
-        # 帯域: ~200 / 200-800 / 800-3k / 3k-8k / 8k~ Hz
+        # bands: below 200 / 200-800 / 800-3k / 3k-8k / above 8k Hz
         edges = [0, 200, 800, 3000, 8000, rate / 2 + 1]
         f = np.fft.rfftfreq(n, 1 / rate)
         e = np.array([spec[(f >= lo) & (f < hi)].sum() for lo, hi in zip(edges, edges[1:])])
@@ -302,10 +309,11 @@ def main(argv=None):
         if a.budget <= 0:
             ap.error("budget must be positive")
         sys.exit(0 if run_quick(a.budget) else 1)
-    cases = load_cases()
     if a.action == "list":
         print("quick: synthetic-data suites (default, 55s budget)")
         print("full: all ROM image/audio cases (long running)")
+    cases = load_cases()
+    if a.action == "list":
         for c in cases.values():
             print(f"{c['name']:24} {c['core']:6} {c.get('note', '')}")
         return

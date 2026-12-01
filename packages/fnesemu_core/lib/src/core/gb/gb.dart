@@ -41,8 +41,6 @@ class Gb extends Core {
 
   static const clockHz = 4194304;
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => clockHz;
@@ -138,6 +136,9 @@ class Gb extends Core {
   void _requireRom() {
     if (crc.isEmpty) throw StateError('GB ROM not loaded');
   }
+
+  @override
+  int get stateMedia => _stateMedia;
 
   @override
   Uint8List saveState() {

@@ -77,8 +77,6 @@ class Gba extends Core {
     }
   }
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => _clockHz;
@@ -310,6 +308,9 @@ class Gba extends Core {
     if (bus.biosLoaded) h = stateMediaHashAll(h, bus.bios);
     return h;
   }
+
+  @override
+  int get stateMedia => _media;
 
   @override
   Uint8List saveState() {

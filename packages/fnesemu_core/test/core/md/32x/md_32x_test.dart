@@ -3,7 +3,6 @@ import 'dart:typed_data';
 import 'package:fnesemu_core/core_factory.dart';
 import 'package:fnesemu_core/src/components/sh2/jit/jit.dart';
 import 'package:fnesemu_core/src/core/md/32x/md_32x.dart';
-import 'package:fnesemu_core/src/core/md/32x/video.dart';
 import 'package:fnesemu_core/src/core/md/md.dart';
 import 'package:test/test.dart';
 

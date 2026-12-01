@@ -61,9 +61,6 @@ void main() {
       expect(cpu.pc, 0x1004);
     });
 
-    for (final (dividend, divisor) in [(-1000, 7), (1000, -7), (-1000, -7)]) {
-    }
-
     test('mac.l and mac.w', () {
       final cpu = _run([
         0x0028, // clrmac
@@ -101,14 +98,6 @@ void main() {
 
   });
 
-  group('sh2 on-chip', () {
-    Sh2 cpu() {
-      final c = Sh2(_RamBus())..reset();
-      return c;
-    }
-
-  });
-
   group('sh2 on ss', () {
     Ss newSs() {
       final bios = Uint8List(0x80000);
@@ -127,18 +116,6 @@ void main() {
       for (int i = 0; i < ops.length; i++) {
         ss.bus.write16(addr + i * 2, ops[i]);
       }
-    }
-
-    Sh2 master(Ss ss) => ss.master as Sh2;
-
-    void setupHandler(Ss ss, int vector) {
-      final cpu = master(ss);
-      program(ss, 0x06000100, _loop);
-      program(ss, 0x06001000, [0x7501, 0x002b, 0x0009]); // add #1,r5; rte; nop
-      ss.bus.write32(0x06000000 + vector * 4, 0x06001000);
-      cpu.vbr = 0x06000000;
-      cpu.pc = 0x06000100;
-      cpu.sr = 0; // interrupt mask 0
     }
 
     test('slave runs after SSHON', () {

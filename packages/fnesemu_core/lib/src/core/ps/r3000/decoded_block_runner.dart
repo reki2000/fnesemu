@@ -1,37 +1,25 @@
 import 'dart:typed_data';
 
+import '../../../util/decoded_block.dart';
+import '../../../util/decoded_code_map.dart';
 import '../bus.dart';
 import 'r3000.dart';
 
-/// Compact pre-decoded basic-block interpreter prototype for R3000 (PS1).
+/// Compact pre-decoded basic-block interpreter for R3000 (PS1).
 /// Each IR instruction is packed into 2 int32 words:
 ///   w0: op (0..7) | rd (8..12) | rs (13..17) | rt (18..22) | shamt (23..27)
 ///   w1: pre-extended immediate, branch target address, or raw COP2 command
-final class _DecodedBlock {
-  final int startPc;
-  final int page;
-  final int pageVer;
-  final Int32List code;
-  final Uint8List guestOff; // guest instruction offset for each IR op
-  final int endPc;
+final class _DecodedBlock extends DecodedBlock<_DecodedBlock> {
   final int clocks;
-  final int guestCount;
   final bool hasDelay;
-  final bool isPure; // no stores or COP2/side-effect ops
-  _DecodedBlock? nextTaken;
-  _DecodedBlock? nextFallthrough;
 
-  _DecodedBlock(
-      this.startPc,
-      this.page,
-      this.pageVer,
-      this.code,
-      this.guestOff,
-      this.endPc,
-      this.clocks,
-      this.guestCount,
-      this.hasDelay,
-      this.isPure);
+  _DecodedBlock(super.startPc, super.pageVersion, super.code, super.guestOff,
+      super.endPc, this.clocks, super.guestCount, this.hasDelay, super.isPure);
+
+  _DecodedBlock.undecodable(super.startPc, super.pageVersion)
+      : clocks = 0,
+        hasDelay = false,
+        super.undecodable();
 }
 
 final class PsDecodedBlockRunner {
@@ -105,56 +93,50 @@ final class PsDecodedBlockRunner {
   static const int _opJalr = 61;
 
   static const int _ramSize = 2 * 1024 * 1024;
-  static const int _ramPages = _ramSize >> 12;
   static const int _maxBlockInsts = 40;
 
   final R3000 cpu;
   final Bus bus;
-  final List<_DecodedBlock?> _cache =
-      List<_DecodedBlock?>.filled(_ramSize >> 2, null);
-  final Uint32List _pageVer = Uint32List(_ramPages);
-  final Uint8List _hasCode = Uint8List(_ramPages);
-  final Uint32List _snap = Uint32List(32);
+  final _blocks = DecodedBlockCache<_DecodedBlock>(_ramSize);
+  final _idle = SelfLoopDetector(Uint32List(32));
+  final Int32List _buf = Int32List(_maxBlockInsts * 2);
+  final Uint8List _offs = Uint8List(_maxBlockInsts);
   bool _yielded = false;
 
   int blockInsts = 0;
   int fallbackInsts = 0;
   int blocksDecoded = 0;
 
+  /// the start addresses that were found not decodable
+  int undecodableBlocks = 0;
+
   PsDecodedBlockRunner(this.cpu, this.bus) {
-    bus.onRamWrite = invalidatePage;
+    bus.decodedCode = _blocks.code;
   }
 
   void yieldForDevice() {
     _yielded = true;
   }
 
-  void invalidatePage(int offset) {
-    final page = (offset & 0x1fffff) >>> 12;
-    if (_hasCode[page] != 0) {
-      _pageVer[page]++;
-      _hasCode[page] = 0;
-    }
-  }
+  /// Drops every decoded block, for a reset or a loaded state.
+  void invalidateAll() => _blocks.code.invalidateAll();
 
-  void invalidateAll() {
-    for (var i = 0; i < _ramPages; i++) {
-      if (_hasCode[i] != 0) {
-        _pageVer[i]++;
-        _hasCode[i] = 0;
-      }
-    }
+  /// Runs one instruction at [pc] in the interpreter, from [clocks].
+  void _interpret(int clocks, int pc) {
+    final cpu = this.cpu;
+    cpu.clocks = clocks;
+    cpu.pc = pc;
+    if (!cpu.inBranchDelay) cpu.nextPc = (pc + 4) & 0xffffffff;
+    cpu.step();
+    fallbackInsts++;
   }
-
-  static int _pack(int op, int rd, int rs, int rt, int shamt) =>
-      op | (rd << 8) | (rs << 13) | (rt << 18) | (shamt << 23);
 
   static bool _isBranch(int op) => op >= _opBeq;
   static bool _isDelayedLoad(int op) =>
       (op >= _opLw && op <= _opLbu) || op == _opMfc2 || op == _opCfc2;
 
   (int, int)? _decodeWord(int word, int pc) {
-    if (word == 0) return (_pack(_opNop, 0, 0, 0, 0), 0);
+    if (word == 0) return (packMips(_opNop, 0, 0, 0, 0), 0);
     final primary = word >>> 26;
     final rs = (word >>> 21) & 31;
     final rt = (word >>> 16) & 31;
@@ -167,108 +149,111 @@ final class PsDecodedBlockRunner {
     switch (primary) {
       case 0x00:
         return switch (funct) {
-          0x00 => (_pack(_opSll, rd, 0, rt, shamt), 0),
-          0x02 => (_pack(_opSrl, rd, 0, rt, shamt), 0),
-          0x03 => (_pack(_opSra, rd, 0, rt, shamt), 0),
-          0x04 => (_pack(_opSllv, rd, rs, rt, 0), 0),
-          0x06 => (_pack(_opSrlv, rd, rs, rt, 0), 0),
-          0x07 => (_pack(_opSrav, rd, rs, rt, 0), 0),
-          0x08 => (_pack(_opJr, 0, rs, 0, 0), 0),
-          0x09 => (_pack(_opJalr, rd, rs, 0, 0), (pc + 8) & 0xffffffff),
-          0x10 => (_pack(_opMfhi, rd, 0, 0, 0), 0),
-          0x11 => (_pack(_opMthi, 0, rs, 0, 0), 0),
-          0x12 => (_pack(_opMflo, rd, 0, 0, 0), 0),
-          0x13 => (_pack(_opMtlo, 0, rs, 0, 0), 0),
-          0x18 => (_pack(_opMult, 0, rs, rt, 0), 0),
-          0x19 => (_pack(_opMultu, 0, rs, rt, 0), 0),
-          0x1a => (_pack(_opDiv, 0, rs, rt, 0), 0),
-          0x1b => (_pack(_opDivu, 0, rs, rt, 0), 0),
-          0x21 => (_pack(_opAddu, rd, rs, rt, 0), 0),
-          0x23 => (_pack(_opSubu, rd, rs, rt, 0), 0),
-          0x24 => (_pack(_opAnd, rd, rs, rt, 0), 0),
-          0x25 => (_pack(_opOr, rd, rs, rt, 0), 0),
-          0x26 => (_pack(_opXor, rd, rs, rt, 0), 0),
-          0x27 => (_pack(_opNor, rd, rs, rt, 0), 0),
-          0x2a => (_pack(_opSlt, rd, rs, rt, 0), 0),
-          0x2b => (_pack(_opSltu, rd, rs, rt, 0), 0),
+          0x00 => (packMips(_opSll, rd, 0, rt, shamt), 0),
+          0x02 => (packMips(_opSrl, rd, 0, rt, shamt), 0),
+          0x03 => (packMips(_opSra, rd, 0, rt, shamt), 0),
+          0x04 => (packMips(_opSllv, rd, rs, rt, 0), 0),
+          0x06 => (packMips(_opSrlv, rd, rs, rt, 0), 0),
+          0x07 => (packMips(_opSrav, rd, rs, rt, 0), 0),
+          0x08 => (packMips(_opJr, 0, rs, 0, 0), 0),
+          0x09 => (packMips(_opJalr, rd, rs, 0, 0), (pc + 8) & 0xffffffff),
+          0x10 => (packMips(_opMfhi, rd, 0, 0, 0), 0),
+          0x11 => (packMips(_opMthi, 0, rs, 0, 0), 0),
+          0x12 => (packMips(_opMflo, rd, 0, 0, 0), 0),
+          0x13 => (packMips(_opMtlo, 0, rs, 0, 0), 0),
+          0x18 => (packMips(_opMult, 0, rs, rt, 0), 0),
+          0x19 => (packMips(_opMultu, 0, rs, rt, 0), 0),
+          0x1a => (packMips(_opDiv, 0, rs, rt, 0), 0),
+          0x1b => (packMips(_opDivu, 0, rs, rt, 0), 0),
+          0x21 => (packMips(_opAddu, rd, rs, rt, 0), 0),
+          0x23 => (packMips(_opSubu, rd, rs, rt, 0), 0),
+          0x24 => (packMips(_opAnd, rd, rs, rt, 0), 0),
+          0x25 => (packMips(_opOr, rd, rs, rt, 0), 0),
+          0x26 => (packMips(_opXor, rd, rs, rt, 0), 0),
+          0x27 => (packMips(_opNor, rd, rs, rt, 0), 0),
+          0x2a => (packMips(_opSlt, rd, rs, rt, 0), 0),
+          0x2b => (packMips(_opSltu, rd, rs, rt, 0), 0),
           _ => null,
         };
       case 0x01:
         final target = (pc + 4 + (simm << 2)) & 0xffffffff;
-        if (rt == 0) return (_pack(_opBltz, 0, rs, 0, 0), target);
-        if (rt == 1) return (_pack(_opBgez, 0, rs, 0, 0), target);
+        if (rt == 0) return (packMips(_opBltz, 0, rs, 0, 0), target);
+        if (rt == 1) return (packMips(_opBgez, 0, rs, 0, 0), target);
         return null;
       case 0x02:
         final target = ((pc + 4) & 0xf0000000) | ((word & 0x03ffffff) << 2);
-        return (_pack(_opJ, 0, 0, 0, 0), target);
+        return (packMips(_opJ, 0, 0, 0, 0), target);
       case 0x03:
         final target = ((pc + 4) & 0xf0000000) | ((word & 0x03ffffff) << 2);
-        return (_pack(_opJal, 31, 0, 0, 0), target);
+        return (packMips(_opJal, 31, 0, 0, 0), target);
       case 0x04:
-        return (_pack(_opBeq, 0, rs, rt, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
+        return (packMips(_opBeq, 0, rs, rt, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
       case 0x05:
-        return (_pack(_opBne, 0, rs, rt, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
+        return (packMips(_opBne, 0, rs, rt, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
       case 0x06:
-        return (_pack(_opBlez, 0, rs, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
+        return (packMips(_opBlez, 0, rs, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
       case 0x07:
-        return (_pack(_opBgtz, 0, rs, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
+        return (packMips(_opBgtz, 0, rs, 0, 0), (pc + 4 + (simm << 2)) & 0xffffffff);
       case 0x09:
-        return (_pack(_opAddiu, rt, rs, 0, 0), simm);
+        return (packMips(_opAddiu, rt, rs, 0, 0), simm);
       case 0x0a:
-        return (_pack(_opSlti, rt, rs, 0, 0), simm);
+        return (packMips(_opSlti, rt, rs, 0, 0), simm);
       case 0x0b:
-        return (_pack(_opSltiu, rt, rs, 0, 0), simm);
+        return (packMips(_opSltiu, rt, rs, 0, 0), simm);
       case 0x0c:
-        return (_pack(_opAndi, rt, rs, 0, 0), uimm);
+        return (packMips(_opAndi, rt, rs, 0, 0), uimm);
       case 0x0d:
-        return (_pack(_opOri, rt, rs, 0, 0), uimm);
+        return (packMips(_opOri, rt, rs, 0, 0), uimm);
       case 0x0e:
-        return (_pack(_opXori, rt, rs, 0, 0), uimm);
+        return (packMips(_opXori, rt, rs, 0, 0), uimm);
       case 0x0f:
-        return (_pack(_opLui, rt, 0, 0, 0), uimm << 16);
+        return (packMips(_opLui, rt, 0, 0, 0), uimm << 16);
       case 0x12: // COP2 (GTE)
         if ((word & 0x02000000) != 0) {
-          return (_pack(_opCop2Cmd, 0, 0, 0, 0), word);
+          return (packMips(_opCop2Cmd, 0, 0, 0, 0), word);
         }
         return switch (rs) {
-          0x00 => (_pack(_opMfc2, rd, 0, rt, 0), 0),
-          0x02 => (_pack(_opCfc2, rd, 0, rt, 0), 0),
-          0x04 => (_pack(_opMtc2, rd, 0, rt, 0), 0),
-          0x06 => (_pack(_opCtc2, rd, 0, rt, 0), 0),
+          0x00 => (packMips(_opMfc2, rd, 0, rt, 0), 0),
+          0x02 => (packMips(_opCfc2, rd, 0, rt, 0), 0),
+          0x04 => (packMips(_opMtc2, rd, 0, rt, 0), 0),
+          0x06 => (packMips(_opCtc2, rd, 0, rt, 0), 0),
           _ => null,
         };
       case 0x20:
-        return (_pack(_opLb, 0, rs, rt, 0), simm);
+        return (packMips(_opLb, 0, rs, rt, 0), simm);
       case 0x21:
-        return (_pack(_opLh, 0, rs, rt, 0), simm);
+        return (packMips(_opLh, 0, rs, rt, 0), simm);
       case 0x23:
-        return (_pack(_opLw, 0, rs, rt, 0), simm);
+        return (packMips(_opLw, 0, rs, rt, 0), simm);
       case 0x24:
-        return (_pack(_opLbu, 0, rs, rt, 0), simm);
+        return (packMips(_opLbu, 0, rs, rt, 0), simm);
       case 0x25:
-        return (_pack(_opLhu, 0, rs, rt, 0), simm);
+        return (packMips(_opLhu, 0, rs, rt, 0), simm);
       case 0x28:
-        return (_pack(_opSb, 0, rs, rt, 0), simm);
+        return (packMips(_opSb, 0, rs, rt, 0), simm);
       case 0x29:
-        return (_pack(_opSh, 0, rs, rt, 0), simm);
+        return (packMips(_opSh, 0, rs, rt, 0), simm);
       case 0x2b:
-        return (_pack(_opSw, 0, rs, rt, 0), simm);
+        return (packMips(_opSw, 0, rs, rt, 0), simm);
       case 0x32:
-        return (_pack(_opLwc2, 0, rs, rt, 0), simm);
+        return (packMips(_opLwc2, 0, rs, rt, 0), simm);
       case 0x3a:
-        return (_pack(_opSwc2, 0, rs, rt, 0), simm);
+        return (packMips(_opSwc2, 0, rs, rt, 0), simm);
       default:
         return null;
     }
   }
 
-  _DecodedBlock? _decodeBlock(int startPc) {
+  /// Decodes the block at [startPc] and caches it. When the first
+  /// instruction cannot be decoded, the result is an undecodable block, which
+  /// the cache keeps until the page is written.
+  _DecodedBlock _decodeBlock(int startPc) {
     final phys0 = startPc & 0x1fffffff;
     final page = phys0 >>> 12;
     final pageEnd = (page + 1) << 12;
     final mem32 = bus.mem32;
-    final buf = Int32List(_maxBlockInsts * 2);
-    final offs = Uint8List(_maxBlockInsts);
+    final buf = _buf;
+    final offs = _offs;
     var n = 0; // IR op count
     var g = 0; // guest instruction count
     var pc = startPc;
@@ -342,17 +327,9 @@ final class PsDecodedBlockRunner {
       if (op == _opLui && !hasDelay) {
         final nextPhys = (pc + 4) & 0x1fffffff;
         if (nextPhys < pageEnd && nextPhys < _ramSize) {
-          final nextWord = mem32[nextPhys >>> 2];
-          final nextPrim = nextWord >>> 26;
-          final rd = (w0 >>> 8) & 31;
-          if (rd != 0 &&
-              (nextPrim == 0x0d || nextPrim == 0x09) &&
-              ((nextWord >>> 21) & 31) == rd &&
-              ((nextWord >>> 16) & 31) == rd) {
-            final lo = nextPrim == 0x0d
-                ? (nextWord & 0xffff)
-                : (nextWord & 0xffff).toSigned(16);
-            final combined = nextPrim == 0x0d ? (w1 | lo) : ((w1 + lo) & 0xffffffff);
+          final combined =
+              fuseMipsLui((w0 >>> 8) & 31, w1, mem32[nextPhys >>> 2]);
+          if (combined != null) {
             buf[n * 2] = w0;
             buf[n * 2 + 1] = combined;
             offs[n] = g;
@@ -372,17 +349,25 @@ final class PsDecodedBlockRunner {
       pc = (pc + 4) & 0xffffffff;
     }
 
-    if (n == 0) return null;
-    _hasCode[page] = 1;
+    if (n == 0) {
+      // Mark the instruction so that a write to it drops the failure.
+      _blocks.code.mark(phys0, phys0 + 4);
+      undecodableBlocks++;
+      final block = _DecodedBlock.undecodable(startPc, _blocks.code.versions[page]);
+      _blocks.store(phys0, block);
+      return block;
+    }
+    _blocks.code.mark(phys0, phys0 + g * 4);
     blocksDecoded++;
     final code = Int32List(n * 2)..setRange(0, n * 2, buf);
     final guestOff = Uint8List(n)..setRange(0, n, offs);
-    final block = _DecodedBlock(startPc, page, _pageVer[page], code, guestOff,
+    final block = _DecodedBlock(startPc, _blocks.code.versions[page], code, guestOff,
         pc, g * 2, g, hasDelay, isPure);
-    _cache[phys0 >>> 2] = block;
+    _blocks.store(phys0, block);
     return block;
   }
 
+  @pragma('vm:unsafe:no-bounds-checks')
   void run(int limit) {
     final cpu = this.cpu;
     final r = cpu.r;
@@ -391,16 +376,17 @@ final class PsDecodedBlockRunner {
     final mem32 = bus.mem32;
     final sp = bus.scratchPad;
     final sp32 = bus.scratchPad32;
-    final useSp = bus.useScratchPad;
-    final cache = _cache;
-    final pageVer = _pageVer;
-    final hasCode = _hasCode;
+    final mem16 = bus.mem16;
+    final sp16 = bus.scratchPad16;
+    // A store to the cache control register in the interpreter changes it.
+    var useSp = bus.useScratchPad;
+    final blocks = _blocks;
+    final codeLines = _blocks.code.lines;
     _DecodedBlock? prevBlock;
     var prevTaken = false;
     var clocks = cpu.clocks;
     var pc = cpu.pc;
-    final snap = _snap;
-    var idleCheckPc = -1;
+    final idle = _idle..reset();
     _yielded = false;
 
     while (clocks <= limit && !_yielded) {
@@ -408,71 +394,52 @@ final class PsDecodedBlockRunner {
           (cpu.sr & 0x10000) != 0 ||
           cpu.inBranchDelay ||
           cpu.nextDelayReg != 0) {
-        cpu.clocks = clocks;
-        cpu.pc = pc;
-        if (!cpu.inBranchDelay) cpu.nextPc = (pc + 4) & 0xffffffff;
-        cpu.step();
+        _interpret(clocks, pc);
         clocks = cpu.clocks;
         pc = cpu.pc;
+        useSp = bus.useScratchPad;
         prevBlock = null;
-        fallbackInsts++;
         continue;
       }
 
       final phys = pc & 0x1fffffff;
-      if ((pc & 3) != 0 || phys >= _ramSize || phys == 0xa0 || phys == 0xb0 || phys == 0xc0) {
-        cpu.clocks = clocks;
-        cpu.pc = pc;
-        if (!cpu.inBranchDelay) cpu.nextPc = (pc + 4) & 0xffffffff;
-        cpu.step();
+      // The interpreter runs the hooks of R3000.step, the same addresses as PsJit.
+      if ((pc & 3) != 0 ||
+          phys >= _ramSize ||
+          phys == 0xa0 ||
+          phys == 0xb0 ||
+          phys == 0xc0 ||
+          pc == 0x80030000) {
+        _interpret(clocks, pc);
         clocks = cpu.clocks;
         pc = cpu.pc;
+        useSp = bus.useScratchPad;
         prevBlock = null;
-        fallbackInsts++;
         continue;
       }
 
-      var block = prevBlock == null
-          ? null
-          : (prevTaken ? prevBlock.nextTaken : prevBlock.nextFallthrough);
-      final page = phys >>> 12;
-      if (block == null || block.startPc != pc || block.pageVer != pageVer[page]) {
-        final slot = phys >>> 2;
-        block = cache[slot];
-        if (block == null || block.startPc != pc || block.pageVer != pageVer[page]) {
-          block = _decodeBlock(pc);
-          if (block == null) {
-            cpu.clocks = clocks;
-            cpu.pc = pc;
-            cpu.nextPc = (pc + 4) & 0xffffffff;
-            cpu.step();
-            clocks = cpu.clocks;
-            pc = cpu.pc;
-            prevBlock = null;
-            fallbackInsts++;
-            continue;
-          }
-        }
-        if (prevBlock != null) {
-          if (prevTaken) {
-            prevBlock.nextTaken = block;
-          } else {
-            prevBlock.nextFallthrough = block;
-          }
-        }
+      var block = blocks.lookup(prevBlock, prevTaken, pc, phys);
+      if (block == null) {
+        block = _decodeBlock(pc);
+        DecodedBlockCache.link(prevBlock, prevTaken, block);
+      }
+      if (block.undecodable) {
+        _interpret(clocks, pc);
+        clocks = cpu.clocks;
+        pc = cpu.pc;
+        useSp = bus.useScratchPad;
+        prevBlock = null;
+        continue;
       }
 
       // Keep exact deadline boundary when less than one block remains.
       if (clocks + block.clocks > limit + 2) {
-        cpu.clocks = clocks;
-        cpu.pc = pc;
-        if (!cpu.inBranchDelay) cpu.nextPc = (pc + 4) & 0xffffffff;
-        cpu.step();
+        _interpret(clocks, pc);
         clocks = cpu.clocks;
         pc = cpu.pc;
+        useSp = bus.useScratchPad;
         prevBlock = null;
-        idleCheckPc = -1;
-        fallbackInsts++;
+        idle.reset();
         continue;
       }
 
@@ -659,10 +626,9 @@ final class PsDecodedBlockRunner {
             if ((addr & 1) != 0) { bailed = true; bailIdx = i >>> 1; break; }
             int h;
             if (p < _ramSize) {
-              h = mem[p] | (mem[p + 1] << 8);
+              h = mem16[p >>> 1];
             } else if (useSp && (addr & 0x20000000) == 0 && p >= 0x1f800000 && p < 0x1f800400) {
-              final o = p & 0x3ff;
-              h = sp[o] | (sp[o + 1] << 8);
+              h = sp16[(p & 0x3ff) >>> 1];
             } else {
               bailed = true; bailIdx = i >>> 1; break;
             }
@@ -676,10 +642,9 @@ final class PsDecodedBlockRunner {
             if ((addr & 1) != 0) { bailed = true; bailIdx = i >>> 1; break; }
             int v;
             if (p < _ramSize) {
-              v = mem[p] | (mem[p + 1] << 8);
+              v = mem16[p >>> 1];
             } else if (useSp && (addr & 0x20000000) == 0 && p >= 0x1f800000 && p < 0x1f800400) {
-              final o = p & 0x3ff;
-              v = sp[o] | (sp[o + 1] << 8);
+              v = sp16[(p & 0x3ff) >>> 1];
             } else {
               bailed = true; bailIdx = i >>> 1; break;
             }
@@ -739,10 +704,9 @@ final class PsDecodedBlockRunner {
             if ((addr & 1) != 0) { bailed = true; bailIdx = i >>> 1; break; }
             int h;
             if (p < _ramSize) {
-              h = mem[p] | (mem[p + 1] << 8);
+              h = mem16[p >>> 1];
             } else if (useSp && (addr & 0x20000000) == 0 && p >= 0x1f800000 && p < 0x1f800400) {
-              final o = p & 0x3ff;
-              h = sp[o] | (sp[o + 1] << 8);
+              h = sp16[(p & 0x3ff) >>> 1];
             } else {
               bailed = true; bailIdx = i >>> 1; break;
             }
@@ -757,10 +721,9 @@ final class PsDecodedBlockRunner {
             final p = addr & 0x1fffffff;
             if ((addr & 1) != 0) { bailed = true; bailIdx = i >>> 1; break; }
             if (p < _ramSize) {
-              nextVal = mem[p] | (mem[p + 1] << 8);
+              nextVal = mem16[p >>> 1];
             } else if (useSp && (addr & 0x20000000) == 0 && p >= 0x1f800000 && p < 0x1f800400) {
-              final o = p & 0x3ff;
-              nextVal = sp[o] | (sp[o + 1] << 8);
+              nextVal = sp16[(p & 0x3ff) >>> 1];
             } else {
               bailed = true; bailIdx = i >>> 1; break;
             }
@@ -806,7 +769,7 @@ final class PsDecodedBlockRunner {
             final p = addr & 0x1fffffff;
             if ((addr & 3) != 0) { bailed = true; bailIdx = i >>> 1; break; }
             if (p < _ramSize) {
-              if (hasCode[p >>> 12] != 0) { bailed = true; bailIdx = i >>> 1; break; }
+              if (codeLines[p >>> DecodedCodeMap.lineShift] != 0) { bailed = true; bailIdx = i >>> 1; break; }
               mem32[p >>> 2] = r[rt];
             } else if (useSp && (addr & 0x20000000) == 0 && p >= 0x1f800000 && p < 0x1f800400) {
               sp32[(p & 0x3ff) >>> 2] = r[rt];
@@ -822,13 +785,10 @@ final class PsDecodedBlockRunner {
             if ((addr & 1) != 0) { bailed = true; bailIdx = i >>> 1; break; }
             final v = r[rt];
             if (p < _ramSize) {
-              if (hasCode[p >>> 12] != 0) { bailed = true; bailIdx = i >>> 1; break; }
-              mem[p] = v & 0xff;
-              mem[p + 1] = (v >>> 8) & 0xff;
+              if (codeLines[p >>> DecodedCodeMap.lineShift] != 0) { bailed = true; bailIdx = i >>> 1; break; }
+              mem16[p >>> 1] = v & 0xffff;
             } else if (useSp && (addr & 0x20000000) == 0 && p >= 0x1f800000 && p < 0x1f800400) {
-              final o = p & 0x3ff;
-              sp[o] = v & 0xff;
-              sp[o + 1] = (v >>> 8) & 0xff;
+              sp16[(p & 0x3ff) >>> 1] = v & 0xffff;
             } else {
               bailed = true; bailIdx = i >>> 1; break;
             }
@@ -839,7 +799,7 @@ final class PsDecodedBlockRunner {
             final addr = (r[rs] + w1) & 0xffffffff;
             final p = addr & 0x1fffffff;
             if (p < _ramSize) {
-              if (hasCode[p >>> 12] != 0) { bailed = true; bailIdx = i >>> 1; break; }
+              if (codeLines[p >>> DecodedCodeMap.lineShift] != 0) { bailed = true; bailIdx = i >>> 1; break; }
               mem[p] = r[rt] & 0xff;
             } else if (useSp && (addr & 0x20000000) == 0 && p >= 0x1f800000 && p < 0x1f800400) {
               sp[p & 0x3ff] = r[rt] & 0xff;
@@ -969,7 +929,7 @@ final class PsDecodedBlockRunner {
             if ((addr & 3) != 0) { bailed = true; bailIdx = i >>> 1; break; }
             final v = cop2.readReg(rt);
             if (p < _ramSize) {
-              if (hasCode[p >>> 12] != 0) { bailed = true; bailIdx = i >>> 1; break; }
+              if (codeLines[p >>> DecodedCodeMap.lineShift] != 0) { bailed = true; bailIdx = i >>> 1; break; }
               mem32[p >>> 2] = v;
             } else if (useSp && (addr & 0x20000000) == 0 && p >= 0x1f800000 && p < 0x1f800400) {
               sp32[(p & 0x3ff) >>> 2] = v;
@@ -1044,17 +1004,11 @@ final class PsDecodedBlockRunner {
             cpu.nextDelayVal = dVal;
           }
           r[0] = 0;
-          if (op == _opSw || op == _opSh || op == _opSb || op == _opSwc2) {
-            final rs = (w0 >>> 13) & 31;
-            final p = (r[rs] + w1) & 0x1fffffff;
-            if (p < _ramSize && hasCode[p >>> 12] != 0) {
-              pageVer[p >>> 12]++;
-              hasCode[p >>> 12] = 0;
-            }
-          }
+          // A store into decoded code drops its page through the bus.
           cpu.step();
           clocks = cpu.clocks;
           pc = cpu.pc;
+          useSp = bus.useScratchPad;
           fallbackInsts++;
           break;
         }
@@ -1074,39 +1028,21 @@ final class PsDecodedBlockRunner {
         clocks += block.clocks;
         blockInsts += block.guestCount;
         if (taken && targetPc == pc && block.isPure && dReg == 0) {
-          if (idleCheckPc == pc) {
-            var same = true;
-            for (var k = 1; k < 32; k++) {
-              if (snap[k] != r[k]) {
-                same = false;
-                break;
-              }
-            }
-            if (same && clocks + block.clocks <= limit + 2) {
-              // Pure self-loop with identical registers: fast-forward to limit without overshooting.
-              final rem = limit + 2 - clocks;
-              final iters = rem ~/ block.clocks;
-              clocks += iters * block.clocks;
-              idleCheckPc = -1;
-            } else {
-              for (var k = 1; k < 32; k++) {
-                snap[k] = r[k];
-              }
-            }
-          } else {
-            idleCheckPc = pc;
-            for (var k = 1; k < 32; k++) {
-              snap[k] = r[k];
-            }
+          if (idle.repeats(pc, r) && clocks + block.clocks <= limit + 2) {
+            // Pure self-loop with identical registers: fast-forward to limit without overshooting.
+            final rem = limit + 2 - clocks;
+            final iters = rem ~/ block.clocks;
+            clocks += iters * block.clocks;
+            idle.reset();
           }
         } else {
-          idleCheckPc = -1;
+          idle.reset();
         }
         pc = targetPc;
         prevBlock = block;
         prevTaken = taken;
       } else {
-        idleCheckPc = -1;
+        idle.reset();
       }
     }
 

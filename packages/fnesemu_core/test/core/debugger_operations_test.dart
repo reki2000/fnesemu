@@ -103,9 +103,6 @@ void main() {
     registerCoreModules(createInstalledCoreModules());
   });
 
-  for (final rate in [50, 75]) {
-  }
-
   test(
       'step waits for the advertised CPU identity and clears its temporary stop',
       () async {

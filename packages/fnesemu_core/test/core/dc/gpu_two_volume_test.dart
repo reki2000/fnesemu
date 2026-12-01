@@ -1,16 +1,11 @@
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/dc/bus.dart';
-import 'package:fnesemu_core/src/core/dc/fault.dart';
 import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
 
 void main() {
-  const secondaryDestination = 0x01000000, secondarySource = 0x02000000;
-  const reg = 0xa05f8000,
-      object = 0x100000,
-      copy = 0x20800000,
-      alpha = 0x94900000;
+  const reg = 0xa05f8000, object = 0x100000, copy = 0x20800000;
   late DcBus bus;
   final lists = <int>{};
   setUp(() {
@@ -43,47 +38,6 @@ void main() {
       (0x144, 0x80000000)
     ]) {
       bus.write32(reg + item.$1, item.$2);
-    }
-  }
-
-  void layer(int list,
-      {int color = 0xffff0000,
-      double depth = 1,
-      List<double>? depths,
-      List<int>? colors,
-      int isp = 0xe0000000,
-      int tsp = copy | 0x100000,
-      int? texture,
-      double coordinate = 0,
-      double extent = 32,
-      bool shadow = false}) {
-    lists.add(list);
-    packet([
-      0x80800000 |
-          (list << 24) |
-          (shadow ? 0x80 : 0) |
-          (texture != null ? 8 : 0) |
-          (colors != null ? 2 : 0),
-      isp,
-      tsp,
-      texture ?? 0
-    ]);
-    for (final (i, xy) in [(0.0, 0.0), (extent, 0.0), (0.0, extent)].indexed) {
-      packet([
-        i == 2 ? 0xf0000000 : 0xe0000000,
-        bits(xy.$1),
-        bits(xy.$2),
-        bits(depths?[i] ?? depth),
-        if (texture == null) ...[
-          0,
-          0,
-          colors?[i] ?? color
-        ] else ...[
-          bits(coordinate),
-          bits(coordinate),
-          colors?[i] ?? color
-        ]
-      ]);
     }
   }
 

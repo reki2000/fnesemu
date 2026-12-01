@@ -952,9 +952,8 @@ class CdBlock {
       final rel = disc.isEmpty ? 0 : _fad - (disc.startLba(t) + 150);
       final (rm, rs, rf) = Msf.ofFrames(rel < 0 ? 0 : rel).bcd();
       final (am, as_, af) = Msf.ofFrames(_fad).bcd();
-      int bcd(int v) => (v ~/ 10).shl4 | v % 10;
       final q = Uint8List.fromList([
-        _ctrlAdr(t), bcd(t), 1, rm, rs, rf, 0, //
+        _ctrlAdr(t), Msf.encodeBcd(t), 1, rm, rs, rf, 0, //
         am, as_, af,
       ]);
       _startTransfer(q);

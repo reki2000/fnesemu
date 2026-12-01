@@ -6,20 +6,27 @@ This document records what each core currently does with the recompiler: default
 
 | Core | Frontend | Default | Notes |
 | --- | --- | --- | --- |
-| PS1 | R3000 (`core/ps/jit`) | enabled on supported hosts | Shared CPU state, memory aliases and precise CPU fallback |
+| PS1 | R3000 (`components/r3000/jit`, adapter `core/ps/jit`) | enabled on supported hosts | Shared CPU state, memory aliases and precise CPU fallback |
 | N64 | VR4300 (`core/n64/jit`) | enabled on supported hosts | Native integer and supported COP1 execution |
 | SS | SH-2 (`components/sh2/jit`) | disabled | Optional JIT, default CPU quantum 64 clocks |
 | 32X | SH-2 (`components/sh2/jit`) | enabled on supported hosts | Default CPU quantum 64 clocks |
+| GBA | ARM7TDMI (`components/arm7/jit`, adapter `core/gba/arm_jit.dart`) | enabled on supported hosts | Shared work RAM, cartridge ROM and registers; other regions exit to the interpreter |
+| DC | SH-4 (`core/dc/sh4_translator.dart`, adapter `core/dc/sh4_jit.dart`) | enabled on supported hosts | Shared registers and main RAM at each mirror, translation tables that follow the TLB |
+| DC | ARM7DI (`components/arm7/jit`, adapter `core/dc/arm_jit.dart`) | enabled with the SH-4 frontend | AICA sound CPU |
 | PS2 | R5900 (`core/ps2/jit`) | enabled on supported hosts | EE integer subset, shared registers and main memory |
+| PS2 | IOP R3000 (`components/r3000/jit`, adapter `core/ps2/jit/iop_jit.dart`) | enabled with the EE frontend | Shared IOP RAM and registers |
 | PS2 | VU1 and VU0 micro code (`core/ps2/jit`) | enabled with the EE frontend | Whole micro programs with the interpreter's pair timing |
+| PSP | Allegrex (`core/psp/allegrex_translator.dart`, adapter `core/psp/psp_jit.dart`) | enabled on supported hosts | Shared registers and memory |
 
-A host without an available compiled backend uses the interpreter. `JIT=false` selects the interpreter for PS1, N64 and PS2, `VU_JIT=false` selects the PS2 VU interpreter alone, and `JIT=true` enables SS recompilation. `SH2_JIT_32X=false` selects the 32X interpreter. `PS_TRACE=true` disables PS1 recompilation.
+"Supported hosts" are native hosts with a compiled backend. The default comes from `defaultCoreJit` in `fnesemu_core/lib/src/util/jit_adapter.dart`: on the Web the cores use the interpreter unless the build passes `--dart-define=WASM_JIT=true`. A host without an available compiled backend uses the interpreter. `JIT=false` selects the interpreter for PS1, N64, PS2 and PSP, `VU_JIT=false` selects the PS2 VU interpreter alone, and `JIT=true` enables SS recompilation. `SH2_JIT_32X=false`, `GBA_JIT=false` and `DC_JIT=false` select the 32X, GBA and DC interpreters. `PS_TRACE=true` disables PS1 recompilation.
+
+Without a JIT, PS1 and N64 run guest code through a pre-decoded basic-block interpreter (`core/ps/r3000/decoded_block_runner.dart`, `core/n64/decoded_block_runner.dart`) that uses the interpreter's registers and memory and tracks decoded code with `DecodedCodeMap` (`util/decoded_code_map.dart`). It is interpretation, does not use the recompiler and does not count as JIT usage; see the [architecture](../../../ARCHITECTURE.md#package-interfaces). PS1 tracing (`PS_TRACE=true`) uses the plain interpreter.
 
 Changing a default needs the evidence described in the [performance guide](performance.md#changing-a-default), and this table must then be updated.
 
 ## Common behavior
 
-PS1, N64 and SH-2 use `JitDriver` for warmup, fallback, batch accounting and reset. The runtime chains installed static and dynamic targets while the budget and stop conditions allow it. Linked precise exits keep their snapshots and refund only the unexecuted block cost.
+Every core adapter extends `JitAdapter` (`fnesemu_core/lib/src/util/jit_adapter.dart`) and uses `JitDriver` for warmup, fallback, batch accounting and reset. The runtime chains installed static and dynamic targets while the budget and stop conditions allow it. Linked precise exits keep their snapshots and refund only the unexecuted block cost.
 
 A positive budget lets the final block complete or take a precise exit, so adapters account for deadline overshoot. Budget preparation avoids entering with exhausted work. Where return causes need investigation, use `core_headless bench --profile-exits` as described in [Diagnostics](diagnostics.md#native-return-profile).
 

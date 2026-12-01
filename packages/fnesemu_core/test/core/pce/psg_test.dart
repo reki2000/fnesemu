@@ -1,6 +1,5 @@
 import 'dart:math';
 
-import 'package:fnesemu_core/src/core/pce/component/bus.dart';
 import 'package:fnesemu_core/src/core/pce/component/psg.dart';
 import 'package:test/test.dart';
 
@@ -56,6 +55,4 @@ void main() {
       }
     }
   });
-  for (final divisor in [1, 7, 31]) {
-  }
 }

@@ -676,16 +676,18 @@ class Vdp1 {
   }
 
   void _bilinearGouraud(int tx, int ty) {
-    int lerp(int a, int b, int t) => a.shl16 + (b - a) * t;
-    int ch(int c) {
-      final top = lerp(_grd[c], _grd[3 + c], tx);
-      final bottom = lerp(_grd[9 + c], _grd[6 + c], tx);
-      return top + ((bottom - top) * ty).shr16;
-    }
-
-    _gr = ch(0);
-    _gg = ch(1);
-    _gb = ch(2);
+    // per channel: lerp the top edge (A to B) and the bottom edge (D to C)
+    // by tx, then between them by ty
+    final grd = _grd;
+    final topR = grd[0].shl16 + (grd[3] - grd[0]) * tx;
+    final bottomR = grd[9].shl16 + (grd[6] - grd[9]) * tx;
+    _gr = topR + ((bottomR - topR) * ty).shr16;
+    final topG = grd[1].shl16 + (grd[4] - grd[1]) * tx;
+    final bottomG = grd[10].shl16 + (grd[7] - grd[10]) * tx;
+    _gg = topG + ((bottomG - topG) * ty).shr16;
+    final topB = grd[2].shl16 + (grd[5] - grd[2]) * tx;
+    final bottomB = grd[11].shl16 + (grd[8] - grd[11]) * tx;
+    _gb = topB + ((bottomB - topB) * ty).shr16;
   }
 
   void _drawQuad(int ax, int ay, int bx, int by, int cx, int cy, int dx, int dy,

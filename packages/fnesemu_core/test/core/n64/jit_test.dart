@@ -3,15 +3,12 @@ import 'dart:math';
 import 'package:fnesemu_core/src/core/n64/bus.dart';
 import 'package:fnesemu_core/src/core/n64/cpu.dart';
 import 'package:fnesemu_core/src/core/n64/jit/n64_jit.dart';
-import 'package:fnesemu_core/src/core/n64/jit/vr4300_translator.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 
 const _pc = 0x80001000;
 int _i(int op, int s, int t, int immediate) =>
     op << 26 | s << 21 | t << 16 | (immediate & 0xffff);
-int _r(int s, int t, int d, int fn, [int shift = 0]) =>
-    s << 21 | t << 16 | d << 11 | shift << 6 | fn;
 
 final class _Machine {
   final N64Jit? jit;

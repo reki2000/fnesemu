@@ -1,12 +1,9 @@
 import 'dart:typed_data';
 
-import 'package:fnesemu_core/core_factory.dart';
-import 'package:fnesemu_core/src/core/nes/fds/fds_audio.dart';
 import 'package:fnesemu_core/src/core/nes/fds/fds_image.dart';
 import 'package:fnesemu_core/src/core/nes/fds/fds_mapper.dart';
 import 'package:fnesemu_core/src/core/nes/nes.dart';
 import 'package:fnesemu_core/src/pad_button.dart';
-import 'package:fnesemu_core/src/sram.dart';
 import 'package:test/test.dart';
 import '../../pad_helper.dart';
 
@@ -208,11 +205,4 @@ void main() {
     expect(Nes().buttons, isNot(contains(Nes.flipDisk)));
   });
 
-}
-
-class _SavedSram extends Sram {
-  final Uint8List saved;
-  _SavedSram(this.saved);
-  @override
-  void init(String id, Uint8List initialData) => super.init(id, saved);
 }

@@ -63,6 +63,7 @@ void main() {
     _frames(original, 2);
     expect(original.bus.serialOutput.toString(), 'A');
     final state = original.saveState();
+    expect(original.stateMedia, StateHeader.of(state).media);
 
     final restored = _system();
     final wram = restored.bus.wram, vram = restored.ppu.vram;

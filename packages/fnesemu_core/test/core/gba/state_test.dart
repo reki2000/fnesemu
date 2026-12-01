@@ -43,6 +43,7 @@ void main() {
     original.bus.write16(0x04000100, 0xfff0);
     original.bus.write16(0x04000102, 0x0080);
     final state = original.saveState();
+    expect(original.stateMedia, StateHeader.of(state).media);
     _frames(original, 2);
 
     final restored = _gba();

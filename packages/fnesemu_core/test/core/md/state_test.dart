@@ -56,6 +56,7 @@ void main() {
       expect(original.runFrame(original.scanlinesInFrame).stopped, isFalse);
     }
     final state = original.saveState();
+    expect(original.stateMedia, StateHeader.of(state).media);
     final restored = _system();
     final ram = restored.busM68.ram, zram = restored.busZ80.ram;
     final vram = restored.vdp.vram;
@@ -77,9 +78,6 @@ void main() {
     expect(pcmA, isNotEmpty);
     expect(pcmB, pcmA);
   });
-
-  for (final jit in [false, true]) {
-  }
 
   test('media and execution configuration mismatches fail before mutation', () {
     final original = _system(expansion: true);

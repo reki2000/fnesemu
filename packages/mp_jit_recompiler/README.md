@@ -23,7 +23,7 @@ The documents are grouped by purpose.
 | Use the runtime | [IR](docs/ir.md) | Value widths, byte order, floating-point operations, vector values, optimizer |
 | Understand a backend | [Backends](docs/backends.md) | x86-64, ARM64, Wasm and the reference executor, host requirements, code publication |
 | Write a frontend | [Frontend guide](docs/frontends.md) | State and clock contracts, register allocation, guarded specialization, validation |
-| Check what a core does | [Core adapters](docs/cores.md) | Current defaults and options of PS1, N64, SS and 32X, with their frontend policies |
+| Check what a core does | [Core adapters](docs/cores.md) | Current defaults and options of every core that uses the recompiler, with their frontend policies |
 | Measure | [Diagnostics](docs/diagnostics.md) | Execution, compilation and native-return statistics and the interval metrics |
 | Improve performance | [Performance guide](docs/performance.md) | Improvement cycle, measurement and acceptance protocol, synthetic x64 results |
 | Plan | [Roadmap](docs/roadmap.md) | Pending proposals |

@@ -37,56 +37,85 @@ class StateHeader {
 /// a component order or format mismatch instead of loading shifted data.
 /// 64-bit integers use [ByteData.setInt64], which dart2js does not support.
 class StateWriter {
-  final _out = BytesBuilder(copy: false);
-  final _scratch = ByteData(8);
+  // the written bytes are [_buffer] up to [_length]; the buffer grows by
+  // doubling, so a value is written in place without a per-value allocation
+  var _buffer = Uint8List(4096);
+  var _data = ByteData(0);
+  int _length = 0;
 
   StateWriter(String core, int version, int media) {
+    _data = ByteData.sublistView(_buffer);
     string('fnesemu-state');
     string(core);
     int32(version);
     int64(media);
   }
 
-  void _put(int bytes) =>
-      _out.add(Uint8List.fromList(_scratch.buffer.asUint8List(0, bytes)));
+  // makes room for [bytes] more bytes
+  void _reserve(int bytes) {
+    final needed = _length + bytes;
+    if (needed <= _buffer.length) return;
+    var size = _buffer.length * 2;
+    while (size < needed) {
+      size *= 2;
+    }
+    _buffer = Uint8List(size)..setRange(0, _length, _buffer);
+    _data = ByteData.sublistView(_buffer);
+  }
 
   void section(String tag) => string(tag);
 
   void boolean(bool value) => int32(value ? 1 : 0);
 
   void int32(int value) {
-    _scratch.setInt32(0, value.toSigned(32), Endian.little);
-    _put(4);
+    _reserve(4);
+    _data.setInt32(_length, value.toSigned(32), Endian.little);
+    _length += 4;
   }
 
   void int64(int value) {
-    _scratch.setInt64(0, value, Endian.little);
-    _put(8);
+    _reserve(8);
+    _data.setInt64(_length, value, Endian.little);
+    _length += 8;
   }
 
   void float64(double value) {
-    _scratch.setFloat64(0, value, Endian.little);
-    _put(8);
+    _reserve(8);
+    _data.setFloat64(_length, value, Endian.little);
+    _length += 8;
   }
 
   void string(String value) => bytes(utf8.encode(value));
 
   void bytes(List<int> value) {
-    int32(value.length);
-    _out.add(Uint8List.fromList(value));
+    final length = value.length;
+    int32(length);
+    _reserve(length);
+    // a Uint8List keeps the low 8 bits of each value
+    _buffer.setRange(_length, _length + length, value);
+    _length += length;
   }
 
   void ints(List<int> values) {
     int32(values.length);
-    values.forEach(int64);
+    for (final v in values) {
+      int64(v);
+    }
   }
 
   void floats(List<double> values) {
     int32(values.length);
-    values.forEach(float64);
+    for (final v in values) {
+      float64(v);
+    }
   }
 
-  Uint8List take() => _out.takeBytes();
+  /// Returns the written bytes and clears the writer.
+  Uint8List take() {
+    final out = _buffer.sublist(0, _length);
+    _length = 0;
+    return out;
+  }
 }
 
 /// Reads a state written by [StateWriter], checking its header and tags.

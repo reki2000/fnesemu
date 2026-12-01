@@ -1,10 +1,8 @@
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:fnesemu_core/core_factory.dart';
 import 'package:fnesemu_core/src/core/dc/bus.dart';
 import 'package:fnesemu_core/src/core/dc/dc.dart';
-import 'package:fnesemu_core/src/core/dc/module.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 

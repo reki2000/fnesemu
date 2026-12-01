@@ -1,9 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:fnesemu_core/src/core/dc/dc.dart';
-import 'package:fnesemu_core/src/core/dc/memory_card.dart';
 import 'package:fnesemu_core/src/core/dc/memory_card_timer.dart';
-import 'package:fnesemu_core/src/state.dart';
 import 'package:test/test.dart';
 
 void main() {

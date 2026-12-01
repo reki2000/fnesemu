@@ -494,14 +494,14 @@ abstract class R3000Core {
       case 0x32: // lwc2
         final cop2 = this.cop2;
         if (cop2 == null) {
-          unknownInstruction();
+          copAbsent(0x32);
         } else {
           cop2.writeReg(rt, read32(r[rs] + inst32.rel16));
         }
       case 0x3a: // swc2
         final cop2 = this.cop2;
         if (cop2 == null) {
-          unknownInstruction();
+          copAbsent(0x3a);
         } else {
           write32(r[rs] + inst32.rel16, cop2.readReg(rt));
         }

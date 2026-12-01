@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../util/debug.dart';
+import '../../util/decoded_code_map.dart';
 import '../../util/int.dart';
 import 'cdrom.dart';
 import 'dma.dart';
@@ -14,8 +15,6 @@ import 'state.dart';
 import 'timer.dart';
 
 final _log = DebugLog('ps.bus');
-
-final debugLogAddr = 0x80067840;
 
 class Bus implements BusR3000 {
   late final Gpu gpu;
@@ -31,23 +30,31 @@ class Bus implements BusR3000 {
   /// [mem], [rom] and [scratchPad] place the memory in buffers shared with
   /// a recompiler; [scratchPad] may be longer than its 1KiB
   Bus({Uint8List? mem, Uint8List? rom, Uint8List? scratchPad})
-      : mem = mem ?? Uint8List(2 * 1024 * 1024),
-        rom = rom ?? Uint8List(1024 * 512),
-        scratchPad = scratchPad ?? Uint8List(1024);
+      : this._(mem ?? Uint8List(2 * 1024 * 1024), rom ?? Uint8List(1024 * 512),
+            scratchPad ?? Uint8List(1024));
+
+  Bus._(this.mem, this.rom, this.scratchPad)
+      : mem32 = Uint32List.sublistView(mem),
+        mem16 = Uint16List.sublistView(mem),
+        rom32 = Uint32List.sublistView(rom),
+        scratchPad32 = Uint32List.sublistView(scratchPad),
+        scratchPad16 = Uint16List.sublistView(scratchPad);
 
   final Uint8List mem;
-  late final Uint32List mem32 = Uint32List.sublistView(mem);
-  void Function(int offset)? onRamWrite;
-  late final Uint16List mem16 = Uint16List.sublistView(mem);
+  final Uint32List mem32;
+
+  /// the decoded code of the block interpreter, told of every ram write
+  DecodedCodeMap? decodedCode;
+  final Uint16List mem16;
   static const mem32Mask = 0x7ffff;
 
   final Uint8List rom;
-  late final Uint32List rom32 = Uint32List.sublistView(rom);
+  final Uint32List rom32;
   static const rom32Mask = 0x1ffff;
 
   final Uint8List scratchPad;
-  late final Uint32List scratchPad32 = Uint32List.sublistView(scratchPad);
-  late final Uint16List scratchPad16 = Uint16List.sublistView(scratchPad);
+  final Uint32List scratchPad32;
+  final Uint16List scratchPad16;
   static const scratchPad32Mask = 0x3ff;
   bool useScratchPad = false;
 
@@ -237,13 +244,10 @@ class Bus implements BusR3000 {
   @pragma('vm:prefer-inline')
   @pragma('vm:unsafe:no-bounds-checks')
   void write8(int addr, int v) {
-    // if (addr == debugLogAddr) {
-    //   _log.debugc(() => "write8 to ${debugLogAddr.x8}: ${v.x2}");
-    // }
     final offset = addr & segMask[addr.shr29];
     if (offset < 0x00800000) {
       mem[offset & 0x1fffff] = v;
-      onRamWrite?.call(offset);
+      decodedCode?.write(offset, 1);
       return;
     }
     _write8Full(addr, offset, v);
@@ -280,10 +284,6 @@ class Bus implements BusR3000 {
   @override
   @pragma('vm:unsafe:no-bounds-checks')
   void write16(int addr, int v) {
-    // if (addr == debugLogAddr) {
-    //   _log.debugc(() => "write16 to ${debugLogAddr.x8}: ${v.x4}");
-    // }
-
     final offset = addr & segMask[addr.shr29];
     const sig = "write16";
 
@@ -291,6 +291,7 @@ class Bus implements BusR3000 {
     if (!addr.bit0) {
       if (offset < 0x00800000) {
         mem16[(addr & 0x1fffff).shr1] = v;
+        decodedCode?.write(addr, 2);
         return;
       }
       if (offset >= _scratchPadStart && offset < _scratchPadEnd) {
@@ -362,24 +363,24 @@ class Bus implements BusR3000 {
           >= 0x1dc0 && < 0x1e00 => spu.reverb.write16(offset, v),
           _ => _unimpl(sig, "spu control", addr, value: v),
         },
-      _ => () {
-          write8(addr, v.mask8);
-          write8(addr.inc, v.shr8.mask8);
-        }(),
+      _ => _write16Bytes(addr, v),
     };
+  }
+
+  /// Writes the halfword [v] as two bytes.
+  void _write16Bytes(int addr, int v) {
+    write8(addr, v.mask8);
+    write8(addr.inc, v.shr8.mask8);
   }
 
   @override
   @pragma('vm:prefer-inline')
   @pragma('vm:unsafe:no-bounds-checks')
   void write32(int addr, int v) {
-    // if (addr == debugLogAddr) {
-    //   _log.debugc(() => "write32 to ${debugLogAddr.x8}: ${v.x8}");
-    // }
     final offset = addr & 0x1fffffff;
     if (offset < 0x800000) {
       mem32[offset.shr2 & mem32Mask] = v;
-      onRamWrite?.call(offset);
+      decodedCode?.write(offset, 4);
       return;
     }
     _write32Full(addr, v);
@@ -417,11 +418,14 @@ class Bus implements BusR3000 {
       0x1f801824 => mdec.writeControl(v), // mdec control
       _ => addr == 0xfffe0130 // cache control
           ? useScratchPad = v.bit3 && v.bit7
-          : () {
-              write16(addr, v.mask16);
-              write16(addr.inc2, v.shr16.mask16);
-            }(),
+          : _write32Halfwords(addr, v),
     };
+  }
+
+  /// Writes the word [v] as two halfwords.
+  void _write32Halfwords(int addr, int v) {
+    write16(addr, v.mask16);
+    write16(addr.inc2, v.shr16.mask16);
   }
 
   void setIrq(int irqNo) {

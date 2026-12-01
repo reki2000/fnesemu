@@ -88,7 +88,7 @@ class Msf {
       : this.ofFrames((minute * 60 + second) * framesPerSecond + frame);
 
   Msf.ofBcd(int minute, int second, int frame)
-      : this.ofParts(_decodeBcd(minute), _decodeBcd(second), _decodeBcd(frame));
+      : this.ofParts(decodeBcd(minute), decodeBcd(second), decodeBcd(frame));
 
   int frames() => _frames;
 
@@ -105,9 +105,12 @@ class Msf {
 
   (int, int, int) bcd() {
     final (minute, second, frame) = parts();
-    return (_encodeBcd(minute), _encodeBcd(second), _encodeBcd(frame));
+    return (encodeBcd(minute), encodeBcd(second), encodeBcd(frame));
   }
 
-  static int _encodeBcd(int value) => (value ~/ 10).shl4 | value % 10;
-  static int _decodeBcd(int value) => value.shr4 * 10 + value.mask4;
+  /// Encodes [value] as two BCD digits. Values outside 0-99 are not checked.
+  static int encodeBcd(int value) => (value ~/ 10).shl4 | value % 10;
+
+  /// Decodes two BCD digits. Invalid digits are not checked.
+  static int decodeBcd(int value) => value.shr4 * 10 + value.mask4;
 }

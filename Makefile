@@ -1,6 +1,11 @@
 CORE := packages/fnesemu_core
 CPU := $(CORE)/test/cpu
 
+# the Python of the scripts; AGENTS.md recommends a virtual environment: make PYTHON=.venv/bin/python ...
+PYTHON ?= python3
+# the shared benchmark lock of regress-full, also the default of the core tools
+BENCH_LOCK ?= $${TMPDIR:-/tmp}/fnesemu-bench.lock
+
 # the cpu tests: make test-cpu-setup fetches the data into test/cpu/<name>/.build/, and a test without it is skipped
 cpu_test = @if [ -e $(CPU)/$(1)/.build/.ready ]; then $(2); else echo "SKIP $(1): no data (run make test-cpu-setup)"; fi
 
@@ -8,7 +13,7 @@ test-cpu: test-6502 test-z80 test-m68 test-r3000 test-huc6280
 
 test-cpu-setup:
 	@for t in nestest z80_fuse m68k_sst r3000 huc6280; do \
-		if python3 $(CPU)/$$t/setup.py; then touch $(CPU)/$$t/.build/.ready; echo "ready $$t"; \
+		if $(PYTHON) $(CPU)/$$t/setup.py; then touch $(CPU)/$$t/.build/.ready; echo "ready $$t"; \
 		else rm -f $(CPU)/$$t/.build/.ready; echo "setup failed: $$t"; fi; \
 	done
 
@@ -17,10 +22,6 @@ test-6502:
 
 test-z80:
 	$(call cpu_test,z80_fuse,dart run $(CORE)/tool/cpu_test.dart z80 $(CPU)/z80_fuse/.build/tests.in $(CPU)/z80_fuse/.build/tests.expected)
-
-# the 8088 tests of https://github.com/SingleStepTests/8088 (v2) in assets/8088
-test-v30:
-	dart run $(CORE)/tool/cpu_test.dart v30 assets/8088/metadata.json $(wildcard assets/8088/*.json.gz)
 
 test-m68:
 	$(call cpu_test,m68k_sst,dart run $(CORE)/tool/cpu_test.dart m68k $(CPU)/m68k_sst/.build/680x0/68000/v1)
@@ -34,10 +35,10 @@ test-huc6280:
 
 # the end-to-end cases of test/e2e (scripts/e2e.py); make test-e2e-setup fetches or builds their media
 test-e2e:
-	python3 scripts/e2e.py run -j 4
+	$(PYTHON) scripts/e2e.py run -j 4
 
 test-e2e-setup:
-	python3 scripts/e2e.py setup
+	$(PYTHON) scripts/e2e.py setup
 
 test:
 	cd packages/cdrom_image && dart test
@@ -49,10 +50,10 @@ test:
 	flutter test
 
 regress:
-	python3 scripts/regress.py run quick
+	$(PYTHON) scripts/regress.py run quick
 
 regress-full:
-	flock /tmp/claude-1000/fnesemu-bench.lock python3 scripts/regress.py run full
+	flock "$(BENCH_LOCK)" $(PYTHON) scripts/regress.py run full
 
 playvgm:
 	dart run tool/vgmplayer.dart $(VGM)
@@ -66,10 +67,10 @@ format:
 	dart fix --apply --code=prefer_relative_imports,directives_ordering lib
 	dart fix --apply --code=prefer_relative_imports,directives_ordering test
 	cd $(CORE) && dart fix --apply --code=prefer_relative_imports,directives_ordering .
-	cd packages/cdrom_image && dart fix --apply --code=prefer_relative_imports,directives_ordering .
 	cd packages/mp_jit_recompiler && dart fix --apply --code=prefer_relative_imports,directives_ordering .
 	cd packages/mp_pixel_image && dart fix --apply --code=prefer_relative_imports,directives_ordering .
 	cd packages/mp_compute && dart fix --apply --code=prefer_relative_imports,directives_ordering .
 	cd packages/mp_media_decoder && dart fix --apply --code=prefer_relative_imports,directives_ordering lib test
 
-.PHONY: test format regress regress-full
+.PHONY: test-cpu test-cpu-setup test-6502 test-z80 test-m68 test-r3000 test-huc6280 \
+	test-e2e test-e2e-setup test regress regress-full playvgm platform-upgrade format

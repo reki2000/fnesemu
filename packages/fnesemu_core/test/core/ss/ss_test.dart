@@ -7,7 +7,6 @@ import 'package:fnesemu_core/src/sram.dart';
 import 'package:test/test.dart';
 
 import '../../support/fake_cdrom_drive.dart';
-import '../pad_helper.dart';
 
 class _TestCpu extends NullCpu {
   _TestCpu(super.bus, {super.master});
@@ -20,16 +19,6 @@ class _TestCpu extends NullCpu {
 
   @override
   void nmi() => nmiCount++;
-}
-
-class _SliceCpu extends _TestCpu {
-  _SliceCpu(super.bus, {super.master});
-  final budgets = <int>[];
-  @override
-  bool run(int targetClocks) {
-    budgets.add(targetClocks - clocks);
-    return super.run(targetClocks);
-  }
 }
 
 Ss _newSs() {

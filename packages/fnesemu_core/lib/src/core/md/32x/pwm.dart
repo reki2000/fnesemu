@@ -96,15 +96,28 @@ class ExpansionPwm {
     }
   }
 
-  (double, double) sample() {
+  /// the output of the last [sample] call
+  double sampleLeft = 0, sampleRight = 0;
+
+  /// computes the current output into [sampleLeft] and [sampleRight]
+  void sample() {
     final period = (cycle - 1).mask12;
-    if (period == 0) return (0, 0);
-    double convert(int value) => ((value * 2 / period) - 1).clamp(-1.0, 1.0);
-    double route(int mode, int a, int b) =>
-        switch (mode) { 1 => convert(a), 2 => convert(b), _ => 0 };
-    return (
-      route(control.mask2, _left, _right),
-      route(control.shr2.mask2, _right, _left)
-    );
+    if (period == 0) {
+      sampleLeft = sampleRight = 0;
+      return;
+    }
+    sampleLeft = _route(control.mask2, _left, _right, period);
+    sampleRight = _route(control.shr2.mask2, _right, _left, period);
+  }
+
+  static double _route(int mode, int a, int b, int period) => switch (mode) {
+        1 => _convert(a, period),
+        2 => _convert(b, period),
+        _ => 0,
+      };
+
+  static double _convert(int value, int period) {
+    final v = (value * 2 / period) - 1;
+    return v < -1.0 ? -1.0 : (v > 1.0 ? 1.0 : v);
   }
 }

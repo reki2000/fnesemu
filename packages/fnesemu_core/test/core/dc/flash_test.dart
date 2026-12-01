@@ -18,18 +18,6 @@ void main() {
     bus.write8(base + 0x555, command);
   }
 
-  void program(int address, int value) {
-    unlock(0xa0);
-    bus.write8(base + address, value);
-  }
-
-  void erase(int address) {
-    unlock(0x80);
-    bus.write8(base + 0x555, 0xaa);
-    bus.write8(base + 0x2aa, 0x55);
-    bus.write8(base + address, 0x30);
-  }
-
   test('settings blocks take the clock date and keep a valid CRC', () {
     // CRC-16 with polynomial 0x1021, initial 0xffff and inverted output;
     // its standard check value for "123456789" is 0xd64e.

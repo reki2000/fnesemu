@@ -106,6 +106,7 @@ class N64Audio {
       memory.setRange(dmem, dmem + bytes, bus.ram, ram);
     } else {
       bus.ram.setRange(ram, ram + bytes, memory, dmem);
+      bus.decodedCode?.write(ram, bytes);
     }
   }
 

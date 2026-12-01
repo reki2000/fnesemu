@@ -30,8 +30,6 @@ class Ws extends Core {
   static const clockHz = 3072000;
   static const clocksInLine = 256;
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => clockHz;
@@ -96,8 +94,7 @@ class Ws extends Core {
 
   void _flushAudio() {
     if (sound.samples == 0) return;
-    final audio =
-        Float32List.fromList(sound.buffer.sublist(0, sound.samples * 2));
+    final audio = sound.buffer.sublist(0, sound.samples * 2);
     // The SOUND button controls the console speaker independently of games.
     const gains = [0.0, 0.25, 0.5, 1.0];
     final gain = gains[speakerVolume];
@@ -176,6 +173,9 @@ class Ws extends Core {
   void _requireRom() {
     if (crc.isEmpty) throw StateError('WS ROM not loaded');
   }
+
+  @override
+  int get stateMedia => _stateMedia;
 
   @override
   Uint8List saveState() {

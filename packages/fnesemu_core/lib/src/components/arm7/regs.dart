@@ -135,10 +135,11 @@ class Arm7Regs {
   void swapBanks(int oldBank, int newBank) {
     if (oldBank == newBank) return;
     if (oldBank == 1 || newBank == 1) {
-      (oldBank == 1 ? fiqHigh : userHigh).setAll(0, r.sublist(8, 13));
+      // the banks are separate lists from r, so the copies do not overlap
+      (oldBank == 1 ? fiqHigh : userHigh).setRange(0, 5, r, 8);
       r.setRange(8, 13, newBank == 1 ? fiqHigh : userHigh);
     }
-    spLr[oldBank].setAll(0, r.sublist(13, 15));
+    spLr[oldBank].setRange(0, 2, r, 13);
     r.setRange(13, 15, spLr[newBank]);
   }
 

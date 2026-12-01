@@ -64,18 +64,6 @@ class AppSnackBar {
     messenger.showSnackBar(
         SnackBar(content: Text(message), duration: const Duration(seconds: 2)));
   }
-
-  /// shows [message] until [done] completes
-  static void showUntil(String message, Future<void> done) {
-    final messenger = messengerKey.currentState;
-    if (messenger == null) {
-      return;
-    }
-    messenger.hideCurrentSnackBar();
-    final bar = messenger.showSnackBar(SnackBar(
-        content: Text(message), duration: const Duration(minutes: 1)));
-    unawaited(done.whenComplete(bar.close));
-  }
 }
 
 class MyApp extends StatelessWidget {

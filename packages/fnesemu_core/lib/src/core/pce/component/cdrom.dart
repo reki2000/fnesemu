@@ -407,8 +407,6 @@ class PceCdrom {
     _ports[3] |= 0x40;
   }
 
-  static int _bcd(int value) => (value ~/ 10).shl4 | value % 10;
-  static int _unbcd(int value) => value.shr4 * 10 + value.mask4;
   List<int> _bcdTime(Msf time) {
     final (m, s, f) = time.bcd();
     return [m, s, f];
@@ -420,7 +418,7 @@ class PceCdrom {
         return Msf.ofBcd(_command[2], _command[3], _command[4]).frames() -
             cdLbaOffset;
       case 0x80:
-        final track = _unbcd(_command[2]);
+        final track = Msf.decodeBcd(_command[2]);
         return track > disc.trackCount
             ? disc.totalSectors
             : disc.startLba(math.max(1, track));
@@ -508,7 +506,7 @@ class PceCdrom {
         _send([
           _audioPlaying ? 0 : (_audioPaused ? 2 : 3),
           disc.isAudio(track) ? 0 : 4,
-          _bcd(track),
+          Msf.encodeBcd(track),
           1,
           ..._bcdTime(
               Msf.ofFrames(math.max(0, _audioLba - disc.startLba(track)))),
@@ -518,7 +516,7 @@ class PceCdrom {
       case 0xde:
         switch (_command[1]) {
           case 0:
-            _send([1, _bcd(disc.trackCount)]);
+            _send([1, Msf.encodeBcd(disc.trackCount)]);
             break;
           case 1:
             _send(_bcdTime(Msf.ofLba(disc.totalSectors)));
@@ -526,7 +524,7 @@ class PceCdrom {
           case 2:
             final track = _command[2] == 0xaa
                 ? disc.trackCount + 1
-                : math.max(1, _unbcd(_command[2]));
+                : math.max(1, Msf.decodeBcd(_command[2]));
             if (track > disc.trackCount && _command[2] != 0xaa) {
               _error(5, 0x22);
               break;

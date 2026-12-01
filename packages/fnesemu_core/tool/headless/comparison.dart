@@ -11,6 +11,7 @@ final class ComparisonBatch {
 
 /// Runs warmup in fixed order, then rotates and reverses measured batches.
 /// Callbacks own timing boundaries, input, output comparison and core disposal.
+/// [lockPath] defaults to [defaultBenchmarkLock].
 Future<void> runComparison<T>({
   required List<T> variants,
   required int warmupFrames,
@@ -23,7 +24,7 @@ Future<void> runComparison<T>({
   FutureOr<void> Function()? afterWarmup,
   FutureOr<void> Function(ComparisonBatch batch)? afterBatch,
   FutureOr<void> Function()? afterMeasurements,
-  String? lockPath = defaultBenchmarkLock,
+  String? lockPath,
 }) async {
   if (variants.isEmpty ||
       warmupFrames < 0 ||
@@ -41,7 +42,7 @@ Future<void> runComparison<T>({
     await afterWarmupFrame?.call(frame);
   }
   await afterWarmup?.call();
-  final lock = await acquireBenchmarkLock(lockPath);
+  final lock = await acquireBenchmarkLock(lockPath ?? defaultBenchmarkLock);
   try {
     for (var part = 0; part < frames ~/ batchFrames; part++) {
       final batch = ComparisonBatch(

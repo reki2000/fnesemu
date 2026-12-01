@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-const defaultBenchmarkLock = '/tmp/claude-1000/fnesemu-bench.lock';
+/// The shared benchmark lock: `FNESEMU_BENCH_LOCK`, or `fnesemu-bench.lock` in the system temporary directory (`TMPDIR` or `/tmp` on Linux).
+final String defaultBenchmarkLock =
+    Platform.environment['FNESEMU_BENCH_LOCK'] ??
+        '${Directory.systemTemp.path}/fnesemu-bench.lock';
 
 /// Waits for the external start signal or holds flock until released.
 Future<Process?> acquireBenchmarkLock(String? path, {String? syncDir}) async {

@@ -1,10 +1,7 @@
-import 'dart:typed_data';
-
 import 'package:fnesemu_core/src/core/dc/optical_audio.dart';
 import 'package:test/test.dart';
 
 import '../../support/cdda_fixture.dart';
-import '../../support/fake_cdrom_drive.dart';
 
 void main() {
   test('all speed parameter ranges select the four specified nominal rates',
@@ -69,11 +66,4 @@ void main() {
 
 
 
-}
-
-class _PendingDrive extends FakeCdromDrive {
-  _PendingDrive(super.sectors) : super(audioTracks: {1});
-  bool pending = true;
-  @override
-  Uint8List? read(int lba) => pending ? null : super.read(lba);
 }

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../../util/int.dart';
 import '../../util/state.dart';
 import 'bus.dart';
@@ -9,13 +11,13 @@ import 'op_ddfd.dart';
 import 'op_ed.dart';
 
 class Regs {
-  List<int> r8 = List.filled(8, 0); // b,c,d,e,h,l,_,a;
+  final r8 = Int32List(8); // b,c,d,e,h,l,_,a;
 
   int f = 0;
   int i = 0;
   int r = 0;
 
-  List<int> ixiy = List.filled(2, 0);
+  final ixiy = Int32List(2);
 
   int pc = 0;
   int sp = 0;

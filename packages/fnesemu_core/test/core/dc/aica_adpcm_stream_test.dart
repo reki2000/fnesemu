@@ -3,7 +3,6 @@ import 'dart:typed_data';
 import 'package:fnesemu_core/src/core/dc/aica_adpcm_stream.dart';
 import 'package:fnesemu_core/src/core/dc/aica_dsp.dart';
 import 'package:fnesemu_core/src/core/dc/aica_sound.dart';
-import 'package:fnesemu_core/src/core/dc/fault.dart';
 import 'package:fnesemu_core/src/types.dart';
 import 'package:test/test.dart';
 

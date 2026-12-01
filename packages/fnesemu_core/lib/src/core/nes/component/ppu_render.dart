@@ -4,14 +4,9 @@ import '../constants.dart' as hardware;
 import '../mapper/mapper.dart';
 import 'ppu.dart';
 
-class _BG {
-  final int char1;
-  final int char2;
-  final int palette;
-  const _BG({required this.char1, required this.char2, required this.palette});
-}
-
-class _Obj {
+/// A sprite of the current scanline, filled by the renderer. [Ppu] holds
+/// eight of them.
+class PpuObj {
   static const int _unusedIndex = 64;
   bool unused() => index == _unusedIndex;
 
@@ -88,24 +83,13 @@ extension PpuRenderer on Ppu {
     }
   }
 
-  static final objs = [
-    _Obj(),
-    _Obj(),
-    _Obj(),
-    _Obj(),
-    _Obj(),
-    _Obj(),
-    _Obj(),
-    _Obj()
-  ];
-
-  List<_Obj> _fetchObj() {
+  List<PpuObj> _fetchObj() {
     // sprite
     final objBase = objTable() ? 0x1000 : 0;
     final objVSize = objSize16() ? 16 : 8;
 
     for (final obj in objs) {
-      obj.index = _Obj._unusedIndex;
+      obj.index = PpuObj._unusedIndex;
     }
 
     // the ppu fetches sprite patterns whenever rendering is enabled, even if
@@ -194,7 +178,9 @@ extension PpuRenderer on Ppu {
     return readVram(colorBase);
   }
 
-  _BG _fetchBG(int bgBase, int fineY) {
+  // returns the pattern bytes and the palette of the next tile packed in one
+  // int: char1 [7:0], char2 [15:8], palette [17:16]
+  int _fetchBG(int bgBase, int fineY) {
     final nameBase = 0x2000 | vramAddr.mask12;
     final bgChar = readVram(nameBase);
     final patternAddr = bgBase + bgChar * 16 + fineY;
@@ -204,12 +190,12 @@ extension PpuRenderer on Ppu {
         _fetchBGPalette() >> ((vramAddr & 0x02) | (vramAddr.shr4 & 0x04));
     final bgPalette = palette.mask2;
     _wrapAroundX();
-    return _BG(char1: bgChar1, char2: bgChar2, palette: bgPalette);
+    return bgChar1 | bgChar2.shl8 | bgPalette.shl16;
   }
 
   // Resolve sprite ownership once per row. All visible pattern bits still
   // shift, including transparent, hidden and left-edge-clipped pixels.
-  void _prepareSpriteLine(List<_Obj> objs) {
+  void _prepareSpriteLine(List<PpuObj> objs) {
     final line = spriteLine..fillRange(0, 256, 0);
     for (final o in objs) {
       if (o.unused()) continue;
@@ -276,9 +262,9 @@ extension PpuRenderer on Ppu {
     // dot 321-336 of previ line: read the first pattern
     if (rendering) {
       final bg = _fetchBG(bgBase, fineY);
-      bgChar1 = bg.char1.shl8;
-      bgChar2 = bg.char2.shl8;
-      bgPalette = bg.palette;
+      bgChar1 = bg.mask8.shl8;
+      bgChar2 = bg.shr8.mask8.shl8;
+      bgPalette = bg.shr16;
     }
 
     // dot 337-340: 2 dummy nametable fetches, mmc5 detects the start of a
@@ -292,6 +278,7 @@ extension PpuRenderer on Ppu {
     // dot 0:
 
     // dot 1-256: draw each pixel
+    final colorRGBA = _colorRGBA;
     for (int x = 0; x < 256; x++) {
       var bgColorNum = 0;
       var color = color0;
@@ -300,9 +287,9 @@ extension PpuRenderer on Ppu {
       if (rendering) {
         if (xand7 == 0) {
           final bg = _fetchBG(bgBase, fineY);
-          bgChar1 |= bg.char1;
-          bgChar2 |= bg.char2;
-          bgPaletteNext = bg.palette;
+          bgChar1 |= bg.mask8;
+          bgChar2 |= bg.shr8.mask8;
+          bgPaletteNext = bg.shr16;
         }
 
         if (bgVisible && !(bgClipped && x < 8)) {
@@ -328,7 +315,7 @@ extension PpuRenderer on Ppu {
         color = _renderObjPixel(x, bgColorNum, color, spriteClipped && x < 8);
       }
 
-      buffer[row + x] = _colorRGBA[color.mask6];
+      buffer[row + x] = colorRGBA[color.mask6];
     }
 
     // wrap around Y
