@@ -107,7 +107,7 @@ class N64 extends Core {
 
   N64._(this.jit) : bus = N64Bus(ram: jit?.ram) {
     bus.pad = padPort;
-    cpu = Vr4300(bus, registers: jit?.regs, fpu: jit?.fpu);
+    cpu = Vr4300(bus, registers: jit?.regs, fpu: jit?.fpu, cop0: jit?.cop0);
     jit?.attach(cpu, bus);
     if (jit == null) {
       blockRunner = N64DecodedBlockRunner(cpu, bus);

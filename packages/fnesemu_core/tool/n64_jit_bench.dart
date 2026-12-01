@@ -18,7 +18,8 @@ void main(List<String> args) {
             : null;
         if (compiled && jit == null) continue;
         final bus = N64Bus(ram: jit?.ram);
-        final cpu = Vr4300(bus, registers: jit?.regs, fpu: jit?.fpu);
+        final cpu =
+            Vr4300(bus, registers: jit?.regs, fpu: jit?.fpu, cop0: jit?.cop0);
         jit?.attach(cpu, bus);
         final ops = wide
             ? [
