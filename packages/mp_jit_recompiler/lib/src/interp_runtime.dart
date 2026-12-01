@@ -42,6 +42,25 @@ final class IrInterpreterRuntime extends JitRuntime {
     return _helpers.length - 1;
   }
 
+  /// Interprets [function] itself, so that tests check it against
+  /// [fallback].
+  @override
+  int addFunction(IrBlock function, JitHelper fallback) {
+    checkBlock(function);
+    if (function.exits.isNotEmpty || function.term is! IrExitTerm) {
+      throw ArgumentError('A function leaves only through its exit term');
+    }
+    final term = (function.term as IrExitTerm).exit;
+    // A linked exit makes its stores without writing the exit words.
+    final run = IrBlock(function.pc, function.tag, 0, function.insts,
+        IrExitTerm(IrExit(term.reason, term.pc, stores: term.stores, link: true)),
+        function.guards, function.exits);
+    return addHelper((_, __, ___) {
+      _execute(run);
+      return 0;
+    });
+  }
+
   @override
   bool contains(int pc, int tag) => _blocks.containsKey((pc, tag));
 

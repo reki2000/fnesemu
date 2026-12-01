@@ -94,10 +94,17 @@ abstract final class X64Backend {
     return (a.bytes, exitOffset);
   }
 
-  /// compiles [block] to be placed at the native address [base]
-  static List<int> compile(IrBlock block, int base, NativeEnv env) {
+  /// compiles [block] to be placed at the native address [base]. A
+  /// [function] is a helper instead, see [JitRuntime.addFunction]: it is
+  /// called from a block with the pinned registers set, keeps its own frame
+  /// and returns after the stores of its exit term.
+  static List<int> compile(IrBlock block, int base, NativeEnv env,
+      {bool function = false}) {
     if (block.insts.length > maxValues) {
       throw StateError('block too long: ${block.insts.length} values');
+    }
+    if (function && (block.exits.isNotEmpty || block.term is! IrExitTerm)) {
+      throw ArgumentError('A function leaves only through its exit term');
     }
     final a = Assembler();
     final insts = block.insts;
@@ -547,13 +554,34 @@ abstract final class X64Backend {
       a.jmpR(R.rax);
     };
 
+    if (function) {
+      // The calling block keeps its values in its frame, so the function
+      // takes a frame below it; rsp is 16-byte aligned after the sub.
+      if (win64) {
+        for (int p = 4096; p <= frame; p += 4096) {
+          a.movMR(Mem(R.rsp, disp: -p), R.rax);
+        }
+        a.movMR(Mem(R.rsp, disp: -frame), R.rax);
+      }
+      a.aluRI(Alu.sub, R.rsp, frame, w: true);
+      if (win64) {
+        for (var h = 0; h < _homes; h++) {
+          a.movdquMR(Mem(R.rsp, disp: _homeSave + 16 * h), _firstHome + h);
+        }
+      }
+    }
+
     // Entry checks
-    final entryExit = stub(() => exitTo(JitReason.budget, block.pc, block.tag));
-    a.aluMI(Alu.cmp, _ctx(JitCtx.stop), 0);
-    a.jcc(Cc.ne, entryExit);
-    a.aluMI(Alu.cmp, _ctx(JitCtx.budget), 0);
-    a.jcc(Cc.le, entryExit);
-    if (block.guards.isNotEmpty) {
+    final entryExit = function
+        ? null
+        : stub(() => exitTo(JitReason.budget, block.pc, block.tag));
+    if (entryExit != null) {
+      a.aluMI(Alu.cmp, _ctx(JitCtx.stop), 0);
+      a.jcc(Cc.ne, entryExit);
+      a.aluMI(Alu.cmp, _ctx(JitCtx.budget), 0);
+      a.jcc(Cc.le, entryExit);
+    }
+    if (!function && block.guards.isNotEmpty) {
       final invalid =
           stub(() => exitTo(JitReason.invalid, block.pc, block.tag));
       // the guarded words by host address; four adjacent words compare
@@ -607,11 +635,13 @@ abstract final class X64Backend {
         a.jcc(Cc.ne, invalid);
       }
     }
-    if (env.blockEntryFn != 0) {
-      a.movRI64(R.rax, env.blockEntryFn);
-      a.callR(R.rax);
+    if (!function) {
+      if (env.blockEntryFn != 0) {
+        a.movRI64(R.rax, env.blockEntryFn);
+        a.callR(R.rax);
+      }
+      a.aluMI(Alu.sub, _ctx(JitCtx.budget), block.cost);
     }
-    a.aluMI(Alu.sub, _ctx(JitCtx.budget), block.cost);
 
     // the page lookup of the address in eax: rdx = host page or 0,
     // ecx = offset in the page; eax keeps the address
@@ -1491,6 +1521,24 @@ abstract final class X64Backend {
         a.testRR64(R.rdx, R.rdx);
         a.jcc(Cc.e, miss);
         a.jmpR(R.rdx);
+      case IrExitTerm(:final exit) when function:
+        for (final (word, v) in exit.stores) {
+          if (vector(v.index)) {
+            a.movdquRM(0, vectorSlot(v.index));
+            a.movdquMR(_ctx(word), 0);
+            continue;
+          }
+          load(R.rcx, v.index);
+          a.movMR(_ctx(word), R.rcx, w: wide(v.index));
+        }
+        if (win64) {
+          for (var h = 0; h < _homes; h++) {
+            a.movdquRM(_firstHome + h, Mem(R.rsp, disp: _homeSave + 16 * h));
+          }
+        }
+        a.aluRI(Alu.add, R.rsp, frame, w: true);
+        a.movRI(R.rax, 0);
+        a.ret();
       case IrExitTerm(:final exit):
         exitTo(
           exit.reason,

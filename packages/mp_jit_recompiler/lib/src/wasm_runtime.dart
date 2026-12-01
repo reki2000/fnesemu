@@ -362,6 +362,23 @@ final class _WasmRuntime extends JitRuntime
   }
 
   @override
+  int addFunction(IrBlock function, JitHelper fallback) {
+    _checkAlive();
+    checkBlock(function);
+    final bytes =
+        WasmBackend.compile(optimizeIrBlock(function), this, function: true);
+    // Another Wasm function as an import is called directly, without
+    // leaving Wasm as a host helper does.
+    final fn = _instantiate(bytes);
+    _helpers.add(fn);
+    _env['f${_helpers.length + 1}'] = fn;
+    if (_profileFn case final profile?) {
+      _env['f${_helpers.length + 2}'] = profile;
+    }
+    return _helpers.length - 1;
+  }
+
+  @override
   int slotFor(int pc, int tag) => _keys.putIfAbsent(jitKey(pc, tag), () {
         if (_slotCount >= _maxSlots) {
           throw StateError('Wasm JIT link slots exhausted');

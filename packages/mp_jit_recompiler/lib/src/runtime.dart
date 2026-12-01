@@ -331,6 +331,15 @@ abstract class JitRuntime {
         endian == IrEndian.big ? Endian.big : Endian.little);
   }
 
+  /// Adds [function] as a helper that blocks call like the helpers of
+  /// [addHelper], and returns its id. The function computes on the context
+  /// and the memory only: it has no exits and leaves through an
+  /// [IrExitTerm], whose stores it makes and whose reason and target it
+  /// ignores. A runtime that does not compile functions calls [fallback]
+  /// instead, which must behave the same.
+  int addFunction(IrBlock function, JitHelper fallback) =>
+      addHelper(fallback);
+
   /// registers [f] and returns its id for [IrBuilder.call]
   int addHelper(JitHelper f);
 

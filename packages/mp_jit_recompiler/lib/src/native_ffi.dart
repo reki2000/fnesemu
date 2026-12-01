@@ -151,7 +151,7 @@ final class _NativeRuntime extends JitRuntime
         slots: _slots,
         dyn: _dyn,
       );
-      _write(0, bytes);
+      _write(_code, bytes);
       exitStub = _code + exitOffset;
       _codeStart = (bytes.length + 63) & ~63;
       _codeEnd = _codeStart;
@@ -184,7 +184,8 @@ final class _NativeRuntime extends JitRuntime
   static const _stagingSize = 64 << 10;
   int _staging = 0;
 
-  void _write(int offset, List<int> bytes) {
+  /// publishes [bytes] as code at the native address [target]
+  void _write(int target, List<int> bytes) {
     final shared = bytes.length <= _stagingSize;
     if (shared && _staging == 0) _staging = _alloc(_stagingSize);
     final buffer = shared ? _staging : _os.alloc(bytes.length);
@@ -194,7 +195,7 @@ final class _NativeRuntime extends JitRuntime
         buffer,
       ).asTypedList(bytes.length).setAll(0, bytes);
       if (nativeWrite(
-            Pointer<Uint8>.fromAddress(_code + offset),
+            Pointer<Uint8>.fromAddress(target),
             Pointer<Uint8>.fromAddress(buffer),
             bytes.length,
           ) ==
@@ -278,6 +279,37 @@ final class _NativeRuntime extends JitRuntime
     return _helperAddrs.length - 1;
   }
 
+  /// the code of the functions, apart from the blocks, which [clear] drops
+  static const _functionCodeSize = 1 << 20;
+  int _functionCode = 0, _functionCodeEnd = 0;
+
+  @override
+  int addFunction(IrBlock function, JitHelper fallback) {
+    _checkAlive();
+    checkBlock(function);
+    function = optimizeIrBlock(function);
+    if (_functionCode == 0) {
+      _functionCode = _alloc(_functionCodeSize, code: true);
+    }
+    final at = _functionCode + _functionCodeEnd;
+    final bytes = _os.arm64
+        ? Arm64Backend.compile(function, at, this, function: true)
+        : X64Backend.compile(function, at, this, function: true);
+    // a full area leaves the further functions to their fallbacks
+    if (_functionCodeEnd + bytes.length > _functionCodeSize) {
+      return addHelper(fallback);
+    }
+    try {
+      _write(at, bytes);
+    } catch (_) {
+      _failed = true;
+      rethrow;
+    }
+    _functionCodeEnd = (_functionCodeEnd + bytes.length + 15) & ~15;
+    _helperAddrs.add(at);
+    return _helperAddrs.length - 1;
+  }
+
   // NativeEnv
 
   @override
@@ -347,7 +379,7 @@ final class _NativeRuntime extends JitRuntime
           : X64Backend.compile(block, _code + at, this);
     }
     try {
-      _write(at, bytes);
+      _write(_code + at, bytes);
     } catch (_) {
       // A failed protection change may leave existing code non-executable.
       // Keep shared guest buffers alive until their owner disposes the core.

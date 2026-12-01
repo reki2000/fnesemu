@@ -8,6 +8,10 @@ Guest memory is mapped in pages of `1 << pageShift` bytes (4KiB by default) to b
 
 A load or store built with `unmapped:` exits at an unmapped read or write page instead of calling the host, with the address in `JitCtx.faultAddr`. The page lookup is shared with the access. `IrBuilder.guardMapped` checks a page without accessing it. A core can then synchronize clocks and CPU state and execute the instruction in its interpreter. An exit's `stores` write guest registers held in values only on that exit path.
 
+## Helpers and functions
+
+A block calls host helpers registered with `addHelper` through `IrBuilder.call`. `addFunction` registers a function written in the IR, which blocks call in the same way. A function computes on the context and the memory, has no exits and leaves through an `IrExitTerm`, whose stores it makes. The Wasm runtime compiles it to its own module, so the call stays in Wasm. The native runtimes compile it to a host function that takes its own frame and keeps the registers that the calling block keeps across a call; its code lives in an area that `clear` keeps. The IR interpreter runs it. The fallback given with a function is a host helper that behaves the same, for a runtime that does not compile functions or a full code area.
+
 ## Code protection
 
 Guards compare code words at block entry to detect modified code. `JitCodeMemory` additionally owns write protection for translated code pages.
