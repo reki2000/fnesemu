@@ -30,22 +30,32 @@ class Bus implements BusR3000 {
   /// [mem], [rom] and [scratchPad] place the memory in buffers shared with
   /// a recompiler; [scratchPad] may be longer than its 1KiB
   Bus({Uint8List? mem, Uint8List? rom, Uint8List? scratchPad})
-      : this._(mem ?? Uint8List(2 * 1024 * 1024), rom ?? Uint8List(1024 * 512),
-            scratchPad ?? Uint8List(1024));
+      : this._(
+            mem == null
+                ? Uint32List(512 * 1024)
+                : Uint32List.sublistView(mem),
+            mem,
+            rom ?? Uint8List(1024 * 512),
+            scratchPad == null
+                ? Uint32List(256)
+                : Uint32List.sublistView(scratchPad),
+            scratchPad);
 
-  Bus._(this.mem, this.rom, this.scratchPad)
-      : mem32 = Uint32List.sublistView(mem),
-        mem16 = Uint16List.sublistView(mem),
+  // Without a shared buffer the words own the RAM and the scratchpad: most
+  // accesses are 32-bit, and the Web reads a view more slowly than the list
+  // it is a view of.
+  Bus._(this.mem32, Uint8List? mem, this.rom, this.scratchPad32,
+      Uint8List? scratchPad)
+      : mem = mem ?? mem32.buffer.asUint8List(),
         rom32 = Uint32List.sublistView(rom),
-        scratchPad32 = Uint32List.sublistView(scratchPad),
-        scratchPad16 = Uint16List.sublistView(scratchPad);
+        scratchPad = scratchPad ?? scratchPad32.buffer.asUint8List();
 
   final Uint8List mem;
   final Uint32List mem32;
 
   /// the decoded code of the block interpreter, told of every ram write
   DecodedCodeMap? decodedCode;
-  final Uint16List mem16;
+  late final Uint16List mem16 = Uint16List.sublistView(mem);
   static const mem32Mask = 0x7ffff;
 
   final Uint8List rom;
@@ -54,7 +64,7 @@ class Bus implements BusR3000 {
 
   final Uint8List scratchPad;
   final Uint32List scratchPad32;
-  final Uint16List scratchPad16;
+  late final Uint16List scratchPad16 = Uint16List.sublistView(scratchPad);
   static const scratchPad32Mask = 0x3ff;
   bool useScratchPad = false;
 
@@ -246,7 +256,9 @@ class Bus implements BusR3000 {
   void write8(int addr, int v) {
     final offset = addr & segMask[addr.shr29];
     if (offset < 0x00800000) {
-      mem[offset & 0x1fffff] = v;
+      // The mask is needed on the Web, where a byte view of a buffer of
+      // words stores the value without truncating it to a byte.
+      mem[offset & 0x1fffff] = v & 0xff;
       decodedCode?.write(offset, 1);
       return;
     }
@@ -262,7 +274,7 @@ class Bus implements BusR3000 {
       >= _scratchPadStart && < _scratchPadEnd => addr.bit29
           ? _unimpl(sig, "scratchpad alias", addr, value: v)
           : useScratchPad
-              ? scratchPad[offset - _scratchPadStart] = v
+              ? scratchPad[offset - _scratchPadStart] = v & 0xff
               : 0,
       >= 0x1f801000 && < 0x1f802000 => switch (offset & 0x1ffc) {
           >= 0x1000 && < 0x1040 => 0, // memory control
@@ -290,7 +302,7 @@ class Bus implements BusR3000 {
     // fast paths of the two write8 below for aligned ram and scratchpad
     if (!addr.bit0) {
       if (offset < 0x00800000) {
-        mem16[(addr & 0x1fffff).shr1] = v;
+        mem16[(addr & 0x1fffff).shr1] = v & 0xffff;
         decodedCode?.write(addr, 2);
         return;
       }
@@ -300,7 +312,7 @@ class Bus implements BusR3000 {
           return;
         }
         if (useScratchPad) {
-          scratchPad16[(offset - _scratchPadStart).shr1] = v;
+          scratchPad16[(offset - _scratchPadStart).shr1] = v & 0xffff;
         }
         return;
       }

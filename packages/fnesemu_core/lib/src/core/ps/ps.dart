@@ -37,8 +37,10 @@ final _log = DebugLog('ps');
 
 const _fastboot = bool.fromEnvironment("FASTBOOT", defaultValue: false);
 
-/// runs the cpu with the recompiler where the host supports it
-const _jit = bool.fromEnvironment("JIT", defaultValue: defaultCoreJit);
+/// runs the cpu with the recompiler where the host supports it; on the Web the
+/// decoded block runner is faster than the Wasm JIT, so the default stays off
+const _jit =
+    bool.fromEnvironment("JIT", defaultValue: defaultCoreJit && !coreOnWeb);
 
 class Ps extends Core {
   @override

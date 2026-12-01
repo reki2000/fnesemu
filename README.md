@@ -39,7 +39,7 @@ The emulator supports JIT CPU recompilation (`packages/mp_jit_recompiler`) and G
 | macOS (arm64, x64) | ARM64 (x64 uses interpreter) | Metal | JIT runs by default on arm64; open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
 | Android (arm64, x64) | ARM64, x86-64 | Vulkan | JIT runs by default; open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
 | iOS | Interpreter only | Metal | Open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
-| Web | WebAssembly (off by default) | WebGPU | Uses the interpreter by default (pass `--dart-define=WASM_JIT=true` when building to enable Wasm JIT); open 'Core setup' -> 'GPU' -> 'Compute' in a WebGPU-capable browser for GPU compute. |
+| Web | WebAssembly (off by default) | WebGPU | Uses the interpreter by default (pass `--dart-define=WASM_JIT=true` when building to enable Wasm JIT; the PS1 and N64 cores keep their decoded block runners, which are faster there); open 'Core setup' -> 'GPU' -> 'Compute' in a WebGPU-capable browser for GPU compute. |
 
 To compare against the interpreter when building or running from source, pass `--dart-define=JIT=false` for PS1, N64, PS2 and PSP, or the per-core flags `SH2_JIT_32X=false` (32X), `GBA_JIT=false` (GBA) and `DC_JIT=false` (DC). `VU_JIT=false` keeps the PS2 VU0/VU1 micro programs on the interpreter while the EE and IOP stay compiled.
 
