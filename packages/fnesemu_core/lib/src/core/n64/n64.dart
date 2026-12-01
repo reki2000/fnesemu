@@ -150,7 +150,7 @@ class N64 extends Core {
       if (bus.ramRead(code + i * 4, 4) != instructions[i]) return false;
     }
     bus.touchRdram(data, 8);
-    bus.sp.setRange(0, 8, bus.ram, data);
+    bus.sp.setBytes(0, bus.ram, data, 8);
     bus.sp.fillRange(8, 16, 0);
     return true;
   }

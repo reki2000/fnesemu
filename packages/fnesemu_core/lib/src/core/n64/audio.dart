@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
+
 import '../../state.dart';
 import '../../util/int.dart';
 
@@ -103,9 +105,9 @@ class N64Audio {
     }
     bus.touchRdram(ram, bytes);
     if (load) {
-      memory.setRange(dmem, dmem + bytes, bus.ram, ram);
+      memory.setBytes(dmem, bus.ram, ram, bytes);
     } else {
-      bus.ram.setRange(ram, ram + bytes, memory, dmem);
+      bus.ram.setBytes(ram, memory, dmem, bytes);
       bus.decodedCode?.write(ram, bytes);
     }
   }

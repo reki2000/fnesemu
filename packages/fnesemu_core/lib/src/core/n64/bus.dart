@@ -596,7 +596,7 @@ class N64Bus {
           if (dram + 64 > ram.length) throw StateError('SI DMA outside RDRAM');
           touchRdram(dram, 64);
           if (index == 4) {
-            pif.setRange(0, 64, ram, dram);
+            pif.setBytes(0, ram, dram, 64);
             _pifCommands();
           } else {
             _pifCommands(); // A repeated SI read polls the cached controller command again.
