@@ -1,5 +1,6 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
+import 'allegrex.dart';
 import 'vfpu.dart';
 
 /// Lowers instructions with the same state and clock model as Allegrex.step.
@@ -10,7 +11,11 @@ final class AllegrexTranslator {
   static const ctxLinked = ctxLo + 1;
   static const ctxFcc = ctxLinked + 1;
   static const ctxVfpuZeroLanes = ctxFcc + 1;
-  static const ctxFpr = ctxVfpuZeroLanes + 1;
+  static const ctxVcc = ctxVfpuZeroLanes + 1;
+  static const ctxPrefixS = ctxVcc + 1;
+  static const ctxPrefixT = ctxPrefixS + 1;
+  static const ctxPrefixD = ctxPrefixT + 1;
+  static const ctxFpr = ctxPrefixD + 1;
   static const ctxVfpr = ctxFpr + 32;
   static const ctxWords = ctxVfpr + 128;
   static const maxInstructions = 32;
@@ -35,6 +40,19 @@ final class _Block {
       List<IrValue?>.filled(AllegrexTranslator.ctxWords - JitCtx.user, null);
   final _dirty = <int>{};
   int _count = 0;
+
+  // The pending VFPU prefixes, known while translating: a block starts
+  // with the defaults, and a prefix instruction sets one from its
+  // immediate. They are kept in the context too, so that every exit
+  // hands the pending prefixes to the interpreter.
+  int _prefixS = AllegrexState.pfxDefault;
+  int _prefixT = AllegrexState.pfxDefault;
+  int _prefixD = AllegrexState.pfxdDefault;
+
+  bool get _prefixPending =>
+      _prefixS != AllegrexState.pfxDefault ||
+      _prefixT != AllegrexState.pfxDefault ||
+      _prefixD != AllegrexState.pfxdDefault;
 
   _Block(this.t, this.pc) : b = IrBuilder(pc);
 
@@ -79,6 +97,12 @@ final class _Block {
       final word = _fetch(at);
       if (word == null) break;
       if (_isBranch(word)) {
+        // A pending prefix must not reach a chained block, which starts
+        // with the defaults.
+        if (_prefixPending) {
+          return _finish(
+              IrExitTerm(IrExit(AllegrexTranslator.reasonInterpret, at)));
+        }
         if (at + 4 < pageEnd &&
             _count + 2 <= AllegrexTranslator.maxInstructions) {
           return _branch(word, at);
@@ -94,7 +118,10 @@ final class _Block {
       at += 4;
       if (stopAfterStore && _writesMemory(word)) break;
     }
-    return _count == 0 ? null : _finish(IrJump(at));
+    if (_count == 0) return null;
+    return _finish(_prefixPending
+        ? IrExitTerm(IrExit(AllegrexTranslator.reasonInterpret, at))
+        : IrJump(at));
   }
 
   static bool _isBranch(int word) => switch (word >>> 26) {
@@ -316,6 +343,10 @@ final class _Block {
         return true;
       case 0x2f || 0x33:
         return true; // CACHE and PREF
+      case 0x12 || 0x18 || 0x19 || 0x1b || 0x34 || 0x3c:
+        return _vfpu(word, at, before);
+      case 0x37:
+        return _vfpuImmediate(word, before);
       case 0x32 || 0x36 || 0x3a || 0x3e:
         _vectorMemory(word, source(), at, before);
         return true;
@@ -461,6 +492,373 @@ final class _Block {
           b.load(size, address,
               signed: op == 0x20 || op == 0x21, unmapped: replay));
     }
+  }
+
+  /// The values of [count] lanes of a vector operand.
+  List<IrValue> _vector(int operand, int count) => [
+        for (final lane in PspVfpuExec.operandLanes(operand, count))
+          _get(AllegrexTranslator.ctxVfpr + lane),
+      ];
+
+  /// The first [count] lanes of a source operand of [size] lanes as
+  /// [prefix] presents them, or null when the interpreter handles the
+  /// combination. The register lanes read are added to [reads] for the
+  /// caller's check. With [raw] (the bit moves) the constants are their
+  /// single-precision bits; the arithmetic takes only the exact ones.
+  /// With [pipes] (the arithmetic) a lane naming a register lane past
+  /// the size has a quirk left to the interpreter.
+  List<IrValue>? _source(
+      int operand, int size, int prefix, int count, List<IrValue> reads,
+      {bool raw = false, bool pipes = false}) {
+    final lanes = PspVfpuExec.operandLanes(operand, size);
+    final out = <IrValue>[];
+    for (var i = 0; i < count; i++) {
+      final swizzle = prefix >> 2 * i & 3;
+      final abs = prefix >> 8 + i & 1;
+      IrValue value;
+      if (prefix >> 12 + i & 1 != 0) {
+        final index = swizzle + abs * 4;
+        if (!raw && !PspVfpuExec.prefixConstantExact(index)) return null;
+        value = b.c32(PspVfpuExec.prefixConstantBits(index));
+      } else {
+        if (swizzle >= size) {
+          if (pipes) return null;
+          value = b.c32(0);
+        } else {
+          value = _get(AllegrexTranslator.ctxVfpr + lanes[swizzle]);
+          reads.add(value);
+        }
+        if (abs != 0) value = _floatMagnitude(value);
+      }
+      if (prefix >> 16 + i & 1 != 0) value = b.xor(value, b.c32(0x80000000));
+      out.add(value);
+    }
+    return out;
+  }
+
+  /// Whether the destination prefix only masks lanes out of [count],
+  /// with no saturation, which the interpreter applies.
+  bool _plainDestination(int count) {
+    for (var i = 0; i < count; i++) {
+      if (_prefixD >> 8 + i & 1 == 0 && _prefixD >> 2 * i & 3 != 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Nonzero when any of [values] is a denormal, an infinity or a NaN.
+  /// The interpreter flushes denormals and has its own NaN rules, so
+  /// those operands leave compiled code.
+  IrValue _irregular(List<IrValue> values) {
+    var any = b.c32(0);
+    for (final value in values) {
+      final magnitude = _floatMagnitude(value);
+      final normal = b.ltU(
+          b.sub(magnitude, b.c32(0x00800000)), b.c32(0x7f000000));
+      final regular = b.or(normal, b.eq(magnitude, b.c32(0)));
+      any = b.or(any, b.eq(regular, b.c32(0)));
+    }
+    return any;
+  }
+
+  IrValue _wide(IrValue bits) => b.floatConvert(bits);
+
+  /// Writes single-precision [results] to the lanes of [operand] the
+  /// destination prefix does not mask, after leaving for the interpreter
+  /// when [irregular] is set or a written result is a denormal, which
+  /// the interpreter flushes. Then consumes the prefixes.
+  void _writeVector(int operand, List<IrValue> results, IrValue irregular,
+      IrExit replay,
+      {bool raw = false}) {
+    var exit = irregular;
+    for (var i = 0; i < results.length; i++) {
+      if (raw || _prefixD >> 8 + i & 1 != 0) continue;
+      final magnitude = _floatMagnitude(results[i]);
+      exit = b.or(exit, b.ltU(b.sub(magnitude, b.c32(1)), b.c32(0x007fffff)));
+    }
+    b.exitIf(exit, replay);
+    final lanes = PspVfpuExec.operandLanes(operand, results.length);
+    for (var i = 0; i < results.length; i++) {
+      if (_prefixD >> 8 + i & 1 != 0) continue;
+      _set(AllegrexTranslator.ctxVfpr + lanes[i], results[i]);
+    }
+    _consumePrefixes();
+  }
+
+  void _setPrefixes(int s, int t, int d) {
+    _prefixS = s;
+    _prefixT = t;
+    _prefixD = d;
+    _set(AllegrexTranslator.ctxPrefixS, b.c32(s));
+    _set(AllegrexTranslator.ctxPrefixT, b.c32(t));
+    _set(AllegrexTranslator.ctxPrefixD, b.c32(d));
+  }
+
+  void _consumePrefixes() {
+    if (_prefixPending) {
+      _setPrefixes(AllegrexState.pfxDefault, AllegrexState.pfxDefault,
+          AllegrexState.pfxdDefault);
+    }
+    _set(AllegrexTranslator.ctxVfpuZeroLanes, b.c32(0));
+  }
+
+  /// The prefix instructions and VIIM / VFIM. A prefix only updates the
+  /// translator's pending prefixes; the operation that consumes it is
+  /// translated for that immediate value.
+  bool _vfpuImmediate(int word, IrExit? before) {
+    final value = word & 0xfffff;
+    switch (word >>> 23 & 7) {
+      case 0 || 2 || 4:
+        // A prefix in a delay slot would reach the branch target.
+        if (before != null) return false;
+        final func = word >>> 23 & 7;
+        _setPrefixes(func == 0 ? value : _prefixS,
+            func == 2 ? value : _prefixT, func == 4 ? value : _prefixD);
+      case 6 || 7:
+        final lane = PspVfpuExec.operandLanes(word >>> 16 & 0x7f, 1)[0];
+        _set(
+            AllegrexTranslator.ctxVfpr + lane,
+            b.c32(word >>> 23 & 7 == 6
+                ? PspVfpuExec.immediateIntBits(word)
+                : PspVfpuExec.immediateHalfBits(word)));
+      default:
+        return false;
+    }
+    _set(AllegrexTranslator.ctxVfpuZeroLanes, b.c32(0));
+    return true;
+  }
+
+  /// The common VFPU operations, specialised for the pending prefixes,
+  /// which the translator knows from the prefix instructions' immediates.
+  /// [PspJit.run] enters compiled code only with the default prefixes,
+  /// and a block ends with an exit to the interpreter while a prefix is
+  /// pending, so no other prefixes reach compiled code.
+  bool _vfpu(int word, int at, IrExit? before) {
+    final op = word >>> 26;
+    final vd = word & 0x7f, vs = word >>> 8 & 0x7f, vt = word >>> 16 & 0x7f;
+    final n = PspVfpuExec.sizeOfWord(word);
+    final zero = b.c32(0);
+    final reads = <IrValue>[];
+    switch (op) {
+      case 0x12:
+        return _vfpuTransfer(word);
+      case 0x18 || 0x19:
+        final key = op << 4 | (word >>> 23 & 7);
+        if (key != 0x180 &&
+            key != 0x181 &&
+            key != 0x190 &&
+            key != 0x191 &&
+            key != 0x192) {
+          return false;
+        }
+        final List<IrValue> results;
+        if (key == 0x191) {
+          // VDOT sums the products in order from a positive zero, and
+          // the lanes past the size add a positive zero.
+          if (_prefixS != AllegrexState.pfxDefault ||
+              _prefixT != AllegrexState.pfxDefault ||
+              !_plainDestination(1)) {
+            return false;
+          }
+          final a = _vector(vs, n), other = _vector(vt, n);
+          reads
+            ..addAll(a)
+            ..addAll(other);
+          var total = b.c64Parts(0, 0);
+          for (var i = 0; i < n; i++) {
+            total = b.floatBinary(IrOp.floatAdd, total,
+                b.floatBinary(IrOp.floatMul, _wide(a[i]), _wide(other[i])));
+          }
+          if (n < 4) {
+            total = b.floatBinary(IrOp.floatAdd, total, b.c64Parts(0, 0));
+          }
+          results = [b.floatConvert(total)];
+        } else {
+          if (!_plainDestination(n)) return false;
+          final a = _source(vs, n, _prefixS, n, reads, pipes: true);
+          final other = _source(
+              vt, key == 0x192 ? 1 : n, _prefixT, key == 0x192 ? 1 : n, reads,
+              pipes: true);
+          if (a == null || other == null) return false;
+          final binary = switch (key) {
+            0x180 => IrOp.floatAdd,
+            0x181 => IrOp.floatSub,
+            _ => IrOp.floatMul,
+          };
+          results = [
+            for (var i = 0; i < n; i++)
+              b.floatConvert(b.floatBinary(binary, _wide(a[i]),
+                  _wide(other[key == 0x192 ? 0 : i]))),
+          ];
+        }
+        _writeVector(vd, results, _irregular(reads), before ?? _interpret(at));
+        return true;
+      case 0x1b:
+        if (word >>> 23 & 7 != 0) return false;
+        final a = _source(vs, n, _prefixS, n, reads);
+        final other = _source(vt, n, _prefixT, n, reads);
+        if (a == null || other == null) return false;
+        return _vfpuCompare(word & 0x1f, a, other, reads, at, before);
+      case 0x34:
+        final family = word >>> 23 & 7;
+        if (family == 0 && vt <= 2) {
+          // VMOV, VABS and VNEG move the raw bits.
+          if (!_plainDestination(n)) return false;
+          final a = _source(vs, n, _prefixS, n, reads, raw: true)!;
+          _writeVector(
+              vd,
+              [
+                for (final x in a)
+                  switch (vt) {
+                    0 => x,
+                    1 => _floatMagnitude(x),
+                    _ => b.xor(x, b.c32(0x80000000)),
+                  },
+              ],
+              zero,
+              before ?? _interpret(at),
+              raw: true);
+          return true;
+        }
+        if (family == 5 && (word >>> 21 & 3) == 0) {
+          // VI2F reads the register lanes without the source prefix,
+          // exactly in binary64, rounded once.
+          if (!_plainDestination(n)) return false;
+          final scale = b.c64Parts(0, (1023 - (word >>> 16 & 31)) << 20);
+          final results = [
+            for (final x in _vector(vs, n))
+              b.floatConvert(
+                  b.floatBinary(IrOp.floatMul, _intToWide(x), scale)),
+          ];
+          _writeVector(vd, results, zero, before ?? _interpret(at));
+          return true;
+        }
+        return false;
+      case 0x3c:
+        final func = word >>> 23 & 7;
+        if (func < 1 || func > 3) return false;
+        // VTFM and VHTFM: lane i is the dot product of the vector with
+        // line i of the matrix read transposed.
+        final count = func + 1;
+        final homogeneous = n == func;
+        if (!homogeneous && n != count) return false;
+        if (!_plainDestination(count)) return false;
+        final vector = _source(vt, n, _prefixT, n, reads);
+        if (vector == null) return false;
+        final results = <IrValue>[];
+        for (var i = 0; i < count; i++) {
+          var total = b.c64Parts(0, 0);
+          for (var j = 0; j < count; j++) {
+            final m = _get(AllegrexTranslator.ctxVfpr +
+                PspVfpuExec.matrixIndex(vs, j, i));
+            reads.add(m);
+            final term = homogeneous && j == count - 1
+                ? _wide(m)
+                : b.floatBinary(IrOp.floatMul, _wide(m), _wide(vector[j]));
+            total = b.floatBinary(IrOp.floatAdd, total, term);
+          }
+          results.add(b.floatConvert(total));
+        }
+        _writeVector(vd, results, _irregular(reads), before ?? _interpret(at));
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /// A signed word converted exactly to binary64 bits.
+  IrValue _intToWide(IrValue raw) {
+    final biased = b.zext32(b.xor(raw, b.c32(0x80000000)));
+    final encoded = b.or(b.c64Parts(0, 0x43300000), biased);
+    return b.floatBinary(
+        IrOp.floatSub, encoded, b.c64Parts(0x80000000, 0x43300000));
+  }
+
+  /// MFC2, MTC2, CFC2 and MFVC.
+  bool _vfpuTransfer(int word) {
+    final rs = word >>> 21 & 31, rt = word >>> 16 & 31;
+    final reg = (word >>> 11 & 0x1f) | ((word >>> 6 & 3) << 5);
+    final IrValue value;
+    switch (rs) {
+      case 0:
+        value = _get(AllegrexTranslator.ctxVfpr +
+            PspVfpuExec.operandLanes(reg, 1)[0]);
+      case 2:
+        value = (word >>> 11 & 31) == 31
+            ? _get(AllegrexTranslator.ctxVcc)
+            : b.c32(0);
+      case 3:
+        final index = word & 0xff;
+        if (index < 128) {
+          value = _get(AllegrexTranslator.ctxVfpr +
+              PspVfpuExec.operandLanes(index, 1)[0]);
+        } else {
+          value = switch (index) {
+            128 => b.c32(_prefixS),
+            129 => b.c32(_prefixT),
+            130 => b.c32(_prefixD),
+            131 => _get(AllegrexTranslator.ctxVcc),
+            _ => b.c32(-1),
+          };
+          if (index > 131) return false;
+        }
+      case 4:
+        _set(
+            AllegrexTranslator.ctxVfpr + PspVfpuExec.operandLanes(reg, 1)[0],
+            _get(AllegrexTranslator.ctxRegs + rt));
+        _set(AllegrexTranslator.ctxVfpuZeroLanes, b.c32(0));
+        return true;
+      default:
+        return false;
+    }
+    _set(AllegrexTranslator.ctxRegs + rt, value);
+    _set(AllegrexTranslator.ctxVfpuZeroLanes, b.c32(0));
+    return true;
+  }
+
+  /// VCMP: the lane results, any, all and none into the condition codes.
+  bool _vfpuCompare(int cond, List<IrValue> a, List<IrValue> other,
+      List<IrValue> reads, int at, IrExit? before) {
+    final zero = b.c32(0), one = b.c32(1);
+    IrValue equal(IrValue x, IrValue y) => b.or(b.eq(x, y),
+        b.eq(b.or(_floatMagnitude(x), _floatMagnitude(y)), zero));
+    IrValue less(IrValue x, IrValue y) {
+      final negative = b.ltS(x, zero);
+      final mx = _floatMagnitude(x), my = _floatMagnitude(y);
+      final sameSign = b.select(negative, b.ltU(my, mx), b.ltU(mx, my));
+      final result =
+          b.select(b.ltS(b.xor(x, y), zero), negative, sameSign);
+      return b.and(result, b.ne(b.or(mx, my), zero));
+    }
+
+    var bits = zero;
+    for (var i = 0; i < a.length; i++) {
+      final x = a[i], y = other[i];
+      final lane = switch (cond) {
+        1 => equal(x, y),
+        2 => less(x, y),
+        3 => b.or(less(x, y), equal(x, y)),
+        4 || 13 || 14 || 15 => one,
+        5 => b.xor(equal(x, y), one),
+        6 => b.or(less(y, x), equal(x, y)),
+        7 => less(y, x),
+        8 => b.eq(_floatMagnitude(x), zero),
+        12 => b.ne(_floatMagnitude(x), zero),
+        _ => zero,
+      };
+      bits = b.or(bits, b.shl(lane, b.c32(i)));
+    }
+    b.exitIf(_irregular(reads), before ?? _interpret(at));
+    final any = b.ne(bits, zero);
+    final all = b.eq(bits, b.c32((1 << a.length) - 1));
+    _set(
+        AllegrexTranslator.ctxVcc,
+        b.or(
+            b.or(bits, b.shl(any, b.c32(4))),
+            b.or(b.shl(all, b.c32(5)), b.shl(b.xor(any, one), b.c32(6)))));
+    _consumePrefixes();
+    return true;
   }
 
   void _vectorMemory(int word, IrValue base, int at, IrExit? before) {
