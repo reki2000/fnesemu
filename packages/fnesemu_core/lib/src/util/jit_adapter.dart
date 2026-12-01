@@ -1,9 +1,9 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 /// Whether cores enable JIT recompilation by default on this platform.
-/// Disabled on the Web unless `--dart-define=WASM_JIT=true` is passed.
+/// On the Web `--dart-define=WASM_JIT=false` turns it off.
 const defaultCoreJit = !bool.fromEnvironment('dart.library.js_interop') ||
-    bool.fromEnvironment('WASM_JIT');
+    bool.fromEnvironment('WASM_JIT', defaultValue: true);
 
 /// Whether the code runs on the Web.
 const coreOnWeb = bool.fromEnvironment('dart.library.js_interop');
