@@ -674,7 +674,7 @@ class CompiledApp {
       mC: Object.is,
       mD: () => new TextDecoder("utf-8", {fatal: false}),
       mE: x0 => x0.y,
-      mF: Function.prototype.call.bind(DataView.prototype.setBigInt64),
+      mF: Function.prototype.call.bind(DataView.prototype.getBigInt64),
       mG: (x0,x1) => { x0.placeholder = x1 },
       mH: (x0,x1) => new Intl.Segmenter(x0,x1),
       mI: (o, t) => typeof o === t,
@@ -691,7 +691,7 @@ class CompiledApp {
         }
       },
       nE: x0 => x0.x,
-      nF: Function.prototype.call.bind(DataView.prototype.getBigInt64),
+      nF: Function.prototype.call.bind(DataView.prototype.setBigInt64),
       nG: (x0,x1) => { x0.autocomplete = x1 },
       nH: x0 => x0.Segmenter,
       nI: x0 => x0.keyPath,
