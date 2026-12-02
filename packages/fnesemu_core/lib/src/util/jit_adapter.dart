@@ -1,9 +1,8 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
-/// Whether cores enable JIT recompilation by default on this platform.
-/// On the Web `--dart-define=WASM_JIT=false` turns it off.
-const defaultCoreJit = !bool.fromEnvironment('dart.library.js_interop') ||
-    bool.fromEnvironment('WASM_JIT', defaultValue: true);
+/// Whether cores enable JIT recompilation by default.
+/// `--dart-define=USE_JIT=false` turns it off for every core.
+const defaultCoreJit = bool.fromEnvironment('USE_JIT', defaultValue: true);
 
 // The skeleton every core's JIT adapter shares: a runtime, the driver that
 // translates and runs its blocks, and the suspend, compiled-clock, reset

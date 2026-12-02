@@ -18,7 +18,7 @@ This document records what each core currently does with the recompiler: default
 | PS2 | VU1 and VU0 micro code (`core/ps2/jit`) | enabled with the EE frontend | Whole micro programs with the interpreter's pair timing |
 | PSP | Allegrex (`core/psp/allegrex_translator.dart`, adapter `core/psp/psp_jit.dart`) | enabled on supported hosts | Shared registers and memory |
 
-"Supported hosts" are native hosts with a compiled backend and the Web. The default comes from `defaultCoreJit` in `fnesemu_core/lib/src/util/jit_adapter.dart`: on the Web the cores use the Wasm JIT unless the build passes `--dart-define=WASM_JIT=false`. A host without an available compiled backend uses the interpreter. `JIT=false` selects the interpreter for PS1, N64, PS2 and PSP, `VU_JIT=false` selects the PS2 VU interpreter alone, and `JIT=true` enables SS recompilation. `SH2_JIT_32X=false`, `GBA_JIT=false` and `DC_JIT=false` select the 32X, GBA and DC interpreters. `PS_TRACE=true` disables PS1 recompilation.
+"Supported hosts" are native hosts with a compiled backend and the Web. The default comes from `defaultCoreJit` in `fnesemu_core/lib/src/util/jit_adapter.dart`: the cores use the JIT on native hosts and the Wasm JIT on the Web unless the build passes `--dart-define=USE_JIT=false`. A host without an available compiled backend uses the interpreter. `JIT=false` selects the interpreter for PS1, N64, PS2 and PSP, `VU_JIT=false` selects the PS2 VU interpreter alone, and `JIT=true` enables SS recompilation. `SH2_JIT_32X=false`, `GBA_JIT=false` and `DC_JIT=false` select the 32X, GBA and DC interpreters. `PS_TRACE=true` disables PS1 recompilation.
 
 Without a JIT, PS1 and N64 run guest code through the plain interpreter, and so does PS1 tracing (`PS_TRACE=true`).
 

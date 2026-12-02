@@ -26,7 +26,7 @@ The emulator supports JIT CPU recompilation (`packages/mp_jit_recompiler`) and G
 
 | Feature | Cores | Default |
 |---|---|---|
-| JIT | PS1 (R3000), N64 (VR4300), 32X (SH-2), GBA (ARM7TDMI), PS2 (R5900, IOP, VU0/VU1), DC (SH-4, ARM7DI), PSP (Allegrex) | Enabled on supported native hosts and on the Web; build with `--dart-define=WASM_JIT=false` to use the interpreter on the Web |
+| JIT | PS1 (R3000), N64 (VR4300), 32X (SH-2), GBA (ARM7TDMI), PS2 (R5900, IOP, VU0/VU1), DC (SH-4, ARM7DI), PSP (Allegrex) | Enabled on supported native hosts and on the Web; build with `--dart-define=USE_JIT=false` to use the interpreters |
 | JIT (optional) | SS (SH-2) | Disabled (`--dart-define=JIT=true`) |
 | GPU compute | N64 (RDP), PS2 (GS), DC (GPU), PSP (GE) | Software (switchable in UI) |
 
@@ -39,7 +39,7 @@ The emulator supports JIT CPU recompilation (`packages/mp_jit_recompiler`) and G
 | macOS (arm64, x64) | ARM64 (x64 uses interpreter) | Metal | JIT runs by default on arm64; open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
 | Android (arm64, x64) | ARM64, x86-64 | Vulkan | JIT runs by default; open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
 | iOS | Interpreter only | Metal | Open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
-| Web | WebAssembly | WebGPU | Uses the Wasm JIT by default (pass `--dart-define=WASM_JIT=false` when building to use the interpreter); open 'Core setup' -> 'GPU' -> 'Compute' in a WebGPU-capable browser for GPU compute. |
+| Web | WebAssembly | WebGPU | Uses the Wasm JIT by default (pass `--dart-define=USE_JIT=false` when building to use the interpreters); open 'Core setup' -> 'GPU' -> 'Compute' in a WebGPU-capable browser for GPU compute. |
 
 To compare against the interpreter when building or running from source, pass `--dart-define=JIT=false` for PS1, N64, PS2 and PSP, or the per-core flags `SH2_JIT_32X=false` (32X), `GBA_JIT=false` (GBA) and `DC_JIT=false` (DC). `VU_JIT=false` keeps the PS2 VU0/VU1 micro programs on the interpreter while the EE and IOP stay compiled.
 
@@ -102,7 +102,7 @@ dependency rules.
 
 ### Recompiler
 
-On native hosts, some CPUs use `packages/mp_jit_recompiler` by default, translating guest code to x86-64 on Linux, Android and Windows x64 hosts, or to ARM64 on macOS, Linux, Windows and Android ARM64 hosts. On the Web, the same cores translate guest code to WebAssembly by default, both with `flutter build web --wasm` and when the app is compiled to JavaScript, except N64, which keeps its decoded block runner (`defaultCoreJit` in `packages/fnesemu_core/lib/src/util/jit_adapter.dart`). Build with `--dart-define=WASM_JIT=false` to use the interpreter there. Build or run with `--dart-define=JIT=false` (or `SH2_JIT_32X=false`, `GBA_JIT=false`, `DC_JIT=false`, `VU_JIT=false`) to use the interpreter explicitly, or `--dart-define=JIT=true` to enable SS recompilation. Unsupported hosts, browser policies that prohibit compiling Wasm, and `PS_TRACE=true` builds keep the interpreter automatically. Without the JIT, N64 runs guest code through a pre-decoded basic-block interpreter. See `packages/mp_jit_recompiler/README.md` and `packages/mp_compute/README.md` for backend and build details.
+On native hosts, some CPUs use `packages/mp_jit_recompiler` by default, translating guest code to x86-64 on Linux, Android and Windows x64 hosts, or to ARM64 on macOS, Linux, Windows and Android ARM64 hosts. On the Web, the same cores translate guest code to WebAssembly by default, both with `flutter build web --wasm` and when the app is compiled to JavaScript (`defaultCoreJit` in `packages/fnesemu_core/lib/src/util/jit_adapter.dart`). Build or run with `--dart-define=USE_JIT=false` to use the interpreters of every core. Build or run with `--dart-define=JIT=false` (or `SH2_JIT_32X=false`, `GBA_JIT=false`, `DC_JIT=false`, `VU_JIT=false`) to use the interpreter explicitly, or `--dart-define=JIT=true` to enable SS recompilation. Unsupported hosts, browser policies that prohibit compiling Wasm, and `PS_TRACE=true` builds keep the interpreter automatically. See `packages/mp_jit_recompiler/README.md` and `packages/mp_compute/README.md` for backend and build details.
 
 Device accesses and writes to translated RAM pages return to the interpreter before the instruction executes, preserving device clocks, interrupts and self-modifying code. Ordinary RAM accesses remain native. A debugger step that stops at a branch delay slot completes that slot before entering compiled code.
 
