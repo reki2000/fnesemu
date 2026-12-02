@@ -181,6 +181,10 @@ class N64Graphics {
   N64RdpCompute? _compute;
   _PendingStream? _pendingStream;
 
+  /// The triangles that the current display list command has drawn, and
+  /// those that it skips because it drew them before a pause.
+  int _trianglesDone = 0, _skipTriangles = 0;
+
   Future<void>? get computeWait => _compute?.computeWait;
   bool get waitsForCompute => _compute?.waitsForCompute ?? false;
   bool get waitRequested => _compute?.waitRequested ?? false;
@@ -553,16 +557,17 @@ class N64Graphics {
       _compute?.beginStream();
       _displayListLoop(pending.pc, pending.returns, pending.commands,
           pending.defer, pending.isTask,
-          secondTri: pending.secondTri);
+          skipTriangles: pending.triangles);
     }
   }
 
+  /// Pauses before the command at [pc]. It runs again on resume, and skips
+  /// the triangles that it has drawn so far.
   void _pauseDisplayList(
-      int pc, List<int> returns, int commands, bool defer, bool isTask,
-      {bool secondTri = false}) {
+      int pc, List<int> returns, int commands, bool defer, bool isTask) {
     _pendingStream =
         _PendingStream.displayList(pc, returns, commands, defer, isTask)
-          ..secondTri = secondTri;
+          ..triangles = _trianglesDone;
     if (isTask) bus.taskPending = true;
     _compute?.endStream();
   }
@@ -581,11 +586,14 @@ class N64Graphics {
 
   void _displayListLoop(int pc, List<int> returns, int commands, bool defer,
       bool isTask,
-      {bool secondTri = false}) {
+      {int skipTriangles = 0}) {
     var paused = false;
+    final first = commands;
     try {
       for (; commands < 100000; commands++) {
         final commandPc = pc;
+        _skipTriangles = commands == first ? skipTriangles : 0;
+        _trianglesDone = 0;
         final w0 = u(pc, 4), w1 = u(pc + 4, 4), op = w0.shr24;
         if (waitsForCompute) {
           paused = true;
@@ -617,20 +625,13 @@ class N64Graphics {
             case 0x05:
               drawIndices(w0, 2);
             case 0x06 || 0x07:
-              if (!secondTri) drawIndices(w0, 2);
+              drawIndices(w0, 2);
               if (waitsForCompute) {
                 paused = true;
                 _pauseDisplayList(commandPc, returns, commands, defer, isTask);
                 return;
               }
-              secondTri = false;
               drawIndices(w1, 2);
-              if (waitsForCompute) {
-                paused = true;
-                _pauseDisplayList(commandPc, returns, commands, defer, isTask,
-                    secondTri: true);
-                return;
-              }
             case 0xd7:
               activeTile = w0.shr8.mask3;
               textureOn = w0.shr1.mask7 != 0;
@@ -792,20 +793,13 @@ class N64Graphics {
           case 0xbf:
             drawIndices(w1, extended ? 2 : 10);
           case 0xb1:
-            if (!secondTri) drawIndices(w0, 2);
+            drawIndices(w0, 2);
             if (waitsForCompute) {
               paused = true;
               _pauseDisplayList(commandPc, returns, commands, defer, isTask);
               return;
             }
-            secondTri = false;
             drawIndices(w1, 2);
-            if (waitsForCompute) {
-              paused = true;
-              _pauseDisplayList(commandPc, returns, commands, defer, isTask,
-                  secondTri: true);
-              return;
-            }
           case 0xbe:
             break; // CULLDL is an optional visibility optimization.
           case 0xb4:
@@ -1066,6 +1060,14 @@ class N64Graphics {
 
   void triangle(N64Vertex a, N64Vertex b, N64Vertex c) {
     if (!rasterize) return;
+    // A command that resumes after a wait skips the triangles of its fans
+    // that it has drawn.
+    if (_skipTriangles > 0) {
+      _skipTriangles--;
+      _trianglesDone++;
+      return;
+    }
+    _trianglesDone++;
     final ca = a.clip, cb = b.clip, cc = c.clip;
     final wA = ca.w, wB = cb.w, wC = cc.w;
     if (wA.abs() < 1e-9 || wB.abs() < 1e-9 || wC.abs() < 1e-9) return;
@@ -1112,7 +1114,11 @@ class N64Graphics {
         return;
       }
       _flushRectangles();
-      if (waitsForCompute) return;
+      if (waitsForCompute) {
+        // drawn after the wait
+        _trianglesDone--;
+        return;
+      }
       if (depthWrite) {
         _compute?.invalidateDepth();
       } else if (depthTest) {
@@ -2215,7 +2221,7 @@ class _PendingStream {
 
   final bool isTask, isCommands, defer;
   final int address, ucodeData, ucodeSize, end;
-  bool started, secondTri = false;
-  int pc, commands;
+  bool started;
+  int pc, commands, triangles = 0;
   final List<int> returns;
 }

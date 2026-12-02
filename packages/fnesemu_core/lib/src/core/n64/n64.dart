@@ -19,7 +19,6 @@ import '../../video_debug.dart';
 import 'audio.dart';
 import 'bus.dart';
 import 'cpu.dart';
-import 'decoded_block_runner.dart';
 import 'disasm.dart';
 import 'graphics.dart';
 import 'jit/n64_jit.dart';
@@ -65,7 +64,6 @@ class N64 extends Core {
   final N64Bus bus;
   late final Vr4300 cpu;
   final N64Jit? jit;
-  N64DecodedBlockRunner? blockRunner;
   @override
   Iterable<JitDiagnostics> get jitDiagnostics =>
       jit == null ? const [] : [jit!.diagnostics];
@@ -82,11 +80,9 @@ class N64 extends Core {
   int get jitClocks => jit?.compiledClocks ?? 0;
   late final graphics = N64Graphics(bus);
   late final audio = N64Audio(bus);
-  /// On the Web the default stays off, as the decoded block runner is faster
-  /// there than the Wasm JIT.
   N64(
       {bool jit = const bool.fromEnvironment('JIT',
-          defaultValue: defaultCoreJit && !coreOnWeb),
+          defaultValue: defaultCoreJit),
       bool jitStatistics = const bool.fromEnvironment('N64_JIT_STATS'),
       int? compileThreshold,
       int? maxBlockInstructions,
@@ -107,11 +103,8 @@ class N64 extends Core {
 
   N64._(this.jit) : bus = N64Bus(ram: jit?.ram) {
     bus.pad = padPort;
-    cpu = Vr4300(bus, registers: jit?.regs, fpu: jit?.fpu);
+    cpu = Vr4300(bus, registers: jit?.regs, fpu: jit?.fpu, cop0: jit?.cop0);
     jit?.attach(cpu, bus);
-    if (jit == null) {
-      blockRunner = N64DecodedBlockRunner(cpu, bus);
-    }
     bus.onRdramWatch = jit?.watchRdram;
     bus.onRdramUnwatch = jit?.unwatchRdram;
     bus.onDp = (start, end) => graphics.commands(start, end, defer: true);
@@ -150,7 +143,7 @@ class N64 extends Core {
       if (bus.ramRead(code + i * 4, 4) != instructions[i]) return false;
     }
     bus.touchRdram(data, 8);
-    bus.sp.setRange(0, 8, bus.ram, data);
+    bus.sp.setBytes(0, bus.ram, data, 8);
     bus.sp.fillRange(8, 16, 0);
     return true;
   }
@@ -194,8 +187,6 @@ class N64 extends Core {
     if (rom == null) throw StateError('N64 ROM not loaded');
     graphics.syncCompute();
     jit?.reset();
-    // The RAM is cleared and loaded below without reporting the writes.
-    blockRunner?.invalidateAll();
     bus.reset();
     graphics.reset();
     audio.reset();
@@ -286,8 +277,6 @@ class N64 extends Core {
         jit!.recordCpuFallback();
         cpu.step();
       }
-    } else if (!step && compiled && blockRunner != null) {
-      if (!blockRunner!.run(_batchBudget)) cpu.step();
     } else {
       cpu.step();
     }
@@ -367,7 +356,6 @@ class N64 extends Core {
     graphics.syncCompute();
     // Compiled blocks and code protection belong to the replaced memory.
     jit?.reset();
-    blockRunner?.invalidateAll();
     s.section('n64');
     _nextLine = s.int64();
     _frame = s.int64();

@@ -18,9 +18,9 @@ This document records what each core currently does with the recompiler: default
 | PS2 | VU1 and VU0 micro code (`core/ps2/jit`) | enabled with the EE frontend | Whole micro programs with the interpreter's pair timing |
 | PSP | Allegrex (`core/psp/allegrex_translator.dart`, adapter `core/psp/psp_jit.dart`) | enabled on supported hosts | Shared registers and memory |
 
-"Supported hosts" are native hosts with a compiled backend and the Web. The default comes from `defaultCoreJit` in `fnesemu_core/lib/src/util/jit_adapter.dart`: on the Web the cores use the Wasm JIT unless the build passes `--dart-define=WASM_JIT=false`, and N64 keeps its decoded block runner there. A host without an available compiled backend uses the interpreter. `JIT=false` selects the interpreter for PS1, N64, PS2 and PSP, `VU_JIT=false` selects the PS2 VU interpreter alone, and `JIT=true` enables SS recompilation. `SH2_JIT_32X=false`, `GBA_JIT=false` and `DC_JIT=false` select the 32X, GBA and DC interpreters. `PS_TRACE=true` disables PS1 recompilation.
+"Supported hosts" are native hosts with a compiled backend and the Web. The default comes from `defaultCoreJit` in `fnesemu_core/lib/src/util/jit_adapter.dart`: the cores use the JIT on native hosts and the Wasm JIT on the Web unless the build passes `--dart-define=USE_JIT=false`. A host without an available compiled backend uses the interpreter. `JIT=false` selects the interpreter for PS1, N64, PS2 and PSP, `VU_JIT=false` selects the PS2 VU interpreter alone, and `JIT=true` enables SS recompilation. `SH2_JIT_32X=false`, `GBA_JIT=false` and `DC_JIT=false` select the 32X, GBA and DC interpreters. `PS_TRACE=true` disables PS1 recompilation.
 
-Without a JIT, N64 runs guest code through a pre-decoded basic-block interpreter (`core/n64/decoded_block_runner.dart`) that uses the interpreter's registers and memory and tracks decoded code with `DecodedCodeMap` (`util/decoded_code_map.dart`). It is interpretation, does not use the recompiler and does not count as JIT usage; see the [architecture](../../../ARCHITECTURE.md#package-interfaces). PS1 without a JIT and PS1 tracing (`PS_TRACE=true`) use the plain interpreter.
+Without a JIT, PS1 and N64 run guest code through the plain interpreter, and so does PS1 tracing (`PS_TRACE=true`).
 
 Changing a default needs the evidence described in the [performance guide](performance.md#changing-a-default), and this table must then be updated.
 
@@ -40,11 +40,11 @@ N64 blocks use native i64 values, big-endian memory, and register and FPU views 
 
 ### Integer coverage
 
-Besides the integer ALU, shifts, branches and aligned memory access, the frontend translates MULT, MULTU, MFHI, MFLO, MTHI and MTLO. HI and LO live in the register storage that the interpreter shares (`N64Registers`), so exits and the interpreter see them without copying. The 64-bit multiplies and COP0 moves still use the CPU fallback. DIV/DIVU and DDIV/DDIVU now translate through the shared IR, preserving HI/LO zero-divisor and overflow behavior.
+Besides the integer ALU, shifts, branches and aligned memory access, the frontend translates MULT, MULTU, MFHI, MFLO, MTHI and MTLO. HI and LO live in the register storage that the interpreter shares (`N64Registers`), so exits and the interpreter see them without copying. The COP0 registers also live in the context that the CPU shares. MFC0 and DMFC0 of registers other than Count and Cause translate to context loads, and MTC0 of Status to a store; MTC0 of Status leaves for the CPU first when it changes the FR, CU1, KSU, ERL or EXL bits or lets a pending interrupt in. The 64-bit multiplies and the other COP0 moves still use the CPU fallback. DIV/DIVU and DDIV/DDIVU now translate through the shared IR, preserving HI/LO zero-divisor and overflow behavior.
 
 ### COP1 coverage
 
-The default native path supports transfers, aligned memory access, branches, ADD/SUB/MUL, finite C.EQ/C.LT/C.LE comparisons, supported word rounding and conversion, CVT.S from double and CVT.D from single. Nonfinite operands, out-of-range word conversions and unsupported rounding modes use CPU fallback. Additional architectural floating-point exceptions and rounding modes are not implemented.
+The default native path supports transfers, aligned memory access, branches, ADD/SUB/MUL/DIV/SQRT/ABS/MOV/NEG, finite C.EQ/C.LT/C.LE comparisons, supported word rounding and conversion, CVT.S and CVT.D from word, CVT.S from double and CVT.D from single. A word converts exactly to binary64 through the bits of 2^52 + 2^31 + word. Nonfinite operands, zero divisors, negative square roots, out-of-range word conversions and unsupported rounding modes use CPU fallback. Additional architectural floating-point exceptions and rounding modes are not implemented.
 
 `--jit-cop1 off|transfers|native|helpers` selects the coverage in `core_headless`; `helpers` uses Dart arithmetic callbacks. The `N64` constructor parameters `jitCop1`, `jitNativeFpu` and `jitFpu` select the same coverage for tests and tools; there are no build defines for them. Untaken branch-likely continuations use linked precise exits after snapshot stores and cost refunds.
 

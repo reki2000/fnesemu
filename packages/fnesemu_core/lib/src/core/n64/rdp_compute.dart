@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
+
 import '../../compute_sink.dart';
 import 'bus.dart';
 import 'rdp_compute_shader.dart';
@@ -385,7 +387,7 @@ class N64RdpCompute {
     final base = _inputUsed;
     for (final row in rowOffsets.entries) {
       final at = base * 4 + row.value;
-      _inputBytes.setRange(at, at + rowBytes, bus.ram, row.key);
+      _inputBytes.setBytes(at, bus.ram, row.key, rowBytes);
     }
     _inputUsed += words;
     _params[p + 5] = size;
@@ -422,7 +424,7 @@ class N64RdpCompute {
     final pixels = Uint32List.sublistView(_pixels, 0, words);
     final snapshot = Uint8List.view(pixels.buffer, 4, length);
     pixels[0] = 0;
-    snapshot.setRange(0, length, ram, start);
+    snapshot.setBytes(0, ram, start, length);
 
     _growInput(40 + columns.length + rows.length);
     final params = _params;
@@ -458,7 +460,6 @@ class N64RdpCompute {
       _program.read(1, 0, pixels);
       if (pixels[0] != count) return false;
       ram.setRange(start, end, snapshot);
-      bus.decodedCode?.write(start, end - start);
       return true;
     } on Exception {
       enabled = false;
@@ -473,7 +474,8 @@ class N64RdpCompute {
     if (_tmemVersion != tmemVersion) {
       _tmemVersion = tmemVersion;
       _tmemBase = _inputUsed;
-      _inputBytes.setRange(_inputUsed * 4, _inputUsed * 4 + _tmemBytes, tmem);
+      _bytesToWords(
+          _input, _inputUsed * 4, ByteData.sublistView(tmem), 0, _tmemBytes);
       _inputUsed += _tmemWords;
     }
     return _tmemBase;
@@ -781,7 +783,6 @@ class N64RdpCompute {
       }
       if (_depth != null) invalidateDepth();
       invalidateColor();
-      final bytes = Uint8List.view(pixels.buffer);
       var clear = 0;
       for (var i = 0; i < count; i++) {
         final rect = _rects[i], p = i * _paramWords;
@@ -792,7 +793,7 @@ class N64RdpCompute {
           clear = nextClear;
         }
         if (mode == 0) {
-          _storeFill(rect, bytes, _params[p + 8] * 4, _params[p] * 4);
+          _storeFill(rect, pixels, _params[p + 8] * 4, _params[p] * 4);
         } else {
           _storeMasked(rect, pixels, _params[p + 8]);
         }
@@ -995,8 +996,8 @@ class N64RdpCompute {
   }
 
   void _loadPackedColorTiles(int count, N64RdpRect target) {
-    final bytes = Uint8List.view(_tileSeeds.buffer);
-    final ram = bus.ram;
+    final seeds = _tileSeeds;
+    final ram = bus.ram, data = bus.ramData;
     for (var i = 0, dst = 0; i < count; i++) {
       final slot = _tileHeader + i * _tileWords;
       final x = _tiles[slot], y = _tiles[slot + 1];
@@ -1005,7 +1006,7 @@ class N64RdpCompute {
       for (var dy = 0; dy < _tileSide; dy++, dst += _tileSide * 2,
           src += target.stride * 2) {
         final length = math.min(rowBytes, ram.length - src) & ~1;
-        if (length > 0) bytes.setRange(dst, dst + length, ram, src);
+        if (length > 0) _bytesToWords(seeds, dst, data, src, length);
       }
     }
   }
@@ -1084,8 +1085,8 @@ class N64RdpCompute {
     }
   }
 
-  void _storeFill(N64RdpRect rect, Uint8List bytes, int src, int pitch) {
-    final ram = bus.ram, pixelBytes = rect.pixelBytes;
+  void _storeFill(N64RdpRect rect, Uint32List pixels, int src, int pitch) {
+    final ram = bus.ram, data = bus.ramData, pixelBytes = rect.pixelBytes;
     final width = rect.width * pixelBytes, stride = rect.stride * pixelBytes;
     var dst = rect.start;
     for (var y = 0; y < rect.height; y++, src += pitch, dst += stride) {
@@ -1093,8 +1094,7 @@ class N64RdpCompute {
       if (remaining <= 0) break;
       final length =
           remaining < width ? remaining ~/ pixelBytes * pixelBytes : width;
-      ram.setRange(dst, dst + length, bytes, src);
-      bus.decodedCode?.write(dst, length);
+      _wordsToBytes(data, dst, pixels, src, length);
     }
   }
 
@@ -1122,5 +1122,42 @@ class N64RdpCompute {
       bus.unwatchRdram();
     }
     _program.dispose();
+  }
+}
+
+// Byte copies between a word list and RDRAM or TMEM, a word at a time. On
+// the Web, a byte copy into a byte view of a word list, or from a host list
+// into the RDRAM of the JIT, takes a slow path for each element. The words
+// hold their bytes in little-endian order, as the hosts do.
+
+/// Copies [length] bytes of [src] from [at] into [words] from the byte
+/// [to], a multiple of 4.
+void _bytesToWords(Uint32List words, int to, ByteData src, int at, int length) {
+  var w = to >> 2;
+  final end = at + (length & ~3);
+  for (; at < end; at += 4) {
+    words[w++] = src.getUint32(at, Endian.little);
+  }
+  final rest = length & 3;
+  if (rest == 0) return;
+  var word = words[w];
+  for (var i = 0; i < rest; i++) {
+    final shift = i * 8;
+    word = word & ~(0xff << shift) | src.getUint8(at + i) << shift;
+  }
+  words[w] = word;
+}
+
+/// Copies [length] bytes of [words] from the byte [from], a multiple of 4,
+/// into [dst] from [to].
+void _wordsToBytes(ByteData dst, int to, Uint32List words, int from, int length) {
+  var w = from >> 2;
+  final end = to + (length & ~3);
+  for (; to < end; to += 4) {
+    dst.setUint32(to, words[w++], Endian.little);
+  }
+  final rest = length & 3;
+  for (var i = 0; i < rest; i++) {
+    dst.setUint8(to + i, words[w] >> i * 8 & 0xff);
   }
 }
