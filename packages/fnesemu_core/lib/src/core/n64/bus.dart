@@ -951,7 +951,9 @@ class N64Bus {
     final output = Uint32List(width * height);
     final origin = vi[1].mask24;
     final size = mode == 2 ? 2 : 4;
-    final ram = this.ram, expand = _expand5, limit = ram.length - size;
+    // ByteData reads are faster than byte reads, above all on the RDRAM of
+    // the Web JIT
+    final data = ramData, expand = _expand5, limit = ram.length - size;
     final lastSourceY = interlaced
         ? ((height - 1) * vi[13].mask12 + (vi[13] >> 16 & 0xfff)) ~/ 1024
         : height - 1;
@@ -972,7 +974,7 @@ class N64Bus {
       }
       if (size == 2) {
         for (var x = 0, source = row; x < end; x++, source += 2) {
-          final color = ram[source] << 8 | ram[source + 1];
+          final color = data.getUint16(source);
           output[out + x] = 0xff000000 |
               expand[color >> 11 & 31] |
               expand[color >> 6 & 31] << 8 |
@@ -980,10 +982,8 @@ class N64Bus {
         }
       } else {
         for (var x = 0, source = row; x < end; x++, source += 4) {
-          output[out + x] = 0xff000000 |
-              ram[source] |
-              ram[source + 1] << 8 |
-              ram[source + 2] << 16;
+          output[out + x] =
+              0xff000000 | data.getUint32(source, Endian.little) & 0xffffff;
         }
       }
     }
