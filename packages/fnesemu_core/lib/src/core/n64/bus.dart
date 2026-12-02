@@ -9,7 +9,6 @@ import '../../pad_source.dart';
 import '../../sram.dart';
 import '../../state.dart';
 import '../../types.dart';
-import '../../util/decoded_code_map.dart';
 import '../../util/int.dart';
 
 /// a TLB exception: refill when no entry matches, modified when a valid
@@ -38,10 +37,6 @@ class N64Bus {
   void Function(int, int)? _settleRdramRange;
   void Function(int, int)? onRdramWatch;
   void Function()? onRdramUnwatch;
-
-  /// the decoded code of the block interpreter, told of every RDRAM write
-  /// except the pixel writes of the RDP
-  DecodedCodeMap? decodedCode;
 
   bool get hasRdramWatch => _watchedStart < _watchedEnd;
 
@@ -411,7 +406,6 @@ class N64Bus {
         touchRdram(p, 8);
         ramData.setUint32(p, value >>> 32);
         ramData.setUint32(p + 4, value & 0xffffffff);
-        decodedCode?.write(p, 8);
         return;
       }
     }
@@ -433,17 +427,14 @@ class N64Bus {
     touchRdram(a, size);
     if (size == 4) {
       ramData.setUint32(a, value);
-      decodedCode?.write(a, 4);
       return;
     }
     if (size == 2) {
       ramData.setUint16(a, value);
-      decodedCode?.write(a, 2);
       return;
     }
     if (size == 1) {
       ram[a] = value;
-      decodedCode?.write(a, 1);
       return;
     }
     throw ArgumentError('RAM access size $size');
@@ -454,7 +445,6 @@ class N64Bus {
     if (a < ram.length) {
       touchRdram(a, 1);
       ram[a] = value;
-      decodedCode?.write(a, 1);
       return;
     }
     if (a >= 0x04000000 && a < 0x04002000) {
@@ -601,7 +591,6 @@ class N64Bus {
           } else {
             _pifCommands(); // A repeated SI read polls the cached controller command again.
             ram.setRange(dram, dram + 64, pif);
-            decodedCode?.write(dram, 64);
           }
           si[6] = 0x1000;
           interrupt(2);
@@ -637,7 +626,6 @@ class N64Bus {
           ram[dram + i] = sp[target];
         }
       }
-      if (!intoSp) decodedCode?.write(dram, length);
       mem = bank | (mem + length).mask12;
       dram += length + skip;
     }
@@ -685,7 +673,6 @@ class N64Bus {
     } else {
       throw UnsupportedError('PI DMA cartridge address 0x${cart.hex}');
     }
-    if (intoRam) decodedCode?.write(dram, length);
     pi[0] = dram + length;
     pi[1] = cart + length;
     pi[4] = 0;
@@ -725,7 +712,6 @@ class N64Bus {
 
     // the copies may run a few bytes past the length after a misaligned
     // start or an odd block
-    decodedCode?.write(dram, max(length, to - dram));
     pi[0] = to & 0xfffffe;
     pi[1] = (0x10000000 + rom0 + (odd ? 1 : 0)) & 0xfffffffe;
     pi[4] = 0;

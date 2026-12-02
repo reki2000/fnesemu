@@ -108,7 +108,6 @@ class N64Audio {
       memory.setBytes(dmem, bus.ram, ram, bytes);
     } else {
       bus.ram.setBytes(ram, memory, dmem, bytes);
-      bus.decodedCode?.write(ram, bytes);
     }
   }
 

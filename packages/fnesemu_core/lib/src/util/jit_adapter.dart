@@ -5,9 +5,6 @@ import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 const defaultCoreJit = !bool.fromEnvironment('dart.library.js_interop') ||
     bool.fromEnvironment('WASM_JIT', defaultValue: true);
 
-/// Whether the code runs on the Web.
-const coreOnWeb = bool.fromEnvironment('dart.library.js_interop');
-
 // The skeleton every core's JIT adapter shares: a runtime, the driver that
 // translates and runs its blocks, and the suspend, compiled-clock, reset
 // and dispose plumbing around them. Each adapter supplies its own driver,

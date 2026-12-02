@@ -303,7 +303,6 @@ class Dma {
           mem32[writeAddr.shr2 & Bus.mem32Mask] = d.addr;
         }
         if (count > 1) {
-          bus.decodedCode?.write(d.addr.inc4 & 0x1ffffc, (count - 1) * 4);
         }
 
         bus.write32(d.addr, 0xffffff);
