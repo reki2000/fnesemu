@@ -174,7 +174,7 @@ class GsCompute implements GsResidentSink {
 
   // The bins of the batches of a group come from one bin step, which sits
   // before the first raster of the group. A group ends when the bins are full.
-  final _binTable = Uint32List(_maxSteps * 4);
+  final _binTable = Uint32List(_maxSteps * 8);
   int _binSlot = -1, _binUsed = 0, _groupBatches = 0, _groupPrims = 0;
 
   /// the steps after which a run is submitted without waiting, so that the
