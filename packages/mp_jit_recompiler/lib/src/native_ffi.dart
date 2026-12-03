@@ -490,17 +490,15 @@ final class _NativeRuntime extends JitRuntime
 
   // A cold installation may evict a hot indirect target from the direct-mapped table.
   // A native miss to an installed block refreshes it without compilation.
-  void _refreshExitTarget() => refreshExitTarget(
-        (pc, tag) {
-          final entry = _blocks.get(jitKey(pc, tag));
-          return entry == IntMap.absent ? null : entry;
-        },
-        (pc, tag, entry) {
-          final d = X64Backend.dynIndex(pc, tag) * 2;
-          _dynView[d] = pc | tag << 32;
-          _dynView[d + 1] = entry;
-        },
-      );
+  void _refreshExitTarget() {
+    final pc = exitPc, tag = exitTag;
+    final key = jitKey(pc, tag);
+    final entry = _blocks.get(key);
+    if (entry == IntMap.absent) return;
+    final d = X64Backend.dynIndex(pc, tag) * 2;
+    _dynView[d] = key;
+    _dynView[d + 1] = entry;
+  }
 
   void _checkAlive() {
     if (_disposed) throw StateError('JIT runtime is disposed');

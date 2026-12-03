@@ -187,6 +187,44 @@ void main() {
     }
   });
 
+  test('compiled vector results preserve flags and decoded edge lanes', () {
+    final native = _native();
+    if (native == null || !native.vectors) {
+      native?.dispose();
+      markTestSkipped('No compiled vector backend');
+      return;
+    }
+    addTearDown(native.dispose);
+    final reference = _reference();
+    addTearDown(reference.dispose);
+
+    for (final keepImage in [false, true]) {
+      for (final readFlags in [false, true]) {
+        final b = IrBuilder(0x100);
+        final x = b.ctxLoad(16, type: IrType.v128);
+        final y = b.ctxLoad(20, type: IrType.v128);
+        final product = b.vuArithmetic(IrOp.vuMul, x, y);
+        if (readFlags) b.ctxStore(32, b.vuMac(product));
+        if (keepImage) b.ctxStore(24, product);
+        final sum = b.vuArithmetic(IrOp.vuAdd, product, y, bLanes: 0x4e);
+        b.ctxStore(28, sum);
+        final block = b.finish(IrExitTerm(IrExit(JitReason.user, 0)), cost: 1);
+        for (final rt in [reference, native]) {
+          rt.clear();
+          rt.ctx.setAll(16, [
+            0, 0x80800000, 0x7fffffff, 0x40400000,
+            0xbf800000, 0x3effffff, 0x40000000, 0x3f800000,
+          ]);
+          rt.ctx.fillRange(24, 33, 0);
+          rt.ctx[JitCtx.budget] = 10;
+          rt.install(block);
+          expect(rt.run(0x100, 0), JitReason.user);
+        }
+        expect(native.ctx.sublist(24, 33), reference.ctx.sublist(24, 33));
+      }
+    }
+  });
+
   test('compiled vector operations match the reference', () {
     final referenceLog = <String>[], nativeLog = <String>[];
     final reference = _reference(referenceLog);
