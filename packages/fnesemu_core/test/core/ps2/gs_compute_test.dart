@@ -477,6 +477,70 @@ void main() {
     expect(v[1].sublist(32), v[0].sublist(32));
   });
 
+  group('a CLUT load takes the units of the entries', () {
+    int tex0(int psm, int cbp, int csm2) =>
+        1 << 14 | psm << 20 | 6 << 26 | 6 << 30 | cbp << 37 | csm2 << 55 |
+            1 << 61;
+
+    // the descriptors that a load of 32-bit entries must give
+    List<int> expected(Gs gs, int psm, int cbp, int csm2) {
+      final layout = gs.mem.layout(0);
+      final eight = psm == 0x13;
+      final cou = (gs.texclut >> 6 & 0x3f) * 16, cov = gs.texclut >> 12 & 0x3ff;
+      final pages = layout.pagesInRow(csm2 == 1 ? gs.texclut & 0x3f : 1);
+      return [
+        for (var i = 0; i < (eight ? 256 : 16); i++)
+          0x80000000 |
+              layout.index(
+                  cbp,
+                  pages,
+                  csm2 == 1
+                      ? cou + i
+                      : eight
+                          ? (i & 7) | (i & 0x10) >> 1
+                          : i & 7,
+                  csm2 == 1
+                      ? cov
+                      : eight
+                          ? (i & 0xe0) >> 4 | (i & 8) >> 3
+                          : i >> 3)
+      ];
+    }
+
+    for (final (name, psm, cbp, csm2, texclut) in [
+      ('CSM1 of 8 bits', 0x13, 64, 0, 0),
+      ('CSM1 of 4 bits', 0x14, 96, 0, 0),
+      ('CSM2 of 8 bits', 0x13, 64, 1, 1 | 2 << 6 | 3 << 12),
+    ]) {
+      test(name, () {
+        final sink = _Sink();
+        final gs = _gs()..computeSink = sink;
+        gs.writeRegister(0x1c, texclut);
+        gs.writeRegister(0x06, tex0(psm, cbp, csm2));
+        _sprite(gs);
+        // the same load again reads the table of the first
+        gs.writeRegister(0x06, tex0(psm, cbp, csm2));
+        _sprite(gs);
+        gs.vblank();
+        final want = expected(gs, psm, cbp, csm2);
+        final v = sink.made!.clutVersions;
+        expect(v, isNotEmpty);
+        expect(v.last.sublist(0, want.length), want);
+      });
+    }
+
+    test('a load of pages that the open batch draws to closes the batch', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      _sprite(gs);
+      // the frame buffer is at page 0, where the CLUT is
+      gs.writeRegister(0x06, tex0(0x14, 0, 0));
+      _sprite(gs);
+      gs.vblank();
+      expect(gs.compute!.stepCounts['raster'], 2);
+    });
+  });
+
   test('a CLUT loaded after a group is closed starts the next group', () {
     final sink = _Sink();
     final gs = _gs()..computeSink = sink;

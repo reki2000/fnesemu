@@ -72,6 +72,8 @@ class _IdleSink implements GsResidentSink {
   @override
   void loadClut(int entry, int psm, int index) {}
   @override
+  void loadClutBlock(int start, int count, int psm, GsClutTable table) {}
+  @override
   void copyLocal(int bitbltbuf, int trxpos, int trxreg) {}
   @override
   void beginDownload(int psm, int base, int bufferWidth, int x, int y,
