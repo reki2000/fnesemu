@@ -112,6 +112,21 @@ class _Sink implements ComputeSink {
   }
 }
 
+/// a resident sink that keeps the last block of a CLUT load
+class _ClutSink implements GsResidentSink {
+  GsClutTable? table;
+  int count = 0;
+
+  @override
+  void loadClutBlock(int start, int count, int psm, GsClutTable table) {
+    this.table = table;
+    this.count = count;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 Gs _gs() => Gs()
   ..writePrivileged(0, 1)
   ..writeRegister(0x4c, 1 << 16)
@@ -528,6 +543,40 @@ void main() {
         expect(v.last.sublist(0, want.length), want);
       });
     }
+
+    test('loads that differ only in the CSM2 fields do not share a table', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      final want = <List<int>>[];
+      // cbw 33 reaches bits that a row start (cou) must not overlap
+      for (final texclut in [33 | 2 << 6, 33 | 3 << 6, 33 | 2 << 6 | 5 << 12]) {
+        gs.writeRegister(0x1c, texclut);
+        gs.writeRegister(0x06, tex0(0x13, 64, 1));
+        want.add(expected(gs, 0x13, 64, 1));
+        _sprite(gs);
+        gs.vblank();
+      }
+      final v = sink.made!.clutVersions;
+      expect(v.length, 3);
+      for (var i = 0; i < 3; i++) {
+        expect(v[i].sublist(0, 256), want[i]);
+      }
+    });
+
+    test('a 4-bit load takes only the pages of its 16 entries', () {
+      final sink = _ClutSink();
+      final gs = _gs()..residentSink = sink;
+      // CSM2 from x = 48 on a page of 64 pixels: entry 16 and on would be
+      // on the next page (3), but a 4-bit CLUT reads 16 entries on page 2
+      gs.writeRegister(0x1c, 1 | 3 << 6);
+      gs.writeRegister(0x06, tex0(0x14, 64, 1));
+      expect(sink.count, 16);
+      expect(sink.table!.pageCount, 1);
+      expect(sink.table!.pages[0], 2);
+      gs.writeRegister(0x06, tex0(0x13, 64, 1));
+      expect(sink.count, 256);
+      expect(sink.table!.pageCount, greaterThan(1));
+    });
 
     test('a load of pages that the open batch draws to closes the batch', () {
       final sink = _Sink();

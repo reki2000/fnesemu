@@ -882,7 +882,7 @@ class GsRaster {
         (eight ? 1 << 20 : 0) |
         (csm2 ? 1 << 21 : 0) |
         pages << 22 |
-        (csm2 ? cou << 25 : 0) |
+        (csm2 ? (cou >> 4) << 29 : 0) |
         (csm2 ? cov << 35 : 0);
     final slot = (key ^ key >> 13 ^ key >> 27) & (_clutTables.length - 1);
     var table = _clutTables[slot];
@@ -909,7 +909,7 @@ class GsRaster {
     final shift = layout.unitShift + 11;
     final seen = Uint32List(16);
     var n = 0;
-    for (var i = 0; i < 256; i++) {
+    for (var i = 0; i < (eight ? 256 : 16); i++) {
       // CSM1 swaps bits 3 and 4 in the 16x16 image. CSM2 reads a row.
       final x = csm2 ? cou + i : eight ? (i & 7) | (i & 0x10) >> 1 : i & 7;
       final y = csm2 ? cov : eight ? (i & 0xe0) >> 4 | (i & 8) >> 3 : i >> 3;
