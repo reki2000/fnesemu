@@ -148,7 +148,7 @@ final class R5900Translator {
 
   IrExit _snapshot(int pc, int spent, {int reason = interpret, bool link = false}) {
     _fcrMaterialize();
-    return IrExit(reason, pc, spent: spent, link: link, stores: [
+    return IrExit(reason, pc, tag: b.tag, spent: spent, link: link, stores: [
       for (final r in _dirty) (_ctxLow(r), _wideRegs[r]!),
       for (final r in _fdirty) (ctxFpr + r, _fregs[r]!),
       if (_faccDirty) (ctxFacc, _facc!),
@@ -290,6 +290,8 @@ final class R5900Translator {
   }
 
   IrBlock? translate(int pc, {int tag = 0}) {
+    // Changes to coprocessor availability or the TLB return to the CPU,
+    // so every compiled continuation can use the same tag.
     _cop1Usable = tag & 1 != 0;
     _cop2Usable = tag & 2 != 0 && vectors;
     _ucab = tag & 4 != 0;
@@ -351,28 +353,29 @@ final class R5900Translator {
       at = (at + 4) & 0xffffffff;
     }
     _flush();
-    return b.finish(IrJump(at), cost: spent);
+    return b.finish(IrJump(at, tag: tag), cost: spent);
   }
 
   IrTerm _branchTerm(int op, int at) {
     var code = op >>> 26;
+    final tag = b.tag;
     final s = (op >>> 21) & 31, t = (op >>> 16) & 31, d = (op >>> 11) & 31;
     final next = (at + 8) & 0xffffffff;
     final target = (at + 4 + (op & 0xffff).toSigned(16) * 4) & 0xffffffff;
     if (code == 0) {
       final destination = _low(s);
       if ((op & 63) == 9) _word(d, _c(next));
-      return IrJumpDyn(destination);
+      return IrJumpDyn(destination, tag: tag);
     }
     if (code == 2 || code == 3) {
       if (code == 3) _word(31, _c(next));
-      return IrJump((at & 0xf0000000) | ((op & 0x3ffffff) << 2));
+      return IrJump((at & 0xf0000000) | ((op & 0x3ffffff) << 2), tag: tag);
     }
     if (code == 17) {
       // the condition bit of FCR31, set for BC1T and BC1TL
       final set = b.and(_fcrGet(), _c(_conditionBit));
       return IrBranch(t.isOdd ? b.ne(set, _c(0)) : b.eq(set, _c(0)), target,
-          next);
+          next, tagTrue: tag, tagFalse: tag);
     }
     if (code >= 20 && code <= 23) code -= 16;
     final a = _get64(s), zero = _c64(0);
@@ -384,7 +387,7 @@ final class R5900Translator {
       _ => b.ltS(zero, a),
     };
     if (code == 1 && t >= 16) _word(31, _c(next));
-    return IrBranch(condition, target, next);
+    return IrBranch(condition, target, next, tagTrue: tag, tagFalse: tag);
   }
 
   void _execute(int op, IrExit? sideExit) {
