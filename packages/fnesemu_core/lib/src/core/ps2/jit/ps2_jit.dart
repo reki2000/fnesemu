@@ -62,8 +62,12 @@ final class Ps2Jit extends JitAdapter {
     return vu;
   }
   late final _code = JitCodeMemory(rt);
+  (int, int)? _translating;
   late final _driver = JitDriver(rt,
-      translate: (pc, tag) => _translator.translate(pc, tag: tag),
+      translate: (pc, tag) {
+        _translating = (pc, tag);
+        return _translator.translate(pc, tag: tag);
+      },
       codeWord: _fetch,
       codeMemory: _code,
       threshold: compileThreshold)
@@ -134,7 +138,10 @@ final class Ps2Jit extends JitAdapter {
     // The scratchpad holds no compiled code, so it needs no protection.
     rt.mapPages(R5900Translator.scratchAlias, scratch.length, scratch);
     _translator = R5900Translator(
-        fetch: _fetch, protect: _code.protect, vectors: rt.vectors);
+        fetch: _fetch,
+        protect: (at) => _code.protect(at, block: _translating),
+        endsAfterStore: _code.isReleased,
+        vectors: rt.vectors);
   }
 
   String _memoryRegion(int address) {
@@ -222,6 +229,9 @@ final class Ps2Jit extends JitAdapter {
     if (untilCompare != 0 && untilCompare < budget) budget = untilCompare;
     final reason = _driver.runBudgeted(pc, tag, budget);
     final spent = _driver.lastClocks;
+    if (reason == R5900Translator.storeExit) {
+      _code.noteStoreExit(rt.ctx[JitCtx.faultAddr]);
+    }
     if (spent == 0) {
       if (reason == R5900Translator.interpret && rt.exitPc == pc) {
         _rememberUnmappedLoad(pc);

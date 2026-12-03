@@ -523,6 +523,80 @@ void main() {
     expect(cpu.pc, _base);
   });
 
+  aggCase('EE releases a hot code-and-data page after repeated store exits and guards SMC', () {
+    final jit = Ps2Jit.create(compileThreshold: 1);
+    if (jit == null) return;
+    addTearDown(jit.dispose);
+    // Code at _base writes data at _base + 0x100 (same 4KiB page) in a loop,
+    // then patches the instruction at _base + 24 before executing it.
+    final (cpu, bus) = _load(jit, [
+      _i(9, 1, 1, 1), // ADDIU r1, r1, 1
+      _i(43, 4, 1, 0x100), // SW r1, 0x100(r4) -- same page as code
+      _i(5, 1, 5, -3), // BNE r1, r5, loop
+      0, // NOP
+      _i(43, 4, 6, 24), // SW r6, 24(r4) -- self-modifies the next instruction
+      0, // NOP
+      _i(9, 2, 2, 1), // ADDIU r2, r2, 1 (patched to +7)
+      _i(9, 0, 3, 1), // ADDIU r3, r0, 1 (done marker)
+    ]);
+    cpu.setReg(4, _base);
+    cpu.setReg(5, JitCodeMemory.storeExitLimit + 10);
+    cpu.setReg(6, _i(9, 2, 2, 7)); // ADDIU r2, r2, 7
+
+    var storeExits = 0;
+    jit.rt.onNativeExit = (entry, exit, reason, budget, spent, stop, fault) {
+      if (reason == R5900Translator.storeExit) storeExits++;
+    };
+    while (cpu.reg(3) == 0) {
+      if (!jit.run(64)) cpu.step();
+    }
+    expect(storeExits, JitCodeMemory.storeExitLimit);
+    expect(bus.read32(_base + 0x100), JitCodeMemory.storeExitLimit + 10);
+    expect(cpu.reg(2), 7);
+  });
+
+  aggCase('EE splits before a released page after a store in a protected page', () {
+    final jit = Ps2Jit.create(compileThreshold: 1);
+    if (jit == null) return;
+    addTearDown(jit.dispose);
+    // Page B starts at _base + 0x1000. First release page B by repeated stores,
+    // then run code at the end of protected page A (_base + 0xff8) whose store
+    // patches the first instruction of page B (_base + 0x1000).
+    const pageB = _base + 0x1000;
+    final (cpu, bus) = _load(jit, [
+      _i(9, 1, 1, 1), // ADDIU r1, r1, 1
+      _i(43, 4, 1, 0x100), // SW r1, 0x100(r4) -- writes page B
+      _i(5, 1, 5, -3), // BNE r1, r5, loop
+      0, // NOP
+      2 << 26 | ((_base + 0xff8) >> 2), // J pageA_tail
+      0, // NOP
+    ]);
+    // Put a warm block in page B so page B starts protected, then gets released.
+    bus.write32(pageB, _i(9, 2, 2, 1)); // ADDIU r2, r2, 1 (to be patched to +9)
+    bus.write32(pageB + 4, _i(9, 0, 3, 1)); // ADDIU r3, r0, 1 (done)
+    // Put the cross-page store at the end of protected page A.
+    bus.write32(_base + 0xff8, _i(43, 4, 6, 0)); // SW r6, 0(r4) -> patches pageB
+    bus.write32(_base + 0xffc, 0); // NOP (still in page A)
+
+    // Warm page B first so it is protected.
+    cpu.jumpTo(pageB);
+    expect(jit.run(4), isTrue);
+    expect(cpu.reg(2), 1);
+
+    // Now run from _base: release page B, jump to page A tail, patch page B, execute it.
+    cpu.jumpTo(_base);
+    cpu.setReg(1, 0);
+    cpu.setReg(2, 0);
+    cpu.setReg(3, 0);
+    cpu.setReg(4, pageB);
+    cpu.setReg(5, JitCodeMemory.storeExitLimit + 2);
+    cpu.setReg(6, _i(9, 2, 2, 9)); // ADDIU r2, r2, 9
+    while (cpu.reg(3) == 0) {
+      if (!jit.run(64)) cpu.step();
+    }
+    expect(cpu.reg(2), 9);
+  });
+
   for (final native in [false, true]) {
     aggCase('compiled BC1 matches the interpreter (native: $native)', () {
       final jit = Ps2Jit.create(native: native, compileThreshold: 1);
