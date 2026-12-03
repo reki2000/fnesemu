@@ -23,6 +23,11 @@ class _Program implements ComputeProgram {
   final entries = <int>[];
   final clutVersions = <Uint32List>[];
   final scans = <Uint32List>[];
+
+  /// the batch tables of the bin steps, as lists of 8-word entries, and the
+  /// bins offset that each raster step got
+  final binTables = <List<Uint32List>>[];
+  final rasterBins = <int>[];
   bool disposed = false;
 
   /// the prefetches on a sink that does not wait, until they come
@@ -46,7 +51,18 @@ class _Program implements ComputeProgram {
       final entry = dispatches[k * 4];
       if (dispatches[k * 4 + 1] == 0) continue;
       entries.add(entry);
-      if (entry == 1) _buffer(0)[0] = marker;
+      if (entry == 1) {
+        _buffer(0)[0] = marker;
+        rasterBins.add(params[k * 64 + 14]);
+      }
+      if (entry == 6) {
+        final at = params[k * 64], batches = params[k * 64 + 1];
+        binTables.add([
+          for (var n = 0; n < batches; n++)
+            Uint32List.fromList(
+                _buffer(4).sublist(at + n * 8, at + n * 8 + 8)),
+        ]);
+      }
       if (entry == 7) {
         // the pixels of the displayed frame buffer, in the snapshot
         final p = params.sublist(k * 64, k * 64 + 9);
@@ -346,6 +362,59 @@ void main() {
     expect(states[5], isNot(states[0]));
     expect(states[6], isNot(states[5]));
     expect(gs.compute!.stepCounts['raster'], 2);
+  });
+
+  test('the batches of a submit share one bin step with a table', () {
+    final sink = _Sink();
+    final gs = _gs()..computeSink = sink;
+    // alternating frame buffers make a batch of each sprite
+    for (var i = 0; i < 5; i++) {
+      gs.writeRegister(0x4c, (i.isEven ? 2 : 3) | 1 << 16);
+      _sprite(gs);
+      _sprite(gs);
+    }
+    gs.vblank();
+    final program = sink.made!;
+    expect(gs.compute!.stepCounts['raster'], 5);
+    expect(gs.compute!.stepCounts['bin'], 1);
+    // the bin step comes before the first raster step
+    expect(program.entries.indexOf(6), lessThan(program.entries.indexOf(1)));
+    final table = program.binTables.single;
+    expect(table.length, 5);
+    var prims = 0;
+    for (final (n, e) in table.indexed) {
+      expect(e[0], prims);
+      expect(e[2], 2);
+      expect(e[6], 1);
+      // each batch has its own bins
+      expect(e[7], program.rasterBins[n]);
+      if (n > 0) expect(e[7], greaterThan(table[n - 1][7]));
+      prims += e[2];
+    }
+  });
+
+  test('a group of bins ends when the bins are full', () {
+    final sink = _Sink();
+    final gs = _gs()..computeSink = sink;
+    gs.writeRegister(0x40, 639 << 16 | 447 << 48);
+    // a batch that covers the screen takes 4480 tiles of 2 words
+    for (var i = 0; i < 600; i++) {
+      gs.writeRegister(0x4c, (i.isEven ? 200 : 400) | 10 << 16);
+      gs.writeRegister(0x01, 0x00554433);
+      gs.writeRegister(0x05, 0);
+      gs.writeRegister(0x05, 639 * 16 | 447 * 16 << 16);
+    }
+    gs.vblank();
+    final program = sink.made!;
+    expect(gs.compute!.stepCounts['raster'], 600);
+    final groups = program.binTables;
+    expect(groups.length, greaterThan(1));
+    expect(groups.fold<int>(0, (n, g) => n + g.length), 600);
+    for (final group in groups) {
+      final last = group.last;
+      expect(last[7] + 4480 * 2, lessThanOrEqualTo(4 * 1024 * 1024));
+      expect(group.first[7], 0);
+    }
   });
 
   test('changing texture PSM splits the batch when the footprint reaches the target',

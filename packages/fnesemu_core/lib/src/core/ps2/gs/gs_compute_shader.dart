@@ -1116,8 +1116,10 @@ fn line_pixels(i: u32, x: u32, y: u32, fval: ptr<function, u32>,
   }
 }
 
-// P.a: first primitive, count, tile x, tile y
-// P.b: tiles in a row, rows, words of a bit set
+// P.a: offset of the batch table in data, batches, primitives of all batches
+// An entry of the table is 8 words: the number of primitives before the
+// batch, its first primitive, its primitive count, tile x, tile y, tiles in a
+// row | rows << 16, words of a bit set and the offset of its bins.
 // Sets the bit of each primitive in the bit set of each tile it meets, and
 // the bit of its word in the summary words before the bit set. The raster of
 // the batch clears them after it reads them.
@@ -1145,14 +1147,26 @@ fn narrow_edge(span: vec2u, x0: u32, minx: u32, maxx: u32, px: i32, py: i32,
 
 @compute @workgroup_size(256)
 fn bin(@builtin(global_invocation_id) g: vec3u) {
-  let k = g.x + g.y * 65535u * 256u;
-  if (k >= P.a.y) { return; }
-  let prim = P.a.x + k;
+  let global = g.x + g.y * 65535u * 256u;
+  if (global >= P.a.z) { return; }
+  // the batch of the thread: the last table entry that starts at or before it
+  var lo = 0u;
+  var hi = P.a.y;
+  while (hi - lo > 1u) {
+    let mid = (lo + hi) >> 1u;
+    if (data[P.a.x + mid * 8u] <= global) { lo = mid; } else { hi = mid; }
+  }
+  let e = P.a.x + lo * 8u;
+  let k = global - data[e];
+  let prim = data[e + 1u] + k;
+  let tiles = data[e + 5u];
+  let tilesX = tiles & 0xffffu;
+  let tilesY = tiles >> 16u;
   let o = prim * SETUP_WORDS;
   let mn = setups[o];
   let mx = setups[o + 1u];
-  let x0 = P.a.z;
-  let y0 = P.a.w;
+  let x0 = data[e + 3u];
+  let y0 = data[e + 4u];
   let minx = mn & 0xffffu;
   let miny = mn >> 16u;
   let maxx = mx & 0xffffu;
@@ -1160,9 +1174,10 @@ fn bin(@builtin(global_invocation_id) g: vec3u) {
   if (minx > maxx || maxx < x0 || maxy < y0) { return; }
   let i0 = select(0u, (minx - x0) >> 3u, minx > x0);
   let j0 = select(0u, (miny - y0) >> 3u, miny > y0);
-  let i1 = min((maxx - x0) >> 3u, P.b.x - 1u);
-  let j1 = min((maxy - y0) >> 3u, P.b.y - 1u);
-  let words = P.b.z;
+  let i1 = min((maxx - x0) >> 3u, tilesX - 1u);
+  let j1 = min((maxy - y0) >> 3u, tilesY - 1u);
+  let words = data[e + 6u];
+  let base = data[e + 7u];
   let summary = (words + 31u) >> 5u;
   let word = k >> 5u;
   let bit = 1u << (k & 31u);
@@ -1195,9 +1210,9 @@ fn bin(@builtin(global_invocation_id) g: vec3u) {
       span = narrow_edge(span, x0, minx, maxx, ax, ay, dx0, dy0, m0, ty0, ty1);
       span = narrow_edge(span, x0, minx, maxx, bx, by, dx1, dy1, m1, ty0, ty1);
       span = narrow_edge(span, x0, minx, maxx, cx, cy, dx2, dy2, m2, ty0, ty1);
-      let row = j * P.b.x;
+      let row = j * tilesX;
       for (var i = span.x; i <= span.y; i++) {
-        let at = (row + i) * stride;
+        let at = base + (row + i) * stride;
         atomicOr(&bins[at + sw], sbit);
         atomicOr(&bins[at + summary + word], bit);
       }
@@ -1205,9 +1220,9 @@ fn bin(@builtin(global_invocation_id) g: vec3u) {
     return;
   }
   for (var j = j0; j <= j1; j++) {
-    let row = j * P.b.x;
+    let row = j * tilesX;
     for (var i = i0; i <= i1; i++) {
-      let at = (row + i) * stride;
+      let at = base + (row + i) * stride;
       atomicOr(&bins[at + sw], sbit);
       atomicOr(&bins[at + summary + word], bit);
     }
@@ -1235,7 +1250,7 @@ fn raster_prim(prim: u32, x: u32, y: u32, fval: ptr<function, u32>,
 // P.a: first primitive, count, tile x, tile y
 // P.b: frame bp, pages, psm, uses depth
 // P.c: depth bp, pages, psm
-// P.d: whether the bins list the primitives, words of a bit set
+// P.d: whether the bins list the primitives, words of a bit set, bins offset
 @compute @workgroup_size(8, 8)
 fn raster(@builtin(workgroup_id) wg: vec3u,
     @builtin(num_workgroups) ng: vec3u,
@@ -1265,7 +1280,7 @@ fn raster(@builtin(workgroup_id) wg: vec3u,
     // the words that the summary marks
     let words = P.d.y;
     let summary = (words + 31u) >> 5u;
-    let at = (wg.y * ng.x + wg.x) * (summary + words);
+    let at = P.d.z + (wg.y * ng.x + wg.x) * (summary + words);
     for (var s = 0u; s < summary; s++) {
       var marked = atomicLoad(&bins[at + s]);
       while (marked != 0u) {

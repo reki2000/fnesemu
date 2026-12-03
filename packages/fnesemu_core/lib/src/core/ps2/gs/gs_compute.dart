@@ -172,6 +172,11 @@ class GsCompute implements GsResidentSink {
   final _params = Uint32List(_maxSteps * 64);
   int _primCount = 0, _dataLength = 0, _stepCount = 0;
 
+  // The bins of the batches of a group come from one bin step, which sits
+  // before the first raster of the group. A group ends when the bins are full.
+  final _binTable = Uint32List(_maxSteps * 4);
+  int _binSlot = -1, _binUsed = 0, _groupBatches = 0, _groupPrims = 0;
+
   /// the steps after which a run is submitted without waiting, so that the
   /// GPU works while the core issues the rest; 0 submits once at each sync
   int chunkSteps = 64;
@@ -378,6 +383,31 @@ class GsCompute implements GsResidentSink {
     _dataLength = 0;
     // step 0 is the setup of all primitives of the run
     _stepCount = 1;
+    _binSlot = -1;
+    _binUsed = 0;
+    _groupBatches = 0;
+    _groupPrims = 0;
+  }
+
+  /// Fills the step that bins the batches of the group and ends the group.
+  void _closeBinGroup() {
+    final slot = _binSlot;
+    if (slot < 0) return;
+    final n = _groupBatches * 8;
+    final at = _allocData(n);
+    _data.setRange(at, at + n, _binTable);
+    final groups = (_groupPrims + 255) >> 8;
+    final x = groups < 65535 ? groups : 65535;
+    _steps[slot * 4 + 1] = x;
+    _steps[slot * 4 + 2] = (groups + x - 1) ~/ x;
+    _params
+      ..[slot * 64] = at
+      ..[slot * 64 + 1] = _groupBatches
+      ..[slot * 64 + 2] = _groupPrims;
+    _binSlot = -1;
+    _binUsed = 0;
+    _groupBatches = 0;
+    _groupPrims = 0;
   }
 
   int _allocData(int words) {
@@ -409,6 +439,7 @@ class GsCompute implements GsResidentSink {
 
   void _submit({bool wait = true}) {
     if (_stepCount <= 1 && _primCount == 0) return;
+    _closeBinGroup();
     _steps
       ..[0] = _setup
       ..[1] = (_primCount + 63) >> 6
@@ -624,18 +655,36 @@ class GsCompute implements GsResidentSink {
     // The bins list the primitives of each tile; a batch too large for them
     // makes each tile test all primitives.
     final words = (_batchCount + 31) >> 5;
-    final binned =
-        tilesX * tilesY * (((words + 31) >> 5) + words) <= _binWords;
+    final size = tilesX * tilesY * (((words + 31) >> 5) + words);
+    final binned = size <= _binWords;
+    var binsAt = 0;
     if (binned) {
-      _linearStep(_bin, _batchCount, [
-        _batchFirst, _batchCount, x0, y0, tilesX, tilesY, words, //
-      ]);
+      // the bin step and the raster of the batch stay in one submit
+      if (_stepCount + 2 > _maxSteps) _submit();
+      if (_binUsed + size > _binWords) _closeBinGroup();
+      if (_binSlot < 0) {
+        _binSlot = _stepCount;
+        _step(_bin, 0, 1, [0]);
+      }
+      final e = _groupBatches++ * 8;
+      _binTable
+        ..[e] = _groupPrims
+        ..[e + 1] = _batchFirst
+        ..[e + 2] = _batchCount
+        ..[e + 3] = x0
+        ..[e + 4] = y0
+        ..[e + 5] = tilesX | tilesY << 16
+        ..[e + 6] = words
+        ..[e + 7] = _binUsed;
+      binsAt = _binUsed;
+      _binUsed += size;
+      _groupPrims += _batchCount;
     }
     _step(_raster, tilesX, tilesY, [
       _batchFirst, _batchCount, x0, y0, //
       fbp, gs.mem.layout(fpsm).pagesInRow(fbw), fpsm, _batchUsesZ ? 1 : 0,
       zbp, gs.mem.layout(zpsm).pagesInRow(fbw), zpsm, 0,
-      binned ? 1 : 0, words,
+      binned ? 1 : 0, words, binsAt,
     ]);
     _batchCount = 0;
     _batchWrites.clear();
