@@ -318,6 +318,9 @@ class GsCompute implements GsResidentSink {
     _batchUsesZ = false;
     _uploading = false;
     _lastRegs.fillRange(0, _lastRegs.length, -1);
+    _lastGeneration = -1;
+    _fastEpoch = -1;
+    _batchEpoch++;
   }
 
   @override
@@ -472,6 +475,14 @@ class GsCompute implements GsResidentSink {
   // ---- raster batch ----
 
   final _batchWrites = _Pages(), _batchReads = _Pages(), _batchSnap = _Pages();
+
+  /// Changes whenever the page sets of the batch are cleared. A primitive
+  /// that has the same [_key] as the last one of the same epoch, and that
+  /// did not read its own target, adds the same pages and meets the same
+  /// ones, so it joins the batch without the page sets.
+  int _batchEpoch = 0, _fastEpoch = -1;
+  var _key = Int64List(10), _lastKey = Int64List(10);
+  int _lastKeyLength = 0;
   int _batchFirst = 0, _batchCount = 0;
   int _batchFrame = -1, _batchZ = -1;
   bool _batchUsesZ = false;
@@ -479,6 +490,7 @@ class GsCompute implements GsResidentSink {
 
   void _emitBatch() {
     if (_batchCount == 0) return;
+    _batchEpoch++;
     if (_batchSnap.any) {
       final pages = _batchSnap.pages.toList();
       final at = _allocData(pages.length);
@@ -527,9 +539,22 @@ class GsCompute implements GsResidentSink {
   final _lastRegs = Int64List(20)..fillRange(0, 20, -1);
   int _stateAt = -1;
 
+  /// the generation, context and attributes of the state at [_stateAt]
+  int _lastGeneration = -1, _lastContext = -1;
+
   int _state(int attrs) {
     final gs = this.gs, last = _lastRegs;
-    final c = gs.contexts[attrs >> 9 & 1];
+    final ci = attrs >> 9 & 1;
+    if (_stateAt >= 0 &&
+        _stateAt + stateWords <= _dataLength &&
+        gs.stateGeneration == _lastGeneration &&
+        ci == _lastContext &&
+        attrs & 0x3f8 == last[18]) {
+      return _stateAt;
+    }
+    final c = gs.contexts[ci];
+    _lastGeneration = gs.stateGeneration;
+    _lastContext = ci;
     if (_stateAt >= 0 &&
         _stateAt + stateWords <= _dataLength &&
         last[0] == c.frame &&
@@ -767,6 +792,52 @@ class GsCompute implements GsResidentSink {
     final zwrite = c.zbuf >> 32 & 1 == 0;
     final usesZ = zread || zwrite;
     final fbw = frame >> 16 & 0x3f, fpsm = frame >> 24 & 0x3f;
+
+    // the inputs of the page sets
+    final key = _key;
+    key[0] = frame;
+    key[1] = usesZ ? zbuf : -1;
+    key[2] = x0 | y0 << 16 | x1 << 32 | y1 << 48;
+    var keyLength = 3;
+    if (attrs & 0x10 != 0) {
+      key[3] = c.tex0 & 0x3ffffffff;
+      key[4] = c.tex1;
+      key[5] = c.clamp;
+      key[6] = c.miptbp1;
+      key[7] = c.miptbp2;
+      key[8] = attrs & 0x100;
+      var uv = 0;
+      if (attrs & 0x100 != 0) {
+        var lo = v[0].u, hi = lo, vlo = v[0].v, vhi = vlo;
+        for (var k = 1; k < v.length; k++) {
+          final w = v[k];
+          if (w.u < lo) lo = w.u;
+          if (w.u > hi) hi = w.u;
+          if (w.v < vlo) vlo = w.v;
+          if (w.v > vhi) vhi = w.v;
+        }
+        uv = lo | hi << 16 | vlo << 32 | vhi << 48;
+      }
+      key[9] = uv;
+      keyLength = 10;
+    }
+    var fast = _batchCount > 0 &&
+        _fastEpoch == _batchEpoch &&
+        keyLength == _lastKeyLength;
+    if (fast) {
+      final last = _lastKey;
+      for (var k = 0; k < keyLength; k++) {
+        if (key[k] != last[k]) {
+          fast = false;
+          break;
+        }
+      }
+    }
+    if (fast) {
+      _batchCount++;
+      _record(kind, attrs, v, false);
+      return;
+    }
     _target.clear();
     _markRect(_target, fpsm, (frame & 0x1ff) * 32, fbw, x0, y0, x1, y1);
     if (usesZ) {
@@ -811,7 +882,20 @@ class GsCompute implements GsResidentSink {
     _dirty.addAll(_target);
     _batchReads.addAll(_tex);
     _batchCount++;
+    if (snap) {
+      _fastEpoch = -1;
+    } else {
+      _fastEpoch = _batchEpoch;
+      _lastKeyLength = keyLength;
+      final swap = _lastKey;
+      _lastKey = key;
+      _key = swap;
+    }
+    _record(kind, attrs, v, snap);
+  }
 
+  /// Adds the primitive to the open batch.
+  void _record(int kind, int attrs, List<GsVertex> v, bool snap) {
     if (_primCount >= _maxPrims) throw StateError('too many primitives');
     final o = _primCount++ * primWords;
     final p = _prims;
@@ -938,6 +1022,22 @@ class GsCompute implements GsResidentSink {
       return true;
     }
     _data[_uploadAt + _uploadReceived++] = word;
+    if (_uploadReceived < _uploadWords) return false;
+    _endUpload();
+    return true;
+  }
+
+  @override
+  bool uploadWords(Uint32List src, int start, int words) {
+    if (!_uploading) {
+      _count(unsupported, 'upload word without a transfer');
+      return true;
+    }
+    final left = _uploadWords - _uploadReceived;
+    final n = words < left ? words : left;
+    _data.setRange(_uploadAt + _uploadReceived,
+        _uploadAt + _uploadReceived + n, src, start);
+    _uploadReceived += n;
     if (_uploadReceived < _uploadWords) return false;
     _endUpload();
     return true;

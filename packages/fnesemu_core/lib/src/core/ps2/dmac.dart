@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'bus.dart';
+import 'gif.dart';
 import 'state.dart';
 
 /// A device on the other end of a DMA channel.
@@ -458,6 +459,18 @@ class Dmac {
     return done;
   }
 
+  /// Gives the image data of a transfer to the GIF in bulk. Returns the
+  /// quadwords moved, 0 when the next quadword goes through [_move].
+  int _moveImage(DmaChannel c) {
+    final e = endpoints[gif];
+    if (e is! GifPath || c.madr & 0x80000000 != 0 || _inRing(gif)) return 0;
+    if (gif == _stallDrain) return 0;
+    final a = c.madr & 0x7ffffff0;
+    final k = c.qwc;
+    if (a + k * 16 > Ps2Bus.ramSize) return 0;
+    return e.putImage(bus.ram32, a >> 2, k);
+  }
+
   bool _moveAll(int ch, DmaChannel c) {
     // a zero count transfers 0x10000 quadwords on hardware; treat it as none
     while (c.qwc > 0) {
@@ -469,6 +482,15 @@ class Dmac {
         stat |= _stall;
         dirty = true;
         return false;
+      }
+      if (ch == gif && c.qwc > 1) {
+        final k = _moveImage(c);
+        if (k > 0) {
+          _moved += k;
+          c.madr += k * 16;
+          c.qwc -= k;
+          continue;
+        }
       }
       _move(ch, c, c.madr);
       if (ch == gif) _moved++;
