@@ -47,6 +47,7 @@ final class R5900Translator {
   static const ctxVu0Scalars = ctxVu0Vi + 8;
   static const ctxWords = ctxVu0Scalars + Vu.scalarWords;
   static const interpret = JitReason.user;
+  static const storeExit = JitReason.user + 1;
 
   /// where the adapter maps the scratchpad in the address space of
   /// compiled code, outside main memory
@@ -62,6 +63,7 @@ final class R5900Translator {
   final int maxInstructions;
   final int? Function(int) fetch;
   final void Function(int) protect;
+  final bool Function(int)? endsAfterStore;
   late IrBuilder b;
   final _lowRegs = List<IrValue?>.filled(32, null);
   final _wideRegs = List<IrValue?>.filled(32, null);
@@ -78,6 +80,7 @@ final class R5900Translator {
   R5900Translator(
       {required this.fetch,
       required this.protect,
+      this.endsAfterStore,
       this.maxInstructions = defaultMaxInstructions,
       this.vectors = false});
 
@@ -312,14 +315,24 @@ final class R5900Translator {
     _specialRegs.clear();
     _specialDirty.clear();
     var spent = 0, at = pc;
+    var hasStore = false;
     IrBlock? end() => spent == 0
         ? null
         : b.finish(IrExitTerm(_snapshot(at, spent)), cost: spent);
     while (spent < maxInstructions) {
+      if (hasStore && (endsAfterStore?.call(at) ?? false)) {
+        _flush();
+        return b.finish(IrJump(at, tag: tag), cost: spent);
+      }
       final op = fetch(at);
       if (op == null) return end();
       if (_branch(op) || _bc1(op)) {
-        final slot = fetch((at + 4) & 0xffffffff);
+        final slotAt = (at + 4) & 0xffffffff;
+        if (hasStore && (endsAfterStore?.call(slotAt) ?? false)) {
+          _flush();
+          return b.finish(IrJump(at, tag: tag), cost: spent);
+        }
+        final slot = fetch(slotAt);
         if (slot == null ||
             !_supported(slot) ||
             _branch(slot) ||
@@ -328,9 +341,12 @@ final class R5900Translator {
         }
         b.guard(at, op);
         protect(at);
-        b.guard((at + 4) & 0xffffffff, slot);
-        protect((at + 4) & 0xffffffff);
+        b.guard(slotAt, slot);
+        protect(slotAt);
         final beforeBranch = _mayExit(slot) ? _snapshot(at, spent) : null;
+        final beforeBranchStore = _isStore(slot)
+            ? _snapshot(at, spent, reason: storeExit)
+            : null;
         final term = _branchTerm(op, at);
         final code = op >>> 26;
         final likely = code >= 20 && code <= 23 ||
@@ -341,14 +357,19 @@ final class R5900Translator {
               _snapshot((at + 8) & 0xffffffff, spent + 1,
                   reason: JitReason.miss, link: true));
         }
-        _execute(slot, beforeBranch);
+        _execute(slot, beforeBranch, beforeBranchStore);
         _flush();
         return b.finish(term, cost: spent + 2);
       }
       if (!_supported(op)) return end();
       b.guard(at, op);
       protect(at);
-      _execute(op, _mayExit(op) ? _snapshot(at, spent) : null);
+      final store = _isStore(op);
+      _execute(
+          op,
+          _mayExit(op) ? _snapshot(at, spent) : null,
+          store ? _snapshot(at, spent, reason: storeExit) : null);
+      if (store) hasStore = true;
       spent++;
       at = (at + 4) & 0xffffffff;
     }
@@ -390,7 +411,10 @@ final class R5900Translator {
     return IrBranch(condition, target, next, tagTrue: tag, tagFalse: tag);
   }
 
-  void _execute(int op, IrExit? sideExit) {
+  static const _allStores = {31, 40, 41, 42, 43, 44, 45, 46, 57, 62, 63};
+  static bool _isStore(int op) => _allStores.contains(op >>> 26);
+
+  void _execute(int op, IrExit? sideExit, [IrExit? storeSideExit]) {
     final code = op >>> 26, s = (op >>> 21) & 31;
     final t = (op >>> 16) & 31, d = (op >>> 11) & 31;
     final n = (op >>> 6) & 31, imm = (op & 0xffff).toSigned(16);
@@ -515,19 +539,19 @@ final class R5900Translator {
       case 47 || 51:
         return; // CACHE and PREF have no modeled effect
       case 30 || 31:
-        _quad(code == 31, s, t, imm, sideExit!);
+        _quad(code == 31, s, t, imm, sideExit!, storeSideExit);
       case 17:
         _cop1(op);
       case 49 || 57:
-        _accessF(code == 57, s, t, imm, sideExit!);
+        _accessF(code == 57, s, t, imm, sideExit!, storeSideExit);
       case 54 || 62:
-        _quadVf(code == 62, s, t, imm, sideExit!);
+        _quadVf(code == 62, s, t, imm, sideExit!, storeSideExit);
       case 26 || 27 || 34 || 38 || 42 || 44 || 45 || 46:
-        _leftRight(code, s, t, imm, sideExit!);
+        _leftRight(code, s, t, imm, sideExit!, storeSideExit);
       case 18:
         _cop2(op);
       default:
-        _access(code, s, t, imm, sideExit!);
+        _access(code, s, t, imm, sideExit!, storeSideExit);
     }
   }
 
@@ -567,7 +591,8 @@ final class R5900Translator {
     return mapped;
   }
 
-  void _access(int code, int s, int t, int imm, IrExit exit) {
+  void _access(int code, int s, int t, int imm, IrExit exit,
+      [IrExit? storeExit]) {
     final size = switch (code) {
       32 || 36 || 40 => 1,
       33 || 37 || 41 => 2,
@@ -576,7 +601,8 @@ final class R5900Translator {
     };
     final address = _checkAddress(b.add(_low(s), _c(imm)), size, exit);
     if (_stores.contains(code)) {
-      b.store(size, address, size == 8 ? _get64(t) : _low(t), unmapped: exit);
+      b.store(size, address, size == 8 ? _get64(t) : _low(t),
+          unmapped: storeExit ?? exit);
       return;
     }
     final signed = const [32, 33, 35].contains(code);
@@ -587,15 +613,17 @@ final class R5900Translator {
   }
 
   /// LQ and SQ ignore the low four address bits
-  void _quad(bool store, int s, int t, int imm, IrExit exit) {
+  void _quad(bool store, int s, int t, int imm, IrExit exit,
+      [IrExit? storeExit]) {
     final address =
         _checkAddress(b.and(b.add(_low(s), _c(imm)), _c(~15)), 1, exit);
     final high = b.add(address, _c(8));
     if (store) {
-      b.store(8, address, _get64(t), unmapped: exit);
+      final onStore = storeExit ?? exit;
+      b.store(8, address, _get64(t), unmapped: onStore);
       b.store(
           8, high, t == 0 ? _c64(0) : b.ctxLoad(_ctxHigh(t), type: IrType.i64),
-          unmapped: exit);
+          unmapped: onStore);
       return;
     }
     final lowValue = b.load(8, address, type: IrType.i64, unmapped: exit);
@@ -608,7 +636,8 @@ final class R5900Translator {
   /// LDL, LDR, LWL, LWR and their stores: a read of the aligned unit
   /// that holds the address, merged with [t] by the byte offset (and, for
   /// the stores, written back whole)
-  void _leftRight(int code, int s, int t, int imm, IrExit exit) {
+  void _leftRight(int code, int s, int t, int imm, IrExit exit,
+      [IrExit? storeExit]) {
     final size = const [26, 27, 44, 45].contains(code) ? 8 : 4;
     final left = const [26, 34, 42, 44].contains(code);
     final wide = size == 8;
@@ -629,7 +658,7 @@ final class R5900Translator {
               b.shrU(value, bits))
           : b.or(b.and(memory, b.sub(b.shl(c(1), bits), c(1))),
               b.shl(value, bits));
-      b.store(size, address, merged, unmapped: exit);
+      b.store(size, address, merged, unmapped: storeExit ?? exit);
       return;
     }
     final merged = left
@@ -655,10 +684,11 @@ final class R5900Translator {
 
   /// LQC2 and SQC2: [t] names a VF register of VU0. A misaligned address
   /// exits, for the interpreter to raise the address error.
-  void _quadVf(bool store, int s, int t, int imm, IrExit exit) {
+  void _quadVf(bool store, int s, int t, int imm, IrExit exit,
+      [IrExit? storeExit]) {
     final address = _checkAddress(b.add(_low(s), _c(imm)), 16, exit);
     if (store) {
-      b.store(16, address, _vu0.vfGet(t), unmapped: exit);
+      b.store(16, address, _vu0.vfGet(t), unmapped: storeExit ?? exit);
     } else if (t != 0) {
       _vu0.vfSet(
           t, 15, b.load(16, address, type: IrType.v128, unmapped: exit));
@@ -687,10 +717,11 @@ final class R5900Translator {
   }
 
   /// LWC1 and SWC1: [t] names a COP1 register instead of a general one.
-  void _accessF(bool store, int s, int t, int imm, IrExit exit) {
+  void _accessF(bool store, int s, int t, int imm, IrExit exit,
+      [IrExit? storeExit]) {
     final address = _checkAddress(b.add(_low(s), _c(imm)), 4, exit);
     if (store) {
-      b.store(4, address, _fget(t), unmapped: exit);
+      b.store(4, address, _fget(t), unmapped: storeExit ?? exit);
       return;
     }
     _fput(t, b.load(4, address, unmapped: exit));

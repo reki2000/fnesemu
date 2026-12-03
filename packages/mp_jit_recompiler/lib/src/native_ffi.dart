@@ -436,6 +436,7 @@ final class _NativeRuntime extends JitRuntime
   @override
   void invalidate(int pc, int tag, {bool retain = false}) {
     final key = jitKey(pc, tag);
+    if (!retain) _retired.remove(key);
     final entry = _blocks.get(key);
     if (entry == IntMap.absent) return;
     _blocks.remove(key);
