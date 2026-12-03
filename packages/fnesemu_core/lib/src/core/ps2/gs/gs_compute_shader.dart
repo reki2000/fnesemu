@@ -15,6 +15,7 @@ const gsComputeShader = r'''
 //   upload    host to local transfer words into pixels
 //   copy      local to local transfer from the snapshot
 //   snapshot  pages of vram into snap
+//   display   the pixels of the displayed frame buffer into snap
 //
 // The constants below match gs_compute.dart.
 
@@ -1381,6 +1382,32 @@ fn copy(@builtin(global_invocation_id) g: vec3u) {
   let dx = ((P.b.w & 0xffffu) + i) & 0x7ffu;
   let dy = ((P.b.w >> 16u) + j) & 0x7ffu;
   write_unit(dpsm, unit_index(dpsm, P.b.y, dpages, dx, dy), value);
+}
+
+// The pixels of the displayed frame buffer, as Gs makes them for the
+// picture, in snap (which no step reads after the step that took it).
+// P.a: psm, bp, pages in a row, x | y << 16 of the origin
+// P.b: width, height, flags (1: the rows of the field are every second one
+//      from the parity, 2: interlaced), parity
+// P.c: vertical magnification
+@compute @workgroup_size(256)
+fn display(@builtin(global_invocation_id) g: vec3u) {
+  let w = P.b.x;
+  let n = g.x + g.y * 65535u * 256u;
+  if (n >= w * P.b.y) { return; }
+  let x = n % w;
+  let y = n / w;
+  let source_y = select(y, y * 2u + P.b.w, (P.b.z & 1u) != 0u);
+  let sy = (P.a.w >> 16u) + select(source_y, source_y / P.c.x, (P.b.z & 2u) != 0u);
+  let psm = P.a.x;
+  let raw = read_unit(psm, unit_index(psm, P.a.y, P.a.z,
+      (P.a.w & 0xffffu) + x, sy), false);
+  var pixel = 0xff000000u | (raw & 0xffffffu);
+  if (psm == CT16 || psm == CT16S) {
+    pixel = 0xff000000u | (((raw >> 10u) & 31u) << 19u) |
+        (((raw >> 5u) & 31u) << 11u) | ((raw & 31u) << 3u);
+  }
+  snap[n] = pixel;
 }
 
 // P.a: page list offset, pages; one workgroup per page

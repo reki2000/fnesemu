@@ -27,10 +27,14 @@ const _versions = 2048;
 
 // step kinds: the indices of the entry points in [_entryPoints]
 const _setup = 0, _raster = 1, _clut = 2, _upload = 3, _copy = 4, _snapshot = 5;
-const _bin = 6;
+const _bin = 6, _display = 7;
 const _entryPoints = [
-  'setup', 'raster', 'clut', 'upload', 'copy', 'snapshot', 'bin', //
+  'setup', 'raster', 'clut', 'upload', 'copy', 'snapshot', 'bin', 'display', //
 ];
+
+// the binding that [_display] writes the pixels to: the snapshot, which no
+// step reads after the step that took it
+const _snapBinding = 1;
 
 // the words of the bit sets of the primitives that meet each tile of a batch,
 // with their summary words
@@ -269,8 +273,42 @@ class GsCompute implements GsResidentSink {
   /// On a sink that does not wait, returns the future of the pending vblank
   /// display copy if it has not settled yet; null when the next vblank can
   /// read it immediately.
-  Future<void>? vblankWait() =>
-      _waits ? null : (_prefetched ? _program.fetching : null);
+  Future<void>? vblankWait() => _waits
+      ? null
+      : (_prefetched || _scanLength > 0 ? _program.fetching : null);
+
+  /// Whether a vblank has the GPU convert the displayed frame buffer into
+  /// pixels, which are copied instead of its pages.
+  bool gpuDisplay = true;
+
+  /// What the picture of the next vblank reads, set by the Gs before
+  /// [vblank]; null when it shows nothing.
+  GsScan? scan;
+
+  /// the pixels that the last vblank has the GPU make and the host not yet
+  /// taken
+  int _scanLength = 0;
+
+  /// The pixels that the GPU made for the last vblank, or null when it made
+  /// none, or on a sink that does not wait, has not delivered them.
+  Uint32List? takeDisplay() {
+    final n = _scanLength;
+    if (n == 0) return null;
+    _scanLength = 0;
+    if (!_waits && _program.fetching != null) return null;
+    final pixels = Uint32List(n);
+    _program.read(_snapBinding, 0, pixels);
+    return pixels;
+  }
+
+  /// whether the GPU converts [s] to pixels: the formats of the CRT output
+  /// that fit the snapshot
+  bool _scannable(GsScan s) =>
+      (s.psm == GsPsm.ct32 ||
+          s.psm == GsPsm.ct24 ||
+          s.psm == GsPsm.ct16 ||
+          s.psm == GsPsm.ct16s) &&
+      s.width * s.height <= GsMemory.size ~/ 4;
 
   /// whether the copy of the local memory that [vblank] started is still
   /// on the GPU
@@ -292,6 +330,10 @@ class GsCompute implements GsResidentSink {
   /// same range would get the copy instead of the memory then. Its pages
   /// count as not copied again.
   void _dropPrefetch() {
+    if (_scanLength > 0) {
+      if (_waits) _program.read(_snapBinding, 0, Uint32List(_scanLength));
+      _scanLength = 0;
+    }
     if (!_prefetched) return;
     _prefetched = false;
     if (_fetchLast < _fetchFirst) return;
@@ -309,6 +351,9 @@ class GsCompute implements GsResidentSink {
     _pendingCount = 0;
     _pendingGeneration++;
     _clutStamp.fillRange(0, 512, 0);
+    _curDescriptor.fillRange(0, 512, 0);
+    _groupEntryCount = 0;
+    _lastClutPage = -1;
     _groupReads.clear();
     _pendingReads.clear();
     _batchCount = 0;
@@ -422,22 +467,45 @@ class GsCompute implements GsResidentSink {
 
   @override
   void loadClut(int entry, int psm, int index) {
-    _clutSource[entry] = 0x80000000 | psm << 24 | index;
+    final descriptor = 0x80000000 | psm << 24 | index;
+    _clutSource[entry] = descriptor;
+    _curDescriptor[entry] = descriptor;
     if (_pendingMark[entry] != _pendingGeneration) {
       _pendingMark[entry] = _pendingGeneration;
       _pendingEntries[_pendingCount++] = entry;
     }
-    _clutStamp[entry] = _group;
+    if (_clutStamp[entry] != _group) {
+      _clutStamp[entry] = _group;
+      _groupEntries[_groupEntryCount++] = entry;
+    }
     if (psm != _clutPsm) {
       _clutPsm = psm;
       _clutShift = gs.mem.layout(psm).unitShift + 11;
     }
     final page = (index >> _clutShift) & 511;
+    // a load of the page that the last load of the burst took changes no
+    // set: no primitive came between, and the batch is the same
+    if (page == _lastClutPage &&
+        draws == _lastClutDraws &&
+        _batchEpoch == _lastClutEpoch) {
+      return;
+    }
     if (_batchWrites.has(page)) _close(materialize: false);
     _pendingReads.add(page);
+    _lastClutPage = page;
+    _lastClutDraws = draws;
+    _lastClutEpoch = _batchEpoch;
   }
 
   int _clutPsm = -1, _clutShift = 0;
+  int _lastClutPage = -1, _lastClutDraws = -1, _lastClutEpoch = -1;
+
+  /// The descriptors of the entries loaded in the open group, 0 for the
+  /// others, and the list of those entries, so that a version copies the
+  /// descriptors instead of choosing among 512 entries.
+  final _curDescriptor = Uint32List(512);
+  final _groupEntries = Int32List(512);
+  int _groupEntryCount = 0;
 
   void _materialize() {
     if (_pendingCount == 0) return;
@@ -447,15 +515,14 @@ class GsCompute implements GsResidentSink {
       _groupFirst = (_version + 1) & (_versions - 1);
     }
     final at = _groupCount * 512;
-    for (var e = 0; e < 512; e++) {
-      _descriptors[at + e] = _clutStamp[e] == _group ? _clutSource[e] : 0;
-    }
+    _descriptors.setRange(at, at + 512, _curDescriptor);
     _groupCount++;
     _version = (_version + 1) & (_versions - 1);
     _pendingCount = 0;
     _pendingGeneration++;
     _groupReads.addAll(_pendingReads);
     _pendingReads.clear();
+    _lastClutPage = -1;
   }
 
   void _emitGroup() {
@@ -465,9 +532,16 @@ class GsCompute implements GsResidentSink {
     _step(_clut, _groupCount, 1, [_groupFirst, _groupCount, at, _groupBase]);
     _groupCount = 0;
     _group++;
+    for (var i = 0; i < _groupEntryCount; i++) {
+      _curDescriptor[_groupEntries[i]] = 0;
+    }
+    _groupEntryCount = 0;
     // loads after the batch stay for the next group
     for (var i = 0; i < _pendingCount; i++) {
-      _clutStamp[_pendingEntries[i]] = _group;
+      final e = _pendingEntries[i];
+      _clutStamp[e] = _group;
+      _curDescriptor[e] = _clutSource[e];
+      _groupEntries[_groupEntryCount++] = e;
     }
     _groupReads.clear();
   }
@@ -806,19 +880,9 @@ class GsCompute implements GsResidentSink {
       key[6] = c.miptbp1;
       key[7] = c.miptbp2;
       key[8] = attrs & 0x100;
-      var uv = 0;
-      if (attrs & 0x100 != 0) {
-        var lo = v[0].u, hi = lo, vlo = v[0].v, vhi = vlo;
-        for (var k = 1; k < v.length; k++) {
-          final w = v[k];
-          if (w.u < lo) lo = w.u;
-          if (w.u > hi) hi = w.u;
-          if (w.v < vlo) vlo = w.v;
-          if (w.v > vhi) vhi = w.v;
-        }
-        uv = lo | hi << 16 | vlo << 32 | vhi << 48;
-      }
-      key[9] = uv;
+      // the texel ranges that the footprint takes of the vertices
+      _textureRanges(c, attrs, v);
+      key[9] = _fu0 | _fu1 << 16 | _fw0 << 32 | _fw1 << 48;
       keyLength = 10;
     }
     var fast = _batchCount > 0 &&
@@ -918,9 +982,19 @@ class GsCompute implements GsResidentSink {
     }
   }
 
-  void _textureFootprint(GsContext c, int attrs, List<GsVertex> v) {
+  /// the texel ranges of level 0 that the primitive reads, from
+  /// [_textureRanges]
+  int _fu0 = 0, _fu1 = 0, _fw0 = 0, _fw1 = 0;
+
+  /// Sets the texel ranges of level 0 that a textured primitive reads, from
+  /// its texel coordinates. A texture with mipmaps, or ST coordinates that
+  /// are not all positive in Q, takes the whole texture. Without a
+  /// mipmap, the texel of a pixel lies between those of the vertices (the
+  /// ratio S / Q of a linear S and a positive linear Q does too), and two
+  /// texels more cover the taps of the bilinear filter and the rounding of
+  /// the GPU.
+  void _textureRanges(GsContext c, int attrs, List<GsVertex> v) {
     final t0 = c.tex0, t1 = c.tex1;
-    final tbp = t0 & 0x3fff, tbw = t0 >> 14 & 0x3f, tpsm = t0 >> 20 & 0x3f;
     final tw = (t0 >> 26 & 15) < 10 ? t0 >> 26 & 15 : 10;
     final th = (t0 >> 30 & 15) < 10 ? t0 >> 30 & 15 : 10;
     final cl = c.clamp;
@@ -931,23 +1005,70 @@ class GsCompute implements GsResidentSink {
     final mmin = t1 >> 6 & 7;
     final mipmap =
         (mmin == 1 || mmin >= 4) != (t1 >> 5 & 1 != 0) || mxl > 0 && mmin >= 2;
-    // texel ranges of level 0
-    var u0 = 0, u1 = (1 << tw) - 1, w0 = 0, w1 = (1 << th) - 1;
-    if (attrs & 0x100 != 0 && !mipmap) {
-      var lo = v[0].u, hi = lo, vlo = v[0].v, vhi = vlo;
-      for (final w in v) {
-        if (w.u < lo) lo = w.u;
-        if (w.u > hi) hi = w.u;
-        if (w.v < vlo) vlo = w.v;
-        if (w.v > vhi) vhi = w.v;
+    var ulo = -1, uhi = 1 << 20, vlo = -1, vhi = 1 << 20;
+    if (!mipmap) {
+      if (attrs & 0x100 != 0) {
+        ulo = uhi = v[0].u;
+        vlo = vhi = v[0].v;
+        for (var k = 1; k < v.length; k++) {
+          final w = v[k];
+          if (w.u < ulo) ulo = w.u;
+          if (w.u > uhi) uhi = w.u;
+          if (w.v < vlo) vlo = w.v;
+          if (w.v > vhi) vhi = w.v;
+        }
+        ulo = (ulo >> 4) - 1;
+        uhi = (uhi >> 4) + 1;
+        vlo = (vlo >> 4) - 1;
+        vhi = (vhi >> 4) + 1;
+      } else {
+        // a line or a sprite may take the Q of another vertex than its S
+        final pairs = v.length > 1;
+        final su = (1 << tw).toDouble(), sv = (1 << th).toDouble();
+        var umin = double.infinity, umax = -double.infinity;
+        var tmin = double.infinity, tmax = -double.infinity;
+        var ok = true;
+        for (var k = 0; k < v.length && ok; k++) {
+          for (var j = pairs ? 0 : k; j < (pairs ? v.length : k + 1); j++) {
+            final q = v[j].q;
+            final u = v[k].s / q * su, t = v[k].t / q * sv;
+            if (!(q > 0 && u.abs() < 1e8 && t.abs() < 1e8)) {
+              ok = false;
+              break;
+            }
+            if (u < umin) umin = u;
+            if (u > umax) umax = u;
+            if (t < tmin) tmin = t;
+            if (t > tmax) tmax = t;
+          }
+        }
+        if (ok) {
+          ulo = umin.floor() - 2;
+          uhi = umax.floor() + 2;
+          vlo = tmin.floor() - 2;
+          vhi = tmax.floor() + 2;
+        }
       }
-      (u0, u1) = _range((lo >> 4) - 1, (hi >> 4) + 1, wms, tw, minu, maxu);
-      (w0, w1) = _range((vlo >> 4) - 1, (vhi >> 4) + 1, wmt, th, minv, maxv);
-    } else {
-      (u0, u1) = _range(-1, 1 << 20, wms, tw, minu, maxu);
-      (w0, w1) = _range(-1, 1 << 20, wmt, th, minv, maxv);
     }
-    _markRect(_tex, tpsm, tbp, tbw, u0, w0, u1, w1);
+    final (u0, u1) = _range(ulo, uhi, wms, tw, minu, maxu);
+    final (w0, w1) = _range(vlo, vhi, wmt, th, minv, maxv);
+    _fu0 = u0;
+    _fu1 = u1;
+    _fw0 = w0;
+    _fw1 = w1;
+  }
+
+  void _textureFootprint(GsContext c, int attrs, List<GsVertex> v) {
+    final t0 = c.tex0, t1 = c.tex1;
+    final tbp = t0 & 0x3fff, tbw = t0 >> 14 & 0x3f, tpsm = t0 >> 20 & 0x3f;
+    final tw = (t0 >> 26 & 15) < 10 ? t0 >> 26 & 15 : 10;
+    final th = (t0 >> 30 & 15) < 10 ? t0 >> 30 & 15 : 10;
+    final mxl = (t1 >> 2 & 7) < 6 ? t1 >> 2 & 7 : 6;
+    final mmin = t1 >> 6 & 7;
+    final mipmap =
+        (mmin == 1 || mmin >= 4) != (t1 >> 5 & 1 != 0) || mxl > 0 && mmin >= 2;
+    // the texel ranges of level 0 from [_textureRanges]
+    _markRect(_tex, tpsm, tbp, tbw, _fu0, _fw0, _fu1, _fw1);
     if (!mipmap || mxl == 0) return;
     final auto = t1 >> 9 & 1 != 0;
     var bp = tbp, w = tbw, lw = tw, lh = th;
@@ -1133,8 +1254,28 @@ class GsCompute implements GsResidentSink {
   @override
   void vblank(int field) {
     _close(materialize: true);
+    final scan = this.scan;
+    this.scan = null;
+    final scanned = gpuDisplay && scan != null && _scannable(scan);
+    if (scanned) {
+      final flags = (scan.interlaced && !scan.consecutive ? 1 : 0) |
+          (scan.interlaced ? 2 : 0);
+      final pages = gs.mem.layout(scan.psm).pagesInRow(scan.bw);
+      _linearStep(_display, scan.width * scan.height, [
+        scan.psm, scan.bp, pages, scan.x | scan.y << 16, //
+        scan.width, scan.height, flags, field,
+        scan.magv + 1,
+      ]);
+    }
     _submit(wait: false);
     _dropPrefetch();
+    if (scanned) {
+      // the frame buffer pages stay dirty for the next copy of the memory
+      _fetchLast = -1;
+      _scanLength = scan.width * scan.height;
+      _program.prefetch(_snapBinding, 0, _scanLength * 4);
+      return;
+    }
     final area = gs.displayArea;
     final shown = _Pages();
     if (area != null) {

@@ -57,6 +57,22 @@ abstract interface class GsResidentSink {
 
 final _log = DebugLog('ps2 gs');
 
+/// What the picture of the display reads from the local memory: its size,
+/// the frame buffer (format, base, buffer width, origin), the vertical
+/// magnification, and how the rows of an interlaced picture are read.
+typedef GsScan = ({
+  int width,
+  int height,
+  int psm,
+  int bp,
+  int bw,
+  int x,
+  int y,
+  int magv,
+  bool interlaced,
+  bool consecutive,
+});
+
 /// A vertex of the primitive being assembled.
 class GsVertex {
   /// position in 12.4 fixed point before the offset is applied
@@ -533,8 +549,11 @@ class Gs {
       // The picture of this vblank is made at the next one, when the GPU
       // has drawn it, so the core does not wait for the GPU here.
       showPicture();
+      final display = _display;
+      final scan = _scan(display);
+      compute.scan = scan;
       compute.vblank(_field);
-      _pending = _display;
+      _pending = display;
       _pendingParity = _field;
     } else {
       residentSink?.vblank(_field);
@@ -1013,19 +1032,18 @@ class Gs {
     if (display == null) return;
     _pending = null;
     _compute?.takeMemory();
-    final image = _readImage(_pendingParity, display);
+    final image =
+        _readImage(_pendingParity, display, _compute?.takeDisplay());
     _shown = display.smode2 & 1 != 0 ? null : image;
   }
 
-  ImageBuffer _readImage(int parity, _Display display) {
+  /// What the picture of [display] reads, or null when it is empty.
+  GsScan? _scan(_Display display) {
     final (:pmode, :smode2, :dispfb1, :display1, :dispfb2, :display2) =
         display;
     final interlaced = smode2 & 1 != 0;
     final useCircuit2 = pmode & 2 != 0;
-    if (pmode & 3 == 0) {
-      _fields.reset();
-      return ImageBuffer.empty();
-    }
+    if (pmode & 3 == 0) return null;
     final fb = useCircuit2 ? dispfb2 : dispfb1;
     final disp = useCircuit2 ? display2 : display1;
     final magh = (disp >> 23) & 15, magv = (disp >> 27) & 3;
@@ -1039,19 +1057,50 @@ class Gs {
         ? (displayLines + 1) ~/ 2
         : displayLines ~/ (magv + 1);
     if (width <= 0 || height <= 0 || width > 2048 || height > 2048) {
+      return null;
+    }
+    return (
+      width: width,
+      height: height,
+      psm: (fb >> 15) & 0x1f,
+      bp: (fb & 0x1ff) * 32,
+      bw: (fb >> 9) & 0x3f,
+      x: (fb >> 32) & 0x7ff,
+      y: (fb >> 43) & 0x7ff,
+      magv: magv,
+      interlaced: interlaced,
+      consecutive: smode2 & 2 != 0,
+    );
+  }
+
+  /// Makes the picture of [display]. [pixels] are the converted pixels of
+  /// the picture when the GPU made them, [width] * [height] of them.
+  ImageBuffer _readImage(int parity, _Display display, [Uint32List? pixels]) {
+    final scan = _scan(display);
+    if (scan == null) {
       _fields.reset();
       return ImageBuffer.empty();
     }
-    final psm = (fb >> 15) & 0x1f;
-    final bp = (fb & 0x1ff) * 32, bw = (fb >> 9) & 0x3f;
-    final dbx = (fb >> 32) & 0x7ff, dby = (fb >> 43) & 0x7ff;
-    final out = Uint32List(width * height);
+    final (
+      :width,
+      :height,
+      :psm,
+      :bp,
+      :bw,
+      x: dbx,
+      y: dby,
+      :magv,
+      :interlaced,
+      :consecutive,
+    ) = scan;
+    final out = pixels != null && pixels.length == width * height
+        ? pixels
+        : Uint32List(width * height);
     if (!GsPsm.isValid(psm)) {
       _fields.reset();
       return ImageBuffer(width, height, out);
     }
     // FFMD=0 reads alternating source rows; FFMD=1 reads consecutive rows.
-    final consecutive = smode2 & 2 != 0;
     final mem = this.mem;
     // the layout is looked up per row: a row of a page takes its units from
     // one row of the page table
@@ -1063,7 +1112,8 @@ class Gs {
     final words = mem.words;
     final is16 = psm == GsPsm.ct16 || psm == GsPsm.ct16s;
     final is32 = psm == GsPsm.ct32 || psm == GsPsm.ct24;
-    for (var y = 0; y < height; y++) {
+    final converted = identical(out, pixels);
+    for (var y = 0; y < (converted ? 0 : height); y++) {
       final sourceY = interlaced && !consecutive ? y * 2 + parity : y;
       final sy = dby + (interlaced ? sourceY ~/ (magv + 1) : sourceY);
       final row = (sy & yMask) << xBits;
