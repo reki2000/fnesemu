@@ -232,6 +232,9 @@ class Ps2Bus {
     return true;
   }
 
+  /// the main memory as 32-bit words, for bulk transfers
+  Uint32List get ram32 => _ram32;
+
   /// reads or writes a quadword half at a physical address (DMA), bypassing
   /// the TLB
   int readPhysical64(int addr) {

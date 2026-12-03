@@ -68,6 +68,8 @@ class _IdleSink implements GsResidentSink {
   @override
   bool uploadWord(int word) => false;
   @override
+  bool uploadWords(Uint32List src, int start, int words) => false;
+  @override
   void loadClut(int entry, int psm, int index) {}
   @override
   void copyLocal(int bitbltbuf, int trxpos, int trxreg) {}

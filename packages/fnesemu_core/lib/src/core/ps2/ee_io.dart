@@ -120,14 +120,7 @@ class EeIo implements IoPort {
   /// the tag with EOP set.
   void _xgkick(int quad) {
     final path = gif.path1..reset();
-    var q = quad;
-    for (var n = 0; n < vu1.dataQuads; n++) {
-      final w = q * 4;
-      path.put(vu1.data[w] | (vu1.data[w + 1] << 32),
-          vu1.data[w + 2] | (vu1.data[w + 3] << 32));
-      q = (q + 1) & (vu1.dataQuads - 1);
-      if (!path.busy && path.lastEop) break;
-    }
+    path.kick(vu1.data, quad, vu1.dataQuads);
   }
 
   /// system registers (SIO, memory controller, ...): read back as written

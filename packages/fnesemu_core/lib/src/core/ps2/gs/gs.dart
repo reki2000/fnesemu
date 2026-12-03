@@ -31,6 +31,10 @@ abstract interface class GsResidentSink {
 
   /// Returns true after the last word of the transfer.
   bool uploadWord(int word);
+
+  /// Takes [words] words of image data from [src] at [start] as [uploadWord]
+  /// does for each. Returns true when the transfer is complete.
+  bool uploadWords(Uint32List src, int start, int words);
   void loadClut(int entry, int psm, int index);
 
   /// Copies the rectangle of a local to local transfer, with the fields of
@@ -247,8 +251,13 @@ class Gs {
   double _q = 1, _s = 0, _t = 0;
   int _u = 0, _v = 0, _fog = 0;
   final vertices = [GsVertex(), GsVertex(), GsVertex()];
-  final _incoming = GsVertex();
+  GsVertex _incoming = GsVertex();
   int _vertexCount = 0;
+
+  /// Counts the writes of the registers that [GsCompute] takes as the state
+  /// of a primitive (contexts, TEXA, FOGCOL, PABE, COLCLAMP, DTHE, DIMX), so
+  /// that it can tell an unchanged state without comparing the registers.
+  int stateGeneration = 0;
 
   // host <-> local transfer
   int _trxX = 0, _trxY = 0, _trxLeft = 0;
@@ -280,6 +289,7 @@ class Gs {
 
   void loadState(StateReader s) {
     s.section('gs');
+    stateGeneration++;
     final v = s.fields(49, 'gs');
     var k = 0;
     pmode = v[k++];
@@ -357,6 +367,7 @@ class Gs {
   }
 
   void reset() {
+    stateGeneration++;
     _field = 0;
     _fields.reset();
     _pending = null;
@@ -629,6 +640,10 @@ class Gs {
 
   void _writeRegister(int reg, int data) {
     if (reg != 0x54) gsCommandRecorder?.call(0, reg, data);
+    if (reg >= 0x14 && reg < 0x50 && reg != 0x1a && reg != 0x1b ||
+        reg >= 0x06 && reg <= 0x09) {
+      stateGeneration++;
+    }
     switch (reg) {
       case 0x00:
         prim = data & 0x7ff;
@@ -754,15 +769,20 @@ class Gs {
 
   void _pushVertex(GsVertex incoming, bool drawing) {
     final type = prim & 7;
+    // The vertices move by reference: the oldest object that drops out of
+    // the queue becomes the next incoming vertex.
+    final vs = vertices;
     if (type == primTriangleFan && _vertexCount >= 3) {
       // the first vertex of a fan stays; the newest replaces the second
-      vertices[1].copyFrom(vertices[2]);
-      vertices[2].copyFrom(incoming);
+      _incoming = vs[1];
+      vs[1] = vs[2];
+      vs[2] = incoming;
       _vertexCount = 3;
     } else {
-      vertices[0].copyFrom(vertices[1]);
-      vertices[1].copyFrom(vertices[2]);
-      vertices[2].copyFrom(incoming);
+      _incoming = vs[0];
+      vs[0] = vs[1];
+      vs[1] = vs[2];
+      vs[2] = incoming;
       if (_vertexCount < 3) _vertexCount++;
     }
     if (!drawing) {
@@ -913,6 +933,19 @@ class Gs {
       _acc = 0;
       _accBits = 0;
     }
+  }
+
+  /// Takes [quads] quadwords of image data of a host to local transfer at
+  /// once from [src] (32-bit words) at word [start]. Returns false, taking
+  /// nothing, when the words must go through [hostQuad] one by one.
+  bool hostQuads(Uint32List src, int start, int quads) {
+    if (_stopped || trxdir != 0 || _trxLeft <= 0 || gsCommandRecorder != null) {
+      return false;
+    }
+    final resident = residentSink;
+    if (resident == null) return false;
+    if (resident.uploadWords(src, start, quads * 4)) _trxLeft = 0;
+    return true;
   }
 
   void hostQuad(int low, int high) {
