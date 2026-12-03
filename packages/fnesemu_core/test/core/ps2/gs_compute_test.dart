@@ -21,6 +21,8 @@ class _Program implements ComputeProgram {
   final bool waits;
   final buffers = <int, Uint32List>{};
   final entries = <int>[];
+  final clutVersions = <Uint32List>[];
+  final scans = <Uint32List>[];
   bool disposed = false;
 
   /// the prefetches on a sink that does not wait, until they come
@@ -45,6 +47,23 @@ class _Program implements ComputeProgram {
       if (dispatches[k * 4 + 1] == 0) continue;
       entries.add(entry);
       if (entry == 1) _buffer(0)[0] = marker;
+      if (entry == 7) {
+        // the pixels of the displayed frame buffer, in the snapshot
+        final p = params.sublist(k * 64, k * 64 + 9);
+        scans.add(p);
+        for (var n = 0; n < p[4] * p[5]; n++) {
+          _buffer(1)[n] = 0xff000000 | n;
+        }
+      }
+      if (entry == 2) {
+        // the versions of a CLUT group, as the descriptors in the data
+        final at = params[k * 64 + 2], versions = params[k * 64 + 1];
+        clutVersions.addAll([
+          for (var n = 0; n < versions; n++)
+            Uint32List.fromList(
+                _buffer(4).sublist(at + n * 512, at + n * 512 + 512)),
+        ]);
+      }
     }
   }
 
@@ -114,6 +133,7 @@ void main() {
     final gs = _gs();
     gs.mem.words[5] = 0x1234;
     gs.computeSink = sink;
+    gs.compute!.gpuDisplay = false;
     final program = sink.made!;
     expect(gs.compute, isNotNull);
     expect(program.buffers[0]![5], 0x1234);
@@ -142,6 +162,7 @@ void main() {
         () async {
       final sink = _Sink(waits: false);
       final gs = _gs()..computeSink = sink;
+      gs.compute!.gpuDisplay = false;
       final program = sink.made!;
       _sprite(gs);
       gs.vblank();
@@ -192,6 +213,7 @@ void main() {
     // the display shows a frame buffer at page 100, away from the draw
     final gs = _gs()..writePrivileged(0x70, 100);
     gs.computeSink = sink;
+    gs.compute!.gpuDisplay = false;
     final program = sink.made!;
     program.buffers[0]![100 * 2048] = 0x77;
     _sprite(gs);
@@ -388,5 +410,158 @@ void main() {
     }
     expect(sink.made!.entries, contains(3));
     expect(bus.read32(0x1000a020), 0);
+  });
+
+  group('the texture footprint of ST coordinates', () {
+    int bits(double f) => (ByteData(4)..setFloat32(0, f)).getUint32(0);
+
+    // a sprite at (x, y) of 16 x 16 that reads the texel rectangle from
+    // (u, v) of a 256 x 256 texture at page 0 as ST coordinates
+    void textured(Gs gs, int x, int y, double u, double v, double q) {
+      for (final k in [0, 1]) {
+        gs.writeRegister(0x01, 0x00ffffff | bits(q) << 32);
+        gs.writeRegister(
+            0x02,
+            bits((u + 10 * k) / 256 * q) |
+                bits((v + 10 * k) / 256 * q) << 32);
+        gs.writeRegister(0x05, (x + 16 * k) * 16 | (y + 16 * k) * 16 << 16);
+      }
+    }
+
+    // the raster steps after a sprite that writes page 0, then a textured one
+    int rasterSteps(double u, double v, {double q = 1}) {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      // 32-bit texture of 256 x 256 at page 0, four pages in a row
+      gs.writeRegister(0x06, 4 << 14 | 8 << 26 | 8 << 30 | 1 << 35);
+      _sprite(gs);
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4);
+      textured(gs, 8, 8, u, v, q);
+      gs.vblank();
+      return gs.compute!.stepCounts['raster']!;
+    }
+
+    test('a range of the texture away from the pages just drawn does not '
+        'split the batch', () {
+      expect(rasterSteps(200, 100), 1);
+    });
+
+    test('a range of the texture on the pages just drawn splits it', () {
+      expect(rasterSteps(8, 4), 2);
+    });
+
+    test('a Q that is not positive takes the whole texture', () {
+      expect(rasterSteps(200, 100, q: -1), 2);
+    });
+  });
+
+  test('the CLUT versions of a group hold the entries loaded in it', () {
+    final sink = _Sink();
+    final gs = _gs()..computeSink = sink;
+    int tex0(int psm, int cbp, int csa) =>
+        1 << 14 | psm << 20 | 6 << 26 | 6 << 30 | cbp << 37 | csa << 56 |
+            1 << 61;
+    // 256 entries, then 16 entries from entry 16
+    gs.writeRegister(0x06, tex0(0x13, 64, 0));
+    _sprite(gs);
+    gs.writeRegister(0x06, tex0(0x14, 96, 1));
+    _sprite(gs);
+    gs.vblank();
+    final v = sink.made!.clutVersions;
+    expect(v.length, 2);
+    expect(v[0].sublist(0, 256).every((d) => d >> 31 == 1), isTrue);
+    expect(v[0].sublist(256).every((d) => d == 0), isTrue);
+    expect(v[1].sublist(0, 16), v[0].sublist(0, 16));
+    expect(v[1].sublist(16, 32), isNot(v[0].sublist(16, 32)));
+    expect(v[1].sublist(16, 32).every((d) => d >> 31 == 1), isTrue);
+    expect(v[1].sublist(32), v[0].sublist(32));
+  });
+
+  test('a CLUT loaded after a group is closed starts the next group', () {
+    final sink = _Sink();
+    final gs = _gs()..computeSink = sink;
+    int tex0(int cbp, int csa) =>
+        1 << 14 | 0x14 << 20 | 6 << 26 | 6 << 30 | cbp << 37 | csa << 56 |
+            1 << 61;
+    gs.writeRegister(0x06, tex0(64, 0));
+    _sprite(gs);
+    gs.vblank();
+    gs.writeRegister(0x06, tex0(96, 2));
+    _sprite(gs);
+    gs.vblank();
+    final v = sink.made!.clutVersions;
+    expect(v.length, 2);
+    // the entries of the first group are not in the second
+    expect(v[0].sublist(0, 16).every((d) => d >> 31 == 1), isTrue);
+    expect(v[1].sublist(0, 32).every((d) => d == 0), isTrue);
+    expect(v[1].sublist(32, 48).every((d) => d >> 31 == 1), isTrue);
+  });
+
+  group('the display on the GPU', () {
+    // a display of 64 x 32 pixels of a 32-bit frame buffer
+    Gs shown({int smode2 = 0}) => _gs()
+      ..writePrivileged(0, 1)
+      ..writePrivileged(0x20, smode2)
+      ..writePrivileged(0x70, 1 << 9 | 3)
+      ..writePrivileged(0x80, 63 << 32 | 31 << 44);
+
+    test('the picture comes from the pixels of the GPU, not the frame buffer '
+        'pages', () {
+      final sink = _Sink();
+      final gs = shown()..computeSink = sink;
+      final program = sink.made!;
+      _sprite(gs);
+      gs.vblank();
+      expect(program.scans.length, 1);
+      // psm, bp, pages, origin, size, flags, parity, magnification
+      expect(program.scans.single.toList(), [0, 96, 1, 0, 64, 32, 0, 0, 1]);
+      gs.vblank();
+      final image = gs.image();
+      expect((image.width, image.height), (64, 32));
+      expect(image.buffer[5], 0xff000005);
+      expect(image.buffer[64 * 32 - 1], 0xff000000 | 64 * 32 - 1);
+      // the pages of the frame buffer were not copied for it
+      expect(gs.mem.words[0], 0);
+      // but a state takes them
+      gs.compute!.sync();
+      expect(gs.mem.words[0], _Program.marker);
+    });
+
+    test('an interlaced picture reads the rows of its field', () {
+      final sink = _Sink();
+      final gs = shown(smode2: 1)..computeSink = sink;
+      gs.vblank();
+      gs.vblank();
+      final flags = [
+        for (final p in sink.made!.scans) p.sublist(6, 8).toList(),
+      ];
+      // alternating rows from the parity of each field
+      expect(flags, [
+        [3, 0],
+        [3, 1],
+      ]);
+    });
+
+    test('a frame buffer of 8-bit indices is converted by the host', () {
+      final sink = _Sink();
+      final gs = shown()..computeSink = sink;
+      gs.writePrivileged(0x70, 1 << 9 | 0x13 << 15);
+      gs.vblank();
+      expect(sink.made!.scans, isEmpty);
+    });
+
+    test('a sink that does not wait delivers the pixels with the fetch',
+        () async {
+      final sink = _Sink(waits: false);
+      final gs = shown()..computeSink = sink;
+      final program = sink.made!;
+      gs.vblank();
+      expect(program.fetched, {1});
+      final wait = gs.vblankWait()!;
+      program.arriving!.complete();
+      await wait;
+      gs.vblank();
+      expect(gs.image().buffer[7], 0xff000007);
+    });
   });
 }
