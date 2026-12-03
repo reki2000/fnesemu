@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:fnesemu_core/src/core/ps2/bus.dart';
 import 'package:fnesemu_core/src/core/ps2/ee_io.dart';
 import 'package:fnesemu_core/src/core/ps2/r5900/r5900.dart';
@@ -235,6 +236,57 @@ void main() {
     expect(cpu.gpr[2 * 9], 0x1111111122222222);
     expect(io.vu0.vi[3], 0x2222);
     expect(cpu.gpr[2 * 10], 0x2222);
+  });
+
+  aggCase('VIF putQuads matches quad-by-quad put across UNPACK formats and stalls', () {
+    final (_, refIo) = _setup();
+    final (_, bulkIo) = _setup();
+    final words = Uint32List.fromList([
+      // V4-32, 2 vectors at 1023 (wraps VU1 data memory)
+      0x6c0203ff,
+      0x11111111, 0x22222222, 0x33333333, 0x44444444,
+      0x55555555, 0x66666666, 0x77777777, 0x88888888,
+      // V4-16 signed, 2 vectors at 4
+      0x6d020004,
+      0xfff00010, 0x80007fff, 0x0001ffff, 0x1234abcd,
+      // V4-8 unsigned, 2 vectors at 8
+      0x6e024008,
+      0x80ff0102, 0x030405fe,
+      // Interrupt bit on MARK mid-quadword, followed by MARK 0x55
+      0x87000011, 0x07000022, 0x00000000, 0x00000000,
+    ]);
+    final quads = words.length >> 2;
+    for (var q = 0; q < quads; q++) {
+      final i = q * 4;
+      refIo.vif1.put(
+        words[i] | (words[i + 1] << 32),
+        words[i + 2] | (words[i + 3] << 32),
+      );
+    }
+    var off = 0;
+    var left = quads;
+    while (left > 0) {
+      final moved = bulkIo.vif1.putQuads(words, off, left);
+      if (moved == 0) {
+        bulkIo.vif1.put(
+          words[off] | (words[off + 1] << 32),
+          words[off + 2] | (words[off + 3] << 32),
+        );
+        off += 4;
+        left--;
+      } else {
+        off += moved * 4;
+        left -= moved;
+      }
+    }
+    expect(bulkIo.vu1.data, refIo.vu1.data);
+    expect(bulkIo.vif1.stat, refIo.vif1.stat);
+    expect(bulkIo.vif1.mark, refIo.vif1.mark);
+    // Resume after STC and verify held words drain identically.
+    refIo.vif1.write(0x10, 8);
+    bulkIo.vif1.write(0x10, 8);
+    expect(bulkIo.vif1.stat, refIo.vif1.stat);
+    expect(bulkIo.vif1.mark, refIo.vif1.mark);
   });
 
   const chunkCount = 1;

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'bus.dart';
 import 'gif.dart';
 import 'state.dart';
+import 'vif.dart';
 
 /// A device on the other end of a DMA channel.
 class DmaEndpoint {
@@ -471,6 +472,23 @@ class Dmac {
     return e.putImage(bus.ram32, a >> 2, k);
   }
 
+  /// Gives quadwords of a VIF transfer directly from main RAM. Returns the
+  /// quadwords moved, 0 when the next quadword goes through [_move].
+  int _moveVif(int ch, DmaChannel c) {
+    final e = endpoints[ch];
+    if (e is! Vif ||
+        !_fromMemory(ch) ||
+        c.madr & 0x80000000 != 0 ||
+        _inRing(ch) ||
+        ch == _stallDrain) {
+      return 0;
+    }
+    final a = c.madr & 0x7ffffff0;
+    final k = c.qwc;
+    if (a + k * 16 > Ps2Bus.ramSize) return 0;
+    return e.putQuads(bus.ram32, a >> 2, k);
+  }
+
   bool _moveAll(int ch, DmaChannel c) {
     // a zero count transfers 0x10000 quadwords on hardware; treat it as none
     while (c.qwc > 0) {
@@ -487,6 +505,14 @@ class Dmac {
         final k = _moveImage(c);
         if (k > 0) {
           _moved += k;
+          c.madr += k * 16;
+          c.qwc -= k;
+          continue;
+        }
+      }
+      if (ch == vif0 || ch == vif1) {
+        final k = _moveVif(ch, c);
+        if (k > 0) {
           c.madr += k * 16;
           c.qwc -= k;
           continue;

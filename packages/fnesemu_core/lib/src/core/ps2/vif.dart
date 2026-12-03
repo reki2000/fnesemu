@@ -43,6 +43,7 @@ class Vif extends DmaEndpoint {
   int _count = 0;
   final _quadWords = Uint32List(4);
   int _quadCount = 0;
+  final _unpackX = Uint32List(4);
 
   final fifo = QuadFifo();
 
@@ -171,6 +172,61 @@ class Vif extends DmaEndpoint {
     _word(low >>> 32);
     _word(high & 0xffffffff);
     _word(high >>> 32);
+  }
+
+  /// Transfers up to [quads] quadwords directly from [words] starting at
+  /// [wordOffset]. Returns the number of quadwords consumed, 0 when the
+  /// single-quadword [put] path must handle the next quadword.
+  int putQuads(Uint32List words, int wordOffset, int quads) {
+    if (quads <= 0 || _waiting || _stalled || _held.isNotEmpty) return 0;
+    var pos = wordOffset;
+    final end = wordOffset + quads * 4;
+    while (pos < end) {
+      if (_waiting || _stalled || _held.isNotEmpty) {
+        final rem = (4 - ((pos - wordOffset) & 3)) & 3;
+        for (var i = 0; i < rem; i++) {
+          _held.add(words[pos++]);
+        }
+        break;
+      }
+      final left = _wordsLeft;
+      if (left > 0) {
+        final avail = end - pos;
+        if (_cmd == _direct || _cmd == _directHl) {
+          if (_quadCount == 0 && left >= 4 && avail >= 4) {
+            final nq = (left < avail ? left : avail) >> 2;
+            final p2 = path2;
+            if (p2 != null) {
+              for (var i = 0; i < nq; i++) {
+                final w0 = words[pos], w1 = words[pos + 1];
+                final w2 = words[pos + 2], w3 = words[pos + 3];
+                pos += 4;
+                p2.put(w0 | (w1 << 32), w2 | (w3 << 32));
+              }
+            } else {
+              pos += nq * 4;
+            }
+            _wordsLeft = left - nq * 4;
+            if (_wordsLeft == 0) _done();
+            continue;
+          }
+          _process(words[pos++]);
+          continue;
+        }
+        final take = left < avail ? left : avail;
+        _buf.setRange(_count, _count + take, words, pos);
+        _count += take;
+        pos += take;
+        _wordsLeft = left - take;
+        if (_wordsLeft == 0) {
+          _finish();
+          _done();
+        }
+        continue;
+      }
+      _process(words[pos++]);
+    }
+    return (pos - wordOffset) >> 2;
   }
 
   /// the tag transfer sends only the upper half of the tag quadword, which
@@ -392,7 +448,7 @@ class Vif extends DmaEndpoint {
           unsigned);
       return;
     }
-    final x = List<int>.filled(4, 0);
+    final x = _unpackX;
     var k = 0;
     for (var i = 0; i < vectors; i++) {
       final slot = i % writeCycle;
@@ -407,23 +463,29 @@ class Vif extends DmaEndpoint {
         continue;
       }
       final n = k++;
-      final e = List<int>.generate(comps, (j) {
-        final raw = _element(n, j, elementBits);
-        if (size == 0) return raw;
-        if (unsigned) return raw;
-        return raw.toSigned(elementBits) & 0xffffffff;
-      });
       if (size == 3) {
-        final v = e[0];
+        final raw = _element(n, 0, elementBits);
+        final v = unsigned ? raw : raw.toSigned(elementBits) & 0xffffffff;
         x[0] = (v & 31) << 3;
         x[1] = ((v >> 5) & 31) << 3;
         x[2] = ((v >> 10) & 31) << 3;
         x[3] = ((v >> 15) & 1) << 7;
       } else if (comps == 1) {
-        x[0] = x[1] = x[2] = x[3] = e[0];
+        final raw = _element(n, 0, elementBits);
+        final v = size == 0 || unsigned
+            ? raw
+            : raw.toSigned(elementBits) & 0xffffffff;
+        x[0] = x[1] = x[2] = x[3] = v;
       } else {
         for (var c = 0; c < 4; c++) {
-          x[c] = c < comps ? e[c] : 0;
+          if (c < comps) {
+            final raw = _element(n, c, elementBits);
+            x[c] = size == 0 || unsigned
+                ? raw
+                : raw.toSigned(elementBits) & 0xffffffff;
+          } else {
+            x[c] = 0;
+          }
         }
       }
       for (var c = 0; c < 4; c++) {
@@ -452,27 +514,158 @@ class Vif extends DmaEndpoint {
   void _unpackPlain(int addr, int vectors, int writeCycle, int cycle,
       int comps, int bits, bool unsigned) {
     final data = vu.data, buf = _buf, quads = vu.dataQuads - 1;
-    final elementMask = bits == 32 ? 0xffffffff : (1 << bits) - 1;
-    final sign = bits == 32 || unsigned ? 0 : 1 << (bits - 1);
     final mode = this.mode;
-    var pos = 0, line = addr, slot = 0;
-    int element() {
-      final word = buf[pos >> 5];
-      final raw = (word >>> (pos & 31)) & elementMask;
-      pos += bits;
-      return ((raw ^ sign) - sign) & 0xffffffff;
+    if (mode == 0) {
+      if (bits == 32) {
+        if (comps == 4 && writeCycle == cycle) {
+          final start = addr & quads;
+          if (start + vectors <= vu.dataQuads) {
+            data.setRange(start * 4, (start + vectors) * 4, buf, 0);
+            return;
+          }
+          var p = 0;
+          for (var i = 0; i < vectors; i++) {
+            final o = ((addr + i) & quads) * 4;
+            data[o] = buf[p];
+            data[o + 1] = buf[p + 1];
+            data[o + 2] = buf[p + 2];
+            data[o + 3] = buf[p + 3];
+            p += 4;
+          }
+          return;
+        }
+        var p = 0, line = addr, slot = 0;
+        if (comps == 4) {
+          for (var i = 0; i < vectors; i++) {
+            final o = ((line + slot) & quads) * 4;
+            if (++slot == writeCycle) {
+              slot = 0;
+              line += cycle;
+            }
+            data[o] = buf[p];
+            data[o + 1] = buf[p + 1];
+            data[o + 2] = buf[p + 2];
+            data[o + 3] = buf[p + 3];
+            p += 4;
+          }
+          return;
+        }
+        if (comps == 3) {
+          for (var i = 0; i < vectors; i++) {
+            final o = ((line + slot) & quads) * 4;
+            if (++slot == writeCycle) {
+              slot = 0;
+              line += cycle;
+            }
+            data[o] = buf[p];
+            data[o + 1] = buf[p + 1];
+            data[o + 2] = buf[p + 2];
+            data[o + 3] = 0;
+            p += 3;
+          }
+          return;
+        }
+        if (comps == 2) {
+          for (var i = 0; i < vectors; i++) {
+            final o = ((line + slot) & quads) * 4;
+            if (++slot == writeCycle) {
+              slot = 0;
+              line += cycle;
+            }
+            data[o] = buf[p];
+            data[o + 1] = buf[p + 1];
+            data[o + 2] = 0;
+            data[o + 3] = 0;
+            p += 2;
+          }
+          return;
+        }
+        for (var i = 0; i < vectors; i++) {
+          final o = ((line + slot) & quads) * 4;
+          if (++slot == writeCycle) {
+            slot = 0;
+            line += cycle;
+          }
+          final v = buf[p++];
+          data[o] = v;
+          data[o + 1] = v;
+          data[o + 2] = v;
+          data[o + 3] = v;
+        }
+        return;
+      }
+      if (bits == 16 && comps == 4) {
+        final sign = unsigned ? 0 : 0x8000;
+        var p = 0, line = addr, slot = 0;
+        for (var i = 0; i < vectors; i++) {
+          final o = ((line + slot) & quads) * 4;
+          if (++slot == writeCycle) {
+            slot = 0;
+            line += cycle;
+          }
+          final w0 = buf[p], w1 = buf[p + 1];
+          p += 2;
+          data[o] = (((w0 & 0xffff) ^ sign) - sign) & 0xffffffff;
+          data[o + 1] = (((w0 >>> 16) ^ sign) - sign) & 0xffffffff;
+          data[o + 2] = (((w1 & 0xffff) ^ sign) - sign) & 0xffffffff;
+          data[o + 3] = (((w1 >>> 16) ^ sign) - sign) & 0xffffffff;
+        }
+        return;
+      }
+      if (bits == 8 && comps == 4) {
+        final sign = unsigned ? 0 : 0x80;
+        var p = 0, line = addr, slot = 0;
+        for (var i = 0; i < vectors; i++) {
+          final o = ((line + slot) & quads) * 4;
+          if (++slot == writeCycle) {
+            slot = 0;
+            line += cycle;
+          }
+          final w = buf[p++];
+          data[o] = (((w & 0xff) ^ sign) - sign) & 0xffffffff;
+          data[o + 1] = ((((w >>> 8) & 0xff) ^ sign) - sign) & 0xffffffff;
+          data[o + 2] = ((((w >>> 16) & 0xff) ^ sign) - sign) & 0xffffffff;
+          data[o + 3] = (((w >>> 24) ^ sign) - sign) & 0xffffffff;
+        }
+        return;
+      }
     }
 
+    final elementMask = bits == 32 ? 0xffffffff : (1 << bits) - 1;
+    final sign = bits == 32 || unsigned ? 0 : 1 << (bits - 1);
+    var pos = 0, line = addr, slot = 0;
+    final r = row;
     for (var i = 0; i < vectors; i++) {
       final o = ((line + slot) & quads) * 4;
       if (++slot == writeCycle) {
         slot = 0;
         line += cycle;
       }
-      final x0 = element();
-      final x1 = comps == 1 ? x0 : element();
-      final x2 = comps == 1 ? x0 : (comps > 2 ? element() : 0);
-      final x3 = comps == 1 ? x0 : (comps > 3 ? element() : 0);
+      final r0 = (buf[pos >> 5] >>> (pos & 31)) & elementMask;
+      pos += bits;
+      final x0 = ((r0 ^ sign) - sign) & 0xffffffff;
+      int x1, x2, x3;
+      if (comps == 1) {
+        x1 = x2 = x3 = x0;
+      } else {
+        final r1 = (buf[pos >> 5] >>> (pos & 31)) & elementMask;
+        pos += bits;
+        x1 = ((r1 ^ sign) - sign) & 0xffffffff;
+        if (comps > 2) {
+          final r2 = (buf[pos >> 5] >>> (pos & 31)) & elementMask;
+          pos += bits;
+          x2 = ((r2 ^ sign) - sign) & 0xffffffff;
+        } else {
+          x2 = 0;
+        }
+        if (comps > 3) {
+          final r3 = (buf[pos >> 5] >>> (pos & 31)) & elementMask;
+          pos += bits;
+          x3 = ((r3 ^ sign) - sign) & 0xffffffff;
+        } else {
+          x3 = 0;
+        }
+      }
       if (mode == 0) {
         data[o] = x0;
         data[o + 1] = x1;
@@ -480,7 +673,6 @@ class Vif extends DmaEndpoint {
         data[o + 3] = x3;
         continue;
       }
-      final r = row;
       final v0 = (x0 + r[0]) & 0xffffffff, v1 = (x1 + r[1]) & 0xffffffff;
       final v2 = (x2 + r[2]) & 0xffffffff, v3 = (x3 + r[3]) & 0xffffffff;
       data[o] = v0;
