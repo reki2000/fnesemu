@@ -4,6 +4,7 @@ import 'package:fnesemu_core/src/core/ps2/jit/ps2_jit.dart';
 import 'package:fnesemu_core/src/core/ps2/jit/r5900_translator.dart';
 import 'package:fnesemu_core/src/core/ps2/r5900/r5900.dart';
 import 'package:fnesemu_core/src/core/ps2/vu.dart';
+import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 
 int _r(int fn, {int rs = 0, int rt = 0, int rd = 0, int sa = 0}) =>
@@ -462,6 +463,64 @@ void main() {
     final jit = Ps2Jit.create(native: false, compileThreshold: 1)!;
     addTearDown(jit.dispose);
     _compare(jit, 'reference cop1', _cop1Program, _cop1Data);
+  });
+
+  aggCase('EE translation preserves the tag at each continuation', () {
+    const tag = 7; // COP1, COP2 and UCAB
+    IrBlock translate(int instruction, {int limit = 2}) =>
+        R5900Translator(
+          fetch: (pc) => pc == _base ? instruction : 0,
+          protect: (_) {},
+          vectors: true,
+          maxInstructions: limit,
+        ).translate(_base, tag: tag)!;
+
+    for (final instruction in [_i(5, 1, 0, 2), _bc1(1, 2), _bc1(3, 2)]) {
+      final block = translate(instruction);
+      final branch = block.term as IrBranch;
+      expect((branch.tagTrue, branch.tagFalse), (tag, tag));
+      if (instruction == _bc1(3, 2)) {
+        final exit = block.exits.single;
+        expect((exit.link, exit.pc, exit.tag), (true, _base + 8, tag));
+      }
+    }
+
+    final direct = translate(2 << 26 | (_base >> 2)).term as IrJump;
+    final indirect = translate(_r(8, rs: 31)).term as IrJumpDyn;
+    final limit = translate(0, limit: 1).term as IrJump;
+    expect((direct.tag, indirect.tag, limit.tag), (tag, tag, tag));
+  });
+
+  aggCase('EE links warm COP1 blocks through an annulled delay slot', () {
+    final jit = Ps2Jit.create(compileThreshold: 1);
+    if (jit == null) return;
+    addTearDown(jit.dispose);
+    final (cpu, _) = _load(jit, [
+      _bc1(3, 4), // BC1TL with the condition clear
+      _i(9, 0, 2, 1), // annulled
+      _s(6, fs: 1, fd: 2), // MOV.S
+      2 << 26 | (_base >> 2), // J to the branch
+      0,
+    ]);
+    cpu.fpr[1] = 0x3f800000;
+    expect(jit.run(1), isTrue);
+    cpu.jumpTo(_base + 8);
+    expect(jit.run(1), isTrue);
+
+    cpu.jumpTo(_base);
+    cpu.fpr[2] = 0;
+    final exits = <int>[];
+    jit.rt.onNativeExit = (entry, exit, reason, budget, spent, stop, fault) =>
+        exits.add(reason);
+    expect(jit.run(8), isTrue);
+    expect(exits, [JitReason.budget]);
+    expect(cpu.fpr[2], 0x3f800000);
+    expect(cpu.reg(2), 0);
+    expect(cpu.pc, _base);
+
+    cpu.cop0[R5900.cop0Status] &= ~(1 << 29);
+    expect(jit.run(8), isFalse);
+    expect(cpu.pc, _base);
   });
 
   for (final native in [false, true]) {
