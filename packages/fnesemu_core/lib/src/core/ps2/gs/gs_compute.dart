@@ -393,17 +393,19 @@ class GsCompute implements GsResidentSink {
   void _closeBinGroup() {
     final slot = _binSlot;
     if (slot < 0) return;
-    final n = _groupBatches * 8;
+    final batches = _groupBatches, prims = _groupPrims;
+    final n = batches * 8;
+    _groupBatches = 0;
     final at = _allocData(n);
     _data.setRange(at, at + n, _binTable);
-    final groups = (_groupPrims + 255) >> 8;
+    final groups = (prims + 255) >> 8;
     final x = groups < 65535 ? groups : 65535;
     _steps[slot * 4 + 1] = x;
     _steps[slot * 4 + 2] = (groups + x - 1) ~/ x;
     _params
       ..[slot * 64] = at
-      ..[slot * 64 + 1] = _groupBatches
-      ..[slot * 64 + 2] = _groupPrims;
+      ..[slot * 64 + 1] = batches
+      ..[slot * 64 + 2] = prims;
     _binSlot = -1;
     _binUsed = 0;
     _groupBatches = 0;
@@ -413,7 +415,10 @@ class GsCompute implements GsResidentSink {
   int _allocData(int words) {
     final at = _dataLength;
     _dataLength += words;
-    if (_dataLength > _dataWords) throw StateError('data overflow');
+    // the open group of bins still needs room for its table
+    if (_dataLength + _groupBatches * 8 > _dataWords) {
+      throw StateError('data overflow');
+    }
     return at;
   }
 
@@ -660,7 +665,11 @@ class GsCompute implements GsResidentSink {
     var binsAt = 0;
     if (binned) {
       // the bin step and the raster of the batch stay in one submit
-      if (_stepCount + 2 > _maxSteps) _submit();
+      // and the table of the group fits in the data with some room left
+      if (_stepCount + 2 > _maxSteps ||
+          _dataLength + (_groupBatches + 1) * 8 > _dataWords - 4096) {
+        _submit();
+      }
       if (_binUsed + size > _binWords) _closeBinGroup();
       if (_binSlot < 0) {
         _binSlot = _stepCount;
