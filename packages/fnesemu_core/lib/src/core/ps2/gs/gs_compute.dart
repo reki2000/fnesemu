@@ -800,7 +800,7 @@ class GsCompute implements GsResidentSink {
     key[2] = x0 | y0 << 16 | x1 << 32 | y1 << 48;
     var keyLength = 3;
     if (attrs & 0x10 != 0) {
-      key[3] = c.tex0 & 0x3fc0fffff;
+      key[3] = c.tex0 & 0x3ffffffff;
       key[4] = c.tex1;
       key[5] = c.clamp;
       key[6] = c.miptbp1;

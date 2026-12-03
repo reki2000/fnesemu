@@ -152,7 +152,7 @@ class GifPath extends DmaEndpoint {
                     (gs.qBits << 32));
           case 2:
             gs.writeRegister(2, d0 | (d1 << 32));
-            gs.setQ(d2);
+            gs.setQ(d2 | (d3 << 32));
           case 3:
             gs.writeRegister(3, (d0 & 0x3fff) | ((d1 & 0x3fff) << 16));
           case 4 || 12:

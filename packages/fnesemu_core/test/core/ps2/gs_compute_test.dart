@@ -311,6 +311,55 @@ void main() {
     expect(gs.compute!.stepCounts['raster'], 2);
   });
 
+  test('changing texture PSM splits the batch when the footprint reaches the target',
+      () {
+    final sink = _Sink();
+    // draw into page 1 (fbp=1, fbw=1, CT32) while sampling a 64x64 texture at
+    // tbp=0, tbw=1: CT16 covers page 0 only, CT32 covers pages 0 and 1
+    final gs = _gs()..computeSink = sink;
+    gs
+      ..writeRegister(0x4c, 1 | 1 << 16) // FRAME_1: fbp=1, fbw=1, CT32
+      ..writeRegister(0x00, Gs.primSprite | 0x10); // textured sprite (STQ)
+    // first draw: CT16 (psm=2) at tbp=0, tbw=1, 64x64 (tw=6, th=6)
+    gs.writeRegister(0x06, 1 << 14 | 2 << 20 | 6 << 26 | 6 << 30);
+    gs
+      ..writeRegister(0x05, 0)
+      ..writeRegister(0x05, 16 * 16 | (16 * 16) << 16);
+    // second draw: only PSM changes to CT32 (psm=0), now overlapping page 1
+    gs.writeRegister(0x06, 1 << 14 | 0 << 20 | 6 << 26 | 6 << 30);
+    gs
+      ..writeRegister(0x05, 0)
+      ..writeRegister(0x05, 16 * 16 | (16 * 16) << 16);
+    gs.vblank();
+    // must split into 2 raster batches and snapshot page 1 before the second
+    expect(gs.compute!.stepCounts['raster'], 2);
+    expect(gs.compute!.stepCounts['snapshot'], 1);
+  });
+
+  test('a PATH1 kick suppresses drawing when ADC bit 15 is set in XYZF2', () {
+    final data = Uint32List(64 * 4);
+    void quad(int i, List<int> w) => data.setRange(i * 4, i * 4 + 4, w);
+    final tag = 1 << 15 | 2 | 2 << 60;
+    final regs = 1 | 4 << 4; // RGBAQ, XYZF2
+    quad(0, [tag & 0xffffffff, tag >> 32, regs, 0]);
+    for (var v = 0; v < 2; v++) {
+      final xy = (8 + v * 24) * 16;
+      quad(1 + v * 2, [0x80, 0x40, 0x20, 0x7f]);
+      quad(2 + v * 2, [xy, xy, 0, v == 1 ? 0x8000 : 0]);
+    }
+    Gs make() => _gs()..writeRegister(0x00, Gs.primSprite);
+    final a = make(), b = make();
+    final one = GifPath(a), bulk = GifPath(b);
+    for (var q = 0; q < 64; q++) {
+      one.put(data[q * 4] | data[q * 4 + 1] << 32,
+          data[q * 4 + 2] | data[q * 4 + 3] << 32);
+      if (!one.busy && one.lastEop) break;
+    }
+    bulk.kick(data, 0, 64);
+    expect(a.mem.words.any((w) => w != 0), isFalse);
+    expect(b.mem.words, a.mem.words);
+  });
+
   test('the GIF DMA gives the image data of PATH3 to the sink in bulk', () {
     final bus = Ps2Bus();
     final io = EeIo(bus);
