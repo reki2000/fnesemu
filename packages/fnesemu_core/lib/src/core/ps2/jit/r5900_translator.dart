@@ -53,6 +53,11 @@ final class R5900Translator {
   /// compiled code, outside main memory
   static const scratchAlias = 0x02000000;
 
+  /// Bits that must be zero in a mapped main-RAM address: bit 30 (segments
+  /// outside 0, 1, 4, 5) and bits 28..25 (offsets at or above [Ps2Bus.ramSize]).
+  static const _ramCheckMask =
+      0x40000000 | (0x1fffffff & ~(Ps2Bus.ramSize - 1));
+
   /// FCR31 cause bits I, D, O, U (bits 17..14), as the interpreter's FPU
   /// extension lays them out.
   static const _flagI = 1 << 17, _flagD = 1 << 16;
@@ -67,6 +72,7 @@ final class R5900Translator {
   late IrBuilder b;
   final _lowRegs = List<IrValue?>.filled(32, null);
   final _wideRegs = List<IrValue?>.filled(32, null);
+  final _baseCache = List<_BaseAddr?>.filled(32, null);
   final _dirty = <int>{};
   final _fregs = List<IrValue?>.filled(32, null);
   final _fdecoded = List<IrValue?>.filled(32, null);
@@ -140,6 +146,7 @@ final class R5900Translator {
     if (r == 0) return;
     _wideRegs[r] = value;
     _lowRegs[r] = null;
+    _baseCache[r] = null;
     _dirty.add(r);
   }
 
@@ -304,6 +311,7 @@ final class R5900Translator {
     _vu0.reset(b);
     _wideRegs.fillRange(0, 32, null);
     _lowRegs.fillRange(0, 32, null);
+    _baseCache.fillRange(0, 32, null);
     _dirty.clear();
     _fregs.fillRange(0, 32, null);
     _fdecoded.fillRange(0, 32, null);
@@ -559,33 +567,59 @@ final class R5900Translator {
     }
   }
 
-  /// Returns the address that compiled code accesses for [address], and
-  /// exits unless it is aligned to [size] and in a segment that the
-  /// adapter maps to main memory: user addresses below 0x40000000 (which
-  /// the adapter requires to be mapped one to one) and the unmapped kernel
-  /// segments. In blocks compiled with [_ucab], the user addresses from
-  /// 0x30000000 reach main memory at the address less 0x30000000. The
-  /// scratchpad is moved to [scratchAlias], and the other addresses that
-  /// reach that alias exit. Pages outside main memory and the scratchpad
-  /// exit at the access.
-  IrValue _checkAddress(IrValue address, int size, IrExit exit) {
-    final scratch = b.eq(b.and(address, _c(~(Ps2Bus.scratchSize - 1))),
+  /// Returns `(mapped, scratch)` for [address], and exits unless it is aligned
+  /// to [size] and in main memory or the scratchpad. In blocks compiled with
+  /// [_ucab], user addresses from 0x30000000 reach main memory at the address
+  /// less 0x30000000. The scratchpad is moved to [scratchAlias].
+  (IrValue, IrValue) _checkAddressFull(IrValue address, int size, IrExit exit) {
+    final scratch = b.eq(
+        b.and(address, _c(~(Ps2Bus.scratchSize - 1) | (size - 1))),
         _c(Ps2Bus.scratchBase));
-    var mapped = b.select(scratch,
-        b.xor(address, _c(Ps2Bus.scratchBase ^ scratchAlias)), address);
+    var mapped = address;
     if (_ucab) {
       final ucab = b.eq(b.shrU(address, _c(28)), _c(3));
       mapped = b.select(ucab, b.and(address, _c(0x0fffffff)), mapped);
     }
-    // Segments 0, 1, 4 and 5 (0x33) are exactly the addresses with bit 30
-    // clear. Both scratchpad remapping and UCAB preserve the low 14 bits,
-    // so segment and alignment checks combine into one mask.
-    var bad = b.ne(b.and(mapped, _c(0x40000000 | (size - 1))), _c(0));
-    final aliasHit = b.eq(
-        b.and(mapped, _c(0x1fffffff & ~(Ps2Bus.scratchSize - 1))),
-        _c(scratchAlias));
-    bad = b.or(bad, b.and(aliasHit, b.eq(scratch, _c(0))));
-    b.exitIf(bad, exit);
+    final ramOk = b.eq(b.and(mapped, _c(_ramCheckMask | (size - 1))), _c(0));
+    b.exitIf(b.eq(b.or(ramOk, scratch), _c(0)), exit);
+    return (
+      b.select(
+          scratch, b.xor(address, _c(Ps2Bus.scratchBase ^ scratchAlias)), mapped),
+      scratch,
+    );
+  }
+
+  IrValue _checkAddress(IrValue address, int size, IrExit exit) =>
+      _checkAddressFull(address, size, exit).$1;
+
+  /// Validates and maps `reg[s] + imm` (or `(reg[s] + imm) & ~15` when
+  /// [aligned16] is set), reusing a prior check on the same unmodified base
+  /// register when the offset stays within one scratchpad span of the first
+  /// access.
+  IrValue _checkBase(int s, int imm, int size, IrExit exit,
+      {bool aligned16 = false}) {
+    final cached = _baseCache[s];
+    if (cached != null && cached.aligned16 == aligned16) {
+      final delta = imm - cached.imm;
+      if (delta.abs() < Ps2Bus.scratchSize && (!aligned16 || delta & 15 == 0)) {
+        final alignMask =
+            size <= cached.align && delta & (size - 1) == 0 ? 0 : size - 1;
+        if (delta == 0 && alignMask == 0) return cached.mapped;
+        final mask = cached.mask ??= b.select(cached.scratch,
+            _c(~(Ps2Bus.scratchSize - 1)), _c(_ramCheckMask));
+        final expect = cached.expect ??=
+            b.select(cached.scratch, _c(scratchAlias), _c(0));
+        final mapped = delta == 0 ? cached.mapped : b.add(cached.mapped, _c(delta));
+        final checkMask = alignMask == 0 ? mask : b.or(mask, _c(alignMask));
+        b.exitIf(b.ne(b.and(mapped, checkMask), expect), exit);
+        if (delta == 0 && size > cached.align) cached.align = size;
+        return mapped;
+      }
+    }
+    var address = imm == 0 ? _low(s) : b.add(_low(s), _c(imm));
+    if (aligned16) address = b.and(address, _c(~15));
+    final (mapped, scratch) = _checkAddressFull(address, size, exit);
+    _baseCache[s] ??= _BaseAddr(imm, size, aligned16, mapped, scratch);
     return mapped;
   }
 
@@ -597,7 +631,7 @@ final class R5900Translator {
       55 || 63 => 8,
       _ => 4,
     };
-    final address = _checkAddress(b.add(_low(s), _c(imm)), size, exit);
+    final address = _checkBase(s, imm, size, exit);
     if (_stores.contains(code)) {
       b.store(size, address, size == 8 ? _get64(t) : _low(t),
           unmapped: storeExit ?? exit);
@@ -613,17 +647,33 @@ final class R5900Translator {
   /// LQ and SQ ignore the low four address bits
   void _quad(bool store, int s, int t, int imm, IrExit exit,
       [IrExit? storeExit]) {
-    final address =
-        _checkAddress(b.and(b.add(_low(s), _c(imm)), _c(~15)), 1, exit);
-    final high = b.add(address, _c(8));
+    final address = _checkBase(s, imm, 1, exit, aligned16: true);
     if (store) {
       final onStore = storeExit ?? exit;
+      if (vectors && (t == 0 || !_dirty.contains(t))) {
+        final value = t == 0
+            ? b.vSplat(_c(0))
+            : b.ctxLoad(_ctxLow(t), type: IrType.v128);
+        b.store(16, address, value, unmapped: onStore);
+        return;
+      }
+      final high = b.add(address, _c(8));
       b.store(8, address, _get64(t), unmapped: onStore);
       b.store(
           8, high, t == 0 ? _c64(0) : b.ctxLoad(_ctxHigh(t), type: IrType.i64),
           unmapped: onStore);
       return;
     }
+    if (vectors) {
+      final value = b.load(16, address, type: IrType.v128, unmapped: exit);
+      if (t == 0) return;
+      b.ctxStore(_ctxLow(t), value);
+      _wideRegs[t] = _lowRegs[t] = null;
+      _baseCache[t] = null;
+      _dirty.remove(t);
+      return;
+    }
+    final high = b.add(address, _c(8));
     final lowValue = b.load(8, address, type: IrType.i64, unmapped: exit);
     final highValue = b.load(8, high, type: IrType.i64, unmapped: exit);
     if (t == 0) return;
@@ -684,7 +734,7 @@ final class R5900Translator {
   /// exits, for the interpreter to raise the address error.
   void _quadVf(bool store, int s, int t, int imm, IrExit exit,
       [IrExit? storeExit]) {
-    final address = _checkAddress(b.add(_low(s), _c(imm)), 16, exit);
+    final address = _checkBase(s, imm, 16, exit);
     if (store) {
       b.store(16, address, _vu0.vfGet(t), unmapped: storeExit ?? exit);
     } else if (t != 0) {
@@ -701,6 +751,7 @@ final class R5900Translator {
         if (t == 0) return;
         b.ctxStore(_ctxLow(t), _vu0.vfGet(d));
         _wideRegs[t] = _lowRegs[t] = null;
+        _baseCache[t] = null;
         _dirty.remove(t);
       case 5: // QMTC2
         if (_dirty.contains(t)) b.ctxStore(_ctxLow(t), _wideRegs[t]!);
@@ -717,7 +768,7 @@ final class R5900Translator {
   /// LWC1 and SWC1: [t] names a COP1 register instead of a general one.
   void _accessF(bool store, int s, int t, int imm, IrExit exit,
       [IrExit? storeExit]) {
-    final address = _checkAddress(b.add(_low(s), _c(imm)), 4, exit);
+    final address = _checkBase(s, imm, 4, exit);
     if (store) {
       b.store(4, address, _fget(t), unmapped: storeExit ?? exit);
       return;
@@ -797,14 +848,12 @@ final class R5900Translator {
   /// so it is built with integer operations alone; an exponent field of
   /// zero (a denormal image) reads as +0.0, whatever its sign.
   IrValue _fdecode(IrValue bits) {
-    final exp = b.and(b.shrU(bits, _c(23)), _c(0xff));
-    final mant = b.and(bits, _c(0x7fffff));
-    final hi = b.or(
-        b.shl(b.shrU(bits, _c(31)), _c(31)),
-        b.or(b.shl(b.add(exp, _c(896)), _c(20)), b.shrU(mant, _c(3))));
-    final packed =
-        b.or(b.zext32(b.shl(mant, _c(29))), b.shl(b.zext32(hi), _c(32)));
-    return b.select(b.eq(exp, _c(0)), _c64(0), packed);
+    final body = b.add(
+        b.shl(b.zext32(b.and(bits, _c(0x7fffffff))), _c(29)),
+        b.c64Parts(0, 896 << 20));
+    final sign = b.shl(b.zext32(b.and(bits, _c(0x80000000))), _c(32));
+    return b.select(
+        b.eq(b.and(bits, _c(0x7f800000)), _c(0)), _c64(0), b.or(sign, body));
   }
 
   /// Truncates a binary64 result to a register image, as the interpreter's
@@ -813,20 +862,19 @@ final class R5900Translator {
   /// nonzero result too small for a normal image flushes to zero.
   (IrValue, IrValue) _fencode(IrValue raw) {
     final hi = b.trunc32(b.shrU(raw, _c(32)));
-    final lo = b.trunc32(raw);
     final sign = b.and(hi, _c(0x80000000));
     final eeExp = b.sub(b.and(b.shrU(hi, _c(20)), _c(0x7ff)), _c(896));
-    final isZero = b.and(b.eq(b.and(hi, _c(0x7fffffff)), _c(0)), b.eq(lo, _c(0)));
-    final under = b.and(b.ltS(eeExp, _c(1)), b.eq(isZero, _c(0)));
+    final lt1 = b.ltS(eeExp, _c(1));
+    final under = b.and(lt1, b.ne(b.shl(raw, _c(1)), _c64(0)));
     final over = b.eq(b.ltS(eeExp, _c(256)), _c(0));
+    // For 1 <= eeExp <= 255, (raw >>> 29) holds ((896 + eeExp) << 23) | mant
+    // in its low 32 bits; subtracting (896 << 23) mod 2^32 leaves eeExp << 23 | mant.
     final normal = b.or(
-        sign,
-        b.or(b.shl(eeExp, _c(23)),
-            b.or(b.shl(b.and(hi, _c(0xfffff)), _c(3)), b.shrU(lo, _c(29)))));
-    final bits = b.select(isZero, sign,
-        b.select(under, sign, b.select(over, b.or(sign, _c(0x7fffffff)), normal)));
-    final cause = b.select(isZero, _c(0),
-        b.select(under, _c(_flagU), b.select(over, _c(_flagO), _c(0))));
+        sign, b.sub(b.trunc32(b.shrU(raw, _c(29))), _c(896 << 23)));
+    final bits = b.select(
+        lt1, sign, b.select(over, b.or(sign, _c(0x7fffffff)), normal));
+    final cause = b.select(
+        under, _c(_flagU), b.select(over, _c(_flagO), _c(0)));
     return (bits, cause);
   }
 
@@ -1002,4 +1050,16 @@ final class R5900Translator {
             b.eq(b.ltU(_forderKey(ftRaw), _forderKey(fsRaw)), _c(0)));
     }
   }
+}
+
+final class _BaseAddr {
+  final int imm;
+  int align;
+  final bool aligned16;
+  final IrValue mapped;
+  final IrValue scratch;
+  IrValue? mask;
+  IrValue? expect;
+
+  _BaseAddr(this.imm, this.align, this.aligned16, this.mapped, this.scratch);
 }
