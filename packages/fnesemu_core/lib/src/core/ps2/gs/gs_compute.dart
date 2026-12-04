@@ -1399,7 +1399,7 @@ class GsCompute implements GsResidentSink {
           for (var j = pairs ? 0 : k; j < (pairs ? v.length : k + 1); j++) {
             final q = v[j].q;
             final u = v[k].s / q * su, t = v[k].t / q * sv;
-            if (!(q > 0 && u.abs() < 1e8 && t.abs() < 1e8)) {
+            if (!(q > 0 && u < 1e8 && u > -1e8 && t < 1e8 && t > -1e8)) {
               ok = false;
               break;
             }

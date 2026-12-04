@@ -8,6 +8,7 @@ import 'package:fnesemu_core/src/core/ps2/gif.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs_compute.dart' show primWords;
 import 'package:fnesemu_core/src/core/ps2/gs/gs_memory.dart';
+import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
 /// a program that keeps its buffers on the host and, instead of drawing,
@@ -348,6 +349,28 @@ void main() {
     expect(b.qBits, a.qBits);
     expect(b.vertices[2].x, a.vertices[2].x);
     expect(a.mem.words.any((w) => w != 0), isTrue);
+  });
+
+  test('the packed setters give the state of the register writes', () {
+    final a = _gs(), b = _gs();
+    const d = [0x3f800000, 0xc0490fdb, 0x40000000, 0x12345678];
+    a.writeRegister(2, d[0] | d[1] << 32);
+    a.setQ(d[2] | d[3] << 32);
+    a.writeRegister(3, (d[3] & 0x3fff) | (d[0] & 0x3fff) << 16);
+    a.writeRegister(
+        1, 0x11 | 0x22 << 8 | 0x33 << 16 | 0x44 << 24 | a.qBits << 32);
+    b.packedSt(d[0], d[1], d[2], d[3]);
+    b.packedUv(d[3], d[0]);
+    b.packedRgbaq(0x11, 0x22, 0x33, 0x44);
+    expect(b.qBits, a.qBits);
+    expect(b.qBits, d[2]);
+    List<int> saved(Gs g) {
+      final w = StateWriter('t', 1, 0);
+      g.saveState(w);
+      return w.take();
+    }
+
+    expect(saved(b), saved(a));
   });
 
   test('primitives with the same footprint and state share a batch and a state',

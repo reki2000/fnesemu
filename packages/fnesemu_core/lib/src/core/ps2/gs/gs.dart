@@ -582,17 +582,77 @@ class Gs {
   GsContext _ctx(int n) => contexts[n];
 
   static double _float(int bits) {
-    _convert.setUint32(0, bits & 0xffffffff);
-    return _convert.getFloat32(0);
+    _convertBits[0] = bits;
+    return _convertFloat[0];
   }
 
-  static final _convert = ByteData(4);
+  static final _convertBits = Uint32List(1);
+  static final _convertFloat = Float32List.view(_convertBits.buffer);
 
   /// the current Q as register bits, for the packed RGBAQ format
   int get qBits {
     if (_stopped) return _heldQ;
-    _convert.setFloat32(0, _q);
-    return _convert.getUint32(0);
+    _convertFloat[0] = _q;
+    return _convertBits[0];
+  }
+
+  // The packed formats of the paths set the registers directly. While the
+  // writes are held or recorded they take the general route.
+
+  /// the packed RGBAQ quadword, as its four words
+  void packedRgbaq(int d0, int d1, int d2, int d3) {
+    if (_stopped || gsCommandRecorder != null) {
+      writeRegister(
+          1,
+          (d0 & 0xff) |
+              ((d1 & 0xff) << 8) |
+              ((d2 & 0xff) << 16) |
+              ((d3 & 0xff) << 24) |
+              (qBits << 32));
+      return;
+    }
+    _r = d0 & 0xff;
+    _g = d1 & 0xff;
+    _b = d2 & 0xff;
+    _a = d3 & 0xff;
+  }
+
+  /// the packed ST quadword: S and T in the first two words, Q in the third
+  void packedSt(int d0, int d1, int d2, int d3) {
+    if (_stopped || gsCommandRecorder != null) {
+      writeRegister(2, d0 | (d1 << 32));
+      setQ(d2 | (d3 << 32));
+      return;
+    }
+    _s = _float(d0);
+    _t = _float(d1);
+    _q = _float(d2);
+  }
+
+  /// the packed UV quadword
+  void packedUv(int d0, int d1) {
+    if (_stopped || gsCommandRecorder != null) {
+      writeRegister(3, (d0 & 0x3fff) | ((d1 & 0x3fff) << 16));
+      return;
+    }
+    _u = d0 & 0x3fff;
+    _v = d1 & 0x3fff;
+  }
+
+  /// A packed XYZ2 or XYZF2 quadword. [kick] is false for the form that
+  /// does not draw (the ADC bit or the XYZ3 and XYZF3 descriptors).
+  void packedVertex(int d0, int d1, int d2, int d3, bool fog, bool kick) {
+    final data = fog
+        ? (d0 & 0xffff) |
+            ((d1 & 0xffff) << 16) |
+            (((d2 >> 4) & 0xffffff) << 32) |
+            (((d3 >> 4) & 0xff) << 56)
+        : (d0 & 0xffff) | ((d1 & 0xffff) << 16) | (d2 << 32);
+    if (_stopped || gsCommandRecorder != null) {
+      writeRegister(fog ? (kick ? 0x04 : 0x0c) : (kick ? 0x05 : 0x0d), data);
+      return;
+    }
+    _vertex(data, fog, kick);
   }
 
   void setQ(int bits) {
