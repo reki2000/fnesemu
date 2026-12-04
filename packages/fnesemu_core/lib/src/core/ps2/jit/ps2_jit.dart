@@ -25,7 +25,8 @@ final class Ps2Jit extends JitAdapter {
       JitDiagnostics(rt, instructionBytes: 4, byteOrder: Endian.little)
         ..memoryRegion = _memoryRegion;
   final Uint8List ram, scratch;
-  late final ByteData _ram = ByteData.sublistView(ram);
+  late final Uint32List _ramWords =
+      Uint32List.view(ram.buffer, ram.offsetInBytes, ram.length >> 2);
   late final Int64List gpr = Int64List.view(
       rt.ctx.buffer, rt.ctx.offsetInBytes + R5900Translator.ctxRegs * 4, 64);
   late final Uint32List fpr = Uint32List.view(rt.ctx.buffer,
@@ -163,7 +164,7 @@ final class Ps2Jit extends JitAdapter {
       (pc & 0x1fffffff) + 4 <= ram.length;
 
   int? _fetch(int pc) =>
-      _canFetch(pc) ? _ram.getUint32(pc & 0x1fffffff, Endian.little) : null;
+      _canFetch(pc) ? _ramWords[(pc & 0x1fffffff) >>> 2] : null;
 
   @override
   void reset() {
@@ -207,21 +208,21 @@ final class Ps2Jit extends JitAdapter {
     final tag = (status >> 29 & 1) |
         (_vu0 != null && identical(cpu.vu0, _vu0) ? status >> 29 & 2 : 0) |
         (tlb.ucabIdentity ? 4 : 0);
+    if (!_canFetch(pc)) return false;
+    final word = _ramWords[(pc & 0x1fffffff) >>> 2];
     final slot = (pc >> 2) & _refusedMask;
-    if (_refusedKey[slot] == pc | tag << 32 &&
-        _ram.getUint32(pc & 0x1fffffff, Endian.little) == _refusedWord[slot]) {
+    if (_refusedKey[slot] == pc | tag << 32 && word == _refusedWord[slot]) {
       return false;
     }
-    if (!_canFetch(pc)) return false;
     if (!tlb.userIdentity) return false;
     if (pc == _unmappedLoadPc &&
-        _ram.getUint32(pc & 0x1fffffff, Endian.little) == _unmappedLoadWord &&
+        word == _unmappedLoadWord &&
         _outsideRam(_unmappedLoadBase, _unmappedLoadOffset)) {
       return false;
     }
     if (_driver.isFallback(pc, tag)) {
       _refusedKey[slot] = pc | tag << 32;
-      _refusedWord[slot] = _ram.getUint32(pc & 0x1fffffff, Endian.little);
+      _refusedWord[slot] = word;
       return false;
     }
     if (!cpu.prepareCompiled()) return false;
