@@ -207,7 +207,7 @@ abstract final class X64Backend {
     // the binary64 values of other values are decoded only when needed.
     final needBits = List<bool>.filled(insts.length, false);
     final needDecoded = List<bool>.filled(insts.length, false);
-    final needFlags = List<bool>.filled(insts.length, false);
+    final lastFlagUse = List<int>.filled(insts.length, -1);
     void exitNeeds(IrExit e) {
       for (final (_, v) in e.stores) {
         if (vector(v.index)) needBits[v.index] = true;
@@ -236,7 +236,7 @@ abstract final class X64Backend {
           needDecoded[inst.a] = needDecoded[inst.b] = true;
           needDecoded[inst.c] = true;
         case IrOp.vuMac:
-          needFlags[inst.a] = true;
+          if (lastFlagUse[inst.a] < 0) lastFlagUse[inst.a] = i;
         case IrOp.vuItof:
           needBits[inst.a] = true;
         case IrOp.vuFtoi:
@@ -396,20 +396,24 @@ abstract final class X64Backend {
     }
 
 
-    /// The lanes of the encoded images of XMM0 (low) and XMM1 (high),
-    /// in order or [reversed]: XMM0 the image bits below single precision
-    /// shifted into place (unless [reversed]), XMM2 the high words, XMM3 the
-    /// underflows, XMM4 the zeros and XMM5 the overflows; XMM1 is the
-    /// magnitude of the high words.
-    void encodeLanes({required bool reversed}) {
-      a.movdqaRR(2, 0);
-      a.shufps(2, 1, 0xdd);
-      a.movdqaRR(3, 0);
-      a.shufps(3, 1, 0x88);
-      if (reversed) {
-        a.pshufd(2, 2, 0x1b);
-        a.pshufd(3, 3, 0x1b);
+    /// Forms the result masks from XMM0 and XMM1. The high words go into
+    /// XMM2, underflows into XMM4, and overflows into XMM5. Images retain
+    /// lane order. Flag-only packing takes the lanes in reverse order.
+    void encodeLanes({required bool bits, required bool flags}) {
+      if (flags && !bits) {
+        a.movdqaRR(2, 1);
+        a.shufps(2, 0, 0x77);
+        a.movdqaRR(3, 1);
+        a.shufps(3, 0, 0x22);
       } else {
+        a.movdqaRR(2, 0);
+        a.shufps(2, 1, 0xdd);
+        if (flags) {
+          a.movdqaRR(3, 0);
+          a.shufps(3, 1, 0x88);
+        }
+      }
+      if (bits) {
         a.shiftQI(2, 0, 29);
         a.shiftQI(2, 1, 29);
         a.shufps(0, 1, 0x88);
@@ -417,14 +421,17 @@ abstract final class X64Backend {
       }
       a.movdqaRR(1, 2);
       a.sseRL(0x66, pand, 1, lanes32(0x7fffffff));
-      a.sseRR(0x66, por, 3, 1);
-      a.sseRR(0x66, pxor, 4, 4);
-      a.sseRR(0x66, pcmpeqd, 3, 4);
       a.movdqaRL(4, lanes32(897 << 20));
       a.sseRR(0x66, pcmpgtd, 4, 1);
       a.movdqaRR(5, 1);
       a.sseRL(0x66, pcmpgtd, 5, lanes32((1152 << 20) - 1));
-      a.sseRR(0x66, pandn, 3, 4);
+      if (flags) {
+        // Only the flags distinguish exact zero from underflow.
+        a.sseRR(0x66, por, 3, 1);
+        a.sseRR(0x66, pxor, 1, 1);
+        a.sseRR(0x66, pcmpeqd, 3, 1);
+        a.sseRR(0x66, pandn, 3, 4);
+      }
     }
 
     /// Loads into XMM [x] the binary64 values of half [half] of the lanes
@@ -836,7 +843,10 @@ abstract final class X64Backend {
     /// The forms and the flags of the vector unit result [i], from its
     /// binary64 lanes in XMM0 (lanes 0 and 1) and XMM1 (lanes 2 and 3).
     void vuResult(int i) {
-      final decoded = needDecoded[i], bits = needBits[i], flags = needFlags[i];
+      final decoded = needDecoded[i], bits = needBits[i];
+      final flagUse = lastFlagUse[i];
+      final flags = flagUse >= 0;
+      if (!decoded && !bits && !flags) return;
       // the decoded halves are truncated in their homes; a decoded value
       // has a later use, so it has homes
       final homes = [
@@ -848,8 +858,8 @@ abstract final class X64Backend {
         a.movdqaRR(homes[1], 1);
       }
       // the flags read the masks in reverse lane order
-      final reversed = !bits;
-      encodeLanes(reversed: reversed);
+      final reversed = flags && !bits;
+      encodeLanes(bits: bits, flags: flags);
       if (bits) encodedImages(i);
       if (decoded) {
         // the lanes of half [half] of a mask in XMM [x], to binary64 lanes
@@ -903,8 +913,15 @@ abstract final class X64Backend {
           }
         }
         a.sseRR(0x66, packsswb, 4, 3);
-        a.pmovmskb(R.rax, 4);
-        a.movMR(flagSlot(i), R.rax);
+        if (flagUse == i + 1) {
+          // The next instruction reads the flags, so define its result here.
+          final dst = registers[flagUse] >= 0 ? registers[flagUse] : R.rax;
+          a.pmovmskb(dst, 4);
+          save(flagUse, dst);
+        } else {
+          a.pmovmskb(R.rax, 4);
+          a.movMR(flagSlot(i), R.rax);
+        }
       }
     }
 
@@ -919,21 +936,34 @@ abstract final class X64Backend {
       if (shared) decodedLanes(2, inst.b, bLanes, 0);
       for (var half = 0; half < 2; half++) {
         final r = half;
-        if (!shared) decodedLanes(2, inst.b, bLanes, half);
         const addpd = 0x58, mulpd = 0x59, subpd = 0x5c;
         switch (inst.op) {
           case IrOp.vuAdd || IrOp.vuSub || IrOp.vuMul:
             decodedLanes(r, inst.a, aLanes, half);
-            a.sseRR(
-                0x66,
-                switch (inst.op) {
-                  IrOp.vuAdd => addpd,
-                  IrOp.vuSub => subpd,
-                  _ => mulpd,
-                },
-                r,
-                2);
+            final op = switch (inst.op) {
+              IrOp.vuAdd => addpd,
+              IrOp.vuSub => subpd,
+              _ => mulpd,
+            };
+            final lanes = (bLanes >> (4 * half)) & 15;
+            if (!shared && (lanes == 4 || lanes == 14)) {
+              // An intact half is already in arithmetic operand order.
+              final form = lanes == 4 ? 1 : 2;
+              final source = home(inst.b, form);
+              if (source != null) {
+                a.sseRR(0x66, op, r, source);
+              } else if (lastUse[inst.b] == i) {
+                a.sseRM(0x66, op, r, formSlot(inst.b, form));
+              } else {
+                fetch(2, inst.b, form);
+                a.sseRR(0x66, op, r, 2);
+              }
+            } else {
+              if (!shared) decodedLanes(2, inst.b, bLanes, half);
+              a.sseRR(0x66, op, r, 2);
+            }
           default:
+            if (!shared) decodedLanes(2, inst.b, bLanes, half);
             decodedLanes(4, inst.a, aLanes, half);
             a.sseRR(0x66, mulpd, 4, 2);
             fetch(r, inst.c, 1 + half);
@@ -1059,6 +1089,7 @@ abstract final class X64Backend {
               IrOp.vuMsub:
           vuArithmetic(i);
         case IrOp.vuMac:
+          if (lastFlagUse[inst.a] == inst.a + 1) break;
           final dst = registers[i] >= 0 ? registers[i] : R.rax;
           a.movRM(dst, flagSlot(inst.a));
           save(i, dst);
