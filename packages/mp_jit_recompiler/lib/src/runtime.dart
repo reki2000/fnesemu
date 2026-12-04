@@ -121,6 +121,9 @@ abstract class JitRuntime {
   /// IR ([irIsVector]).
   bool get vectors => false;
 
+  /// Whether a conditional exit can run its pure store calculations out of line.
+  bool get supportsDeferredExitStores => false;
+
   /// Validate before compiling or publishing links to a block. Every
   /// executor supports the complete IR on every platform.
   void checkBlock(IrBlock block) {

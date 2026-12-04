@@ -799,10 +799,11 @@ abstract final class X64Backend {
       }
     }
 
-    Label sideExit(IrExit e, {bool fault = false}) {
+    Label sideExit(IrExit e, {bool fault = false, void Function()? prepare}) {
       final homes = exitHomes(e);
       return stub(() {
         if (fault) a.movMR(_ctx(JitCtx.faultAddr), R.rax);
+        prepare?.call();
         exitTo(
           e.reason,
           e.pc,
@@ -1063,7 +1064,8 @@ abstract final class X64Backend {
     }
 
 
-    for (int i = 0; i < insts.length; i++) {
+    final exitTails = allocation.exitTails;
+    void emitInst(int i) {
       final inst = insts[i];
       at = i;
       final w = inst.type == IrType.i64;
@@ -1637,9 +1639,16 @@ abstract final class X64Backend {
           final e = block.exits[inst.aux];
           // Scalar-only exits can share a stub. Vector homes can differ
           // between the conditions that branch to the same IR exit.
-          final l = vectorExits[inst.aux]
-              ? sideExit(e)
-              : exitStubs[inst.aux] ??= sideExit(e);
+          final start = exitTails[i];
+          final l = start != null
+              ? sideExit(e, prepare: () {
+                  for (var v = start; v < i; v++) {
+                    emitInst(v);
+                  }
+                })
+              : vectorExits[inst.aux]
+                  ? sideExit(e)
+                  : exitStubs[inst.aux] ??= sideExit(e);
           jumpOnCondition(inst.a, l, whenTrue: true);
         case IrOp.guardMapped:
           final l = sideExit(block.exits[inst.aux], fault: true);
@@ -1648,6 +1657,15 @@ abstract final class X64Backend {
           a.testRR64(R.rdx, R.rdx);
           a.jcc(Cc.e, l);
       }
+    }
+
+    final tailEnds = {
+      for (final MapEntry(key: exit, value: start) in exitTails.entries)
+        start: exit,
+    };
+    for (var i = 0; i < insts.length; i++) {
+      i = tailEnds[i] ?? i;
+      emitInst(i);
     }
 
     // jumps to the block (pc, tag) through its link slot

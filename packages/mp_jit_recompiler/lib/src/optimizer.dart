@@ -257,6 +257,7 @@ IrBlock optimizeIrBlock(IrBlock block) {
     tag: e.tag,
     spent: e.spent,
     link: e.link,
+    deferStores: e.deferStores,
     stores: [for (final (word, v) in e.stores) (word, IrValue(map(v.index)))],
   );
   IrTerm mapTerm(IrTerm term, int Function(int) map) => switch (term) {

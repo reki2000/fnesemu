@@ -8,6 +8,9 @@ final class X64Allocation {
   final List<int> registers;
   final List<int> lastUse;
 
+  /// Conditional exit instruction to the start of its out-of-line suffix.
+  final exitTails = <int, int>{};
+
   X64Allocation(IrBlock block, {bool win64 = false})
       : registers = List<int>.filled(block.insts.length, -1),
         lastUse = List<int>.filled(block.insts.length, -1) {
@@ -54,6 +57,20 @@ final class X64Allocation {
       if (fusion[i] < 0) continue;
       use(block.insts[i].a, fusion[i]);
       use(block.insts[i].b, fusion[i]);
+    }
+    for (var i = 0; i < n; i++) {
+      final inst = block.insts[i];
+      if (inst.op != IrOp.exitIf || !block.exits[inst.aux].deferStores) {
+        continue;
+      }
+      var start = i;
+      for (var v = i - 1; v > inst.a; v--) {
+        final candidate = block.insts[v];
+        if (candidate.op == IrOp.constant) continue;
+        if (lastUse[v] > i || !_canDefer(candidate)) break;
+        start = v;
+      }
+      if (start < i) exitTails[i] = start;
     }
     const pool = [R.r9, R.r10, R.r11, R.r8, R.rbp, R.rsi, R.rdi];
     final active = <int>[];
@@ -123,4 +140,19 @@ final class X64Allocation {
       active.add(i);
     }
   }
+
+  // Keep the original register allocation and instruction order. A suffix
+  // of scalar operations cannot change the vector homes or move a read
+  // across a write or a call. The condition and its operands precede it.
+  static bool _canDefer(IrInst inst) =>
+      inst.type != IrType.v128 &&
+      switch (inst.op) {
+        IrOp.ctxLoad || IrOp.add || IrOp.sub ||
+        IrOp.and || IrOp.or || IrOp.xor ||
+        IrOp.shl || IrOp.shrU || IrOp.shrS ||
+        IrOp.eq || IrOp.ne || IrOp.ltS || IrOp.ltU || IrOp.select ||
+        IrOp.sext8 || IrOp.sext16 || IrOp.sext32 ||
+        IrOp.zext8 || IrOp.zext16 || IrOp.zext32 || IrOp.trunc32 => true,
+        _ => false,
+      };
 }
