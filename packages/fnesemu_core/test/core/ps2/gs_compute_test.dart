@@ -729,6 +729,40 @@ void main() {
     });
   });
 
+  group('a texture that no draw wrote is taken whole', () {
+    int raster(int u0, int u1) {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      // 128 x 32 texels of 32 bits: the pages 0 and 1, side by side; the
+      // frame buffer is 64 pixels wide, so its page 0 holds the rows 0 to 31
+      gs.writeRegister(0x06, 2 << 14 | 7 << 26 | 5 << 30);
+      void sprite(int u0, int u1, int y1) {
+        gs.writeRegister(0x03, (u0 * 16) | 0);
+        gs.writeRegister(0x05, 0);
+        gs.writeRegister(0x03, (u1 * 16) | (16 * 16) << 16);
+        gs.writeRegister(0x05, (16 * 16) | (y1 * 16) << 16);
+      }
+
+      // a draw into the page 0 of the frame, then the textured one
+      gs.writeRegister(0x00, Gs.primSprite);
+      gs.writeRegister(0x01, 0x00554433);
+      gs.writeRegister(0x05, 0);
+      gs.writeRegister(0x05, 16 * 16 | 16 * 16 << 16);
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4 | 1 << 8);
+      sprite(u0, u1, 10);
+      gs.vblank();
+      return gs.compute!.stepCounts['raster']!;
+    }
+
+    test('the texels of a page that was not drawn do not split the batch', () {
+      expect(raster(70, 100), 1);
+    });
+
+    test('the texels of a page that was drawn do', () {
+      expect(raster(0, 30), 2);
+    });
+  });
+
   test('primitives inside the pages of the batch join it', () {
     final sink = _Sink();
     final gs = _gs()..computeSink = sink;
