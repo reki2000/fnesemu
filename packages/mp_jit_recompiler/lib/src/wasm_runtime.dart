@@ -416,14 +416,26 @@ final class _WasmRuntime extends JitRuntime
     return bytes.length;
   }
 
+  void _writeDyn(int pc, int tag, int slot) {
+    final d = WasmBackend.dynIndex(pc, tag) * 3;
+    if (_dynWords[d] != pc || _dynWords[d + 1] != tag) {
+      final prevSlot = _dynWords[d + 2];
+      if (prevSlot != 0) {
+        _dynWords[d + 3] = _dynWords[d];
+        _dynWords[d + 4] = _dynWords[d + 1];
+        _dynWords[d + 5] = prevSlot;
+      }
+      _dynWords[d] = pc;
+      _dynWords[d + 1] = tag;
+    }
+    _dynWords[d + 2] = slot;
+  }
+
   void _publish(int pc, int tag, int slot, JSFunction function) {
     _table.set(slot, function);
     _slotWords[slot] = slot;
     _blocks[jitKey(pc, tag)] = slot;
-    final d = WasmBackend.dynIndex(pc, tag) * 3;
-    _dynWords[d] = pc;
-    _dynWords[d + 1] = tag;
-    _dynWords[d + 2] = slot;
+    _writeDyn(pc, tag, slot);
   }
 
   @override
@@ -466,6 +478,9 @@ final class _WasmRuntime extends JitRuntime
     _table.set(slot, null);
     final d = WasmBackend.dynIndex(pc, tag) * 3;
     if (_dynWords[d] == pc && _dynWords[d + 1] == tag) _dynWords[d + 2] = 0;
+    if (_dynWords[d + 3] == pc && _dynWords[d + 4] == tag) {
+      _dynWords[d + 5] = 0;
+    }
   }
 
   @override
@@ -485,16 +500,11 @@ final class _WasmRuntime extends JitRuntime
         profiled: _profileFn != null);
   }
 
-  // A cold installation may evict a hot indirect target from the direct-mapped table.
+  // A cold installation may evict a hot indirect target from its 2-way set.
   // A miss to an installed block refreshes it without compilation.
   void _refreshExitTarget() => refreshExitTarget(
         (pc, tag) => _blocks[jitKey(pc, tag)],
-        (pc, tag, target) {
-          final d = WasmBackend.dynIndex(pc, tag) * 3;
-          _dynWords[d] = pc;
-          _dynWords[d + 1] = tag;
-          _dynWords[d + 2] = target;
-        },
+        _writeDyn,
       );
 
   @override

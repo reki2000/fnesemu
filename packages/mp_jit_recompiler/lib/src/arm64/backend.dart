@@ -1443,33 +1443,39 @@ abstract final class Arm64Backend {
           a.constant(0, JitReason.miss);
           a.jump(env.exitStub);
         });
+        final way1 = Arm64Label();
         load(0, t.pc.index);
         a.lsrImm(1, 0, DynTable.pcShift);
         if (t.tag != 0) {
           a.constant(2, t.tag);
           a.alu(0x4a000000, 1, 1, 2);
         }
-        a.ubfx(1, 1, 0, (DynTable.entries - 1).bitLength);
-        a.lslImm(1, 1, DynTable.entryBits);
+        a.ubfx(1, 1, 0, (DynTable.sets - 1).bitLength);
+        a.lslImm(1, 1, DynTable.setBits);
         a.alu(0x0b000000, 1, 23, 1, wide: true);
-        a.memory(true, 2, 1, 0, size: 4);
-        a.cmp(0, 2);
-        a.branch(miss, 1);
-        a.memory(true, 2, 1, 4, size: 4);
-        final tag = t.tag & 0xffffffff;
-        if (tag == 0) {
-          a.cbnz(2, miss);
-        } else if (tag <= 4095) {
-          a.cmpImmediate(2, tag);
-          a.branch(miss, 1);
-        } else {
-          a.constant(3, t.tag);
-          a.cmp(2, 3);
-          a.branch(miss, 1);
+        void checkWay(int disp, Arm64Label fail) {
+          a.memory(true, 2, 1, disp, size: 4);
+          a.cmp(0, 2);
+          a.branch(fail, 1);
+          a.memory(true, 2, 1, disp + 4, size: 4);
+          final tag = t.tag & 0xffffffff;
+          if (tag == 0) {
+            a.cbnz(2, fail);
+          } else if (tag <= 4095) {
+            a.cmpImmediate(2, tag);
+            a.branch(fail, 1);
+          } else {
+            a.constant(3, t.tag);
+            a.cmp(2, 3);
+            a.branch(fail, 1);
+          }
+          a.memory(true, 2, 1, disp + 8);
+          a.cbz(2, fail, wide: true);
+          a.emit(0xd61f0040);
         }
-        a.memory(true, 2, 1, 8);
-        a.cbz(2, miss, wide: true);
-        a.emit(0xd61f0040);
+        checkWay(0, way1);
+        a.bind(way1);
+        checkWay(16, miss);
       case IrExitTerm(:final exit) when function:
         for (final (word, v) in exit.stores) {
           if (vector(v.index)) {

@@ -2,6 +2,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
+import 'package:mp_jit_recompiler/src/dyn_table.dart';
 import 'package:test/test.dart';
 
 const _ctxWords = 64;
@@ -326,6 +327,7 @@ void main() {
       test('dynamic misses refresh installed targets after collisions', () {
         if (factory == null) return;
         final rt = env.rt;
+        const step = DynTable.sets << DynTable.pcShift;
         for (final pc in [0x300, 0x302]) {
           final b = IrBuilder(pc, tag: 7);
           b.ctxStore(8, b.c32(pc));
@@ -335,19 +337,37 @@ void main() {
         }
         final jump = IrBuilder(0x100);
         rt.install(jump.finish(IrJumpDyn(jump.ctxLoad(10), tag: 7), cost: 1));
+        // Two targets in the same 2-way set both stay resident without misses.
         for (final pc in [0x300, 0x302, 0x300]) {
           env.ctx[10] = pc;
-          if (name == 'native') {
-            run(0x100);
-            expect(env.ctx[JitCtx.exitReason], JitReason.miss);
-            expect(rt.exitPc, pc);
-          }
+          final before = rt.nativeEntries;
           run(0x100);
           expect(env.ctx[JitCtx.exitReason], JitReason.user);
           expect(env.ctx[8], pc);
+          if (name == 'native') expect(rt.nativeEntries - before, 1);
         }
+        // A third colliding target evicts the oldest way; a jump to it
+        // refreshes the set in place and completes without a miss return.
+        final third = IrBuilder(0x300 + step, tag: 7);
+        third.ctxStore(8, third.c32(0x300 + step));
+        rt.install(
+          third.finish(
+            const IrExitTerm(IrExit(JitReason.user, 0x400)),
+            cost: 1,
+          ),
+        );
+        env.ctx[10] = 0x300;
+        final beforeEvict = rt.nativeEntries;
+        run(0x100);
+        expect(env.ctx[JitCtx.exitReason], JitReason.user);
+        expect(env.ctx[8], 0x300);
+        if (name == 'native') expect(rt.nativeEntries - beforeEvict, 2);
+        final beforeHit = rt.nativeEntries;
+        run(0x100);
+        expect(env.ctx[JitCtx.exitReason], JitReason.user);
+        expect(env.ctx[8], 0x300);
+        if (name == 'native') expect(rt.nativeEntries - beforeHit, 1);
         env.ctx[10] = 0x302;
-        if (name == 'native') run(0x100);
         run(0x100);
         rt.invalidate(0x300, 7);
         run(0x100);
