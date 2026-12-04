@@ -346,12 +346,15 @@ class GsCompute implements GsResidentSink {
 
   /// The pixels that the GPU made for the last vblank, or null when it made
   /// none, or on a sink that does not wait, has not delivered them.
-  Uint32List? takeDisplay() {
+  ///
+  /// When [into] has the length of the pixels, they are read into it
+  /// instead of a new list.
+  Uint32List? takeDisplay([Uint32List? into]) {
     final n = _scanLength;
     if (n == 0) return null;
     _scanLength = 0;
     if (!_waits && _program.fetching != null) return null;
-    final pixels = Uint32List(n);
+    final pixels = into != null && into.length == n ? into : Uint32List(n);
     _program.read(_snapBinding, 0, pixels);
     return pixels;
   }
