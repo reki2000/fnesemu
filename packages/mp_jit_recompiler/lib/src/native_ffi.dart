@@ -23,7 +23,11 @@ final class _Os {
     Abi.windowsArm64 => _Os(arm64: true),
     _ => null,
   };
+  static const featureAvx2 = 1, featureFma = 2;
   int get pageSize => nativePageSize();
+  late final int cpuFeatures = arm64 ? 0 : nativeCpuFeatures();
+  bool get avx2 => (cpuFeatures & featureAvx2) != 0;
+  bool get fma => (cpuFeatures & featureFma) != 0;
   int alloc(int size, {bool code = false}) =>
       nativeAlloc(size, code ? 1 : 0).address;
   void free(int address, int size) =>
