@@ -112,6 +112,21 @@ class _Sink implements ComputeSink {
   }
 }
 
+/// a resident sink that keeps the last block of a CLUT load
+class _ClutSink implements GsResidentSink {
+  GsClutTable? table;
+  int count = 0;
+
+  @override
+  void loadClutBlock(int start, int count, int psm, GsClutTable table) {
+    this.table = table;
+    this.count = count;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 Gs _gs() => Gs()
   ..writePrivileged(0, 1)
   ..writeRegister(0x4c, 1 << 16)
@@ -475,6 +490,104 @@ void main() {
     expect(v[1].sublist(16, 32), isNot(v[0].sublist(16, 32)));
     expect(v[1].sublist(16, 32).every((d) => d >> 31 == 1), isTrue);
     expect(v[1].sublist(32), v[0].sublist(32));
+  });
+
+  group('a CLUT load takes the units of the entries', () {
+    int tex0(int psm, int cbp, int csm2) =>
+        1 << 14 | psm << 20 | 6 << 26 | 6 << 30 | cbp << 37 | csm2 << 55 |
+            1 << 61;
+
+    // the descriptors that a load of 32-bit entries must give
+    List<int> expected(Gs gs, int psm, int cbp, int csm2) {
+      final layout = gs.mem.layout(0);
+      final eight = psm == 0x13;
+      final cou = (gs.texclut >> 6 & 0x3f) * 16, cov = gs.texclut >> 12 & 0x3ff;
+      final pages = layout.pagesInRow(csm2 == 1 ? gs.texclut & 0x3f : 1);
+      return [
+        for (var i = 0; i < (eight ? 256 : 16); i++)
+          0x80000000 |
+              layout.index(
+                  cbp,
+                  pages,
+                  csm2 == 1
+                      ? cou + i
+                      : eight
+                          ? (i & 7) | (i & 0x10) >> 1
+                          : i & 7,
+                  csm2 == 1
+                      ? cov
+                      : eight
+                          ? (i & 0xe0) >> 4 | (i & 8) >> 3
+                          : i >> 3)
+      ];
+    }
+
+    for (final (name, psm, cbp, csm2, texclut) in [
+      ('CSM1 of 8 bits', 0x13, 64, 0, 0),
+      ('CSM1 of 4 bits', 0x14, 96, 0, 0),
+      ('CSM2 of 8 bits', 0x13, 64, 1, 1 | 2 << 6 | 3 << 12),
+    ]) {
+      test(name, () {
+        final sink = _Sink();
+        final gs = _gs()..computeSink = sink;
+        gs.writeRegister(0x1c, texclut);
+        gs.writeRegister(0x06, tex0(psm, cbp, csm2));
+        _sprite(gs);
+        // the same load again reads the table of the first
+        gs.writeRegister(0x06, tex0(psm, cbp, csm2));
+        _sprite(gs);
+        gs.vblank();
+        final want = expected(gs, psm, cbp, csm2);
+        final v = sink.made!.clutVersions;
+        expect(v, isNotEmpty);
+        expect(v.last.sublist(0, want.length), want);
+      });
+    }
+
+    test('loads that differ only in the CSM2 fields do not share a table', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      final want = <List<int>>[];
+      // cbw 33 reaches bits that a row start (cou) must not overlap
+      for (final texclut in [33 | 2 << 6, 33 | 3 << 6, 33 | 2 << 6 | 5 << 12]) {
+        gs.writeRegister(0x1c, texclut);
+        gs.writeRegister(0x06, tex0(0x13, 64, 1));
+        want.add(expected(gs, 0x13, 64, 1));
+        _sprite(gs);
+        gs.vblank();
+      }
+      final v = sink.made!.clutVersions;
+      expect(v.length, 3);
+      for (var i = 0; i < 3; i++) {
+        expect(v[i].sublist(0, 256), want[i]);
+      }
+    });
+
+    test('a 4-bit load takes only the pages of its 16 entries', () {
+      final sink = _ClutSink();
+      final gs = _gs()..residentSink = sink;
+      // CSM2 from x = 48 on a page of 64 pixels: entry 16 and on would be
+      // on the next page (3), but a 4-bit CLUT reads 16 entries on page 2
+      gs.writeRegister(0x1c, 1 | 3 << 6);
+      gs.writeRegister(0x06, tex0(0x14, 64, 1));
+      expect(sink.count, 16);
+      expect(sink.table!.pageCount, 1);
+      expect(sink.table!.pages[0], 2);
+      gs.writeRegister(0x06, tex0(0x13, 64, 1));
+      expect(sink.count, 256);
+      expect(sink.table!.pageCount, greaterThan(1));
+    });
+
+    test('a load of pages that the open batch draws to closes the batch', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      _sprite(gs);
+      // the frame buffer is at page 0, where the CLUT is
+      gs.writeRegister(0x06, tex0(0x14, 0, 0));
+      _sprite(gs);
+      gs.vblank();
+      expect(gs.compute!.stepCounts['raster'], 2);
+    });
   });
 
   test('a CLUT loaded after a group is closed starts the next group', () {

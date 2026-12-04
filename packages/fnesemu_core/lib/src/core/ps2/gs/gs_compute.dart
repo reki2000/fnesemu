@@ -466,6 +466,50 @@ class GsCompute implements GsResidentSink {
   final _groupReads = _Pages(), _pendingReads = _Pages();
 
   @override
+  void loadClutBlock(int start, int count, int psm, GsClutTable table) {
+    if (psm != _clutPsm) {
+      _clutPsm = psm;
+      _clutShift = gs.mem.layout(psm).unitShift + 11;
+    }
+    final pages = table.pages, pageCount = table.pageCount;
+    for (var k = 0; k < pageCount; k++) {
+      if (_batchWrites.has(pages[k])) {
+        // a load that meets the open batch closes it at its entry
+        final index = table.index;
+        for (var i = 0; i < count; i++) {
+          loadClut((start + i) & 511, psm, index[i]);
+        }
+        return;
+      }
+    }
+    final index = table.index;
+    final base = 0x80000000 | psm << 24;
+    final source = _clutSource, current = _curDescriptor;
+    final mark = _pendingMark, stamp = _clutStamp;
+    final generation = _pendingGeneration, group = _group;
+    for (var i = 0; i < count; i++) {
+      final entry = (start + i) & 511;
+      final descriptor = base | index[i];
+      source[entry] = descriptor;
+      current[entry] = descriptor;
+      if (mark[entry] != generation) {
+        mark[entry] = generation;
+        _pendingEntries[_pendingCount++] = entry;
+      }
+      if (stamp[entry] != group) {
+        stamp[entry] = group;
+        _groupEntries[_groupEntryCount++] = entry;
+      }
+    }
+    for (var k = 0; k < pageCount; k++) {
+      _pendingReads.add(pages[k]);
+    }
+    _lastClutPage = (index[count - 1] >> _clutShift) & 511;
+    _lastClutDraws = draws;
+    _lastClutEpoch = _batchEpoch;
+  }
+
+  @override
   void loadClut(int entry, int psm, int index) {
     final descriptor = 0x80000000 | psm << 24 | index;
     _clutSource[entry] = descriptor;

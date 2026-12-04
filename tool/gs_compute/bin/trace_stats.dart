@@ -33,6 +33,9 @@ class _CountingSink implements GsResidentSink {
   @override
   void loadClut(int entry, int psm, int index) => count('clut entries');
   @override
+  void loadClutBlock(int start, int n, int psm, GsClutTable table) =>
+      count('clut entries', n);
+  @override
   void copyLocal(int bitbltbuf, int trxpos, int trxreg) {
     count('copy psm ${(bitbltbuf >> 24 & 0x3f).toRadixString(16)}->'
         '${(bitbltbuf >> 56 & 0x3f).toRadixString(16)}');

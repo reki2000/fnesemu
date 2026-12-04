@@ -37,6 +37,11 @@ abstract interface class GsResidentSink {
   bool uploadWords(Uint32List src, int start, int words);
   void loadClut(int entry, int psm, int index);
 
+  /// Loads [count] entries from entry [start] on, wrapping at 512, as
+  /// [loadClut] does for each: entry i comes from the unit [table] holds for
+  /// it, in the format [psm].
+  void loadClutBlock(int start, int count, int psm, GsClutTable table);
+
   /// Copies the rectangle of a local to local transfer, with the fields of
   /// BITBLTBUF, TRXPOS and TRXREG, in the order of DIR of TRXPOS.
   void copyLocal(int bitbltbuf, int trxpos, int trxreg);
@@ -53,6 +58,15 @@ abstract interface class GsResidentSink {
   /// [attrs] the PRIM attribute bits in effect, and [vertices] one for a
   /// point, two for a line or a sprite and three for a triangle.
   void primitive(int type, int attrs, List<GsVertex> vertices);
+}
+
+/// The local memory units that the entries of a CLUT of up to 256 entries
+/// come from, and the pages of the local memory that hold them.
+final class GsClutTable {
+  final index = Int32List(256);
+  final pages = Uint16List(256);
+  int pageCount = 0;
+  int key = -1;
 }
 
 final _log = DebugLog('ps2 gs');
