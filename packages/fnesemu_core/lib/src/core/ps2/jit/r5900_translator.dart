@@ -69,8 +69,10 @@ final class R5900Translator {
   final _wideRegs = List<IrValue?>.filled(32, null);
   final _dirty = <int>{};
   final _fregs = List<IrValue?>.filled(32, null);
+  final _fdecoded = List<IrValue?>.filled(32, null);
   final _fdirty = <int>{};
   IrValue? _facc;
+  IrValue? _faccDecoded;
   bool _faccDirty = false;
   IrValue? _fcr;
   bool _fcrDirty = false;
@@ -304,8 +306,10 @@ final class R5900Translator {
     _lowRegs.fillRange(0, 32, null);
     _dirty.clear();
     _fregs.fillRange(0, 32, null);
+    _fdecoded.fillRange(0, 32, null);
     _fdirty.clear();
     _facc = null;
+    _faccDecoded = null;
     _faccDirty = false;
     _fcr = null;
     _fcrDirty = false;
@@ -723,15 +727,21 @@ final class R5900Translator {
 
   IrValue _fget(int r) => _fregs[r] ??= b.ctxLoad(ctxFpr + r);
 
+  IrValue _fgetDecoded(int r) => _fdecoded[r] ??= _fdecode(_fget(r));
+
   void _fput(int r, IrValue value) {
     _fregs[r] = value;
+    _fdecoded[r] = null;
     _fdirty.add(r);
   }
 
   IrValue _faccGet() => _facc ??= b.ctxLoad(ctxFacc);
 
+  IrValue _faccGetDecoded() => _faccDecoded ??= _fdecode(_faccGet());
+
   void _faccPut(IrValue value) {
     _facc = value;
+    _faccDecoded = null;
     _faccDirty = true;
   }
 
@@ -899,8 +909,8 @@ final class R5900Translator {
 
   void _cop1Single(int fn, int fs, int ft, int fd) {
     final fsRaw = _fget(fs), ftRaw = _fget(ft);
-    IrValue a() => _fdecode(fsRaw);
-    IrValue c() => _fdecode(ftRaw);
+    IrValue a() => _fgetDecoded(fs);
+    IrValue c() => _fgetDecoded(ft);
     switch (fn) {
       case 0x00:
         _fcrBegin();
@@ -947,21 +957,21 @@ final class R5900Translator {
         _fcrBegin();
         _fd(
             fd,
-            b.floatBinary(IrOp.floatAdd, _fdecode(_faccGet()),
+            b.floatBinary(IrOp.floatAdd, _faccGetDecoded(),
                 b.floatBinary(IrOp.floatMul, a(), c())));
       case 0x1d: // MSUB
         _fcrBegin();
         _fd(
             fd,
-            b.floatBinary(IrOp.floatSub, _fdecode(_faccGet()),
+            b.floatBinary(IrOp.floatSub, _faccGetDecoded(),
                 b.floatBinary(IrOp.floatMul, a(), c())));
       case 0x1e: // MADDA
         _fcrBegin();
-        _faccStore(b.floatBinary(IrOp.floatAdd, _fdecode(_faccGet()),
+        _faccStore(b.floatBinary(IrOp.floatAdd, _faccGetDecoded(),
             b.floatBinary(IrOp.floatMul, a(), c())));
       case 0x1f: // MSUBA
         _fcrBegin();
-        _faccStore(b.floatBinary(IrOp.floatSub, _fdecode(_faccGet()),
+        _faccStore(b.floatBinary(IrOp.floatSub, _faccGetDecoded(),
             b.floatBinary(IrOp.floatMul, a(), c())));
       case 0x24: // CVT.W.S
         final exp = b.and(b.shrU(fsRaw, _c(23)), _c(0xff));
@@ -970,7 +980,7 @@ final class R5900Translator {
         _fput(
             fd,
             b.select(b.eq(b.ltS(exp, _c(158)), _c(0)), clamped,
-                b.floatToInt(_fdecode(fsRaw), truncate: true)));
+                b.floatToInt(a(), truncate: true)));
       case 0x28: // MAX: fs when fs >= ft
         _fput(
             fd,
