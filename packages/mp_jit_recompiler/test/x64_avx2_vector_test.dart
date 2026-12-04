@@ -72,6 +72,19 @@ void _install(JitRuntime rt) {
       cost: 1));
 }
 
+IrBlock _clampBlock({bool raw = false, bool flags = false,
+    IrOp consumer = IrOp.vuMul}) {
+  final b = IrBuilder(0x100);
+  final x = b.ctxLoad(16, type: IrType.v128);
+  final y = b.ctxLoad(20, type: IrType.v128);
+  final product = b.vuArithmetic(IrOp.vuMul, x, y);
+  if (raw) b.ctxStore(32, product);
+  if (flags) b.ctxStore(36, b.vuMac(product));
+  final z = b.ctxLoad(24, type: IrType.v128);
+  b.ctxStore(28, b.vuArithmetic(consumer, product, z));
+  return b.finish(const IrExitTerm(IrExit(JitReason.user, 0x104)), cost: 1);
+}
+
 void main() {
   test('Generated vector code gates packed arithmetic and FMA separately', () {
     final b = IrBuilder(0x100);
@@ -91,6 +104,80 @@ void main() {
       }
       expect(clearsUpper, avx2);
       expect(fused, avx2 && fma);
+    }
+  });
+
+  test('Decoded-only results compare and clamp in packed qwords', () {
+    int count(List<int> code, int map, int opcode) {
+      var matches = 0;
+      for (var i = 0; i + 3 < code.length; i++) {
+        if (code[i] == 0xc4 && code[i + 1] & 31 == map &&
+            code[i + 2] & 7 == 5 && code[i + 3] == opcode) {
+          matches++;
+        }
+      }
+      return matches;
+    }
+
+    final decoded = X64Backend.compile(_clampBlock(), 0, _Env(), avx2: true);
+    expect(count(decoded, 2, 0x37), 2); // VPCMPGTQ
+    expect(count(decoded, 3, 0x39), 2); // VEXTRACTI128, final image only
+    for (final (raw, flags) in [(true, false), (false, true)]) {
+      final packed = X64Backend.compile(
+          _clampBlock(raw: raw, flags: flags), 0, _Env(), avx2: true);
+      expect(count(packed, 2, 0x37), 0);
+      expect(count(packed, 3, 0x39), greaterThan(2));
+    }
+    final sse = X64Backend.compile(_clampBlock(), 0, _Env());
+    expect(count(sse, 2, 0x37), 0);
+  });
+
+  test('Packed clamp keeps decoded rounding, zeros and saturation exact', () {
+    if (nativeCpuFeatures() & 1 == 0) {
+      markTestSkipped('The host has no AVX2');
+      return;
+    }
+    const words = 64, addrMask = 0xffff;
+    int read(int _, int __) => 0;
+    void write(int _, int __, int ___) {}
+    final avx = host.create(words, addrMask, read, write, JitRuntime.pageBits)!;
+    final sse = host.create(words, addrMask, read, write, JitRuntime.pageBits,
+        avx2: false)!;
+    final reference = JitRuntime.interpreter(
+        ctxWords: words, addrMask: addrMask, read: read, write: write);
+
+    const one = 0x3f800000, two = 0x40000000, half = 0x3f000000;
+    const min = 0x00800000, max = 0x7fffffff;
+    for (final rt in [avx, sse, reference]) {
+      addTearDown(rt.dispose);
+      for (final (op, inputs, expected) in [
+        // A negative underflow would be visible after scaling up. Scale
+        // down the saturated result to distinguish it from a late clamp.
+        (IrOp.vuMul, [
+          0x80800000, min, 0xffffffff, max,
+          0x3f7fffff, one, two, one,
+          two, one, half, half,
+        ], [0, min, 0xff7fffff, 0x7f7fffff]),
+        // Both signs at the overflow threshold and both zero images.
+        (IrOp.vuMul, [
+          0x7f800000, 0xff800000, 0, 0x80000000,
+          two, two, 0xbf800000, 0xbf800000,
+          half, half, one, one,
+        ], [0x7f7fffff, 0xff7fffff, 0, 0]),
+        // A product has extra fraction bits. A subtraction of the retained
+        // image exposes any low bits carried into the next instruction.
+        (IrOp.vuSub, [
+          0x3f800001, 0xbf800001, 0x3f800001, 0xbf800001,
+          0x3f800001, 0x3f800001, 0x3f800001, 0x3f800001,
+          0x3f800002, 0xbf800002, 0x3f800002, 0xbf800002,
+        ], [0, 0, 0, 0]),
+      ]) {
+        rt.install(_clampBlock(consumer: op));
+        rt.ctx.setAll(16, inputs);
+        rt.ctx[JitCtx.budget] = 10;
+        expect(rt.run(0x100, 0), JitReason.user);
+        expect(rt.ctx.sublist(28, 32), expected);
+      }
     }
   });
 
