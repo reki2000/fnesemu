@@ -225,6 +225,63 @@ void main() {
     }
   });
 
+  test('decoded vector halves survive eviction and host callbacks', () {
+    final nativeReads = <String>[], referenceReads = <String>[];
+    final native = _native(nativeReads);
+    if (native == null || !native.vectors) {
+      native?.dispose();
+      markTestSkipped('No compiled vector backend');
+      return;
+    }
+    addTearDown(native.dispose);
+    final reference = _reference(referenceReads);
+    addTearDown(reference.dispose);
+
+    for (final callback in ['helper', 'read', 'none']) {
+      for (final rt in [reference, native]) {
+        rt.clear();
+        var helperCalled = false;
+        final helper = rt.addHelper((_, _, _) {
+          helperCalled = true;
+          return 1;
+        });
+        final b = IrBuilder(0x100);
+        final x = b.ctxLoad(16, type: IrType.v128);
+        final y = b.ctxLoad(20, type: IrType.v128);
+        final product = b.vuArithmetic(IrOp.vuMul, x, y);
+        if (callback == 'helper') {
+          b.ctxStore(88, b.call(helper));
+        } else if (callback == 'read') {
+          b.ctxStore(88, b.load(4, b.c32(0x1000)));
+        }
+        final live = [
+          for (var i = 0; i < 5; i++)
+            b.vuArithmetic(
+              IrOp.vuAdd, b.ctxLoad(24 + i * 4, type: IrType.v128), x,
+            ),
+        ];
+        b.ctxStore(64, b.vuArithmetic(IrOp.vuAdd, product, y));
+        for (var i = 0; i < live.length; i++) {
+          b.ctxStore(68 + i * 4, b.vuArithmetic(IrOp.vuSub, live[i], y));
+        }
+        final block = b.finish(IrExitTerm(IrExit(JitReason.user, 0)), cost: 1);
+        rt.ctx.setAll(16, [
+          0x7fffffff, 0x00800000, 0x40000000, 0xc0400000,
+          0x40000000, 0x3f000000, 0x3f800000, 0x40800000,
+          for (var i = 0; i < 20; i++) 0x3f800000 + (i << 22),
+        ]);
+        rt.ctx.fillRange(64, 89, 0);
+        rt.ctx[JitCtx.budget] = 10;
+        rt.install(block);
+        expect(rt.run(0x100, 0), JitReason.user);
+        expect(helperCalled, callback == 'helper');
+      }
+      expect(native.ctx.sublist(64, 89), reference.ctx.sublist(64, 89));
+    }
+    expect(nativeReads, ['r 4096']);
+    expect(nativeReads, referenceReads);
+  });
+
   test('compiled vector operations match the reference', () {
     final referenceLog = <String>[], nativeLog = <String>[];
     final reference = _reference(referenceLog);
