@@ -946,6 +946,9 @@ static void copy_to_readback(MpcProgram *p, uint32_t binding, uint64_t offset,
 static int settle_prefetch(MpcProgram *p) {
   MpcDevice *d = p->d;
   int emptyPolls = 0, seen = 0;
+  // a mapping that is done, or that only waits for its events, must not
+  // wait for the work that was submitted after the prefetch
+  poll_device(d, 0, &p->mapped, &seen);
   while (!seen && !has_error(d)) {
     WGPUBool empty = poll_device(d, 1, &p->mapped, &seen);
     if (!seen && empty && ++emptyPolls >= 64) {
