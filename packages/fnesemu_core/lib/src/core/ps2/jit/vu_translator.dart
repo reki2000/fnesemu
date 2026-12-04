@@ -60,7 +60,7 @@ final class VuTranslator {
   final int microBase;
   final int kickHelper, topHelper, itopHelper;
   final int maxPairs;
-  final bool traceStaticBranches;
+  final bool traceStaticBranches, deferExitStores;
 
   /// whether the runtime has the vector operations ([JitRuntime.vectors])
   final bool vectors;
@@ -78,6 +78,7 @@ final class VuTranslator {
       required this.itopHelper,
       this.maxPairs = defaultMaxPairs,
       this.traceStaticBranches = false,
+      this.deferExitStores = false,
       this.vectors = false});
 
   late IrBuilder b;
@@ -214,12 +215,17 @@ final class VuTranslator {
         if (follow != null) {
           if (term is IrBranch && term.pcTrue != term.pcFalse) {
             final taken = follow == term.pcTrue;
-            _commitAgedFlags();
+            // Keep short flag sequences for an actual exit or flag read.
+            // Fold long ones once so repeated exits do not copy the work.
+            if (!deferExitStores || _flags.length > 2 * VuCtx.flagSlots) {
+              _commitAgedFlags();
+            }
             b.exitIf(
                 taken ? b.eq(term.cond, _c(0)) : term.cond,
                 IrExit(reasonEnd, taken ? term.pcFalse : term.pcTrue,
                     tag: tag,
-                    link: true, spent: _p, stores: _exitStores()));
+                    link: true, spent: _p, stores: _exitStores(),
+                    deferStores: deferExitStores));
             if (follow == pc) _iterations++;
           }
           at = follow;

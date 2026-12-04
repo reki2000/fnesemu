@@ -218,6 +218,9 @@ final class _NativeRuntime extends JitRuntime
   bool get vectors => true;
 
   @override
+  bool get supportsDeferredExitStores => !_os.arm64;
+
+  @override
   Uint8List alloc(int size) {
     final p = _alloc(size);
     final view = Pointer<Uint8>.fromAddress(p).asTypedList(size);

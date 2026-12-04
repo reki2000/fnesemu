@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:mp_jit_recompiler/src/dyn_table.dart';
+import 'package:mp_jit_recompiler/src/optimizer.dart';
+import 'package:mp_jit_recompiler/src/x64/allocation.dart';
 import 'package:test/test.dart';
 
 const _ctxWords = 64;
@@ -535,6 +537,58 @@ void main() {
             expect(env.ctx[JitCtx.budget], 994);
           }
         }
+      });
+
+      test('deferred exit calculations preserve live values and context', () {
+        if (factory == null) return;
+        final b = IrBuilder(0x100);
+        final condition = b.ne(b.ctxLoad(8), b.c32(0));
+        final live = b.add(b.ctxLoad(9), b.c32(3));
+        b.ctxStore(10, b.c32(0x12345678));
+        final high = b.shl(b.ctxLoad(10), b.c32(16));
+        final packed = b.or(high, b.zext16(live));
+        b.exitIf(condition, IrExit(JitReason.user, 0x104,
+            spent: 1, stores: [(12, packed)], deferStores: true));
+        b.ctxStore(10, b.c32(0));
+        b.ctxStore(12, live);
+        final block = optimizeIrBlock(
+            b.finish(const IrExitTerm(IrExit(JitReason.user, 0x108)), cost: 3));
+        final tail = X64Allocation(block).exitTails.entries.single;
+        expect(block.insts[tail.key].op, IrOp.exitIf);
+        expect(block.insts[tail.value].op, IrOp.ctxLoad);
+        expect(block.insts[tail.value].imm, 10);
+        env.rt.install(block);
+        for (final take in [false, true]) {
+          env.ctx[8] = take ? 1 : 0;
+          env.ctx[9] = 0x20001;
+          env.ctx[10] = 0;
+          run(0x100, budget: 10);
+          expect(env.rt.exitPc, take ? 0x104 : 0x108);
+          expect(env.ctx[JitCtx.budget], take ? 9 : 7);
+          expect(env.ctx[12], take ? 0x56780004 : 0x20004);
+        }
+      });
+
+      test('split conditions keep the inputs shared by both exit branches', () {
+        if (factory == null) return;
+        final b = IrBuilder(0x100);
+        final left = b.ne(b.ctxLoad(8), b.c32(0));
+        final right = b.ne(b.ctxLoad(9), b.c32(0));
+        final combined = b.or(left, right);
+        final value = b.shl(b.ctxLoad(10), b.c32(3));
+        b.exitIf(combined, IrExit(JitReason.user, 0x104,
+            spent: 1, stores: [(12, value)], deferStores: true));
+        final block = optimizeIrBlock(
+            b.finish(const IrExitTerm(IrExit(JitReason.user, 0x108)), cost: 2));
+        expect(block.insts.where((i) => i.op == IrOp.exitIf), hasLength(2));
+        expect(X64Allocation(block).exitTails, isEmpty);
+        env.rt.install(block);
+        env.ctx[8] = 0;
+        env.ctx[9] = 1;
+        env.ctx[10] = 7;
+        run(0x100);
+        expect(env.rt.exitPc, 0x104);
+        expect(env.ctx[12], 56);
       });
 
       test('a side exit refunds the budget', () {

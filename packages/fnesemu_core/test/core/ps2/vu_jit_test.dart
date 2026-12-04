@@ -417,6 +417,8 @@ void main() {
       expect(entry.exits.where((e) => e.pc == 10).map((e) => e.spent),
           containsAll([10, 19, 28]));
       expect(entry.cost, lessThanOrEqualTo(VuTranslator.defaultMaxPairs));
+      expect(entry.exits.map((exit) => exit.deferStores),
+          everyElement(jit.rt.supportsDeferredExitStores));
     });
 
     test('a conditional side exit uses the pre-delay condition ($native)', () {

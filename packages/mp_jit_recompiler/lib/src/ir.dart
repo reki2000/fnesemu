@@ -386,6 +386,10 @@ final class IrExit {
   /// such as guest registers kept in values; an i64 value writes two words
   final List<(int, IrValue)> stores;
 
+  /// Allows the backend to defer pure calculations before a conditional
+  /// exit when their results are used only on that exit.
+  final bool deferStores;
+
   const IrExit(
     this.reason,
     this.pc, {
@@ -393,6 +397,7 @@ final class IrExit {
     this.spent,
     this.stores = const [],
     this.link = false,
+    this.deferStores = false,
   });
 
   int refund(int cost) => spent == null ? 0 : cost - spent!;
