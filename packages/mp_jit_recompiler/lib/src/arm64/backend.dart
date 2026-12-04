@@ -87,7 +87,7 @@ abstract final class Arm64Backend {
   /// called from a block with the pinned registers set, keeps its own frame
   /// and returns after the stores of its exit term.
   static List<int> compile(IrBlock block, int base, NativeEnv env,
-      {bool function = false}) {
+      {bool function = false, (int, int)? localMemory}) {
     if (block.insts.length > maxValues) throw StateError('block too long');
     if (function && (block.exits.isNotEmpty || block.term is! IrExitTerm)) {
       throw ArgumentError('A function leaves only through its exit term');
@@ -731,6 +731,21 @@ abstract final class Arm64Backend {
       }
     }
 
+    // X5 holds the buffer base and W3 the aligned offset.
+    void localAccess(IrInst i) {
+      final (base, mask) = localMemory!;
+      final alignedMask = mask & ~(i.imm - 1);
+      if (isConst(i.a) || alignedMask == 0) {
+        final offset = alignedMask == 0 ? 0 : insts[i.a].imm & alignedMask;
+        a.constant(5, base + offset, wide: true);
+        a.constant(3, 0);
+      } else {
+        final enc = Arm64Assembler.encodeLogicalImm(alignedMask)!;
+        a.logicalImmediate(0x12000000, 3, source(i.a, 0), enc);
+        a.constant(5, base, wide: true);
+      }
+    }
+
     // Like lookup, through the translation of i for an address outside the
     // table's direct window, branching to miss when its slot misses.
     void translatedLookup(
@@ -990,6 +1005,24 @@ abstract final class Arm64Backend {
           putBits(v, d);
         case IrOp.ctxStore when vector(i.a):
           a.vmemory(false, bits(i.a), 19, i.imm * 4);
+        case IrOp.load when i.local:
+          localAccess(i);
+          if (vector(v)) {
+            final d = claim(4 * v);
+            a.vmemoryIndexed(true, d, 5, 3);
+            putBits(v, d);
+          } else {
+            final d = target(v, 0);
+            a.memoryIndexed(true, d, 5, 3, size: 4);
+            save(d, v);
+          }
+        case IrOp.store when i.local:
+          localAccess(i);
+          if (vector(i.b)) {
+            a.vmemoryIndexed(false, bits(i.b), 5, 3);
+          } else {
+            a.memoryIndexed(false, source(i.b, 0), 5, 3, size: 4);
+          }
         case IrOp.load when vector(v):
           // the callbacks read the words into the slot
           final done = Arm64Label();

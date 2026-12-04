@@ -42,7 +42,8 @@ final class Arm64Allocation {
       // a load or a store without an exit calls the host on a miss
       final call =
           inst.op == IrOp.call ||
-          ((inst.op == IrOp.load || inst.op == IrOp.store) && inst.exit < 0);
+          ((inst.op == IrOp.load || inst.op == IrOp.store) &&
+              !inst.local && inst.exit < 0);
       calls[i + 1] = calls[i] + (call ? 1 : 0);
     }
     switch (block.term) {

@@ -300,6 +300,68 @@ void _compare(int seed, {required bool native, int index = 1}) {
 }
 
 void main() {
+  for (final native in [false, true]) {
+    for (final index in [0, 1]) {
+      test('VU$index local memory wraps and preserves lanes (native: $native)',
+          () {
+        final jit =
+            VuJit.create(index: index, native: native, compileThreshold: 1);
+        if (jit == null) {
+          markTestSkipped('no recompiler on this host');
+          return;
+        }
+        addTearDown(jit.dispose);
+        final ready = Int64List(128);
+        final reference = Vu(index, vfReady: ready);
+        final compiled = index == 1
+            ? jit.newVu()
+            : Vu(0, micro: jit.micro, data: jit.data, vfReady: jit.ready);
+        if (index == 0) jit.attach(compiled);
+        final quads = reference.data.length ~/ 4;
+        final program = _Program(Random(0));
+        int op(int code, int t, int s, int mask, int offset) =>
+            code << 25 | mask << 21 | t << 16 | s << 11 | (offset & 0x7ff);
+        program.pairs.addAll([
+          (op(0x00, 8, 0, 0xf, -1), _upperNop), // LQ
+          (program._special(0x0d, 0, it: 9, fs: 1, mask: 0xf), _upperNop), // LQI
+          (op(0x01, 0, 8, 0xf, 1), _upperNop), // SQ
+          (program._special(0x0d, 1, it: 3, fs: 7, mask: 0xa), _upperNop), // SQI
+          (program._special(0x0d, 2, it: 10, fs: 2, mask: 0x5), _upperNop), // LQD
+          (program._special(0x0d, 3, it: 4, fs: 7, mask: 0x5), _upperNop), // SQD
+          (op(0x04, 5, 0, 1, -1), _upperNop), // ILW
+          (op(0x05, 5, 0, 0xa, 2), _upperNop), // ISW
+          (program._special(0x0f, 2, it: 6, fs: 7, mask: 4), _upperNop), // ILWR
+          (program._special(0x0f, 3, it: 6, fs: 7, mask: 5), _upperNop), // ISWR
+          (program._special(0x0d, 0, fs: 1, mask: 0xf), _upperNop), // LQI vf0
+          (program._special(0x0d, 1, it: 3, fs: 7), _upperNop), // SQI mask zero
+          (_lowerNop, _upperNop | 1 << 30),
+          (_lowerNop, _upperNop),
+        ]);
+        final data = Uint32List.fromList([
+          for (var word = 0; word < reference.data.length; word++)
+            0x80010000 | word,
+        ]);
+        final vf = Uint32List.fromList([
+          for (var word = 0; word < 128; word++) 0x7f800100 | word,
+        ]);
+        final vi = List<int>.filled(16, 0);
+        vi[1] = vi[3] = 0xffff;
+        vi[7] = quads + 1;
+        final referenceKicks = <String>[], compiledKicks = <String>[];
+        _load(reference, program, data, vf, vi, referenceKicks);
+        _load(compiled, program, data, vf, vi, compiledKicks);
+        reference.start(0);
+        compiled.start(0);
+        expect(jit.driver.executedClocks, greaterThan(0));
+        expect(
+            _differences(_state(compiled, compiledKicks),
+                _state(reference, referenceKicks)),
+            isEmpty);
+        expect(jit.ready, orderedEquals(ready));
+      });
+    }
+  }
+
   test('compiled micro programs match the interpreter (reference IR)', () {
     for (var seed = 0; seed < 150; seed++) {
       _compare(seed, native: false);

@@ -361,12 +361,18 @@ final class _WasmRuntime extends JitRuntime
     return _helpers.length - 1;
   }
 
+  (int, int)? get _localAddress {
+    final bytes = localMemory;
+    return bytes == null ? null : (_hostOffsets[bytes]!, bytes.length - 1);
+  }
+
   @override
   int addFunction(IrBlock function, JitHelper fallback) {
     _checkAlive();
     checkBlock(function);
     final bytes =
-        WasmBackend.compile(optimizeIrBlock(function), this, function: true);
+        WasmBackend.compile(optimizeIrBlock(function), this,
+            function: true, localMemory: _localAddress);
     // Another Wasm function as an import is called directly, without
     // leaving Wasm as a host helper does.
     final fn = _instantiate(bytes);
@@ -398,7 +404,7 @@ final class _WasmRuntime extends JitRuntime
     block = optimizeIrBlock(block);
     if (_blocks.length >= _maxBlocks || _slotCount >= _maxSlots - 3) clear();
     final slot = slotFor(block.pc, block.tag);
-    final bytes = WasmBackend.compile(block, this);
+    final bytes = WasmBackend.compile(block, this, localMemory: _localAddress);
     final function = _instantiate(bytes);
     final key = jitKey(block.pc, block.tag);
     if (block.guards.isEmpty) {

@@ -945,9 +945,6 @@ final class VuTranslator {
 
   // ---- lower instructions ----
 
-  IrValue _quad(IrValue base, int offset) =>
-      b.and(b.add(base, _c(offset)), _c(dataQuads - 1));
-
   IrValue _laneAddress(IrValue quad, int c) =>
       b.add(b.shl(quad, _c(4)), _c(c * 4));
 
@@ -956,24 +953,24 @@ final class VuTranslator {
     _setReady(reg, mask);
     if (vectors) {
       final address = b.shl(quad, _c(4));
-      _setVector(reg, mask, b.load(16, address, type: IrType.v128));
+      _setVector(reg, mask, b.load(16, address, type: IrType.v128, local: true));
       return;
     }
     for (var c = 0; c < 4; c++) {
       if (mask & (8 >> c) != 0) {
-        _setLane(reg, c, b.load(4, _laneAddress(quad, c)));
+        _setLane(reg, c, b.load(4, _laneAddress(quad, c), local: true));
       }
     }
   }
 
   void _storeQuad(int reg, int mask, IrValue quad) {
     if (vectors && mask == 15) {
-      b.store(16, b.shl(quad, _c(4)), _vector(reg));
+      b.store(16, b.shl(quad, _c(4)), _vector(reg), local: true);
       return;
     }
     for (var c = 0; c < 4; c++) {
       if (mask & (8 >> c) != 0) {
-        b.store(4, _laneAddress(quad, c), _lane(reg, c));
+        b.store(4, _laneAddress(quad, c), _lane(reg, c), local: true);
       }
     }
   }
@@ -1043,17 +1040,20 @@ final class VuTranslator {
     final imm11 = (ir & 0x7ff).toSigned(11);
     switch (op) {
       case 0x00: // LQ
-        _loadQuad(it, mask, _quad(_getVi(fsReg & 15), imm11));
+        _loadQuad(it, mask, b.add(_getVi(fsReg & 15), _c(imm11)));
       case 0x01: // SQ
-        _storeQuad(fsReg, mask, _quad(_getVi(it & 15), imm11));
+        _storeQuad(fsReg, mask, b.add(_getVi(it & 15), _c(imm11)));
       case 0x04: // ILW
-        final quad = _quad(_getVi(is_), imm11);
-        _setVi(it & 15, b.load(4, _laneAddress(quad, _maskLane(mask))));
+        final quad = b.add(_getVi(is_), _c(imm11));
+        _setVi(it & 15,
+            b.load(4, _laneAddress(quad, _maskLane(mask)), local: true));
       case 0x05: // ISW
-        final quad = _quad(_getVi(is_), imm11);
+        final quad = b.add(_getVi(is_), _c(imm11));
         final value = _getVi(it & 15);
         for (var c = 0; c < 4; c++) {
-          if (mask & (8 >> c) != 0) b.store(4, _laneAddress(quad, c), value);
+          if (mask & (8 >> c) != 0) {
+            b.store(4, _laneAddress(quad, c), value, local: true);
+          }
         }
       case 0x08: // IADDIU
         _setVi(it & 15,
@@ -1146,7 +1146,7 @@ final class VuTranslator {
         }
       case const (0x0d << 2 | 0): // LQI
         final base = _getVi(isIdx);
-        _loadQuad(it, mask, b.and(base, _c(dataQuads - 1)));
+        _loadQuad(it, mask, base);
         _setVi(isIdx, b.add(base, _c(1)));
       case const (0x0e << 2 | 0): // DIV
         _divide(fs, fsf, it, ftf, root: false);
@@ -1161,7 +1161,7 @@ final class VuTranslator {
         }
       case const (0x0d << 2 | 1): // SQI
         final base = _getVi(it & 15);
-        _storeQuad(fs, mask, b.and(base, _c(dataQuads - 1)));
+        _storeQuad(fs, mask, base);
         _setVi(it & 15, b.add(base, _c(1)));
       case const (0x0e << 2 | 1): // SQRT
         final value = _laneDecoded(it, ftf);
@@ -1178,23 +1178,26 @@ final class VuTranslator {
       case const (0x0d << 2 | 2): // LQD
         final base = b.sub(_getVi(isIdx), _c(1));
         _setVi(isIdx, base);
-        _loadQuad(it, mask, b.and(base, _c(dataQuads - 1)));
+        _loadQuad(it, mask, base);
       case const (0x0e << 2 | 2): // RSQRT
         _divide(fs, fsf, it, ftf, root: true);
       case const (0x0f << 2 | 2): // ILWR
-        final quad = b.and(_getVi(isIdx), _c(dataQuads - 1));
-        _setVi(it & 15, b.load(4, _laneAddress(quad, _maskLane(mask))));
+        final quad = _getVi(isIdx);
+        _setVi(it & 15,
+            b.load(4, _laneAddress(quad, _maskLane(mask)), local: true));
       case const (0x0d << 2 | 3): // SQD
         final base = b.sub(_getVi(it & 15), _c(1));
         _setVi(it & 15, base);
-        _storeQuad(fs, mask, b.and(base, _c(dataQuads - 1)));
+        _storeQuad(fs, mask, base);
       case const (0x0e << 2 | 3): // WAITQ
         break;
       case const (0x0f << 2 | 3): // ISWR
-        final quad = b.and(_getVi(isIdx), _c(dataQuads - 1));
+        final quad = _getVi(isIdx);
         final value = _getVi(it & 15);
         for (var c = 0; c < 4; c++) {
-          if (mask & (8 >> c) != 0) b.store(4, _laneAddress(quad, c), value);
+          if (mask & (8 >> c) != 0) {
+            b.store(4, _laneAddress(quad, c), value, local: true);
+          }
         }
       case const (0x10 << 2 | 0): // RNEXT
         final r = _rValue();

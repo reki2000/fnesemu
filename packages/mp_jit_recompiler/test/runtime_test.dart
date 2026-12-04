@@ -212,6 +212,43 @@ void main() {
         env.rt.run(pc, 0);
       }
 
+      test('local words and vectors wrap independently of mapped pages', () {
+        if (factory == null) return;
+        final b = IrBuilder(0x100);
+        final offset = b.ctxLoad(8);
+        b.ctxStore(9, b.load(4, offset, local: true));
+        if (env.rt.vectors) {
+          final vector = b.load(16, offset, type: IrType.v128, local: true);
+          b.store(16, b.c32(0x1003), vector, local: true);
+        }
+        b.store(4, b.c32(0xfffffff7), b.ctxLoad(10), local: true);
+        final block = b.finish(
+            const IrExitTerm(IrExit(JitReason.user, 0x104)), cost: 1);
+        expect(() => env.rt.install(block), throwsArgumentError);
+        expect(() => env.rt.allocLocalMemory(24), throwsArgumentError);
+        final local = env.rt.allocLocalMemory(4096);
+        expect(() => env.rt.allocLocalMemory(4096), throwsStateError);
+        final words = ByteData.sublistView(local);
+        const images = [0x00000001, 0x7fffffff, 0x80000000, 0xfedcba98];
+        for (var i = 0; i < images.length; i++) {
+          words.setUint32(4080 + i * 4, images[i], Endian.little);
+        }
+        env.rt.install(block);
+        env.ctx[8] = 0xffffffff;
+        env.ctx[10] = 0xdeadbeef;
+        run(0x100);
+        expect(env.ctx[9], images.last);
+        expect(words.getUint32(4084, Endian.little), 0xdeadbeef);
+        if (env.rt.vectors) {
+          expect([
+            for (var i = 0; i < images.length; i++)
+              words.getUint32(i * 4, Endian.little),
+          ], images);
+        }
+        expect(env.ram, everyElement(0));
+        expect(env.log, isEmpty);
+      });
+
       test('two runtimes share guest RAM while keeping separate contexts', () {
         if (factory == null) return;
         final peer = _env(factory);

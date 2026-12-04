@@ -87,13 +87,12 @@ final class VuJit extends JitAdapter implements VuCompiler {
     if (runtime == null) return null;
     final Uint8List microBytes, dataBytes;
     try {
-      dataBytes = runtime.alloc(dataQuads * 16);
+      dataBytes = runtime.allocLocalMemory(dataQuads * 16);
       microBytes = runtime.alloc(pairs * 8);
     } on StateError {
       runtime.dispose();
       return null;
     }
-    runtime.mapPages(0, dataBytes.length, dataBytes);
     runtime.mapPages(microBase, microBytes.length, microBytes, write: false);
     return VuJit._(runtime, native, compileThreshold, microBytes, dataBytes,
         pairs, dataQuads);

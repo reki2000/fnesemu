@@ -283,6 +283,11 @@ final class _NativeRuntime extends JitRuntime
   static const _functionCodeSize = 1 << 20;
   int _functionCode = 0, _functionCodeEnd = 0;
 
+  (int, int)? get _localAddress {
+    final bytes = localMemory;
+    return bytes == null ? null : (_hostAddr[bytes]!, bytes.length - 1);
+  }
+
   @override
   int addFunction(IrBlock function, JitHelper fallback) {
     _checkAlive();
@@ -293,8 +298,10 @@ final class _NativeRuntime extends JitRuntime
     }
     final at = _functionCode + _functionCodeEnd;
     final bytes = _os.arm64
-        ? Arm64Backend.compile(function, at, this, function: true)
-        : X64Backend.compile(function, at, this, function: true);
+        ? Arm64Backend.compile(function, at, this,
+            function: true, localMemory: _localAddress)
+        : X64Backend.compile(function, at, this,
+            function: true, localMemory: _localAddress);
     // a full area leaves the further functions to their fallbacks
     if (_functionCodeEnd + bytes.length > _functionCodeSize) {
       return addHelper(fallback);
@@ -368,15 +375,19 @@ final class _NativeRuntime extends JitRuntime
     try {
       at = _codeEnd;
       bytes = _os.arm64
-          ? Arm64Backend.compile(block, _code + at, this)
-          : X64Backend.compile(block, _code + at, this);
+          ? Arm64Backend.compile(block, _code + at, this,
+              localMemory: _localAddress)
+          : X64Backend.compile(block, _code + at, this,
+              localMemory: _localAddress);
       if (at + bytes.length > _codeSize) throw _Full();
     } on _Full {
       clear();
       at = _codeEnd;
       bytes = _os.arm64
-          ? Arm64Backend.compile(block, _code + at, this)
-          : X64Backend.compile(block, _code + at, this);
+          ? Arm64Backend.compile(block, _code + at, this,
+              localMemory: _localAddress)
+          : X64Backend.compile(block, _code + at, this,
+              localMemory: _localAddress);
     }
     try {
       _write(_code + at, bytes);

@@ -159,6 +159,30 @@ void main() {
     expect(nonContigWords, contains(0xf8647a85));
   });
 
+  test('Arm64Backend emits indexed local accesses without a page lookup', () {
+    final b = IrBuilder(0);
+    final offset = b.ctxLoad(8);
+    final word = b.load(4, offset, local: true);
+    b.store(4, offset, word, local: true);
+    final vector = b.load(16, offset, type: IrType.v128, local: true);
+    b.store(16, offset, vector, local: true);
+    final block =
+        b.finish(const IrExitTerm(IrExit(JitReason.user, 4)), cost: 1);
+    final bytes = Arm64Backend.compile(block, 0, _StubEnv(addrMask: 0xffff),
+        localMemory: (0x10000000, 0x3fff));
+    final words = [
+      for (var i = 0; i < bytes.length; i += 4)
+        bytes[i] | bytes[i + 1] << 8 | bytes[i + 2] << 16 | bytes[i + 3] << 24,
+    ];
+    expect(words.map((w) => w & ~31), containsAllInOrder([
+      0xb86368a0, // LDR Wt, [X5, X3]
+      0xb82368a0, // STR Wt, [X5, X3]
+      0x3ce368a0, // LDR Qt, [X5, X3]
+      0x3ca368a0, // STR Qt, [X5, X3]
+    ]));
+    expect(words.where((w) => (w & 0xff200000) == 0xf8600000), isEmpty);
+  });
+
   test('Arm64Assembler encodes logical immediates and tbz/tbnz', () {
     final a = Arm64Assembler();
     final target = Arm64Label();

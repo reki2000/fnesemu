@@ -338,7 +338,8 @@ IrInst _copy(IrInst i, int a, int b, int c) => i.a == a && i.b == b && i.c == c
         type: i.type,
         endian: i.endian,
         immHi: i.immHi,
-        translation: i.translation);
+        translation: i.translation,
+        local: i.local);
 
 int? _fold(IrInst i, int? a, int? b, int? c) {
   if (i.op == IrOp.constant) return i.imm;
