@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../state.dart';
@@ -25,15 +24,29 @@ class DcTa {
   List<double>? _face, _faceOffset, _face1;
   List<int>? _pendingPacket;
   List<int> _clip = [0, 0, 39, 14];
-  final _vertices = <List<int>>[];
+  final _vertexBuf = List<Uint32List>.generate(8, (_) => Uint32List(11));
+  var _vertexLen = Int32List(8);
+  int _vertexCount = 0;
 
   /// The tile masks of the primitive [_emit] writes, reused across calls.
-  final _masks = <int, int>{};
+  final _tileMasks = Uint32List(1024);
+  final _tileSeen = Uint8List(1024);
+  final _touchedTiles = Int32List(1024);
+  int _touchedCount = 0;
   final _blocks = <List<_Block>>[];
   // the tiles that the triangles of the open modifier volume reach
-  final _volumeTiles = <int>{};
+  final _volumeTileSeen = Uint8List(1024);
+  final _volumeTileList = Int32List(1024);
+  int _volumeTileCount = 0;
   bool _initialized = false, _header = false;
   final _float = ByteData(4);
+
+  void _clearVolumeTiles() {
+    for (var i = 0; i < _volumeTileCount; i++) {
+      _volumeTileSeen[_volumeTileList[i]] = 0;
+    }
+    _volumeTileCount = 0;
+  }
 
   void saveState(StateWriter writer) {
     writer.section('dc.gpu.ta');
@@ -75,9 +88,9 @@ class DcTa {
     writer.boolean(_pendingPacket != null);
     if (_pendingPacket != null) writer.ints(_pendingPacket!);
     writer.ints(_clip);
-    writer.int32(_vertices.length);
-    for (final vertex in _vertices) {
-      writer.ints(vertex);
+    writer.int32(_vertexCount);
+    for (var i = 0; i < _vertexCount; i++) {
+      writer.ints(_vertexBuf[i].sublist(0, _vertexLen[i]));
     }
     writer.int32(_blocks.length);
     for (final list in _blocks) {
@@ -86,7 +99,10 @@ class DcTa {
         writer.ints([block.address, block.words, block.used]);
       }
     }
-    writer.ints(_volumeTiles.toList()..sort());
+    final volumeTiles = [
+      for (var i = 0; i < _volumeTileCount; i++) _volumeTileList[i]
+    ]..sort();
+    writer.ints(volumeTiles);
   }
 
   void loadState(StateReader reader) {
@@ -208,15 +224,30 @@ class DcTa {
     _face1 = faces[2];
     _pendingPacket = packet;
     _clip = clip;
-    _vertices
-      ..clear()
-      ..addAll(vertices);
+    if (vertices.length > _vertexBuf.length) {
+      while (_vertexBuf.length < vertices.length) {
+        _vertexBuf.add(Uint32List(11));
+      }
+      _vertexLen = Int32List(_vertexBuf.length);
+    }
+    _vertexCount = vertices.length;
+    for (var i = 0; i < vertices.length; i++) {
+      final src = vertices[i], dst = _vertexBuf[i];
+      for (var j = 0; j < src.length; j++) {
+        dst[j] = src[j];
+      }
+      _vertexLen[i] = src.length;
+    }
     _blocks
       ..clear()
       ..addAll(blocks);
-    _volumeTiles
-      ..clear()
-      ..addAll(volumeTiles);
+    _clearVolumeTiles();
+    for (final tile in volumeTiles) {
+      if (_volumeTileSeen[tile] == 0) {
+        _volumeTileSeen[tile] = 1;
+        _volumeTileList[_volumeTileCount++] = tile;
+      }
+    }
   }
 
   double _value(int bits) {
@@ -244,9 +275,9 @@ class DcTa {
     _stripLength = 1;
     _face = _faceOffset = _face1 = null;
     _pendingPacket = null;
-    _vertices.clear();
+    _vertexCount = 0;
     _blocks.clear();
-    _volumeTiles.clear();
+    _clearVolumeTiles();
     _clip = [0, 0, 39, 14];
   }
 
@@ -301,7 +332,7 @@ class DcTa {
     if (continuation && !_initialized) {
       _illegal('continuation before initialization');
     }
-    if (_vertices.isNotEmpty || _pendingPacket != null) {
+    if (_vertexCount != 0 || _pendingPacket != null) {
       _illegal('initialization interrupts an unfinished strip or packet');
     }
     _width = (globalClip & 63) + 1;
@@ -339,7 +370,7 @@ class DcTa {
     _list = -1;
     _ended = 0;
     _triangle = 0;
-    _volumeTiles.clear();
+    _clearVolumeTiles();
     _clip = [0, 0, 39, 14];
   }
 
@@ -412,7 +443,7 @@ class DcTa {
           _illegal('invalid user clip');
         }
       case 2:
-        if (_vertices.isNotEmpty) _illegal('object set interrupts a strip');
+        if (_vertexCount != 0) _illegal('object set interrupts a strip');
         _selectList(pcw);
         _register(words[1], words[4] & 63, words[5] & 15, words[6] & 63,
             words[7] & 15);
@@ -428,7 +459,7 @@ class DcTa {
   }
 
   void _global(List<int> words, {bool sprite = false}) {
-    if (_vertices.isNotEmpty) _illegal('global header interrupts a strip');
+    if (_vertexCount != 0) _illegal('global header interrupts a strip');
     _selectList(words[0]);
     _pcw = words[0];
     _modifier = _list == 1 || _list == 3;
@@ -508,7 +539,25 @@ class DcTa {
   double _component(int word) {
     final value = _value(word);
     if (!value.isFinite) _illegal('nonfinite color');
-    return value.clamp(0.0, 1.0);
+    return value < 0.0 ? 0.0 : (value > 1.0 ? 1.0 : value);
+  }
+
+  int _floatingColor(List<int> words, int start) {
+    var color = 0;
+    for (var i = start; i < start + 4; i++) {
+      color = (color << 8) | (_component(words[i]) * 255).truncate();
+    }
+    return color & 0xffffffff;
+  }
+
+  int _intensityColor(List<int> words, List<double>? face, int index) {
+    if (face == null) _illegal('intensity color has no preceding face');
+    final intensity = _component(words[index]);
+    var color = (face[0] * 255).truncate() << 24;
+    for (var i = 1; i < 4; i++) {
+      color |= (face[i] * intensity * 255).truncate() << (24 - 8 * i);
+    }
+    return color & 0xffffffff;
   }
 
   void _vertex(List<int> words) {
@@ -530,59 +579,50 @@ class DcTa {
     }
     final colorType = (_pcw >> 4) & 3;
     final textured = _pcw & 8 != 0, offset = textured && _pcw & 4 != 0;
-    int floatingColor(int start) {
-      var color = 0;
-      for (var i = start; i < start + 4; i++) {
-        color = (color << 8) | (_component(words[i]) * 255).truncate();
-      }
-      return color & 0xffffffff;
-    }
-
-    int intensityColor(List<double>? face, int index) {
-      if (face == null) _illegal('intensity color has no preceding face');
-      final intensity = _component(words[index]);
-      var color = (face[0] * 255).truncate() << 24;
-      for (var i = 1; i < 4; i++) {
-        color |= (face[i] * intensity * 255).truncate() << (24 - 8 * i);
-      }
-      return color & 0xffffffff;
-    }
-
     final color = switch (colorType) {
       0 => words[6],
-      1 => floatingColor(textured ? 8 : 4),
-      _ => intensityColor(_face, 6),
+      1 => _floatingColor(words, textured ? 8 : 4),
+      _ => _intensityColor(words, _face, 6),
     };
-    final vertex = <int>[words[1], words[2], words[3]];
+    final vertex = _vertexBuf[_vertexCount];
+    vertex[0] = words[1];
+    vertex[1] = words[2];
+    vertex[2] = words[3];
+    var len = 3;
     if (textured) {
       if (_pcw & 1 != 0) {
         if (!_value(words[4] & 0xffff0000).isFinite ||
             !_value((words[4] & 0xffff) << 16).isFinite) {
           _illegal('nonfinite UV coordinate');
         }
-        vertex.add(words[4]);
+        vertex[len++] = words[4];
       } else {
         if (!_value(words[4]).isFinite || !_value(words[5]).isFinite) {
           _illegal('nonfinite UV coordinate');
         }
-        vertex.addAll([words[4], words[5]]);
+        vertex[len++] = words[4];
+        vertex[len++] = words[5];
       }
     }
-    vertex.add(color & 0xffffffff);
+    vertex[len++] = color & 0xffffffff;
     if (offset) {
-      vertex.add(switch (colorType) {
+      vertex[len++] = switch (colorType) {
         0 => words[7],
-        1 => floatingColor(12),
-        _ => intensityColor(_faceOffset, 7),
-      });
+        1 => _floatingColor(words, 12),
+        _ => _intensityColor(words, _faceOffset, 7),
+      };
     }
-    _finishVertex(vertex, words[0]);
+    _finishVertex(len, words[0]);
   }
 
   void _twoVolumeVertex(List<int> words) {
     final textured = _pcw & 8 != 0, offset = textured && _pcw & 4 != 0;
     final packed = (_pcw >> 4) & 3 == 0;
-    final vertex = <int>[words[1], words[2], words[3]];
+    final vertex = _vertexBuf[_vertexCount];
+    vertex[0] = words[1];
+    vertex[1] = words[2];
+    vertex[2] = words[3];
+    var len = 3;
     for (var slot = 0; slot < 2; slot++) {
       final start = textured ? 4 + slot * 4 : 4 + slot;
       if (textured) {
@@ -591,52 +631,64 @@ class DcTa {
               !_value((words[start] & 0xffff) << 16).isFinite) {
             _illegal('nonfinite two-volume UV');
           }
-          vertex.add(words[start]);
+          vertex[len++] = words[start];
         } else {
           if (!_value(words[start]).isFinite ||
               !_value(words[start + 1]).isFinite) {
             _illegal('nonfinite two-volume UV');
           }
-          vertex.addAll([words[start], words[start + 1]]);
+          vertex[len++] = words[start];
+          vertex[len++] = words[start + 1];
         }
       }
       final face = slot == 0 ? _face : _face1;
-      int color(int index) {
-        if (packed) return words[index];
-        if (face == null) {
-          _illegal('two-volume intensity has no preceding face');
-        }
-        final intensity = _component(words[index]);
-        var result = (face[0] * 255).truncate() << 24;
-        for (var channel = 1; channel < 4; channel++) {
-          result |= (face[channel] * intensity * 255).truncate() <<
-              (24 - channel * 8);
-        }
-        return result & 0xffffffff;
+      final baseIdx = textured ? start + 2 : start;
+      vertex[len++] = packed
+          ? words[baseIdx]
+          : _twoVolumeIntensity(words, face, baseIdx);
+      if (offset) {
+        vertex[len++] = packed
+            ? words[start + 3]
+            : _twoVolumeIntensity(words, face, start + 3);
       }
-
-      vertex.add(color(textured ? start + 2 : start));
-      if (offset) vertex.add(color(start + 3));
     }
-    _finishVertex(vertex, words[0]);
+    _finishVertex(len, words[0]);
   }
 
-  void _finishVertex(List<int> vertex, int pcw) {
-    _vertices.add(vertex);
+  int _twoVolumeIntensity(List<int> words, List<double>? face, int index) {
+    if (face == null) {
+      _illegal('two-volume intensity has no preceding face');
+    }
+    final intensity = _component(words[index]);
+    var result = (face[0] * 255).truncate() << 24;
+    for (var channel = 1; channel < 4; channel++) {
+      result |= (face[channel] * intensity * 255).truncate() <<
+          (24 - channel * 8);
+    }
+    return result & 0xffffffff;
+  }
+
+  void _finishVertex(int length, int pcw) {
+    _vertexLen[_vertexCount++] = length;
     final end = pcw & 0x10000000 != 0;
-    if (end && _vertices.length < 3) {
+    if (end && _vertexCount < 3) {
       _illegal('strip has fewer than three vertices');
     }
-    if (end || _vertices.length == _stripLength + 2) {
+    if (end || _vertexCount == _stripLength + 2) {
       _emit();
       if (end) {
-        _vertices.clear();
+        _vertexCount = 0;
         _triangle = 0;
       } else {
-        final tail = _vertices.sublist(_vertices.length - 2);
-        _vertices
-          ..clear()
-          ..addAll(tail);
+        final n = _vertexCount;
+        final a = _vertexBuf[n - 2], b = _vertexBuf[n - 1];
+        _vertexBuf[n - 2] = _vertexBuf[0];
+        _vertexBuf[n - 1] = _vertexBuf[1];
+        _vertexBuf[0] = a;
+        _vertexBuf[1] = b;
+        _vertexLen[0] = _vertexLen[n - 2];
+        _vertexLen[1] = _vertexLen[n - 1];
+        _vertexCount = 2;
       }
     }
   }
@@ -649,10 +701,16 @@ class DcTa {
       if (!_value(words[i]).isFinite) _illegal('nonfinite modifier coordinate');
     }
     for (var i = 0; i < 3; i++) {
-      _vertices.add(words.sublist(1 + i * 3, 4 + i * 3));
+      final base = 1 + i * 3;
+      final v = _vertexBuf[i];
+      v[0] = words[base];
+      v[1] = words[base + 1];
+      v[2] = words[base + 2];
+      _vertexLen[i] = 3;
     }
+    _vertexCount = 3;
     _emit(modifier: true);
-    _vertices.clear();
+    _vertexCount = 0;
     _triangle = 0;
   }
 
@@ -665,25 +723,33 @@ class DcTa {
     }
     final textured = _pcw & 8 != 0, offset = textured && _pcw & 4 != 0;
     for (var i = 0; i < 4; i++) {
-      final vertex = <int>[
-        if (i < 3)
-          ...words.sublist(1 + i * 3, 4 + i * 3)
-        else ...[words[10], words[11], 0]
-      ];
+      final vertex = _vertexBuf[i];
+      if (i < 3) {
+        final base = 1 + i * 3;
+        vertex[0] = words[base];
+        vertex[1] = words[base + 1];
+        vertex[2] = words[base + 2];
+      } else {
+        vertex[0] = words[10];
+        vertex[1] = words[11];
+        vertex[2] = 0;
+      }
+      var len = 3;
       if (textured) {
         final uv = i < 3 ? words[13 + i] : 0;
         if (!_value(uv & 0xffff0000).isFinite ||
             !_value((uv & 0xffff) << 16).isFinite) {
           _illegal('nonfinite sprite UV');
         }
-        vertex.add(uv);
+        vertex[len++] = uv;
       }
-      vertex.add(i < 3 ? _spriteColor : 0);
-      if (offset) vertex.add(i < 3 ? _spriteOffset : 0);
-      _vertices.add(vertex);
+      vertex[len++] = i < 3 ? _spriteColor : 0;
+      if (offset) vertex[len++] = i < 3 ? _spriteOffset : 0;
+      _vertexLen[i] = len;
     }
+    _vertexCount = 4;
     _emit(quad: true);
-    _vertices.clear();
+    _vertexCount = 0;
     _triangle = 0;
   }
 
@@ -695,33 +761,52 @@ class DcTa {
   }
 
   void _emit({bool quad = false, bool modifier = false}) {
-    final triangles = quad || modifier ? 1 : _vertices.length - 2;
-    final masks = _masks..clear();
+    final triangles = quad || modifier ? 1 : _vertexCount - 2;
+    final tileMasks = _tileMasks, tileSeen = _tileSeen;
+    final touchedTiles = _touchedTiles;
+    for (var i = 0; i < _touchedCount; i++) {
+      final tile = touchedTiles[i];
+      tileSeen[tile] = 0;
+      tileMasks[tile] = 0;
+    }
+    var touchedCount = 0;
+    final maxBoundX = 0.0 + (_width * 32 - 1);
+    final maxBoundY = 0.0 + (_height * 32 - 1);
     for (var i = 0; i < triangles; i++) {
       // The bounds of the triangle's vertices, or of all for a quad, taken
       // in vertex order as a reduce with math.min and math.max does.
-      final first = quad ? 0 : i, end = quad ? _vertices.length : i + 3;
-      var minX = _value(_vertices[first][0]).truncateToDouble(), maxX = minX;
-      var minY = _value(_vertices[first][1]).truncateToDouble(), maxY = minY;
+      final first = quad ? 0 : i, end = quad ? _vertexCount : i + 3;
+      final firstVertex = _vertexBuf[first];
+      var minX = _value(firstVertex[0]).truncateToDouble(), maxX = minX;
+      var minY = _value(firstVertex[1]).truncateToDouble(), maxY = minY;
       for (var j = first + 1; j < end; j++) {
-        final x = _value(_vertices[j][0]).truncateToDouble(),
-            y = _value(_vertices[j][1]).truncateToDouble();
-        minX = math.min(minX, x);
-        maxX = math.max(maxX, x);
-        minY = math.min(minY, y);
-        maxY = math.max(maxY, y);
+        final v = _vertexBuf[j];
+        final x = _value(v[0]).truncateToDouble(),
+            y = _value(v[1]).truncateToDouble();
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
       }
-      final left = math.max(0.0, minX);
-      final right = math.min((_width * 32 - 1).toDouble(), maxX);
-      final top = math.max(0.0, minY);
-      final bottom = math.min((_height * 32 - 1).toDouble(), maxY);
+      final left = minX > 0.0 ? minX : 0.0;
+      final right = maxX < maxBoundX ? maxX : maxBoundX;
+      final top = minY > 0.0 ? minY : 0.0;
+      final bottom = maxY < maxBoundY ? maxY : maxBoundY;
       if (left > right || top > bottom) continue;
-      for (var y = top.toInt() ~/ 32; y <= bottom.toInt() ~/ 32; y++) {
-        for (var x = left.toInt() ~/ 32; x <= right.toInt() ~/ 32; x++) {
+      final bit = quad || modifier ? 0 : 1 << (30 - i);
+      final x0 = left.toInt() >> 5, x1 = right.toInt() >> 5;
+      final y0 = top.toInt() >> 5, y1 = bottom.toInt() >> 5;
+      final width = _width;
+      for (var y = y0; y <= y1; y++) {
+        final row = y * width;
+        for (var x = x0; x <= x1; x++) {
           if (_visible(x, y)) {
-            final tile = y * _width + x;
-            masks[tile] =
-                (masks[tile] ?? 0) | (quad || modifier ? 0 : 1 << (30 - i));
+            final tile = row + x;
+            if (tileSeen[tile] == 0) {
+              tileSeen[tile] = 1;
+              touchedTiles[touchedCount++] = tile;
+            }
+            if (bit != 0) tileMasks[tile] |= bit;
           }
         }
       }
@@ -731,21 +816,36 @@ class DcTa {
       // earlier triangle of the volume reaches also needs the last polygon,
       // even when that triangle does not reach the tile. The documents do not
       // describe how the TA bins it; this keeps every listed volume closed.
-      _volumeTiles.addAll(masks.keys);
-      if (_isp >> 29 != 0) {
-        for (final tile in _volumeTiles) {
-          masks[tile] ??= 0;
+      final volSeen = _volumeTileSeen, volList = _volumeTileList;
+      var volCount = _volumeTileCount;
+      for (var i = 0; i < touchedCount; i++) {
+        final tile = touchedTiles[i];
+        if (volSeen[tile] == 0) {
+          volSeen[tile] = 1;
+          volList[volCount++] = tile;
         }
-        _volumeTiles.clear();
       }
+      if (_isp >> 29 != 0) {
+        for (var i = 0; i < volCount; i++) {
+          final tile = volList[i];
+          if (tileSeen[tile] == 0) {
+            tileSeen[tile] = 1;
+            touchedTiles[touchedCount++] = tile;
+          }
+          volSeen[tile] = 0;
+        }
+        volCount = 0;
+      }
+      _volumeTileCount = volCount;
     }
+    _touchedCount = touchedCount;
     // Provisional BIOS conversion-only path: no OPB means tile coverage must
     // not discard the converted parameters consumed separately by the CPU.
-    if (masks.isNotEmpty || _blocks[_list].isEmpty) {
-      final stride = _vertices.first.length;
+    if (touchedCount != 0 || _blocks[_list].isEmpty) {
+      final stride = _vertexLen[0];
       final twoVolumes = !_modifier && !_sprite && _pcw & 0x40 != 0;
       final header = twoVolumes ? 5 : 3;
-      final size = (header + _vertices.length * stride) * 4;
+      final size = (header + _vertexCount * stride) * 4;
       if (currentParameter < 0 ||
           currentParameter + size > memory.length ||
           currentParameter + size - 4 > parameterLimit) {
@@ -754,24 +854,27 @@ class DcTa {
       }
       _pages.markRange(currentParameter, size);
       var cursor = currentParameter;
-      void put(int word) {
-        memory.setUint32LE(cursor, word);
-        cursor += 4;
-      }
-
-      put(_isp);
-      put(_tsp);
-      put(_texture);
+      memory.setUint32LE(cursor, _isp);
+      cursor += 4;
+      memory.setUint32LE(cursor, _tsp);
+      cursor += 4;
+      memory.setUint32LE(cursor, _texture);
+      cursor += 4;
       if (twoVolumes) {
-        put(_tsp1);
-        put(_texture1);
+        memory.setUint32LE(cursor, _tsp1);
+        cursor += 4;
+        memory.setUint32LE(cursor, _texture1);
+        cursor += 4;
       }
       // One-triangle partitions retain the original strip's alternating winding.
       final swap = !quad && _triangle.isOdd;
-      for (var i = 0; i < _vertices.length; i++) {
-        final vertex = _vertices[swap && i < 2 ? 1 - i : i];
-        for (var j = 0; j < vertex.length; j++) {
-          put(vertex[j]);
+      for (var i = 0; i < _vertexCount; i++) {
+        final idx = swap && i < 2 ? 1 - i : i;
+        final vertex = _vertexBuf[idx];
+        final len = _vertexLen[idx];
+        for (var j = 0; j < len; j++) {
+          memory.setUint32LE(cursor, vertex[j]);
+          cursor += 4;
         }
       }
       final pointer = (modifier
@@ -783,8 +886,9 @@ class DcTa {
           (((stride - 3) ~/ (twoVolumes ? 2 : 1)) << 21) |
           // CORE adds its 1 MiB-aligned PARAM_BASE when following this pointer.
           ((currentParameter - (parameterBase & 0xf00000)) >> 2);
-      for (final entry in masks.entries) {
-        _append(entry.key, pointer | entry.value, merge: modifier);
+      for (var i = 0; i < touchedCount; i++) {
+        final tile = touchedTiles[i];
+        _append(tile, pointer | tileMasks[tile], merge: modifier);
       }
       currentParameter += size;
     }
@@ -848,7 +952,7 @@ class DcTa {
     // sends End of List again after a list ended; the documents do not
     // describe this case, so it is ignored without the parameter error.
     if (_list < 0) return;
-    if (_vertices.isNotEmpty) {
+    if (_vertexCount != 0) {
       _illegal('end before the last vertex ends its strip');
     }
     for (final block in _blocks[_list]) {
@@ -858,7 +962,7 @@ class DcTa {
     final list = _list;
     _ended |= 1 << list;
     _list = -1;
-    _volumeTiles.clear();
+    _clearVolumeTiles();
     _header = false;
     onNormal(1 << [7, 8, 9, 10, 21][list]);
   }

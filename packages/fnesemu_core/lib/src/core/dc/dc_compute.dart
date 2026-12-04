@@ -195,25 +195,25 @@ class DcComputeFrame {
     entryCount++;
   }
 
-  /// The word offset of a new record.
+  /// The word offset of a new record. Callers write every active field.
   int addRecord() {
     if (recordCount == maxRecords) {
       throw const DcUnsupported('CORE compute record capacity');
     }
-    final at = recordCount++ * recordWords;
-    records.fillRange(at, at + recordWords, 0);
-    return at;
+    return recordCount++ * recordWords;
   }
 
   /// The edge function of the edge from p to q at [at] of the records, as
   /// a, b and c of a * x + b * y + c in the coordinates of the tile. Both
   /// directions of an edge get the same values but for the sign, so that
   /// two triangles with the edge in common cover each pixel once.
+  @pragma('vm:prefer-inline')
   void edge(int at, double px, double py, double qx, double qy, int originX,
       int originY) {
     _edge(recordFloats, at, px, py, qx, qy, originX, originY);
   }
 
+  @pragma('vm:prefer-inline')
   static void _edge(Float32List floats, int at, double px, double py, double qx,
       double qy, int originX, int originY) {
     final flip = py > qy || (py == qy && px > qx);
@@ -303,6 +303,7 @@ class DcComputeFrame {
   void flatBackground(int color, int shaded, int tsp,
       {required int area, required bool shadow}) {
     final r = addRecord();
+    records.fillRange(r, r + recordWords, 0);
     records[r + 1] = tsp;
     records[r + 2] = 0xffffffff;
     records[r + 4] = ((area + 1) & 3) | (shadow ? 16 : 0) | 128;
@@ -314,9 +315,7 @@ class DcComputeFrame {
     if (modifierCount == maxModifiers) {
       throw const DcUnsupported('CORE compute modifier capacity');
     }
-    final at = modifierCount++ * modifierWords;
-    modifiers.fillRange(at, at + modifierWords, 0);
-    return at;
+    return modifierCount++ * modifierWords;
   }
 
   // The conservative bounds of DcGpuModifier.
@@ -346,14 +345,15 @@ class DcComputeFrame {
     }
     final pa = plane[0], pb = plane[1], pc = plane[2];
     final planeArea = _area(pa, pb, pc.x, pc.y);
-    double min3(double p, double q, double r) =>
-        p < q ? (p < r ? p : r) : (q < r ? q : r);
-    double max3(double p, double q, double r) =>
-        p > q ? (p > r ? p : r) : (q > r ? q : r);
-    final left = _lowBound(min3(a.x, b.x, c.x) - originX - offset),
-        right = _highBound(max3(a.x, b.x, c.x) - originX - offset),
-        top = _lowBound(min3(a.y, b.y, c.y) - originY - offset),
-        bottom = _highBound(max3(a.y, b.y, c.y) - originY - offset);
+    final minX = a.x < b.x ? (a.x < c.x ? a.x : c.x) : (b.x < c.x ? b.x : c.x);
+    final maxX = a.x > b.x ? (a.x > c.x ? a.x : c.x) : (b.x > c.x ? b.x : c.x);
+    final minY = a.y < b.y ? (a.y < c.y ? a.y : c.y) : (b.y < c.y ? b.y : c.y);
+    final maxY = a.y > b.y ? (a.y > c.y ? a.y : c.y) : (b.y > c.y ? b.y : c.y);
+    final left = _lowBound(minX - originX - offset),
+        right = _highBound(maxX - originX - offset),
+        top = _lowBound(minY - originY - offset),
+        bottom = _highBound(maxY - originY - offset);
+    if (left >= right || top >= bottom) return;
     final m = _addModifier(), words = modifiers, floats = _modifierFloats;
     words[m] = 1 |
         (_topLeft(b, c) ? 0x100 : 0) |

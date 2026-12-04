@@ -113,7 +113,8 @@ class DcGpuRender {
   Uint8List _shadowMask = Uint8List(1024);
   bool _shadowObject = false;
   int _materialArea = -1;
-  late final modifier = DcGpuModifier(readWord: _word, culled: _culled);
+  late final modifier =
+      DcGpuModifier(readWord: _word, culled: _culled, memory: memory);
   int _region = 0, _x = -1, _y = -1, _remaining = 0;
   int _sortMode = 0, _primitiveOrder = 0;
   // Opaque passes: 0 shades every passing fragment, 1 only resolves depth and
@@ -128,6 +129,7 @@ class DcGpuRender {
   // The vertices of the strip in [_drawMaterial] and the three of a triangle.
   final _stripVertices = List<_Vertex?>.filled(8, null);
   final _stripCorners = List<_Vertex>.filled(3, const _Vertex(0, 0, 0, 0));
+  final _mipNumerators = Float64List(4);
   // The tile buffers kept over the depth pass of an opaque modifier.
   final _keptColors = Uint32List(1024), _keptSecondary = Uint32List(1024);
   final _keptDepth = Float64List(1024);
@@ -1499,7 +1501,7 @@ class DcGpuRender {
       final dxz = _dot(dx0, dx1, dx2, za, zb, zc),
           dyz = _dot(dy0, dy1, dy2, za, zb, zc);
       // Dcalc=0 uses constants at the screen origin; Dcalc=1 uses the original first vertex.
-      mipNumerators = Float64List(4)
+      mipNumerators = _mipNumerators
         ..[0] = _dotOf(dx0, dx1, dx2, za, zb, zc, ua, ub, uc) * rz - dxz * ru
         ..[1] = _dotOf(dx0, dx1, dx2, za, zb, zc, va, vb, vc) * rz - dxz * rv
         ..[2] = _dotOf(dy0, dy1, dy2, za, zb, zc, ua, ub, uc) * rz - dyz * ru
