@@ -40,6 +40,10 @@ class Vif extends DmaEndpoint {
   int _wordsLeft = 0;
   int _cmd = 0, _num = 0, _imm = 0;
   final _buf = Uint32List(1024);
+  late final _bufU16 = Uint16List.view(_buf.buffer, _buf.offsetInBytes);
+  late final _bufI16 = Int16List.view(_buf.buffer, _buf.offsetInBytes);
+  late final _bufU8 = Uint8List.view(_buf.buffer, _buf.offsetInBytes);
+  late final _bufI8 = Int8List.view(_buf.buffer, _buf.offsetInBytes);
   int _count = 0;
   final _quadWords = Uint32List(4);
   int _quadCount = 0;
@@ -594,38 +598,23 @@ class Vif extends DmaEndpoint {
         }
         return;
       }
-      if (bits == 16 && comps == 4) {
-        final sign = unsigned ? 0 : 0x8000;
-        var p = 0, line = addr, slot = 0;
-        for (var i = 0; i < vectors; i++) {
-          final o = ((line + slot) & quads) * 4;
-          if (++slot == writeCycle) {
-            slot = 0;
-            line += cycle;
-          }
-          final w0 = buf[p], w1 = buf[p + 1];
-          p += 2;
-          data[o] = (((w0 & 0xffff) ^ sign) - sign) & 0xffffffff;
-          data[o + 1] = (((w0 >>> 16) ^ sign) - sign) & 0xffffffff;
-          data[o + 2] = (((w1 & 0xffff) ^ sign) - sign) & 0xffffffff;
-          data[o + 3] = (((w1 >>> 16) ^ sign) - sign) & 0xffffffff;
+      if (bits == 16 && Endian.host == Endian.little) {
+        if (unsigned) {
+          _unpackU16(data, _bufU16, addr, vectors, writeCycle, cycle, quads,
+              comps);
+        } else {
+          _unpackI16(data, _bufI16, addr, vectors, writeCycle, cycle, quads,
+              comps);
         }
         return;
       }
-      if (bits == 8 && comps == 4) {
-        final sign = unsigned ? 0 : 0x80;
-        var p = 0, line = addr, slot = 0;
-        for (var i = 0; i < vectors; i++) {
-          final o = ((line + slot) & quads) * 4;
-          if (++slot == writeCycle) {
-            slot = 0;
-            line += cycle;
-          }
-          final w = buf[p++];
-          data[o] = (((w & 0xff) ^ sign) - sign) & 0xffffffff;
-          data[o + 1] = ((((w >>> 8) & 0xff) ^ sign) - sign) & 0xffffffff;
-          data[o + 2] = ((((w >>> 16) & 0xff) ^ sign) - sign) & 0xffffffff;
-          data[o + 3] = (((w >>> 24) ^ sign) - sign) & 0xffffffff;
+      if (bits == 8 && Endian.host == Endian.little) {
+        if (unsigned) {
+          _unpackU8(data, _bufU8, addr, vectors, writeCycle, cycle, quads,
+              comps);
+        } else {
+          _unpackI8(data, _bufI8, addr, vectors, writeCycle, cycle, quads,
+              comps);
         }
         return;
       }
@@ -684,6 +673,238 @@ class Vif extends DmaEndpoint {
         r[1] = v1;
         r[2] = v2;
         r[3] = v3;
+      }
+    }
+  }
+
+  static void _unpackU16(Uint32List data, Uint16List src, int addr,
+      int vectors, int writeCycle, int cycle, int quads, int comps) {
+    var p = 0, line = addr, slot = 0;
+    if (comps == 4) {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        data[o] = src[p];
+        data[o + 1] = src[p + 1];
+        data[o + 2] = src[p + 2];
+        data[o + 3] = src[p + 3];
+        p += 4;
+      }
+    } else if (comps == 3) {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        data[o] = src[p];
+        data[o + 1] = src[p + 1];
+        data[o + 2] = src[p + 2];
+        data[o + 3] = 0;
+        p += 3;
+      }
+    } else if (comps == 2) {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        data[o] = src[p];
+        data[o + 1] = src[p + 1];
+        data[o + 2] = 0;
+        data[o + 3] = 0;
+        p += 2;
+      }
+    } else {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        final v = src[p++];
+        data[o] = v;
+        data[o + 1] = v;
+        data[o + 2] = v;
+        data[o + 3] = v;
+      }
+    }
+  }
+
+  static void _unpackI16(Uint32List data, Int16List src, int addr,
+      int vectors, int writeCycle, int cycle, int quads, int comps) {
+    var p = 0, line = addr, slot = 0;
+    if (comps == 4) {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        data[o] = src[p];
+        data[o + 1] = src[p + 1];
+        data[o + 2] = src[p + 2];
+        data[o + 3] = src[p + 3];
+        p += 4;
+      }
+    } else if (comps == 3) {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        data[o] = src[p];
+        data[o + 1] = src[p + 1];
+        data[o + 2] = src[p + 2];
+        data[o + 3] = 0;
+        p += 3;
+      }
+    } else if (comps == 2) {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        data[o] = src[p];
+        data[o + 1] = src[p + 1];
+        data[o + 2] = 0;
+        data[o + 3] = 0;
+        p += 2;
+      }
+    } else {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        final v = src[p++];
+        data[o] = v;
+        data[o + 1] = v;
+        data[o + 2] = v;
+        data[o + 3] = v;
+      }
+    }
+  }
+
+  static void _unpackU8(Uint32List data, Uint8List src, int addr,
+      int vectors, int writeCycle, int cycle, int quads, int comps) {
+    var p = 0, line = addr, slot = 0;
+    if (comps == 4) {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        data[o] = src[p];
+        data[o + 1] = src[p + 1];
+        data[o + 2] = src[p + 2];
+        data[o + 3] = src[p + 3];
+        p += 4;
+      }
+    } else if (comps == 3) {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        data[o] = src[p];
+        data[o + 1] = src[p + 1];
+        data[o + 2] = src[p + 2];
+        data[o + 3] = 0;
+        p += 3;
+      }
+    } else if (comps == 2) {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        data[o] = src[p];
+        data[o + 1] = src[p + 1];
+        data[o + 2] = 0;
+        data[o + 3] = 0;
+        p += 2;
+      }
+    } else {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        final v = src[p++];
+        data[o] = v;
+        data[o + 1] = v;
+        data[o + 2] = v;
+        data[o + 3] = v;
+      }
+    }
+  }
+
+  static void _unpackI8(Uint32List data, Int8List src, int addr,
+      int vectors, int writeCycle, int cycle, int quads, int comps) {
+    var p = 0, line = addr, slot = 0;
+    if (comps == 4) {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        data[o] = src[p];
+        data[o + 1] = src[p + 1];
+        data[o + 2] = src[p + 2];
+        data[o + 3] = src[p + 3];
+        p += 4;
+      }
+    } else if (comps == 3) {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        data[o] = src[p];
+        data[o + 1] = src[p + 1];
+        data[o + 2] = src[p + 2];
+        data[o + 3] = 0;
+        p += 3;
+      }
+    } else if (comps == 2) {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        data[o] = src[p];
+        data[o + 1] = src[p + 1];
+        data[o + 2] = 0;
+        data[o + 3] = 0;
+        p += 2;
+      }
+    } else {
+      for (var i = 0; i < vectors; i++) {
+        final o = ((line + slot) & quads) * 4;
+        if (++slot == writeCycle) {
+          slot = 0;
+          line += cycle;
+        }
+        final v = src[p++];
+        data[o] = v;
+        data[o + 1] = v;
+        data[o + 2] = v;
+        data[o + 3] = v;
       }
     }
   }
