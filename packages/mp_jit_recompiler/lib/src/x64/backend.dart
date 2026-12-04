@@ -1014,6 +1014,45 @@ abstract final class X64Backend {
       a.vshufpsRR(dst, src, temp, words);
     }
 
+    // Register 5 contains the overflow mask, in lane order in either form.
+    void clampOverflowYmm(int h, {required bool qwordMask}) {
+      if (qwordMask) {
+        a.vmovmskpd(R.rcx, 5);
+      } else {
+        a.vmovmskps(R.rcx, 5);
+      }
+      a.testRR(R.rcx, R.rcx);
+      final over = label(), back = label();
+      a.jcc(Cc.ne, over);
+      a.bind(back);
+      stubs.add(() {
+        a.bind(over);
+        final mask = qwordMask ? 5 : 1;
+        if (!qwordMask) a.vexRR(1, 2, 0x25, mask, 0, 5); // VPMOVSXDQ
+        a.vpandRL(0, h, ymmLanes64(-0x8000000000000000));
+        a.vexRL(1, 1, por, 0, 0, ymmLanes64(0x47ffffffe0000000));
+        a.vpandRR(0, 0, mask);
+        a.vpandnRR(h, mask, h);
+        a.vporRR(h, h, 0);
+        a.jmp(back);
+      });
+    }
+
+    /// Truncate and clamp the decoded value without forming register images
+    /// or MAC masks. Clearing the sign for the comparisons makes the
+    /// binary64 image sortable as a signed integer.
+    void decodedResultYmm(int h) {
+      a.vpandRL(1, 0, ymmLanes64(0x7fffffffffffffff));
+      a.vmovdquRL(2, ymmLanes64(897 << 52));
+      a.vpcmpgtqRR(2, 2, 1);
+      // Both signed zero images and underflows read as positive zero when
+      // decoded. All other lanes retain their sign and top fraction bits.
+      a.vexRL(1, 1, pandn, 2, 2, ymmLanes64(-1 << 29));
+      a.vpandRR(h, 0, 2);
+      a.vpcmpgtqRL(5, 1, ymmLanes64((1152 << 52) - 1));
+      clampOverflowYmm(h, qwordMask: true);
+    }
+
     /// Encode the binary64 result in YMM0 and preserve only the requested
     /// forms. The image and MAC use the same exponent tests.
     void resultYmm(int i) {
@@ -1021,6 +1060,10 @@ abstract final class X64Backend {
       final flagUse = lastFlagUse[i], flags = flagUse >= 0;
       if (!bits && !decoded && !flags) return;
       final h = decoded ? claimDecoded(i, 0) : -1;
+      if (!bits && !flags) {
+        decodedResultYmm(h);
+        return;
+      }
       if (decoded) moveVector(h, 0, wide: true);
       gatherWords(2, 0, 1, 0xdd);
       if (flags) a.vshufpsRR(3, 0, 1, 0x88);
@@ -1049,21 +1092,7 @@ abstract final class X64Backend {
         a.vexRR(1, 2, 0x25, 1, 0, 4); // VPMOVSXDQ
         a.vexRL(1, 1, pandn, 1, 1, ymmLanes64(-1 << 29));
         a.vpandRR(h, h, 1);
-        a.vmovmskps(R.rcx, 5);
-        a.testRR(R.rcx, R.rcx);
-        final over = label(), back = label();
-        a.jcc(Cc.ne, over);
-        a.bind(back);
-        stubs.add(() {
-          a.bind(over);
-          a.vexRR(1, 2, 0x25, 1, 0, 5); // VPMOVSXDQ
-          a.vpandRL(0, h, ymmLanes64(-0x8000000000000000));
-          a.vexRL(1, 1, por, 0, 0, ymmLanes64(0x47ffffffe0000000));
-          a.vpandRR(0, 0, 1);
-          a.vpandnRR(h, 1, h);
-          a.vporRR(h, h, 0);
-          a.jmp(back);
-        });
+        clampOverflowYmm(h, qwordMask: false);
       }
       if (flags) {
         a.vexRR(1, 1, 0x6b, 4, 4, 2, y: false); // VPACKSSDW

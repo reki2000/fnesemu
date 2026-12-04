@@ -689,6 +689,9 @@ final class Assembler {
   void vpcmpgtdRR(int dst, int a, int b, {bool y = true}) =>
       vexRR(1, 1, 0x66, dst, a, b, y: y);
 
+  void vpcmpgtqRR(int dst, int a, int b) => vexRR(1, 2, 0x37, dst, a, b);
+  void vpcmpgtqRL(int dst, int a, Label b) => vexRL(1, 2, 0x37, dst, a, b);
+
   // control flow
 
   void bind(Label l) {
