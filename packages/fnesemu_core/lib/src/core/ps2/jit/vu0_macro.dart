@@ -99,9 +99,15 @@ final class Vu0Macro {
     final macOr = _macOr;
     if (macOr == null) return;
     _macOr = null;
+    final mac = _scalarGet(_mac);
     final kept = b.and(_scalarGet(_status), _c(0xff0));
-    _scalarSet(_status,
-        b.or(b.or(kept, _flagBits(_scalarGet(_mac), 0)), _flagBits(macOr, 6)));
+    if (identical(macOr, mac)) {
+      final f = _flagBits(mac, 0);
+      _scalarSet(_status, b.or(kept, b.or(f, b.shl(f, _c(6)))));
+      return;
+    }
+    _scalarSet(
+        _status, b.or(b.or(kept, _flagBits(mac, 0)), _flagBits(macOr, 6)));
   }
 
   /// the context stores of the changed registers, for an exit
@@ -223,11 +229,11 @@ final class Vu0Macro {
   /// the MAC flags of an FMAC [result] for the fields [mask], to MAC and,
   /// lazily, to the status
   void _flags(IrValue result, int mask) {
-    var flagMask = 0;
-    for (var c = 0; c < 4; c++) {
-      if (mask & (8 >> c) != 0) flagMask |= 0x1111 << (3 - c);
-    }
-    final mac = b.and(b.vuMac(result), _c(flagMask));
+    final mac = switch (mask) {
+      0 => _c(0),
+      15 => b.vuMac(result),
+      _ => b.and(b.vuMac(result), _c(mask * 0x1111)),
+    };
     _scalarSet(_mac, mac);
     _macOr = _macOr == null ? mac : b.or(_macOr!, mac);
   }

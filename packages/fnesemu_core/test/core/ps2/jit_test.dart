@@ -1028,6 +1028,23 @@ void main() {
       expect(jit.run(100), isTrue);
       expect(cpu.pc, _base + 0x84);
       expect(cpu.reg(6), 0x55667788);
+
+      // Constant-folded base at RAM end: lw at +0 succeeds, lw at +4 exits.
+      final constEdge = [
+        _i(15, 0, 8, (Ps2Bus.ramSize - 4) >>> 16), // lui r8, 0x01ff
+        _i(13, 8, 8, (Ps2Bus.ramSize - 4) & 0xffff), // ori r8, r8, 0xfffc
+        _i(35, 8, 9, 0), // lw r9, 0(r8) -> 0x01fffffc (folded const)
+        _i(35, 8, 10, 4), // lw r10, 4(r8) -> 0x02000000 (scratchAlias: must exit)
+      ];
+      for (var i = 0; i < constEdge.length; i++) {
+        bus.write32(_base + 0xc0 + i * 4, constEdge[i]);
+      }
+      cpu.jumpTo(_base + 0xc0);
+      expect(jit.run(100), isTrue);
+      expect(cpu.pc, _base + 0xcc);
+      expect(cpu.reg(9), 0x11223344);
+      cpu.step();
+      expect(cpu.reg(10), 0);
     }
   });
 
@@ -1077,6 +1094,85 @@ void main() {
       expect(bus.read32(_data + 0x3c), 0xd1d2d3d4);
       expect(cpu.reg(4), bus.read64(_data));
       expect(cpu.reg(5), bus.read64(_data + 0x30));
+    }
+  });
+
+  aggCase('compiled 128-bit MMI bitwise, copy and HI/LO transfers match interpreter',
+      () {
+    int mmi(int fn, {int rs = 0, int rt = 0, int rd = 0, int sa = 0}) =>
+        (28 << 26) | (rs << 21) | (rt << 16) | (rd << 11) | (sa << 6) | fn;
+
+    final program = [
+      _i(30, 1, 2, 0x00), // lq r2, 0(r1)
+      _i(30, 1, 3, 0x10), // lq r3, 16(r1)
+      mmi(0x09, rs: 2, rt: 3, rd: 4, sa: 0x0e), // pcpyld r4, r2, r3
+      mmi(0x29, rs: 2, rt: 3, rd: 5, sa: 0x0e), // pcpyud r5, r2, r3
+      mmi(0x09, rs: 2, rt: 3, rd: 6, sa: 0x12), // pand r6, r2, r3
+      mmi(0x09, rs: 2, rt: 3, rd: 7, sa: 0x13), // pxor r7, r2, r3
+      mmi(0x29, rs: 2, rt: 3, rd: 8, sa: 0x12), // por r8, r2, r3
+      mmi(0x29, rs: 2, rt: 0, rd: 9, sa: 0x12), // por r9, r2, zero (clean v128)
+      mmi(0x29, rs: 2, rt: 3, rd: 10, sa: 0x13), // pnor r10, r2, r3
+      mmi(0x29, rs: 4, rd: 0, sa: 0x08), // pmthi r4
+      mmi(0x29, rs: 5, rd: 0, sa: 0x09), // pmtlo r5
+      mmi(0x09, rd: 11, sa: 0x08), // pmfhi r11
+      mmi(0x09, rd: 12, sa: 0x09), // pmflo r12
+      mmi(0x20, rs: 2, rt: 3, rd: 13), // madd1 r13, r2, r3
+      mmi(0x21, rs: 2, rt: 3, rd: 14), // maddu1 r14, r2, r3
+      mmi(0x08, rs: 2, rt: 3, rd: 18, sa: 0x12), // pextlw r18, r2, r3
+      mmi(0x28, rs: 2, rt: 3, rd: 19, sa: 0x12), // pextuw r19, r2, r3
+      mmi(0x08, rs: 2, rt: 3, rd: 20, sa: 0x13), // ppacw r20, r2, r3
+      _i(15, 0, 21, 0x7000), // lui r21, 0x7000 (const scratchpad base)
+      _i(43, 21, 2, 0x20), // sw r2, 0x20(r21)
+      _i(35, 21, 22, 0x20), // lw r22, 0x20(r21)
+      _i(35, 1, 15, 0), // lw r15, 0(r1) (populates normal base cache)
+      _i(9, 1, 1, 16), // addiu r1, r1, 16 (shifts both base caches)
+      _i(35, 1, 16, 0), // lw r16, 0(r1) (reuses normal base cache)
+      _i(30, 1, 17, 0), // lq r17, 0(r1) (reuses quad base cache)
+    ];
+
+    void init(Ps2Bus bus, R5900 cpu) {
+      for (var i = 0; i < program.length; i++) {
+        bus.write32(_base + i * 4, program[i]);
+      }
+      bus.write32(_base + program.length * 4, 0x0000000c); // syscall stops block
+      bus.write32(_data + 0x00, 0x12345678);
+      bus.write32(_data + 0x04, 0x9abcdef0);
+      bus.write32(_data + 0x08, 0x0f1e2d3c);
+      bus.write32(_data + 0x0c, 0x4b5a6978);
+      bus.write32(_data + 0x10, 0xfedcba98);
+      bus.write32(_data + 0x14, 0x76543210);
+      bus.write32(_data + 0x18, 0x8796a5b4);
+      bus.write32(_data + 0x1c, 0xc3d2e1f0);
+      cpu.setReg(1, _data);
+      cpu.jumpTo(_base);
+    }
+
+    final refBus = Ps2Bus();
+    final refCpu = R5900(refBus);
+    init(refBus, refCpu);
+    for (var i = 0; i < program.length; i++) {
+      refCpu.step();
+    }
+
+    for (final native in [false, true]) {
+      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      if (jit == null) continue;
+      addTearDown(jit.dispose);
+      final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
+      final cpu = R5900(bus,
+          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+      jit.attach(cpu);
+      init(bus, cpu);
+      expect(jit.run(100), isTrue);
+      expect(cpu.pc, refCpu.pc);
+      for (var r = 0; r < 32; r++) {
+        expect(cpu.gpr[r * 2], refCpu.gpr[r * 2], reason: 'low r$r');
+        expect(cpu.gpr[r * 2 + 1], refCpu.gpr[r * 2 + 1], reason: 'high r$r');
+      }
+      expect(cpu.hi, refCpu.hi);
+      expect(cpu.lo, refCpu.lo);
+      expect(cpu.hi1, refCpu.hi1);
+      expect(cpu.lo1, refCpu.lo1);
     }
   });
 

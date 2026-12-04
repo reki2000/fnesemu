@@ -72,7 +72,10 @@ final class R5900Translator {
   late IrBuilder b;
   final _lowRegs = List<IrValue?>.filled(32, null);
   final _wideRegs = List<IrValue?>.filled(32, null);
+  final _isWord = List<bool>.filled(32, false);
+  final _const32 = List<int?>.filled(32, null);
   final _baseCache = List<_BaseAddr?>.filled(32, null);
+  final _quadBaseCache = List<_BaseAddr?>.filled(32, null);
   final _dirty = <int>{};
   final _fregs = List<IrValue?>.filled(32, null);
   final _fdecoded = List<IrValue?>.filled(32, null);
@@ -146,8 +149,20 @@ final class R5900Translator {
     if (r == 0) return;
     _wideRegs[r] = value;
     _lowRegs[r] = null;
+    _isWord[r] = false;
+    _const32[r] = null;
     _baseCache[r] = null;
+    _quadBaseCache[r] = null;
     _dirty.add(r);
+  }
+
+  IrValue _getHigh(int r) =>
+      r == 0 ? _c64(0) : b.ctxLoad(_ctxHigh(r), type: IrType.i64);
+
+  void _put128(int r, IrValue low, IrValue high) {
+    if (r == 0) return;
+    _put64(r, low);
+    b.ctxStore(_ctxHigh(r), high);
   }
 
   IrValue _low(int r) => r == 0 ? _c(0) : _lowRegs[r] ??= b.trunc32(_get64(r));
@@ -156,6 +171,7 @@ final class R5900Translator {
     if (r == 0) return;
     _put64(r, b.sext32(value));
     _lowRegs[r] = value;
+    _isWord[r] = true;
   }
 
   IrExit _snapshot(int pc, int spent, {int reason = interpret, bool link = false}) {
@@ -251,10 +267,25 @@ final class R5900Translator {
     if (code == 54 || code == 62) return _cop2Usable;
     if (code == 18) return _cop2Usable && _cop2Supported(op);
     if (code == 28) {
-      return const [0x00, 0x01, 0x10, 0x11, 0x12, 0x13, 0x18, 0x19, 0x1a, 0x1b]
-          .contains(op & 63);
+      return _mmiSupported(op);
     }
     return _immediate.contains(code) || _memory(op);
+  }
+
+  static bool _mmiSupported(int op) {
+    final fn = op & 63;
+    if (const [
+      0x00, 0x01, 0x10, 0x11, 0x12, 0x13, 0x18, 0x19, 0x1a, 0x1b, 0x20, 0x21,
+    ].contains(fn)) {
+      return true;
+    }
+    final sa = (op >>> 6) & 31;
+    if (fn == 0x08) return sa == 0x12 || sa == 0x13;
+    if (fn == 0x28) return sa == 0x12;
+    if (fn == 0x09 || fn == 0x29) {
+      return const [0x08, 0x09, 0x0e, 0x12, 0x13].contains(sa);
+    }
+    return false;
   }
 
   /// COP2 forms the translator covers: QMFC2, QMTC2, the control
@@ -311,7 +342,12 @@ final class R5900Translator {
     _vu0.reset(b);
     _wideRegs.fillRange(0, 32, null);
     _lowRegs.fillRange(0, 32, null);
+    _isWord.fillRange(0, 32, false);
+    _isWord[0] = true;
+    _const32.fillRange(0, 32, null);
+    _const32[0] = 0;
     _baseCache.fillRange(0, 32, null);
+    _quadBaseCache.fillRange(0, 32, null);
     _dirty.clear();
     _fregs.fillRange(0, 32, null);
     _fdecoded.fillRange(0, 32, null);
@@ -323,7 +359,8 @@ final class R5900Translator {
     _fcrDirty = false;
     _fcrBase = null;
     _lastCause = null;
-    _stickyAcc = null;
+    _causeOr = null;
+    _fcrCond = null;
     _specialRegs.clear();
     _specialDirty.clear();
     var spent = 0, at = pc;
@@ -406,19 +443,37 @@ final class R5900Translator {
     }
     if (code == 17) {
       // the condition bit of FCR31, set for BC1T and BC1TL
+      final cond = _fcrCond;
+      if (cond != null) {
+        return IrBranch(
+            t.isOdd ? cond : b.eq(cond, _c(0)), target, next,
+            tagTrue: tag, tagFalse: tag);
+      }
       final set = b.and(_fcrGet(), _c(_conditionBit));
       return IrBranch(t.isOdd ? b.ne(set, _c(0)) : b.eq(set, _c(0)), target,
           next, tagTrue: tag, tagFalse: tag);
     }
     if (code >= 20 && code <= 23) code -= 16;
-    final a = _get64(s), zero = _c64(0);
-    final condition = switch (code) {
-      1 => t.isEven ? b.ltS(a, zero) : b.ltS(_c64(-1), a),
-      4 => b.eq(a, _get64(t)),
-      5 => b.ne(a, _get64(t)),
-      6 => b.ltS(a, _c64(1)),
-      _ => b.ltS(zero, a),
-    };
+    final IrValue condition;
+    if (_isWord[s] && (code != 4 && code != 5 || _isWord[t])) {
+      final a = _low(s);
+      condition = switch (code) {
+        1 => t.isEven ? b.ltS(a, _c(0)) : b.ltS(_c(-1), a),
+        4 => b.eq(a, _low(t)),
+        5 => b.ne(a, _low(t)),
+        6 => b.ltS(a, _c(1)),
+        _ => b.ltS(_c(0), a),
+      };
+    } else {
+      final a = _get64(s), zero = _c64(0);
+      condition = switch (code) {
+        1 => t.isEven ? b.ltS(a, zero) : b.ltS(_c64(-1), a),
+        4 => b.eq(a, _get64(t)),
+        5 => b.ne(a, _get64(t)),
+        6 => b.ltS(a, _c64(1)),
+        _ => b.ltS(zero, a),
+      };
+    }
     if (code == 1 && t >= 16) _word(31, _c(next));
     return IrBranch(condition, target, next, tagTrue: tag, tagFalse: tag);
   }
@@ -492,9 +547,17 @@ final class R5900Translator {
         case 39:
           _put64(d, b.not(b.or(_get64(s), _get64(t))));
         case 42:
-          _word(d, b.ltS(_get64(s), _get64(t)));
+          _word(
+              d,
+              _isWord[s] && _isWord[t]
+                  ? b.ltS(_low(s), _low(t))
+                  : b.ltS(_get64(s), _get64(t)));
         case 43:
-          _word(d, b.ltU(_get64(s), _get64(t)));
+          _word(
+              d,
+              _isWord[s] && _isWord[t]
+                  ? b.ltU(_low(s), _low(t))
+                  : b.ltU(_get64(s), _get64(t)));
         case 45:
           _put64(d, b.add(_get64(s), _get64(t)));
         case 47:
@@ -513,39 +576,67 @@ final class R5900Translator {
       return;
     }
     switch (code) {
-      case 28: // MMI HI1/LO1 transfers and second integer divider
-        switch (op & 63) {
-          case 0x10:
-            _put64(d, _specialReg(ctxHi1));
-          case 0x11:
-            _setSpecial(ctxHi1, _get64(s));
-          case 0x12:
-            _put64(d, _specialReg(ctxLo1));
-          case 0x13:
-            _setSpecial(ctxLo1, _get64(s));
-          case 0x00 || 0x01: // MADD, MADDU
-            _multiply(s, t, d, signed: op & 63 == 0x00, accumulate: true);
-          case 0x18 || 0x19: // MULT1, MULTU1
-            _multiply(s, t, d, signed: op & 63 == 0x18, pipe1: true);
-          case 0x1a || 0x1b:
-            _divide(s, t, signed: (op & 63) == 0x1a, pipe1: true);
-        }
+      case 28: // MMI
+        _mmi(op, s, t, d, n);
       case 8:
         _word(t, _checkedWord(_low(s), _c(imm), sideExit!));
       case 9:
-        _word(t, b.add(_low(s), _c(imm)));
+        final known = _const32[s];
+        if (known != null) {
+          final val = (known + imm) & 0xffffffff;
+          _word(t, _c(val));
+          if (t != 0) _const32[t] = val;
+        } else {
+          final savedBase = s != 0 && s == t ? _baseCache[s] : null;
+          final savedQuad = s != 0 && s == t ? _quadBaseCache[s] : null;
+          _word(t, b.add(_low(s), _c(imm)));
+          if (savedBase != null) {
+            savedBase.imm -= imm;
+            _baseCache[s] = savedBase;
+          }
+          if (savedQuad != null) {
+            savedQuad.imm -= imm;
+            _quadBaseCache[s] = savedQuad;
+          }
+        }
       case 10:
-        _word(t, b.ltS(_get64(s), _c64(imm)));
+        _word(
+            t,
+            _isWord[s]
+                ? b.ltS(_low(s), _c(imm))
+                : b.ltS(_get64(s), _c64(imm)));
       case 11:
-        _word(t, b.ltU(_get64(s), _c64(imm)));
+        _word(
+            t,
+            _isWord[s]
+                ? b.ltU(_low(s), _c(imm))
+                : b.ltU(_get64(s), _c64(imm)));
       case 12:
         _put64(t, b.and(_get64(s), _c64(op & 0xffff)));
       case 13:
-        _put64(t, b.or(_get64(s), _c64(op & 0xffff)));
+        final immU = op & 0xffff;
+        final known = _const32[s];
+        if (s == 0) {
+          _put64(t, _c64(immU));
+          if (t != 0) {
+            _lowRegs[t] = _c(immU);
+            _isWord[t] = true;
+            _const32[t] = immU;
+          }
+        } else {
+          _put64(t, b.or(_get64(s), _c64(immU)));
+          if (known != null && t != 0) {
+            final val = (known | immU) & 0xffffffff;
+            _const32[t] = val;
+            _lowRegs[t] = _c(val);
+          }
+        }
       case 14:
         _put64(t, b.xor(_get64(s), _c64(op & 0xffff)));
       case 15:
-        _word(t, _c((op & 0xffff) << 16));
+        final val = ((op & 0xffff) << 16) & 0xffffffff;
+        _word(t, _c(val));
+        if (t != 0) _const32[t] = val;
       case 25:
         _put64(t, b.add(_get64(s), _c64(imm)));
       case 47 || 51:
@@ -564,6 +655,107 @@ final class R5900Translator {
         _cop2(op);
       default:
         _access(code, s, t, imm, sideExit!, storeSideExit);
+    }
+  }
+
+  void _mmi(int op, int s, int t, int d, int sa) {
+    final fn = op & 63;
+    switch (fn) {
+      case 0x10:
+        _put64(d, _specialReg(ctxHi1));
+      case 0x11:
+        _setSpecial(ctxHi1, _get64(s));
+      case 0x12:
+        _put64(d, _specialReg(ctxLo1));
+      case 0x13:
+        _setSpecial(ctxLo1, _get64(s));
+      case 0x00 || 0x01: // MADD, MADDU
+        _multiply(s, t, d, signed: fn == 0x00, accumulate: true);
+      case 0x18 || 0x19: // MULT1, MULTU1
+        _multiply(s, t, d, signed: fn == 0x18, pipe1: true);
+      case 0x1a || 0x1b:
+        _divide(s, t, signed: fn == 0x1a, pipe1: true);
+      case 0x20 || 0x21: // MADD1, MADDU1
+        _multiply(s, t, d, signed: fn == 0x20, pipe1: true, accumulate: true);
+      case 0x08: // MMI0
+        switch (sa) {
+          case 0x12: // PEXTLW
+            final rtLo = _get64(t), rsLo = _get64(s);
+            _put128(
+                d,
+                b.or(b.and(rtLo, _c64(0xffffffff)), b.shl(rsLo, _c(32))),
+                b.or(b.shrU(rtLo, _c(32)), b.and(rsLo, _c64(-0x100000000))));
+          case 0x13: // PPACW
+            final rtLo = _get64(t), rtHi = _getHigh(t);
+            final rsLo = _get64(s), rsHi = _getHigh(s);
+            _put128(
+                d,
+                b.or(b.and(rtLo, _c64(0xffffffff)), b.shl(rtHi, _c(32))),
+                b.or(b.and(rsLo, _c64(0xffffffff)), b.shl(rsHi, _c(32))));
+        }
+      case 0x28: // MMI1
+        if (sa == 0x12) {
+          // PEXTUW
+          final rtHi = _getHigh(t), rsHi = _getHigh(s);
+          _put128(
+              d,
+              b.or(b.and(rtHi, _c64(0xffffffff)), b.shl(rsHi, _c(32))),
+              b.or(b.shrU(rtHi, _c(32)), b.and(rsHi, _c64(-0x100000000))));
+        }
+      case 0x09: // MMI2
+        switch (sa) {
+          case 0x08: // PMFHI
+            _put128(d, _specialReg(ctxHi), _specialReg(ctxHi1));
+          case 0x09: // PMFLO
+            _put128(d, _specialReg(ctxLo), _specialReg(ctxLo1));
+          case 0x0e: // PCPYLD
+            _put128(d, _get64(t), _get64(s));
+          case 0x12: // PAND
+            _put128(d, b.and(_get64(s), _get64(t)),
+                b.and(_getHigh(s), _getHigh(t)));
+          case 0x13: // PXOR
+            _put128(d, b.xor(_get64(s), _get64(t)),
+                b.xor(_getHigh(s), _getHigh(t)));
+        }
+      case 0x29: // MMI3
+        switch (sa) {
+          case 0x08: // PMTHI
+            _setSpecial(ctxHi, _get64(s));
+            _setSpecial(ctxHi1, _getHigh(s));
+          case 0x09: // PMTLO
+            _setSpecial(ctxLo, _get64(s));
+            _setSpecial(ctxLo1, _getHigh(s));
+          case 0x0e: // PCPYUD
+            _put128(d, _getHigh(s), _getHigh(t));
+          case 0x12: // POR
+            if (vectors && d != 0 && (t == 0 || s == 0)) {
+              final src = t == 0 ? s : t;
+              if (src == 0) {
+                b.ctxStore(_ctxLow(d), b.vSplat(_c(0)));
+                _wideRegs[d] = _lowRegs[d] = null;
+                _isWord[d] = false;
+                _const32[d] = null;
+                _baseCache[d] = _quadBaseCache[d] = null;
+                _dirty.remove(d);
+                return;
+              }
+              if (src == d) return;
+              if (!_dirty.contains(src)) {
+                b.ctxStore(_ctxLow(d), b.ctxLoad(_ctxLow(src), type: IrType.v128));
+                _wideRegs[d] = _lowRegs[d] = null;
+                _isWord[d] = false;
+                _const32[d] = null;
+                _baseCache[d] = _quadBaseCache[d] = null;
+                _dirty.remove(d);
+                return;
+              }
+            }
+            _put128(d, b.or(_get64(s), _get64(t)),
+                b.or(_getHigh(s), _getHigh(t)));
+          case 0x13: // PNOR
+            _put128(d, b.not(b.or(_get64(s), _get64(t))),
+                b.not(b.or(_getHigh(s), _getHigh(t))));
+        }
     }
   }
 
@@ -598,8 +790,27 @@ final class R5900Translator {
   /// access.
   IrValue _checkBase(int s, int imm, int size, IrExit exit,
       {bool aligned16 = false}) {
-    final cached = _baseCache[s];
-    if (cached != null && cached.aligned16 == aligned16) {
+    final known = _const32[s];
+    if (known != null) {
+      var addr = (known + imm) & 0xffffffff;
+      if (aligned16) addr &= ~15;
+      if (addr & (~(Ps2Bus.scratchSize - 1) | (size - 1)) ==
+          Ps2Bus.scratchBase) {
+        return _c(addr ^ (Ps2Bus.scratchBase ^ scratchAlias));
+      }
+      var mapped = addr;
+      if (_ucab && (addr >>> 28) == 3) mapped &= 0x0fffffff;
+      if (mapped & (_ramCheckMask | (size - 1)) == 0) {
+        return _c(mapped);
+      }
+    }
+    final table = aligned16 ? _quadBaseCache : _baseCache;
+    var cached = table[s];
+    if (cached == null && aligned16) {
+      final normal = _baseCache[s];
+      if (normal != null && normal.align >= 16) cached = normal;
+    }
+    if (cached != null) {
       final delta = imm - cached.imm;
       if (delta.abs() < Ps2Bus.scratchSize && (!aligned16 || delta & 15 == 0)) {
         final alignMask =
@@ -619,7 +830,7 @@ final class R5900Translator {
     var address = imm == 0 ? _low(s) : b.add(_low(s), _c(imm));
     if (aligned16) address = b.and(address, _c(~15));
     final (mapped, scratch) = _checkAddressFull(address, size, exit);
-    _baseCache[s] ??= _BaseAddr(imm, size, aligned16, mapped, scratch);
+    table[s] ??= _BaseAddr(imm, size, mapped, scratch);
     return mapped;
   }
 
@@ -642,6 +853,9 @@ final class R5900Translator {
         t,
         b.load(size, address,
             type: IrType.i64, signed: signed, unmapped: exit));
+    if (t != 0 && (signed || code == 36 || code == 37)) {
+      _isWord[t] = true;
+    }
   }
 
   /// LQ and SQ ignore the low four address bits
@@ -669,7 +883,9 @@ final class R5900Translator {
       if (t == 0) return;
       b.ctxStore(_ctxLow(t), value);
       _wideRegs[t] = _lowRegs[t] = null;
-      _baseCache[t] = null;
+      _isWord[t] = false;
+      _const32[t] = null;
+      _baseCache[t] = _quadBaseCache[t] = null;
       _dirty.remove(t);
       return;
     }
@@ -751,7 +967,9 @@ final class R5900Translator {
         if (t == 0) return;
         b.ctxStore(_ctxLow(t), _vu0.vfGet(d));
         _wideRegs[t] = _lowRegs[t] = null;
-        _baseCache[t] = null;
+        _isWord[t] = false;
+        _const32[t] = null;
+        _baseCache[t] = _quadBaseCache[t] = null;
         _dirty.remove(t);
       case 5: // QMTC2
         if (_dirty.contains(t)) b.ctxStore(_ctxLow(t), _wideRegs[t]!);
@@ -804,7 +1022,8 @@ final class R5900Translator {
 
   IrValue? _fcrBase;
   IrValue? _lastCause;
-  IrValue? _stickyAcc;
+  IrValue? _causeOr;
+  IrValue? _fcrCond;
 
   /// The interpreter's _begin: an arithmetic operation clears the cause
   /// bits of FCR31 before it runs. Under the pending scheme below that
@@ -822,23 +1041,27 @@ final class R5900Translator {
   void _fcrRaise(IrValue cause) {
     _fcrBegin();
     _lastCause = cause;
-    final sticky = b.and(b.shrU(cause, _c(11)), _c(0x78));
-    _stickyAcc = _stickyAcc == null ? sticky : b.or(_stickyAcc!, sticky);
+    _causeOr = _causeOr == null ? cause : b.or(_causeOr!, cause);
   }
 
   void _fcrMaterialize() {
     final base = _fcrBase;
     if (base == null) return;
-    _fcr = b.or(b.and(base, _c(~_causeMask)),
-        b.or(_lastCause ?? _c(0), _stickyAcc ?? _c(0)));
+    final cause = _lastCause;
+    final sticky = _causeOr == null ? null : b.shrU(_causeOr!, _c(11));
+    final raised = cause == null
+        ? (sticky ?? _c(0))
+        : (sticky == null ? cause : b.or(cause, sticky));
+    _fcr = b.or(b.and(base, _c(~_causeMask)), raised);
     _fcrDirty = true;
     _fcrBase = null;
     _lastCause = null;
-    _stickyAcc = null;
+    _causeOr = null;
   }
 
   void _fcrSetCondition(IrValue cond) {
     _fcr = b.or(b.and(_fcrGet(), _c(~_conditionBit)), b.shl(cond, _c(23)));
+    _fcrCond = cond;
     _fcrDirty = true;
   }
 
@@ -946,7 +1169,8 @@ final class R5900Translator {
         if (fs == 31) {
           _fcrBase = null;
           _lastCause = null;
-          _stickyAcc = null;
+          _causeOr = null;
+          _fcrCond = null;
           _fcr = b.and(_low(rt), _c(0x0183ffff));
           _fcrDirty = true;
         }
@@ -956,7 +1180,6 @@ final class R5900Translator {
   }
 
   void _cop1Single(int fn, int fs, int ft, int fd) {
-    final fsRaw = _fget(fs), ftRaw = _fget(ft);
     IrValue a() => _fgetDecoded(fs);
     IrValue c() => _fgetDecoded(ft);
     switch (fn) {
@@ -971,23 +1194,26 @@ final class R5900Translator {
         _fd(fd, b.floatBinary(IrOp.floatMul, a(), c()));
       case 0x03:
         _fcrBegin();
+        final fsRaw = _fget(fs), ftRaw = _fget(ft);
         final (bits, cause) = _fdivide(
             a(), c(), fsRaw, ftRaw, b.and(b.xor(fsRaw, ftRaw), _c(0x80000000)));
         _fcrRaise(cause);
         _fput(fd, bits);
       case 0x04: // SQRT
         _fcrBegin();
+        final ftRaw = _fget(ft);
         _fd(fd, b.floatSqrt(_fabs(c())), _negativeCause(ftRaw));
       case 0x05: // ABS
         _fcrBegin();
-        _fput(fd, b.and(fsRaw, _c(0x7fffffff)));
+        _fput(fd, b.and(_fget(fs), _c(0x7fffffff)));
       case 0x06: // MOV
-        _fput(fd, fsRaw);
+        _fput(fd, _fget(fs));
       case 0x07: // NEG
         _fcrBegin();
-        _fput(fd, b.xor(fsRaw, _c(0x80000000)));
+        _fput(fd, b.xor(_fget(fs), _c(0x80000000)));
       case 0x16: // RSQRT
         _fcrBegin();
+        final fsRaw = _fget(fs), ftRaw = _fget(ft);
         final (bits, cause) = _fdivide(a(), b.floatSqrt(_fabs(c())), fsRaw,
             ftRaw, b.and(fsRaw, _c(0x80000000)));
         _fcrRaise(b.or(cause, _negativeCause(ftRaw)));
@@ -1022,6 +1248,7 @@ final class R5900Translator {
         _faccStore(b.floatBinary(IrOp.floatSub, _faccGetDecoded(),
             b.floatBinary(IrOp.floatMul, a(), c())));
       case 0x24: // CVT.W.S
+        final fsRaw = _fget(fs);
         final exp = b.and(b.shrU(fsRaw, _c(23)), _c(0xff));
         final clamped = b.select(
             b.shrU(fsRaw, _c(31)), _c(0x80000000), _c(0x7fffffff));
@@ -1030,11 +1257,13 @@ final class R5900Translator {
             b.select(b.eq(b.ltS(exp, _c(158)), _c(0)), clamped,
                 b.floatToInt(a(), truncate: true)));
       case 0x28: // MAX: fs when fs >= ft
+        final fsRaw = _fget(fs), ftRaw = _fget(ft);
         _fput(
             fd,
             b.select(b.eq(b.ltU(_forderKey(fsRaw), _forderKey(ftRaw)), _c(0)),
                 fsRaw, ftRaw));
       case 0x29: // MIN: fs when fs <= ft
+        final fsRaw = _fget(fs), ftRaw = _fget(ft);
         _fput(
             fd,
             b.select(b.eq(b.ltU(_forderKey(ftRaw), _forderKey(fsRaw)), _c(0)),
@@ -1042,24 +1271,23 @@ final class R5900Translator {
       case 0x30: // C.F
         _fcrSetCondition(_c(0));
       case 0x32: // C.EQ
-        _fcrSetCondition(b.eq(_forderKey(fsRaw), _forderKey(ftRaw)));
+        _fcrSetCondition(b.eq(_forderKey(_fget(fs)), _forderKey(_fget(ft))));
       case 0x34: // C.LT
-        _fcrSetCondition(b.ltU(_forderKey(fsRaw), _forderKey(ftRaw)));
+        _fcrSetCondition(b.ltU(_forderKey(_fget(fs)), _forderKey(_fget(ft))));
       case 0x36: // C.LE
         _fcrSetCondition(
-            b.eq(b.ltU(_forderKey(ftRaw), _forderKey(fsRaw)), _c(0)));
+            b.eq(b.ltU(_forderKey(_fget(ft)), _forderKey(_fget(fs))), _c(0)));
     }
   }
 }
 
 final class _BaseAddr {
-  final int imm;
+  int imm;
   int align;
-  final bool aligned16;
   final IrValue mapped;
   final IrValue scratch;
   IrValue? mask;
   IrValue? expect;
 
-  _BaseAddr(this.imm, this.align, this.aligned16, this.mapped, this.scratch);
+  _BaseAddr(this.imm, this.align, this.mapped, this.scratch);
 }
