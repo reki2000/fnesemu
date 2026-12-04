@@ -565,7 +565,7 @@ class DcGpu {
     final sourceHeight = ((_size >> 10) & 1023) + 1;
     if (sourceRow >= sourceHeight && _scanning == null) return;
     final depth = (_readControl >> 2) & 3;
-    final bytesPerPixel = [2, 2, 3, 4][depth];
+    final bytesPerPixel = depth < 2 ? 2 : depth + 1;
     final words = (_size & 1023) + 1;
     final sourceWidth = words * 4 ~/ bytesPerPixel;
     final stride = (words - 1 + ((_size >> 20) & 1023)) * 4;
@@ -774,7 +774,7 @@ class DcGpu {
   ImageBuffer _image({bool field2 = false}) {
     if (_readControl & 1 == 0) return ImageBuffer.empty();
     final depth = (_readControl >> 2) & 3;
-    final bytesPerPixel = [2, 2, 3, 4][depth];
+    final bytesPerPixel = depth < 2 ? 2 : depth + 1;
     final words = (_size & 1023) + 1;
     final width = words * 4 ~/ bytesPerPixel;
     final height = ((_size >> 10) & 1023) + 1;

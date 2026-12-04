@@ -528,9 +528,12 @@ class DcCompute {
     }
   }
 
-  /// Takes the tile of entry [index] into [colors], or throws the error of
-  /// the entry.
-  void entry(int index, Uint32List colors) {
+  /// The output buffer of the last completed render.
+  Uint32List get output => _shared.output;
+
+  /// Waits for entry [index] and returns its output slot, or -1 if it does
+  /// not write its tile.
+  int entrySlot(int index) {
     final f = frame;
     check(index);
     finish();
@@ -539,7 +542,13 @@ class DcCompute {
       throw DcUnsupported(
           code < _errors.length ? _errors[code] : 'CORE compute error $code');
     }
-    final slot = f.slots[index];
+    return f.slots[index];
+  }
+
+  /// Takes the tile of entry [index] into [colors], or throws the error of
+  /// the entry.
+  void entry(int index, Uint32List colors) {
+    final slot = entrySlot(index);
     if (slot >= 0) colors.setRange(0, 1024, _shared.output, slot * 1024);
   }
 

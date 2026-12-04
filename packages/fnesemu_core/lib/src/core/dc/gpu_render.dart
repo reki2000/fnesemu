@@ -20,7 +20,9 @@ class DcGpuRender {
   DcGpuRender(this.memory, this.palette, {required this.onNormal})
       : _vramWords = ByteData.sublistView(memory),
         _vramHalves = Uint16List.view(
-            memory.buffer, memory.offsetInBytes, memory.length ~/ 2) {
+            memory.buffer, memory.offsetInBytes, memory.length ~/ 2),
+        _vramU32 = Uint32List.view(
+            memory.buffer, memory.offsetInBytes, memory.length >> 2) {
     created?.call(this);
   }
 
@@ -30,6 +32,7 @@ class DcGpuRender {
   final Uint8List memory;
   final ByteData _vramWords;
   final Uint16List _vramHalves;
+  final Uint32List _vramU32;
   late final _pages = DcVramPages.of(memory);
   final DcGpuPalette palette;
   final fog = DcGpuFog();
@@ -3545,9 +3548,12 @@ class DcGpuRender {
     _pages.unwatch();
     _flushing = true;
     try {
+      final out = compute.output;
       for (final tile in _deferred) {
-        compute.entry(tile & 0xffff, _colors);
-        _writeTile(((tile >> 16) & 63) * 32, (tile >> 24) * 32);
+        final slot = compute.entrySlot(tile & 0xffff);
+        _writeTile(((tile >> 16) & 63) * 32, (tile >> 24) * 32,
+            pixels: slot >= 0 ? out : _colors,
+            pixelBase: slot >= 0 ? slot * 1024 : 0);
       }
     } finally {
       _flushing = false;
@@ -3604,10 +3610,14 @@ class DcGpuRender {
       : read(offset);
 
   void _writeTile(int originX, int originY,
-      {int? scaledFirst, int? scaledEnd}) {
+      {int? scaledFirst,
+      int? scaledEnd,
+      Uint32List? pixels,
+      int pixelBase = 0}) {
+    final src = pixels ?? _colors;
     if (scaledFirst == null && _tileRegister(0xf4) & 0xffff != 1024) {
       _scalerTiles[(originY ~/ 32) * 64 + originX ~/ 32] =
-          Uint32List.fromList(_colors);
+          Uint32List(1024)..setRange(0, 1024, src, pixelBase);
       return;
     }
     final xClip = _tileRegister(0x68);
@@ -3647,7 +3657,7 @@ class DcGpuRender {
           originX + 31 <= (xClip >> 16) &&
           first >= 0 &&
           first + 64 <= memory.length) {
-        _writeRow16(first, y, py, mode, kval, threshold,
+        _writeRow16(src, pixelBase + y * 32, first, mode, kval, threshold,
             ranks == null ? null : (py & 3) * 4, rgbShift, greenShift);
         continue;
       }
@@ -3656,11 +3666,11 @@ class DcGpuRender {
       for (var x = 0; x < 32; x += step) {
         final px = halfWidth ? (originX + x) ~/ 2 : originX + x;
         if (px < (xClip & 2047) || px > (xClip >> 16)) continue;
-        var color = _colors[y * 32 + x];
+        var color = src[pixelBase + y * 32 + x];
         if (halfWidth) {
           // System Architecture 3.4.11.1: average adjacent accumulation pixels.
           // Half-integer channels truncate here; physical rounding is unverified.
-          final other = _colors[y * 32 + x + 1];
+          final other = src[pixelBase + y * 32 + x + 1];
           var average = 0;
           for (var shift = 0; shift < 32; shift += 8) {
             average |=
@@ -3746,28 +3756,67 @@ extension on DcGpuRender {
         ((lanes >> 3) & 0x1f);
   }
 
+  static final _ranks = Int32List.fromList(
+      const [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]);
+  static final _dither565 = Int32List.fromList([
+    for (final rank in const [
+      0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5
+    ])
+      (((rank << 3) >> 4) << 20) |
+          (((rank << 2) >> 4) << 10) |
+          ((rank << 3) >> 4),
+  ]);
+
+  @pragma('vm:prefer-inline')
+  static int _pack565Plain(int c) =>
+      ((c >> 8) & 0xf800) | ((c >> 5) & 0x7e0) | ((c >> 3) & 0x1f);
+
   @pragma('vm:unsafe:no-bounds-checks')
-  void _writeRow16(int first, int y, int py, int mode, int kval, int threshold,
-      int? rankRow, int rgbShift, int greenShift) {
-    const ranks = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-    final colors = _colors, words = _vramWords;
+  void _writeRow16(Uint32List colors, int row, int first, int mode, int kval,
+      int threshold, int? rankRow, int rgbShift, int greenShift) {
+    final words = _vramWords;
     _pages.mark(first);
     _pages.mark(first + 63);
-    final row = y * 32;
     if (mode == 1 && first & 1 == 0) {
+      if (rankRow == null) {
+        if (first & 3 == 0) {
+          final u32 = _vramU32;
+          final at = first >> 2;
+          for (var x = 0; x < 16; x++) {
+            final i = row + (x << 1);
+            u32[at + x] =
+                _pack565Plain(colors[i]) | (_pack565Plain(colors[i + 1]) << 16);
+          }
+          return;
+        }
+        final halves = _vramHalves;
+        final at = first >> 1;
+        for (var x = 0; x < 32; x += 4) {
+          halves[at + x] = _pack565Plain(colors[row + x]);
+          halves[at + x + 1] = _pack565Plain(colors[row + x + 1]);
+          halves[at + x + 2] = _pack565Plain(colors[row + x + 2]);
+          halves[at + x + 3] = _pack565Plain(colors[row + x + 3]);
+        }
+        return;
+      }
       // R, G and B in 10-bit lanes: one add applies the dither, and the
       // carry out of each lane saturates it.
-      var a0 = 0, a1 = 0, a2 = 0, a3 = 0;
-      if (rankRow != null) {
-        int lanes(int rank) {
-          final rgb = (rank << 3) >> 4, green = (rank << 2) >> 4;
-          return (rgb << 20) | (green << 10) | rgb;
+      final d = _dither565;
+      final a0 = d[rankRow],
+          a1 = d[rankRow + 1],
+          a2 = d[rankRow + 2],
+          a3 = d[rankRow + 3];
+      if (first & 3 == 0) {
+        final u32 = _vramU32;
+        final at = first >> 2;
+        for (var x = 0; x < 16; x += 2) {
+          final i = row + (x << 1);
+          u32[at + x] =
+              _pack565(colors[i], a0) | (_pack565(colors[i + 1], a1) << 16);
+          u32[at + x + 1] =
+              _pack565(colors[i + 2], a2) | (_pack565(colors[i + 3], a3) << 16);
         }
-
-        a0 = lanes(ranks[rankRow]);
-        a1 = lanes(ranks[rankRow + 1]);
-        a2 = lanes(ranks[rankRow + 2]);
-        a3 = lanes(ranks[rankRow + 3]);
+        return;
       }
       final halves = _vramHalves;
       final at = first >> 1;
@@ -3779,6 +3828,44 @@ extension on DcGpuRender {
       }
       return;
     }
+    if (rankRow == null && first & 3 == 0) {
+      final u32 = _vramU32;
+      final at = first >> 2;
+      if (mode == 0) {
+        final kBit = (kval & 128) << 8;
+        for (var x = 0; x < 16; x++) {
+          final i = row + (x << 1);
+          final c0 = colors[i], c1 = colors[i + 1];
+          final p0 = kBit |
+              ((c0 >> 9) & 0x7c00) |
+              ((c0 >> 6) & 0x3e0) |
+              ((c0 >> 3) & 0x1f);
+          final p1 = kBit |
+              ((c1 >> 9) & 0x7c00) |
+              ((c1 >> 6) & 0x3e0) |
+              ((c1 >> 3) & 0x1f);
+          u32[at + x] = p0 | (p1 << 16);
+        }
+        return;
+      }
+      if (mode == 2) {
+        for (var x = 0; x < 16; x++) {
+          final i = row + (x << 1);
+          final c0 = colors[i], c1 = colors[i + 1];
+          final p0 = ((c0 >> 16) & 0xf000) |
+              ((c0 >> 12) & 0x0f00) |
+              ((c0 >> 8) & 0x00f0) |
+              ((c0 >> 4) & 0x000f);
+          final p1 = ((c1 >> 16) & 0xf000) |
+              ((c1 >> 12) & 0x0f00) |
+              ((c1 >> 8) & 0x00f0) |
+              ((c1 >> 4) & 0x000f);
+          u32[at + x] = p0 | (p1 << 16);
+        }
+        return;
+      }
+    }
+    final ranks = _ranks;
     for (var x = 0; x < 32; x++) {
       final color = colors[row + x];
       var r = (color >> 16) & 255, g = (color >> 8) & 255, b = color & 255;

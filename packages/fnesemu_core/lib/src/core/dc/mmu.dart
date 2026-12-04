@@ -13,7 +13,7 @@ class DcTranslation {
 class _TlbEntry {
   /// Changes whenever any entry changes, so that lookup memos can be dropped.
   static int version = 0;
-  int _high = 0, _low = 0;
+  int _high = 0, _low = 0, _offsetMask = 0x3ff, _pageMask = 0xfffffc00;
   int assistance = 0;
   int get high => _high;
   set high(int value) {
@@ -24,17 +24,22 @@ class _TlbEntry {
   int get low => _low;
   set low(int value) {
     _low = value;
+    final mask = switch (((value >> 6) & 2) | ((value >> 4) & 1)) {
+      0 => 0x3ff,
+      1 => 0xfff,
+      2 => 0xffff,
+      _ => 0xfffff,
+    };
+    _offsetMask = mask;
+    _pageMask = ~mask & 0xffffffff;
     version++;
   }
 
-  bool get valid => low & 0x100 != 0;
+  bool get valid => _low & 0x100 != 0;
   @pragma('vm:prefer-inline')
-  int get offsetMask => switch (((_low >> 6) & 2) | ((_low >> 4) & 1)) {
-        0 => 0x3ff,
-        1 => 0xfff,
-        2 => 0xffff,
-        _ => 0xfffff,
-      };
+  int get offsetMask => _offsetMask;
+  @pragma('vm:prefer-inline')
+  int get pageMask => _pageMask;
 }
 
 /// SH7750 unified/instruction TLBs and software-visible MMU state.
@@ -161,25 +166,19 @@ class DcMmu {
   void _forgetPages(int high, int mask) {
     final first = (high & ~mask & 0xffffffff) >>> 10;
     for (var page = first; page <= first + (mask >> 10); page++) {
-      _memoKeys[page & 63] = 0;
+      _memoKeys[page & 1023] = 0;
     }
   }
 
-  @pragma('vm:prefer-inline')
-  bool _matches(_TlbEntry entry, int address, bool privileged) =>
-      entry.valid &&
-      ((entry.high ^ address) & (~entry.offsetMask & 0xffffffff)) == 0 &&
-      (entry.low & 2 != 0 ||
-          (privileged && _control & 0x100 != 0) ||
-          (entry.high & 255) == (pteh & 255));
-
-  final _memoKeys = Int64List(64), _memoValues = Int32List(64);
+  final _memoKeys = Int64List(1024), _memoValues = Int32List(1024);
   int _memoVersion = -1;
 
   int _find(List<_TlbEntry> entries, int address, bool privileged,
       {bool instruction = false}) {
     // Entries match whole 1 KiB pages at least, so the page decides the result.
-    final asid = _control & 0x100 != 0 && privileged ? 256 : pteh & 255;
+    final single = _control & 0x100 != 0 && privileged;
+    final ptehAsid = pteh & 255;
+    final asid = single ? 256 : ptehAsid;
     final key = (address >>> 10) |
         (asid << 22) |
         (instruction ? 1 << 31 : 0) |
@@ -188,14 +187,17 @@ class DcMmu {
       _memoKeys.fillRange(0, _memoKeys.length, 0);
       _memoVersion = _TlbEntry.version;
     }
-    final slot = (address >>> 10) & 63;
+    final slot = (address >>> 10) & 1023;
     if (_memoKeys[slot] == key) return _memoValues[slot];
     var found = -1;
     final length = entries.length;
     for (var i = 0; i < length; i++) {
       final entry = entries[i];
-      if (entry.low & 0x100 == 0) continue;
-      if (!_matches(entry, address, privileged)) continue;
+      final low = entry._low;
+      if (low & 0x100 == 0) continue;
+      final high = entry._high;
+      if (((high ^ address) & entry._pageMask) != 0) continue;
+      if (low & 2 == 0 && !single && (high & 255) != ptehAsid) continue;
       if (found >= 0) {
         throw DcCpuException(0x140, address: address, reset: true);
       }
