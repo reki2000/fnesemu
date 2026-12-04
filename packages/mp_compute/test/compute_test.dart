@@ -186,6 +186,69 @@ void main() {
     own.close();
   }, skip: skip);
 
+  test('two devices poll and map at once', () {
+    final other = ComputeDevice.open();
+    final programs = [addProgram(), other!.program(
+      _wgsl,
+      ['add', 'twice'],
+      const [
+        ComputeBinding(ComputeBindingKind.storage, 1024),
+        ComputeBinding(ComputeBindingKind.readOnlyStorage, 1024),
+        ComputeBinding(ComputeBindingKind.params, 16),
+      ],
+      maxDispatches: 4,
+    )];
+    final steps = Uint32List.fromList([1, 4, 1, 1]);
+    for (final p in programs) {
+      p.write(0, 0, Uint32List.fromList(List.filled(256, 1)));
+    }
+    // the workers of both devices run and map prefetches while the caller
+    // goes on
+    for (var i = 0; i < 200; i++) {
+      for (final p in programs) {
+        p.run(steps, 1, Uint32List(4 * 64), wait: false);
+        p.prefetch(0, 0, 1024);
+        if (i % 7 == 0) p.read(0, 0, Uint32List(16));
+      }
+    }
+    for (final p in programs) {
+      p.read(0, 0, Uint32List(256));
+      p.dispose();
+    }
+    other.close();
+  }, skip: skip);
+
+  test('queued prefetches stay bounded and a failed device makes no program',
+      () {
+    final own = ComputeDevice.open()!;
+    final program = own.program(
+      _wgsl,
+      ['add', 'twice'],
+      const [
+        ComputeBinding(ComputeBindingKind.storage, 1024),
+        ComputeBinding(ComputeBindingKind.readOnlyStorage, 1024),
+        ComputeBinding(ComputeBindingKind.params, 16),
+      ],
+      maxDispatches: 4,
+    );
+    program.write(0, 0, Uint32List(256));
+    for (var i = 0; i < 3000; i++) {
+      program.prefetch(0, 0, 64);
+    }
+    program.read(0, 0, Uint32List(16));
+    expect(() => program.write(0, 1024, Uint32List(4)),
+        throwsA(isA<ComputeException>()));
+    expect(
+        () => own.program(_wgsl, ['add'], const [
+              ComputeBinding(ComputeBindingKind.storage, 1024),
+              ComputeBinding(ComputeBindingKind.readOnlyStorage, 1024),
+              ComputeBinding(ComputeBindingKind.params, 16),
+            ]),
+        throwsA(isA<ComputeException>()));
+    program.dispose();
+    own.close();
+  }, skip: skip);
+
   test('lists the adapters that a device chooses from', () {
     final listed = ComputeDevice.adapterList();
     expect(listed, [

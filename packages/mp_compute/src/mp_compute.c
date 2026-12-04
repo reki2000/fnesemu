@@ -76,6 +76,8 @@ typedef pthread_t MpcThread;
 #define QUEUE_LIMIT (256ull << 20)
 // the blocks of input that are kept for the next calls
 #define BLOCK_CACHE 8
+// the bytes that a queued call counts for at least
+#define ITEM_COST 4096ull
 
 typedef struct MpcProgram MpcProgram;
 
@@ -214,6 +216,9 @@ static void on_mapped(WGPUMapAsyncStatus status, WGPUStringView message,
   *(int *)u1 = 1;
 }
 
+static WGPUBool poll_device(MpcDevice *d, WGPUBool wait, const int *flag,
+                            int *seen);
+
 static WGPUBuffer buffer(MpcDevice *d, uint64_t size, WGPUBufferUsage usage) {
   WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
   bd.size = size;
@@ -231,11 +236,10 @@ static int map_read(MpcDevice *d, WGPUBuffer b, uint64_t size) {
   cb.userdata1 = &done;
   cb.userdata2 = d;
   wgpuBufferMapAsync(b, WGPUMapMode_Read, 0, size, cb);
-  int emptyPolls = 0;
-  while (!done && !has_error(d)) {
-    WGPUBool empty = wgpuDevicePoll(d->device, 1, NULL);
-    wgpuInstanceProcessEvents(d->instance);
-    if (!done && empty && ++emptyPolls >= 64) {
+  int emptyPolls = 0, seen = 0;
+  while (!seen && !has_error(d)) {
+    WGPUBool empty = poll_device(d, 1, &done, &seen);
+    if (!seen && empty && ++emptyPolls >= 64) {
       if (!has_error(d)) {
         set_error(d, "map: buffer map did not complete");
       }
@@ -290,6 +294,35 @@ static pthread_mutex_t instance_lock = PTHREAD_MUTEX_INITIALIZER;
 #define LOCK_INSTANCES() pthread_mutex_lock(&instance_lock)
 #define UNLOCK_INSTANCES() pthread_mutex_unlock(&instance_lock)
 #endif
+
+// Devices of one backend share an instance, and a callback of a mapping can
+// run in any thread that polls the device or processes the events of the
+// instance. Every poll and every processing of events takes this lock, and
+// the flags that the callbacks set are read under it, so that a callback
+// never runs in two threads at once or races with the thread that waits.
+#if defined(_WIN32)
+static SRWLOCK events_lock = SRWLOCK_INIT;
+#define LOCK_EVENTS() AcquireSRWLockExclusive(&events_lock)
+#define UNLOCK_EVENTS() ReleaseSRWLockExclusive(&events_lock)
+#else
+static pthread_mutex_t events_lock = PTHREAD_MUTEX_INITIALIZER;
+#define LOCK_EVENTS() pthread_mutex_lock(&events_lock)
+#define UNLOCK_EVENTS() pthread_mutex_unlock(&events_lock)
+#endif
+
+// Polls [d], waiting for its work when [wait]. With [flag], also processes the
+// events of the instance and returns the flag as the last word of [*seen].
+static WGPUBool poll_device(MpcDevice *d, WGPUBool wait, const int *flag,
+                            int *seen) {
+  LOCK_EVENTS();
+  WGPUBool empty = wgpuDevicePoll(d->device, wait, NULL);
+  if (flag) {
+    wgpuInstanceProcessEvents(d->instance);
+    *seen = *flag;
+  }
+  UNLOCK_EVENTS();
+  return empty;
+}
 
 // The instance of the process on [backends]. It is never released: releasing
 // it lets the Vulkan loader unload drivers whose threads still run, and the
@@ -507,6 +540,8 @@ static int submit(MpcProgram *p, int kind, uint32_t binding, uint32_t count,
                   uint64_t offset, uint64_t bytes, Block *data, Block *params,
                   uint64_t held) {
   MpcDevice *d = p->d;
+  // every item counts for something, so that the queue stays bounded
+  if (held < ITEM_COST) held = ITEM_COST;
   Item *it = calloc(1, sizeof *it);
   if (!it) {
     set_error(d, "out of memory");
@@ -602,7 +637,9 @@ EXPORT MpcDevice *mpc_device_open(const char *name, uint32_t backends,
   cb.userdata1 = d;
   wgpuAdapterRequestDevice(d->adapter, &dd, cb);
   for (int i = 0; i < 1000 && !d->device && !has_error(d); i++) {
+    LOCK_EVENTS();
     wgpuInstanceProcessEvents(d->instance);
+    UNLOCK_EVENTS();
   }
   if (!d->device) {
     if (!has_error(d)) set_error(d, "no device");
@@ -629,6 +666,7 @@ EXPORT MpcProgram *mpc_program_create(MpcDevice *d, const char *wgsl,
                                       uint32_t paramStride,
                                       uint32_t maxDispatches) {
   drain(d);
+  if (has_error(d)) return NULL;
   if (!d->device || entryCount > MPC_MAX_ENTRIES ||
       bindingCount > MPC_MAX_BINDINGS) {
     if (!has_error(d)) set_error(d, "bad program");
@@ -717,7 +755,7 @@ EXPORT MpcProgram *mpc_program_create(MpcDevice *d, const char *wgsl,
     p->profileRead = buffer(d, PROFILE_DISPATCHES * 16,
                             WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
   }
-  wgpuDevicePoll(d->device, 1, NULL);
+  poll_device(d, 1, NULL, NULL);
   if (has_error(d)) {
     // the program stays allocated: its objects may be referenced by wgpu
     return NULL;
@@ -841,7 +879,7 @@ static int do_run(MpcProgram *p, const uint32_t *dispatches, uint32_t count,
   wgpuCommandBufferRelease(cmd);
   wgpuComputePassEncoderRelease(pass);
   wgpuCommandEncoderRelease(enc);
-  wgpuDevicePoll(d->device, wait || d->profile, NULL);
+  poll_device(d, wait || d->profile, NULL, NULL);
   if (d->profile && timed) report_profile(p, dispatches, timed);
   return has_error(d) ? 2 : 0;
 }
@@ -907,11 +945,10 @@ static void copy_to_readback(MpcProgram *p, uint32_t binding, uint64_t offset,
 // mpc_read, or unmaps it.
 static int settle_prefetch(MpcProgram *p) {
   MpcDevice *d = p->d;
-  int emptyPolls = 0;
-  while (!p->mapped && !has_error(d)) {
-    WGPUBool empty = wgpuDevicePoll(d->device, 1, NULL);
-    wgpuInstanceProcessEvents(d->instance);
-    if (!p->mapped && empty && ++emptyPolls >= 64) {
+  int emptyPolls = 0, seen = 0;
+  while (!seen && !has_error(d)) {
+    WGPUBool empty = poll_device(d, 1, &p->mapped, &seen);
+    if (!seen && empty && ++emptyPolls >= 64) {
       if (!has_error(d)) {
         set_error(d, "map: prefetch map did not complete");
       }
@@ -960,7 +997,7 @@ static int do_prefetch(MpcProgram *p, uint32_t binding, uint64_t offset,
   cb.userdata1 = &p->mapped;
   cb.userdata2 = d;
   wgpuBufferMapAsync(p->readback, WGPUMapMode_Read, 0, bytes, cb);
-  wgpuDevicePoll(d->device, 0, NULL);
+  poll_device(d, 0, NULL, NULL);
   return has_error(d) ? 2 : 0;
 }
 
@@ -1025,7 +1062,7 @@ EXPORT void mpc_program_destroy(MpcProgram *p) {
   if (!p) return;
   drain(p->d);
   if (p->prefetched && !settle_prefetch(p)) wgpuBufferUnmap(p->readback);
-  wgpuDevicePoll(p->d->device, 1, NULL);
+  poll_device(p->d, 1, NULL, NULL);
   for (uint32_t i = 0; i < p->entryCount; i++) {
     if (p->pipes[i]) wgpuComputePipelineRelease(p->pipes[i]);
     free(p->names[i]);
