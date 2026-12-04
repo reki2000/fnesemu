@@ -22,6 +22,9 @@ class _Program implements ComputeProgram {
   final buffers = <int, Uint32List>{};
   final entries = <int>[];
   final clutVersions = <Uint32List>[];
+
+  /// the kinds of the operations of each step before a batch
+  final preOps = <List<int>>[];
   final scans = <Uint32List>[];
 
   /// the batch tables of the bin steps, as lists of 8-word entries, and the
@@ -55,7 +58,7 @@ class _Program implements ComputeProgram {
         _buffer(0)[0] = marker;
         rasterBins.add(params[k * 64 + 14]);
       }
-      if (entry == 6) {
+      if (entry == 4) {
         final at = params[k * 64], batches = params[k * 64 + 1];
         binTables.add([
           for (var n = 0; n < batches; n++)
@@ -63,7 +66,7 @@ class _Program implements ComputeProgram {
                 _buffer(4).sublist(at + n * 8, at + n * 8 + 8)),
         ]);
       }
-      if (entry == 7) {
+      if (entry == 5) {
         // the pixels of the displayed frame buffer, in the snapshot
         final p = params.sublist(k * 64, k * 64 + 9);
         scans.add(p);
@@ -72,13 +75,21 @@ class _Program implements ComputeProgram {
         }
       }
       if (entry == 2) {
-        // the versions of a CLUT group, as the descriptors in the data
-        final at = params[k * 64 + 2], versions = params[k * 64 + 1];
-        clutVersions.addAll([
-          for (var n = 0; n < versions; n++)
-            Uint32List.fromList(
-                _buffer(4).sublist(at + n * 512, at + n * 512 + 512)),
-        ]);
+        // the operations of the step: the kinds, and the descriptors of the
+        // versions of each CLUT group
+        final table = params[k * 64], ops = params[k * 64 + 1];
+        final data = _buffer(4);
+        preOps.add([for (var n = 0; n < ops; n++) data[table + n * 10 + 1]]);
+        for (var n = 0; n < ops; n++) {
+          final op = table + n * 10;
+          if (data[op + 1] != 1) continue;
+          final at = data[op + 4], versions = data[op + 3];
+          clutVersions.addAll([
+            for (var v = 0; v < versions; v++)
+              Uint32List.fromList(
+                  data.sublist(at + v * 512, at + v * 512 + 512)),
+          ]);
+        }
       }
     }
   }
@@ -378,7 +389,7 @@ void main() {
     expect(gs.compute!.stepCounts['raster'], 5);
     expect(gs.compute!.stepCounts['bin'], 1);
     // the bin step comes before the first raster step
-    expect(program.entries.indexOf(6), lessThan(program.entries.indexOf(1)));
+    expect(program.entries.indexOf(4), lessThan(program.entries.indexOf(1)));
     final table = program.binTables.single;
     expect(table.length, 5);
     var prims = 0;
@@ -391,6 +402,107 @@ void main() {
       if (n > 0) expect(e[7], greaterThan(table[n - 1][7]));
       prims += e[2];
     }
+  });
+
+  group('the operations before a batch share a step', () {
+    // an upload of 8 x 4 CT32 pixels to the page of block [bp]
+    void upload(Gs gs, int bp) {
+      gs
+        ..writeRegister(0x50, bp << 32 | 1 << 48)
+        ..writeRegister(0x51, 0)
+        ..writeRegister(0x52, 8 | 4 << 32)
+        ..writeRegister(0x53, 0);
+      gs.hostQuads(Uint32List.fromList(List.generate(32, (i) => i + bp)), 0, 8);
+    }
+
+    // a copy of 8 x 4 pixels from the page of block [from] to that of [to]
+    void copy(Gs gs, int from, int to) {
+      gs
+        ..writeRegister(0x50, from | 1 << 16 | to << 32 | 1 << 48)
+        ..writeRegister(0x51, 0)
+        ..writeRegister(0x52, 8 | 4 << 32)
+        ..writeRegister(0x53, 2);
+    }
+
+    test('uploads to different pages run in one step', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      upload(gs, 0);
+      upload(gs, 64);
+      upload(gs, 128);
+      _sprite(gs);
+      gs.vblank();
+      expect(sink.made!.preOps, [
+        [0, 0, 0]
+      ]);
+      expect(gs.compute!.stepCounts['pre'], 1);
+      expect(gs.compute!.opCounts['upload'], 3);
+    });
+
+    test('uploads to the same page run in steps in order', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      upload(gs, 0);
+      upload(gs, 0);
+      upload(gs, 64);
+      gs.vblank();
+      expect(sink.made!.preOps, [
+        [0],
+        [0, 0]
+      ]);
+    });
+
+    test('a read of a page that an upload wrote waits for the next step', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      upload(gs, 0);
+      copy(gs, 0, 64);
+      gs.vblank();
+      expect(sink.made!.preOps, [
+        [0],
+        [2]
+      ]);
+      // another source page does not wait
+      final other = _Sink();
+      final gs2 = _gs()..computeSink = other;
+      upload(gs2, 128);
+      copy(gs2, 0, 64);
+      gs2.vblank();
+      expect(other.made!.preOps, [
+        [0, 2]
+      ]);
+    });
+
+    test('an upload to a page that a snapshot reads waits too', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      copy(gs, 0, 64);
+      upload(gs, 0);
+      gs.vblank();
+      expect(sink.made!.preOps, [
+        [2],
+        [0]
+      ]);
+    });
+
+    test('two groups of CLUT versions are in steps of their own', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      int tex0(int cbp, int csa) =>
+          1 << 14 | 0x14 << 20 | 6 << 26 | 6 << 30 | cbp << 37 | csa << 56 |
+              1 << 61;
+      // a draw of the target page of the first load closes its group
+      gs.writeRegister(0x06, tex0(64, 0));
+      _sprite(gs);
+      gs.writeRegister(0x4c, 3 | 1 << 16);
+      gs.writeRegister(0x06, tex0(96, 1));
+      _sprite(gs);
+      gs.vblank();
+      expect(sink.made!.clutVersions.length, 2);
+      for (final ops in sink.made!.preOps) {
+        expect(ops.where((k) => k == 1).length, lessThanOrEqualTo(1));
+      }
+    });
   });
 
   test('a group of bins ends when the bins are full', () {
@@ -439,7 +551,7 @@ void main() {
     gs.vblank();
     // must split into 2 raster batches and snapshot page 1 before the second
     expect(gs.compute!.stepCounts['raster'], 2);
-    expect(gs.compute!.stepCounts['snapshot'], 1);
+    expect(gs.compute!.opCounts['snapshot'], 1);
   });
 
   test('a PATH1 kick suppresses drawing when ADC bit 15 is set in XYZF2', () {
@@ -492,7 +604,8 @@ void main() {
     for (var i = 0; i < 32; i++) {
       expect(data[i], (0x11111111 * (i + 1) ^ i) & 0xffffffff, reason: '$i');
     }
-    expect(sink.made!.entries, contains(3));
+    expect(sink.made!.entries, contains(2));
+    expect(sink.made!.preOps.single, [0]);
     expect(bus.read32(0x1000a020), 0);
   });
 

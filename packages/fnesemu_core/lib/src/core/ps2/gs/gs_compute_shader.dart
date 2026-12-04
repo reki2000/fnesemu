@@ -1329,50 +1329,79 @@ fn raster(@builtin(workgroup_id) wg: vec3u,
   if (zdirty) { write_unit(zpsm, zi, zval); }
 }
 
-// ---- CLUT ----
+// ---- the steps before a batch ----
 
-// P.a: first version, versions, descriptor offset, base version
+// P.a: offset of the table of operations in data, operations, workgroups
+// An operation is 10 words: the first workgroup, the kind (0 upload, 1 CLUT
+// versions, 2 snapshot) and 8 words of parameters. Each operation has its
+// own workgroups of 256 invocations, so that one step does the operations
+// that do not depend on each other.
+@compute @workgroup_size(256)
+fn pre(@builtin(workgroup_id) wg: vec3u,
+    @builtin(local_invocation_index) li: u32) {
+  let id = wg.x + wg.y * 65535u;
+  if (id >= P.a.z) { return; }
+  var lo = 0u;
+  var hi = P.a.y;
+  while (hi - lo > 1u) {
+    let mid = (lo + hi) >> 1u;
+    if (data[P.a.x + mid * 10u] <= id) { lo = mid; } else { hi = mid; }
+  }
+  let e = P.a.x + lo * 10u;
+  let local = id - data[e];
+  let kind = data[e + 1u];
+  let q = e + 2u;
+  if (kind == 0u) {
+    upload_pixel(q, local * 256u + li);
+  } else if (kind == 1u) {
+    clut_version(q, local, li);
+  } else {
+    // one workgroup per page
+    let page = data[data[q] + local] & 511u;
+    for (var k = 0u; k < 8u; k++) {
+      let w = page * 2048u + k * 256u + li;
+      snap[w] = atomicLoad(&vram[w]);
+    }
+  }
+}
+
+// q: first version, versions, descriptor offset, base version
 // A descriptor is 1 << 31 | psm << 24 | unit index to read the local memory,
 // or 0 to copy the entry of the base version.
-@compute @workgroup_size(256)
-fn clut(@builtin(workgroup_id) wg: vec3u,
-    @builtin(local_invocation_index) li: u32) {
-  let n = wg.x;
+fn clut_version(q: u32, n: u32, li: u32) {
   for (var half = 0u; half < 2u; half++) {
     let e = li + half * 256u;
-    let d = data[P.a.z + n * 512u + e];
+    let d = data[data[q + 2u] + n * 512u + e];
     var value: u32;
     if ((d >> 31u) != 0u) {
       value = read_unit((d >> 24u) & 0x3fu, d & 0xffffffu, false);
     } else {
-      value = cluts[P.a.w * 512u + e];
+      value = cluts[data[q + 3u] * 512u + e];
     }
-    cluts[((P.a.x + n) & 2047u) * 512u + e] = value;
+    cluts[((data[q] + n) & 2047u) * 512u + e] = value;
   }
 }
 
-// ---- transfers ----
-
-// P.a: psm, bp, bw, x | y << 16
-// P.b: width, pixels, data offset, bits per pixel
-@compute @workgroup_size(256)
-fn upload(@builtin(global_invocation_id) g: vec3u) {
-  let w = P.b.x;
-  let n = g.x + g.y * 65535u * 256u;
-  if (n >= P.b.y) { return; }
-  let bits = P.b.w;
+// q: psm, bp, bw, x | y << 16, width, pixels, data offset, bits per pixel
+fn upload_pixel(q: u32, n: u32) {
+  let w = data[q + 4u];
+  if (n >= data[q + 5u]) { return; }
+  let at = data[q + 6u];
+  let bits = data[q + 7u];
   let bit = n * bits;
-  let lo = data[P.b.z + (bit >> 5u)];
+  let lo = data[at + (bit >> 5u)];
   var value = lo >> (bit & 31u);
   if ((bit & 31u) + bits > 32u) {
-    value |= data[P.b.z + (bit >> 5u) + 1u] << (32u - (bit & 31u));
+    value |= data[at + (bit >> 5u) + 1u] << (32u - (bit & 31u));
   }
   if (bits < 32u) { value &= (1u << bits) - 1u; }
-  let psm = P.a.x;
-  let pages = select(P.a.z, (P.a.z + 1u) >> 1u, x_bits(psm) == 7u);
-  let x = ((P.a.w & 0xffffu) + n % w) & 0x7ffu;
-  let y = ((P.a.w >> 16u) + n / w) & 0x7ffu;
-  write_unit(psm, unit_index(psm, P.a.y, pages, x, y), value);
+  let psm = data[q];
+  let bw = data[q + 2u];
+  let pages = select(bw, (bw + 1u) >> 1u, x_bits(psm) == 7u);
+  let xy = data[q + 3u];
+  let x = ((xy & 0xffffu) + n % w) & 0x7ffu;
+  let y = ((xy >> 16u) + n / w) & 0x7ffu;
+  write_unit(psm, unit_index(psm, data[q + 1u], pages, x, y), value);
 }
 
 fn read_snap(psm: u32, i: u32) -> u32 { return read_unit(psm, i, true); }
@@ -1423,16 +1452,5 @@ fn display(@builtin(global_invocation_id) g: vec3u) {
         (((raw >> 5u) & 31u) << 11u) | ((raw & 31u) << 3u);
   }
   snap[n] = pixel;
-}
-
-// P.a: page list offset, pages; one workgroup per page
-@compute @workgroup_size(256)
-fn snapshot(@builtin(workgroup_id) wg: vec3u,
-    @builtin(local_invocation_index) li: u32) {
-  let page = data[P.a.x + wg.x] & 511u;
-  for (var k = 0u; k < 8u; k++) {
-    let w = page * 2048u + k * 256u + li;
-    snap[w] = atomicLoad(&vram[w]);
-  }
 }
 ''';

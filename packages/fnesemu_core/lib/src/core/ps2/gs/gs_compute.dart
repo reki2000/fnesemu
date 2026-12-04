@@ -26,11 +26,14 @@ const _dataWords = 16 * 1024 * 1024;
 const _versions = 2048;
 
 // step kinds: the indices of the entry points in [_entryPoints]
-const _setup = 0, _raster = 1, _clut = 2, _upload = 3, _copy = 4, _snapshot = 5;
-const _bin = 6, _display = 7;
-const _entryPoints = [
-  'setup', 'raster', 'clut', 'upload', 'copy', 'snapshot', 'bin', 'display', //
-];
+const _setup = 0, _raster = 1, _pre = 2, _copy = 3, _bin = 4, _display = 5;
+const _entryPoints = ['setup', 'raster', 'pre', 'copy', 'bin', 'display'];
+
+// the kinds of the operations of a [_pre] step, which does the operations
+// that do not depend on each other in one dispatch
+const _opUpload = 0, _opClut = 1, _opSnapshot = 2;
+const _opNames = ['upload', 'clut', 'snapshot'];
+const _opWords = 10, _maxOps = 8192;
 
 // the binding that [_display] writes the pixels to: the snapshot, which no
 // step reads after the step that took it
@@ -159,6 +162,9 @@ class GsCompute implements GsResidentSink {
   /// counts of the work that is not done as on the hardware, for tools
   final unsupported = <String, int>{};
   final stepCounts = <String, int>{};
+
+  /// the operations that the [_pre] steps did, by kind
+  final opCounts = <String, int>{};
   int draws = 0, submits = 0;
 
   /// the milliseconds spent in runs, including the waits
@@ -361,6 +367,7 @@ class GsCompute implements GsResidentSink {
     _lastClutPage = -1;
     _groupReads.clear();
     _pendingReads.clear();
+    _clearPre();
     _batchCount = 0;
     _batchWrites.clear();
     _batchReads.clear();
@@ -387,6 +394,63 @@ class GsCompute implements GsResidentSink {
     _binUsed = 0;
     _groupBatches = 0;
     _groupPrims = 0;
+    _clearPre();
+  }
+
+  // ---- the operations before a batch ----
+
+  final _preTable = Uint32List(_maxOps * _opWords);
+  final _preWrites = _Pages(), _preReads = _Pages();
+  int _preCount = 0, _preGroups = 0;
+  bool _preClut = false;
+
+  void _clearPre() {
+    _preCount = 0;
+    _preGroups = 0;
+    _preClut = false;
+    _preWrites.clear();
+    _preReads.clear();
+  }
+
+  /// Adds an operation of [kind] on [groups] workgroups to the step that
+  /// runs before the next step of another kind. The operations of a step run
+  /// at once, so one that writes pages another reads or writes, or that
+  /// reads pages another writes, ends the step first. A CLUT group can read
+  /// the entries that an earlier group wrote, so it does too.
+  void _addPre(int kind, int groups, List<int> params,
+      {_Pages? writes, _Pages? reads}) {
+    if (groups == 0) return;
+    if (_preCount > 0 &&
+        (_preCount == _maxOps ||
+            kind == _opClut && _preClut ||
+            writes != null &&
+                (writes.meets(_preWrites) || writes.meets(_preReads)) ||
+            reads != null && reads.meets(_preWrites))) {
+      _flushPre();
+    }
+    final at = _preCount++ * _opWords;
+    _preTable[at] = _preGroups;
+    _preTable[at + 1] = kind;
+    _preTable.setRange(at + 2, at + 2 + params.length, params);
+    _preGroups += groups;
+    if (kind == _opClut) _preClut = true;
+    if (writes != null) _preWrites.addAll(writes);
+    if (reads != null) _preReads.addAll(reads);
+    _count(opCounts, _opNames[kind]);
+  }
+
+  /// Ends the step of the operations. There is always a step left for it
+  /// ([_step] keeps one).
+  void _flushPre() {
+    final count = _preCount;
+    if (count == 0) return;
+    final groups = _preGroups;
+    final n = count * _opWords;
+    _clearPre();
+    final at = _allocData(n);
+    _data.setRange(at, at + n, _preTable);
+    final x = groups < 65535 ? groups : 65535;
+    _rawStep(_pre, x, (groups + x - 1) ~/ x, [at, count, groups]);
   }
 
   /// Fills the step that bins the batches of the group and ends the group.
@@ -416,14 +480,21 @@ class GsCompute implements GsResidentSink {
     final at = _dataLength;
     _dataLength += words;
     // the open group of bins still needs room for its table
-    if (_dataLength + _groupBatches * 8 > _dataWords) {
+    if (_dataLength + _groupBatches * 8 + _preCount * _opWords > _dataWords) {
       throw StateError('data overflow');
     }
     return at;
   }
 
+  /// Adds a step after the pending operations. A step is kept free for the
+  /// operations that are still pending at a submit.
   void _step(int kind, int x, int y, List<int> params) {
-    if (_stepCount >= _maxSteps) _submit();
+    if (_stepCount + (_preCount > 0 ? 3 : 2) > _maxSteps) _submit();
+    _flushPre();
+    _rawStep(kind, x, y, params);
+  }
+
+  void _rawStep(int kind, int x, int y, List<int> params) {
     final k = _stepCount++;
     _steps
       ..[k * 4] = kind
@@ -443,7 +514,8 @@ class GsCompute implements GsResidentSink {
   }
 
   void _submit({bool wait = true}) {
-    if (_stepCount <= 1 && _primCount == 0) return;
+    if (_stepCount <= 1 && _primCount == 0 && _preCount == 0) return;
+    _flushPre();
     _closeBinGroup();
     _steps
       ..[0] = _setup
@@ -609,7 +681,8 @@ class GsCompute implements GsResidentSink {
     if (_groupCount == 0) return;
     final at = _allocData(_groupCount * 512);
     _data.setRange(at, at + _groupCount * 512, _descriptors);
-    _step(_clut, _groupCount, 1, [_groupFirst, _groupCount, at, _groupBase]);
+    _addPre(_opClut, _groupCount,
+        [_groupFirst, _groupCount, at, _groupBase], reads: _groupReads);
     _groupCount = 0;
     _group++;
     for (var i = 0; i < _groupEntryCount; i++) {
@@ -649,7 +722,8 @@ class GsCompute implements GsResidentSink {
       final pages = _batchSnap.pages.toList();
       final at = _allocData(pages.length);
       _data.setAll(at, pages);
-      _step(_snapshot, pages.length, 1, [at, pages.length]);
+      _addPre(_opSnapshot, pages.length, [at, pages.length],
+          reads: _batchSnap);
     }
     final frame = _batchFrame, zbuf = _batchZ;
     final fbp = (frame & 0x1ff) * 32, fbw = frame >> 16 & 0x3f;
@@ -666,14 +740,17 @@ class GsCompute implements GsResidentSink {
     if (binned) {
       // the bin step and the raster of the batch stay in one submit
       // and the table of the group fits in the data with some room left
-      if (_stepCount + 2 > _maxSteps ||
-          _dataLength + (_groupBatches + 1) * 8 > _dataWords - 4096) {
+      if (_stepCount + 6 > _maxSteps ||
+          _dataLength + (_groupBatches + 1) * 8 + _preCount * _opWords >
+              _dataWords - 4096) {
         _submit();
       }
       if (_binUsed + size > _binWords) _closeBinGroup();
       if (_binSlot < 0) {
+        // the operations before the batch come first, so the slot is known
+        _flushPre();
         _binSlot = _stepCount;
-        _step(_bin, 0, 1, [0]);
+        _rawStep(_bin, 0, 1, [0]);
       }
       final e = _groupBatches++ * 8;
       _binTable
@@ -1277,10 +1354,10 @@ class GsCompute implements GsResidentSink {
     _markWrapped(writes, _uploadPsm, _uploadBp, _uploadBw, _uploadX, _uploadY,
         _uploadW, rows);
     _beforeWrite(writes, null);
-    _linearStep(_upload, n, [
+    _addPre(_opUpload, (n + 255) >> 8, [
       _uploadPsm, _uploadBp, _uploadBw, _uploadX | _uploadY << 16, //
       _uploadW, n, _uploadAt, _uploadBits,
-    ]);
+    ], writes: writes);
     if (n < total) _count(unsupported, 'partial upload');
   }
 
@@ -1321,7 +1398,7 @@ class GsCompute implements GsResidentSink {
     final pages = reads.pages.toList();
     final at = _allocData(pages.length);
     _data.setAll(at, pages);
-    _step(_snapshot, pages.length, 1, [at, pages.length]);
+    _addPre(_opSnapshot, pages.length, [at, pages.length], reads: reads);
     _linearStep(_copy, w * h, [
       spsm, sbp, sbw, sx | sy << 16, //
       dpsm, dbp, dbw, dx | dy << 16,
