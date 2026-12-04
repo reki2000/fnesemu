@@ -289,6 +289,45 @@ void main() {
     expect(bulkIo.vif1.mark, refIo.vif1.mark);
   });
 
+  aggCase('uniform masked UNPACK fast path matches quad-by-quad put', () {
+    final refIo = EeIo(Ps2Bus());
+    final bulkIo = EeIo(Ps2Bus());
+    for (final io in [refIo, bulkIo]) {
+      for (var i = 0; i < 64; i++) {
+        io.vu1.data[i] = 0x55aa0000 + i;
+      }
+    }
+    // STROW, STCOL, STMASK (m0=data, m1=row, m2=col, m3=skip -> 0xe4 = 0b11_10_01_00),
+    // STCYCL wl=1 cl=1, masked V3-16 signed (cmd=0x79) and V2-8 signed (cmd=0x76).
+    final words = Uint32List.fromList([
+      0x30000000, 0x11111111, 0x22222222, 0x33333333, 0x44444444,
+      0x31000000, 0xaaaa0000, 0xbbbb0001, 0xcccc0002, 0xdddd0003,
+      0x20000000, 0xe4e4e4e4,
+      0x01000101,
+      0x79020000, 0xfff00010, 0x80007fff, 0x0001ffff,
+      0x76020004, 0x80ff01fe,
+      0x00000000, 0x00000000,
+    ]);
+    final quads = words.length >> 2;
+    for (var q = 0; q < quads; q++) {
+      final i = q * 4;
+      refIo.vif1.put(
+        words[i] | (words[i + 1] << 32),
+        words[i + 2] | (words[i + 3] << 32),
+      );
+    }
+    expect(bulkIo.vif1.putQuads(words, 0, quads), quads);
+    expect(bulkIo.vu1.data, refIo.vu1.data);
+    // Verify specific lanes: x=data, y=row[1], z=col[0], w=unchanged (skip).
+    expect(bulkIo.vu1.data[0], 0x00000010);
+    expect(bulkIo.vu1.data[1], 0x22222222);
+    expect(bulkIo.vu1.data[2], 0xaaaa0000);
+    expect(bulkIo.vu1.data[3], 0x55aa0003);
+    expect(bulkIo.vu1.data[4], 0xffff8000);
+    expect(bulkIo.vu1.data[16], 0xfffffffe);
+    expect(bulkIo.vu1.data[19], 0x55aa0013);
+  });
+
   const chunkCount = 1;
   final chunkSize = (aggCases.length + chunkCount - 1) ~/ chunkCount;
   for (var part = 0; part < chunkCount; part++) {
