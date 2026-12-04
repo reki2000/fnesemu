@@ -573,20 +573,14 @@ final class R5900Translator {
       final ucab = b.eq(b.shrU(address, _c(28)), _c(3));
       mapped = b.select(ucab, b.and(address, _c(0x0fffffff)), mapped);
     }
-    final segment = b.shrU(mapped, _c(29));
-    final allowed = b.and(b.shrU(_c(0x33), segment), _c(1));
-    var bad = b.eq(allowed, _c(0));
-    bad = b.or(
-        bad,
-        b.eq(b.and(address, _c(0x1fffffff & ~(Ps2Bus.scratchSize - 1))),
-            _c(scratchAlias)));
-    if (_ucab) {
-      bad = b.or(
-          bad,
-          b.eq(b.and(address, _c(~(Ps2Bus.scratchSize - 1))),
-              _c(0x30000000 | scratchAlias)));
-    }
-    if (size > 1) bad = b.or(bad, b.ne(b.and(address, _c(size - 1)), _c(0)));
+    // Segments 0, 1, 4 and 5 (0x33) are exactly the addresses with bit 30
+    // clear. Both scratchpad remapping and UCAB preserve the low 14 bits,
+    // so segment and alignment checks combine into one mask.
+    var bad = b.ne(b.and(mapped, _c(0x40000000 | (size - 1))), _c(0));
+    final aliasHit = b.eq(
+        b.and(mapped, _c(0x1fffffff & ~(Ps2Bus.scratchSize - 1))),
+        _c(scratchAlias));
+    bad = b.or(bad, b.and(aliasHit, b.eq(scratch, _c(0))));
     b.exitIf(bad, exit);
     return mapped;
   }
