@@ -8,14 +8,12 @@ import 'vu_context.dart';
 /// Translates VU micro code into IR blocks, pair by pair, with the timing
 /// of the interpreter ([Vu.step]).
 ///
-/// A block starts at a pair boundary (see [Vu.atPairBoundary]) and ends
-/// after the delay slot of a branch, after the pair that follows an end
-/// bit, or before a pair it does not translate. A pair whose XGKICK or end
-/// bit takes effect after the next pair is translated only together with
-/// that pair. After a conditional branch to the start of the block, the
-/// block runs the loop once more, and after a forward one it goes on with
-/// the next pair, while there is room; the other way leaves through a side
-/// exit that writes back the state.
+/// A block starts at a pair boundary (see [Vu.atPairBoundary]). It can
+/// follow static branches after their delay slots, with a side exit for
+/// the other path of a conditional branch. It ends at an indirect branch,
+/// at the end of a program, or before a pair it cannot include. A pair
+/// whose XGKICK or end bit takes effect after the next pair is translated
+/// only together with that pair.
 ///
 /// The VF registers, the accumulator, the VI registers and the ready
 /// cycles are kept in values while a block runs and written back at its
@@ -62,6 +60,7 @@ final class VuTranslator {
   final int microBase;
   final int kickHelper, topHelper, itopHelper;
   final int maxPairs;
+  final bool traceStaticBranches;
 
   /// whether the runtime has the vector operations ([JitRuntime.vectors])
   final bool vectors;
@@ -78,6 +77,7 @@ final class VuTranslator {
       required this.topHelper,
       required this.itopHelper,
       this.maxPairs = defaultMaxPairs,
+      this.traceStaticBranches = false,
       this.vectors = false});
 
   late IrBuilder b;
@@ -203,23 +203,26 @@ final class VuTranslator {
         // the pair after an XGKICK must not need one more pair itself
         if (!branch && !ending && _isKick(nlo, nhi)) break;
       }
-      if (!_guarded.contains(at)) _guard(at, lo, hi);
+      _guard(at, lo, hi);
       if (branch) {
+        final kickPending = _kickPrevious != null;
         final term = _branch(at, lo);
-        if (!_guarded.contains(next)) _guard(next, nlo, nhi);
+        _guard(next, nlo, nhi);
         _pair(next, nlo, nhi);
-        if (term is IrBranch && _continues(pc, at, term)) {
-          // A loop to the start of the block runs again in the block, and
-          // a forward branch continues with the next pair; the other way
-          // leaves the block.
-          final loop = term.pcTrue == pc;
-          b.exitIf(
-              loop ? b.eq(term.cond, _c(0)) : term.cond,
-              IrExit(reasonEnd, loop ? term.pcFalse : term.pcTrue,
-                  tag: tag,
-                  link: true, spent: _p, stores: _exitStores()));
-          if (loop) _iterations++;
-          at = loop ? pc : term.pcFalse;
+        // Keep the boundary if the branch pair delivered a pending kick.
+        final follow = kickPending ? null : _continuation(pc, at, lo, term);
+        if (follow != null) {
+          if (term is IrBranch && term.pcTrue != term.pcFalse) {
+            final taken = follow == term.pcTrue;
+            _commitAgedFlags();
+            b.exitIf(
+                taken ? b.eq(term.cond, _c(0)) : term.cond,
+                IrExit(reasonEnd, taken ? term.pcFalse : term.pcTrue,
+                    tag: tag,
+                    link: true, spent: _p, stores: _exitStores()));
+            if (follow == pc) _iterations++;
+          }
+          at = follow;
           continue;
         }
         _flush();
@@ -256,6 +259,7 @@ final class VuTranslator {
     _ready.fillRange(0, 128, null);
     _readyDirty.fillRange(0, 128, false);
     _readyPair.fillRange(0, 128, -1);
+    _waitedReady.clear();
     _offsets.clear();
     _cycles = b.ctxLoad(VuCtx.cycles, type: IrType.i64);
     _i = null;
@@ -273,17 +277,35 @@ final class VuTranslator {
     _iterations = 1;
   }
 
-  /// whether the block goes on after the conditional branch [term] at
-  /// [at], in a block that starts at [start]
-  bool _continues(int start, int at, IrBranch term) {
-    if (term.pcTrue == start) {
-      // one more time through the loop
-      final pairs = _p ~/ _iterations;
-      return _p + pairs <= maxPairs &&
-          b.length + b.length ~/ _iterations <= _valueLimit &&
-          b.vectors + b.vectors ~/ _iterations <= _vectorLimit;
+  /// Chooses the next pair of the trace. Prefer the taken path of a
+  /// backward branch and the fall-through of a forward branch.
+  int? _continuation(int start, int at, int lower, IrTerm term) {
+    if (_p + 2 > maxPairs || _full) return null;
+    final int next;
+    switch (term) {
+      case IrJump(:final pc) when traceStaticBranches:
+        next = pc;
+      case IrBranch(:final pcTrue, :final pcFalse):
+        if (pcTrue == start) {
+          // Leave room for another lap of the loop at the entry.
+          if (_p + _p ~/ _iterations > maxPairs ||
+              b.length + b.length ~/ _iterations > _valueLimit ||
+              b.vectors + b.vectors ~/ _iterations > _vectorLimit) {
+            return null;
+          }
+          next = pcTrue;
+        } else if (traceStaticBranches) {
+          next = lower & 0x400 != 0 ? pcTrue : pcFalse;
+        } else if (pcTrue > at) {
+          next = pcFalse;
+        } else {
+          return null;
+        }
+      default:
+        return null;
     }
-    return term.pcTrue > at && _p + 2 <= maxPairs && !_full;
+    final (lo, hi) = _words(next);
+    return _supported(lo, hi) ? next : null;
   }
 
   /// the pairs of the block that have code guards, and the times the
@@ -292,7 +314,7 @@ final class VuTranslator {
   int _iterations = 1;
 
   void _guard(int pc, int lo, int hi) {
-    _guarded.add(pc);
+    if (!_guarded.add(pc)) return;
     b.guard(microBase + pc * 8, lo);
     b.guard(microBase + pc * 8 + 4, hi);
   }
@@ -341,12 +363,15 @@ final class VuTranslator {
     return false;
   }
 
+  // On this path the issue clock stays at or above any SSA ready value
+  // already waited for. A later write supplies a different ready value.
+  final _waitedReady = <IrValue>{};
+
   /// Translates the pair at [pc], as [Vu.step] runs it.
   void _pair(int pc, int lo, int hi) {
     final iBit = hi >>> 31 != 0;
     final stall = Vu.decodeStall(hi, lo);
     var t = _cycles;
-    final seen = <IrValue>{};
     for (var g = stall & Vu.stallGroups; g != 0; g >>= 9) {
       final reg = g & 31, fields = (g >> 5) & 15;
       for (var c = 0; c < 4; c++) {
@@ -354,7 +379,7 @@ final class VuTranslator {
         final k = reg * 4 + c;
         if (_p - _readyPair[k] >= _latency) continue;
         final r = _readyOf(k);
-        if (seen.add(r)) t = _max64(t, r);
+        if (_waitedReady.add(r)) t = _max64(t, r);
       }
     }
     if (stall & Vu.stallQ != 0) t = _waitFor(_qUnit, t);
@@ -1358,6 +1383,17 @@ final class VuTranslator {
   /// whether the flag result [f] is visible from this pair on for sure
   bool _aged(_Flag f) => _p - f.pair >= _latency;
 
+  /// Folds the same matured flags for a side exit and its continuation.
+  /// Both paths have already issued the delay slot.
+  void _commitAgedFlags() {
+    _loadSlots();
+    var count = 0;
+    while (count < _flags.length && _aged(_flags[count])) {
+      _applyReadyFlag(_flags[count++]);
+    }
+    _flags.removeRange(0, count);
+  }
+
   /// Applies the flag results visible at [_issued], in order, as the
   /// interpreter does at the start of a pair. A result applied here is
   /// marked as gone in its slot.
@@ -1365,14 +1401,14 @@ final class VuTranslator {
     _loadSlots();
     for (final f in List.of(_flags)) {
       if (_aged(f)) {
-        _apply(f, f.consumed ? b.ne(f.ready, _c64(VuCtx.flagNone)) : null);
+        _applyReadyFlag(f);
         _flags.remove(f);
       } else {
         switch (_before(_issued, f.ready)) {
           case true:
             break; // not visible yet
           case false:
-            _apply(f, f.consumed ? b.ne(f.ready, _c64(VuCtx.flagNone)) : null);
+            _applyReadyFlag(f);
             _flags.remove(f);
           case null:
             final visible = b.eq(b.ltS(_issued, f.ready), _c(0));
@@ -1382,6 +1418,13 @@ final class VuTranslator {
         }
       }
     }
+  }
+
+  /// Applies an aged or visible flag if the slot still has a result.
+  void _applyReadyFlag(_Flag f) {
+    final present =
+        f.mayBeEmpty ? b.ne(f.ready, _c64(VuCtx.flagNone)) : null;
+    _apply(f, present);
   }
 
   /// Applies the result [f] when [when] is not 0, or always for null.
@@ -1431,7 +1474,7 @@ final class VuTranslator {
             -1 - from,
             slot: true);
         if (_aged(f)) {
-          _apply(f, b.ne(f.ready, _c64(VuCtx.flagNone)));
+          _applyReadyFlag(f);
         } else {
           slots[from + _p] = f;
         }
@@ -1439,7 +1482,7 @@ final class VuTranslator {
     }
     for (final f in _flags) {
       if (_aged(f)) {
-        _apply(f, f.consumed ? b.ne(f.ready, _c64(VuCtx.flagNone)) : null);
+        _applyReadyFlag(f);
       } else {
         slots[_p - 1 - f.pair] = f;
       }
@@ -1447,8 +1490,11 @@ final class VuTranslator {
     for (var k = 0; k < VuCtx.flagSlots; k++) {
       final f = slots[k];
       _store(VuCtx.flagReady + 2 * k, f?.ready ?? _c64(VuCtx.flagNone));
-      _store(VuCtx.flagMac + k, f?.mac ?? _c(-1));
-      _store(VuCtx.flagClip + k, f?.clip ?? _c(-1));
+      // An empty slot's ready sentinel hides the previous payload.
+      if (f != null) {
+        _store(VuCtx.flagMac + k, f.mac ?? _c(-1));
+        _store(VuCtx.flagClip + k, f.clip ?? _c(-1));
+      }
     }
     if (_flagsDirty) {
       if (_mac != null) _store(VuCtx.mac, _mac!);
@@ -1532,11 +1578,13 @@ final class _Flag {
   final int pair;
   final bool slot;
 
-  /// whether [ready] may already be [VuCtx.flagNone]
-  bool consumed;
+  /// whether a conditional application may have cleared [ready]
+  bool consumed = false;
 
-  _Flag(this.ready, this.mac, this.clip, this.pair, {required this.slot})
-      : consumed = slot;
+  /// Empty context slots can keep their previous MAC and CLIP payload.
+  bool get mayBeEmpty => slot || consumed;
+
+  _Flag(this.ready, this.mac, this.clip, this.pair, {required this.slot});
 }
 
 /// a unit whose result comes some cycles after its operation (the

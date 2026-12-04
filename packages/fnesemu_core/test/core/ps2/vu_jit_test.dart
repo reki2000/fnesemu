@@ -1,8 +1,11 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fnesemu_core/src/core/ps2/jit/vu_context.dart';
 import 'package:fnesemu_core/src/core/ps2/jit/vu_jit.dart';
+import 'package:fnesemu_core/src/core/ps2/jit/vu_translator.dart';
 import 'package:fnesemu_core/src/core/ps2/vu.dart';
+import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 
 const _upperNop = 0x000002ff, _lowerNop = 0x8000033c;
@@ -299,8 +302,286 @@ void _compare(int seed, {required bool native, int index = 1}) {
   jit.dispose();
 }
 
+void _writePairs(Vu vu, List<(int, int)> pairs) {
+  for (final (i, (lo, hi)) in pairs.indexed) {
+    vu.writeMicro(i * 2, lo);
+    vu.writeMicro(i * 2 + 1, hi);
+  }
+}
+
 void main() {
   for (final native in [false, true]) {
+    test('static branches carry link and delay slot values ($native)', () {
+      final jit = VuJit.create(native: native, compileThreshold: 1);
+      if (jit == null) {
+        markTestSkipped('no recompiler on this host');
+        return;
+      }
+      addTearDown(jit.dispose);
+      final reference = Vu(1), compiled = jit.newVu();
+      final blocks = <IrBlock>[];
+      jit.driver.onInstall = blocks.add;
+      const pairs = [
+        (0x21 << 25 | 6 << 16 | 3, _upperNop), // BAL to pair 4
+        (0x08 << 25 | 7 << 16 | 6 << 11 | 1, _upperNop),
+        (_lowerNop, 0x30),
+        (_lowerNop, _upperNop),
+        (0x20 << 25 | 3, _upperNop), // B to pair 8
+        (0x08 << 25 | 8 << 16 | 7 << 11 | 1, _upperNop),
+        (_lowerNop, 0x30),
+        (_lowerNop, _upperNop),
+        (0x08 << 25 | 9 << 16 | 8 << 11 | 1, _upperNop | 1 << 30),
+        (_lowerNop, _upperNop),
+      ];
+      for (final vu in [reference, compiled]) {
+        _writePairs(vu, pairs);
+        vu.start(0);
+      }
+      final block = blocks.single;
+      expect(block.cost, 6);
+      expect(block.term, isA<IrExitTerm>());
+      expect(block.guards.map((g) => g.addr), unorderedEquals([
+        for (final pair in [0, 1, 4, 5, 8, 9]) ...[
+          VuJit.microBase + pair * 8,
+          VuJit.microBase + pair * 8 + 4,
+        ],
+      ]));
+      expect(compiled.vi.sublist(6, 10), [2, 3, 4, 5]);
+      expect(_differences(_state(compiled, []), _state(reference, [])), isEmpty);
+
+      // Force the old tag so only the guards can detect a changed target.
+      compiled.writeMicro(8 * 2, pairs[8].$1 ^ 1);
+      jit.rt.ctx[JitCtx.budget] = 1;
+      expect(jit.rt.run(0, block.tag), JitReason.invalid);
+      expect(jit.rt.exitPc, 0);
+    });
+
+    test('an internal loop preserves delayed writes and flags ($native)', () {
+      final jit = VuJit.create(native: native, compileThreshold: 1);
+      if (jit == null) {
+        markTestSkipped('no recompiler on this host');
+        return;
+      }
+      addTearDown(jit.dispose);
+      final ready = Int64List(128);
+      final reference = Vu(1, vfReady: ready);
+      final compiled = jit.newVu();
+      final blocks = <IrBlock>[];
+      jit.driver.onInstall = blocks.add;
+
+      const add = 15 << 21 | 1 << 16 | 2 << 11 | 2 << 6 | 0x28;
+      const sub = 8 << 21 | 2 << 16 | 1 << 11 | 3 << 6 | 0x2c;
+      const readMac = 0x1a << 25 | 4 << 16 | 5 << 11;
+      const dec = 0x09 << 25 | 14 << 16 | 14 << 11 | 1;
+      const branch = 0x29 << 25 | 14 << 16 | 0x7f8;
+      const delay = 0x08 << 25 | 6 << 16 | 6 << 11 | 1;
+      const pairs = [
+        (_lowerNop, _upperNop), // preheader
+        (_lowerNop, add), // loop header
+        (_lowerNop, sub),
+        (_lowerNop, _upperNop),
+        (_lowerNop, _upperNop),
+        (readMac, _upperNop),
+        (_lowerNop, _upperNop),
+        (dec, _upperNop),
+        (branch, _upperNop),
+        (delay, sub),
+        (readMac, _upperNop | 1 << 30),
+        (_lowerNop, _upperNop),
+      ];
+      for (final vu in [reference, compiled]) {
+        vu.cycles = 1 << 33;
+        _writePairs(vu, pairs);
+      }
+      for (final (iterations, limit) in [(3, 512), (20, 150), (20, 512)]) {
+        for (final vu in [reference, compiled]) {
+          vu.vf.fillRange(4, 8, 0x3f800000);
+          vu.vf.fillRange(8, 16, 0);
+          vu.vi[5] = 0xffff;
+          vu.vi[6] = 0;
+          vu.vi[14] = iterations;
+          vu.start(0, maxPairs: limit);
+        }
+        expect(_differences(_state(compiled, []), _state(reference, [])),
+            isEmpty, reason: 'iterations $iterations, limit $limit');
+        expect(compiled.running, reference.running);
+        expect(jit.ready, orderedEquals(ready));
+        if (limit < 1 + 9 * iterations + 2) {
+          expect(jit.lastPairs, limit);
+        } else {
+          expect(compiled.vi[6], iterations);
+        }
+      }
+      final entry = blocks.first;
+      expect(entry.pc, 0);
+      expect(entry.exits.where((e) => e.pc == 10).map((e) => e.spent),
+          containsAll([10, 19, 28]));
+      expect(entry.cost, lessThanOrEqualTo(VuTranslator.defaultMaxPairs));
+    });
+
+    test('a conditional side exit uses the pre-delay condition ($native)', () {
+      final jit = VuJit.create(native: native, compileThreshold: 1);
+      if (jit == null) {
+        markTestSkipped('no recompiler on this host');
+        return;
+      }
+      addTearDown(jit.dispose);
+      final reference = Vu(1), compiled = jit.newVu();
+      final blocks = <IrBlock>[];
+      jit.driver.onInstall = blocks.add;
+      const kick = 0x80000000 | 0x6fc;
+      const store = 0x05 << 25 | 8 << 21 | 2 << 16;
+      const pairs = [
+        (0x29 << 25 | 1 << 16 | 5, _upperNop), // IBNE to pair 6
+        (0x08 << 25 | 1 << 16, _upperNop), // clears the tested register
+        (kick, _upperNop),
+        (store, _upperNop),
+        (_lowerNop, _upperNop | 1 << 30),
+        (_lowerNop, _upperNop),
+        (0x08 << 25 | 3 << 16 | 1 << 11 | 7, _upperNop | 1 << 30),
+        (_lowerNop, _upperNop),
+      ];
+      final referenceKicks = <int>[], compiledKicks = <int>[];
+      reference.onXgkick = (q) => referenceKicks.add(reference.data[q * 4]);
+      compiled.onXgkick = (q) => compiledKicks.add(compiled.data[q * 4]);
+      for (final vu in [reference, compiled]) {
+        _writePairs(vu, pairs);
+        vu.vi[1] = 1;
+        vu.vi[2] = 0xabcd;
+      }
+      compiled.exportPipeline(jit.rt.ctx);
+      expect(jit.driver.runBudgeted(0, 0, 1), JitReason.budget);
+      expect(jit.driver.lastClocks, 2);
+      expect(jit.rt.exitPc, 6);
+      expect(compiled.vi[1], 0);
+      expect(compiledKicks, isEmpty);
+      expect(blocks.first.exits.single.spent, 2);
+
+      // Exercise both paths normally after clearing the synthetic entry.
+      jit.driver.reset();
+      for (final take in [true, false]) {
+        for (final vu in [reference, compiled]) {
+          vu.cycles = 0;
+          vu.vi[1] = take ? 1 : 0;
+          vu.vi[3] = 0;
+          vu.start(0);
+        }
+        expect(compiled.vi[3], take ? 7 : 0);
+        expect(_differences(_state(compiled, []), _state(reference, [])), isEmpty);
+        expect(compiledKicks, take ? isEmpty : [0xabcd]);
+        expect(compiledKicks, referenceKicks);
+      }
+    });
+
+    test('indirect branches and untranslated targets keep boundaries ($native)',
+        () {
+      final jit = VuJit.create(native: native, compileThreshold: 1);
+      if (jit == null) {
+        markTestSkipped('no recompiler on this host');
+        return;
+      }
+      addTearDown(jit.dispose);
+      final reference = Vu(1), compiled = jit.newVu();
+      final blocks = <IrBlock>[];
+      jit.driver.onInstall = blocks.add;
+      const nop = (_lowerNop, _upperNop);
+      const esin = 0x80000000 | 1 << 11 | 0x1f << 6 | 0x3c;
+      const waitP = 0x80000000 | 0x1e << 6 | 0x3f;
+      const pairs = [
+        (0x20 << 25 | 3, _upperNop), // B to pair 4
+        nop, nop, nop,
+        (0x25 << 25 | 1 << 16 | 1 << 11, _upperNop), // JALR via vi1
+        (0x08 << 25 | 2 << 16 | 1 << 11 | 1, _upperNop),
+        nop, nop, nop,
+        (0x20 << 25 | 2, _upperNop), // B to the untranslated target
+        nop, nop,
+        (esin, _upperNop),
+        (waitP, _upperNop | 1 << 30),
+        nop,
+      ];
+      for (final vu in [reference, compiled]) {
+        _writePairs(vu, pairs);
+        vu.vi[1] = 9;
+        vu.vf[4] = 0x3f800000;
+        vu.start(0);
+      }
+      final entry = blocks.first;
+      expect(entry.cost, 4);
+      expect(entry.term, isA<IrJumpDyn>());
+      final jump = blocks.singleWhere((block) => block.pc == 9);
+      expect((jump.term as IrJump).pc, 12);
+      expect(jump.cost, 2);
+      expect(jit.driver.isFallback(12, entry.tag), isTrue);
+      expect(compiled.vi.sublist(1, 3), [6, 7]);
+      expect(_differences(_state(compiled, []), _state(reference, [])), isEmpty);
+    });
+
+    test('empty flag slots ignore stale MAC and CLIP payloads ($native)', () {
+      final jit = VuJit.create(native: native, compileThreshold: 1);
+      if (jit == null) {
+        markTestSkipped('no recompiler on this host');
+        return;
+      }
+      addTearDown(jit.dispose);
+      final compiled = jit.newVu(), reference = Vu(1);
+      // Indirect jumps keep the blocks separate.
+      const jump1 = 0x24 << 25 | 1 << 11;
+      const jump2 = 0x24 << 25 | 2 << 11;
+      const clip = 2 << 16 | 1 << 11 | 7 << 6 | 0x3f;
+      const sub = 8 << 21 | 1 << 16 | 1 << 11 | 3 << 6 | 0x2c;
+      const add = 15 << 21 | 2 << 16 | 2 << 11 | 3 << 6 | 0x28;
+      const readMac = 0x1b << 25 | 4 << 16;
+      const readClip = 0x1c << 25 | 5 << 16;
+      const pairs = [
+        (jump1, clip),
+        (_lowerNop, sub),
+        (_lowerNop, add),
+        (_lowerNop, _upperNop),
+        (_lowerNop, _upperNop),
+        (_lowerNop, _upperNop),
+        (jump2, _upperNop),
+        (_lowerNop, _upperNop),
+        (_lowerNop, _upperNop),
+        (_lowerNop, _upperNop),
+        (_lowerNop, _upperNop),
+        (_lowerNop, _upperNop),
+        (readMac, _upperNop),
+        (readClip, _upperNop),
+        (_lowerNop, _upperNop | 1 << 30),
+        (_lowerNop, _upperNop),
+      ];
+      for (final vu in [compiled, reference]) {
+        vu.vf.fillRange(4, 8, 0x40000000);
+        vu.vf.fillRange(8, 12, 0x3f800000);
+        vu.vi[1] = 2;
+        vu.vi[2] = 8;
+        _writePairs(vu, pairs);
+      }
+      final ctx = jit.rt.ctx;
+      compiled.exportPipeline(ctx);
+      jit.driver.runBudgeted(0, 0, 1);
+      expect(jit.rt.exitPc, 2);
+      expect(ctx[VuCtx.flagMac], 8);
+      expect(ctx[VuCtx.flagClip + 1], 0x15);
+
+      jit.driver.runBudgeted(2, 0, 1);
+      expect(jit.rt.exitPc, 8);
+      for (final k in [0, 1]) {
+        final word = VuCtx.flagReady + k * 2;
+        expect(ctx[word] | ctx[word + 1] << 32, VuCtx.flagNone);
+      }
+      expect(ctx[VuCtx.flagMac], 8);
+      expect(ctx[VuCtx.flagClip + 1], 0x15);
+
+      expect(jit.driver.runBudgeted(8, 0, 16), VuTranslator.reasonEnd);
+      compiled.importPipeline(ctx, jit.rt.exitPc);
+      compiled.settlePipeline();
+      reference.start(0);
+      expect(compiled.vi[4], 0);
+      expect(compiled.vi[5], 0x15);
+      expect(_differences(_state(compiled, []), _state(reference, [])), isEmpty);
+    });
+
     for (final index in [0, 1]) {
       test('VU$index local memory wraps and preserves lanes (native: $native)',
           () {
