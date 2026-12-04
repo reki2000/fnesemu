@@ -553,10 +553,10 @@ void main() {
         b.ctxStore(12, live);
         final block = optimizeIrBlock(
             b.finish(const IrExitTerm(IrExit(JitReason.user, 0x108)), cost: 3));
-        final tail = X64Allocation(block).exitTails.entries.single;
-        expect(block.insts[tail.key].op, IrOp.exitIf);
-        expect(block.insts[tail.value].op, IrOp.ctxLoad);
-        expect(block.insts[tail.value].imm, 10);
+        final deferred = X64Allocation(block).exitValues.entries.single;
+        expect(block.insts[deferred.key].op, IrOp.exitIf);
+        expect(block.insts[deferred.value.first].op, IrOp.ctxLoad);
+        expect(block.insts[deferred.value.first].imm, 10);
         env.rt.install(block);
         for (final take in [false, true]) {
           env.ctx[8] = take ? 1 : 0;
@@ -566,6 +566,97 @@ void main() {
           expect(env.rt.exitPc, take ? 0x104 : 0x108);
           expect(env.ctx[JitCtx.budget], take ? 9 : 7);
           expect(env.ctx[12], take ? 0x56780004 : 0x20004);
+        }
+      });
+
+      test('interleaved exit calculations reduce main path spills', () {
+        if (factory == null) return;
+        (IrBlock, List<IrValue>, IrValue, IrValue) build(bool defer) {
+          final b = IrBuilder(0x100);
+          final kept = b.ctxLoad(9);
+          final raw = b.ctxLoad(10);
+          final high = b.shl(raw, b.c32(16));
+          final hot = [for (var i = 0; i < 7; i++) b.ctxLoad(16 + i)];
+          final limit = b.ltU(raw, b.c32(16));
+          final selected = b.select(limit, high, b.c32(0));
+          final packed = b.or(selected, b.zext16(kept));
+          b.exitIf(b.ne(hot.first, b.c32(0)), IrExit(JitReason.user, 0x104,
+              spent: 1, stores: [(12, packed), (13, kept)], deferStores: defer));
+          for (var i = 0; i < hot.length; i++) {
+            b.ctxStore(32 + i, hot[i]);
+          }
+          b.ctxStore(13, kept);
+          return (
+            b.finish(const IrExitTerm(IrExit(JitReason.user, 0x108)), cost: 3),
+            [kept, ...hot],
+            high,
+            packed,
+          );
+        }
+
+        final (block, hot, high, packed) = build(true);
+        final (baseline, _, _, _) = build(false);
+        for (final win64 in [false, true]) {
+          final alloc = X64Allocation(block, win64: win64);
+          final original = X64Allocation(baseline, win64: win64);
+          final exit = alloc.exitValues.entries.single;
+          expect(high.index, lessThan(hot.last.index));
+          expect(exit.value, containsAll([high.index, packed.index]));
+          expect(exit.value, isNot(contains(hot.first.index)));
+          int spills(X64Allocation a) =>
+              hot.where((v) => a.registers[v.index] < 0).length;
+          expect(spills(alloc), lessThan(spills(original)));
+        }
+
+        env.rt.install(block);
+        for (final (take, raw) in [(false, 7), (true, 7), (true, 16)]) {
+          env.ctx[9] = 0x12345678;
+          env.ctx[10] = raw;
+          env.ctx[12] = env.ctx[13] = 0;
+          for (var i = 0; i < 7; i++) {
+            env.ctx[16 + i] = i == 0 ? (take ? 1 : 0) : i;
+            env.ctx[32 + i] = 0xff;
+          }
+          run(0x100, budget: 10);
+          expect(env.rt.exitPc, take ? 0x104 : 0x108);
+          expect(env.ctx[JitCtx.budget], take ? 9 : 7);
+          expect(env.ctx[13], 0x12345678);
+          expect(env.ctx[12], !take ? 0 : raw < 16 ? 0x75678 : 0x5678);
+          expect(env.ctx.sublist(32, 39), take
+              ? List<int>.filled(7, 0xff)
+              : [0, 1, 2, 3, 4, 5, 6]);
+        }
+      });
+
+      test('deferred packing keeps reads before context changes', () {
+        if (factory == null) return;
+        for (final viaHelper in [false, true]) {
+          final b = IrBuilder(0x100);
+          final old = b.ctxLoad(9, type: IrType.i64);
+          final high = b.trunc32(b.shrU(old, b.c32(32)));
+          if (viaHelper) {
+            final helper = env.rt.addHelper((word, value, _) {
+              env.ctx[word] = value;
+              return 0;
+            });
+            b.call(helper, b.c32(10), b.c32(0x1234), b.c32(0));
+          } else {
+            b.ctxStore(10, b.c32(0x1234));
+          }
+          b.exitIf(b.ctxLoad(8), IrExit(JitReason.user, 0x104,
+              stores: [(12, high)], deferStores: true));
+          final block =
+              b.finish(const IrExitTerm(IrExit(JitReason.user, 0x108)), cost: 1);
+          final alloc = X64Allocation(block);
+          expect(alloc.exitOwners[old.index], -1);
+          expect(alloc.exitOwners[high.index], greaterThan(high.index));
+          if (viaHelper) expect(alloc.registers[old.index], -1);
+          env.rt.install(block);
+          env.ctx[8] = 1;
+          env.ctx[10] = 0xabcd;
+          run(0x100);
+          expect(env.ctx[10], 0x1234);
+          expect(env.ctx[12], 0xabcd);
         }
       });
 
@@ -581,7 +672,7 @@ void main() {
         final block = optimizeIrBlock(
             b.finish(const IrExitTerm(IrExit(JitReason.user, 0x108)), cost: 2));
         expect(block.insts.where((i) => i.op == IrOp.exitIf), hasLength(2));
-        expect(X64Allocation(block).exitTails, isEmpty);
+        expect(X64Allocation(block).exitValues, isEmpty);
         env.rt.install(block);
         env.ctx[8] = 0;
         env.ctx[9] = 1;
