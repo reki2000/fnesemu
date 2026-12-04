@@ -426,7 +426,12 @@ class GsCompute implements GsResidentSink {
             writes != null &&
                 (writes.meets(_preWrites) || writes.meets(_preReads)) ||
             reads != null && reads.meets(_preWrites))) {
-      _flushPre();
+      // the flush takes a step, and one stays free for a submit
+      if (_stepCount + 2 > _maxSteps) {
+        _submit();
+      } else {
+        _flushPre();
+      }
     }
     final at = _preCount++ * _opWords;
     _preTable[at] = _preGroups;
@@ -480,7 +485,9 @@ class GsCompute implements GsResidentSink {
     final at = _dataLength;
     _dataLength += words;
     // the open group of bins still needs room for its table
-    if (_dataLength + _groupBatches * 8 + _preCount * _opWords > _dataWords) {
+    // and the operations of the step, with the next one
+    if (_dataLength + _groupBatches * 8 + (_preCount + 1) * _opWords >
+        _dataWords) {
       throw StateError('data overflow');
     }
     return at;
