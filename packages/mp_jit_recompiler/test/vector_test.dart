@@ -282,6 +282,64 @@ void main() {
     expect(nativeReads, referenceReads);
   });
 
+  test('raw vectors survive a shared exit, eviction and memory callbacks', () {
+    final nativeLog = <String>[], referenceLog = <String>[];
+    final native = _native(nativeLog);
+    if (native == null || !native.vectors) {
+      native?.dispose();
+      markTestSkipped('No compiled vector backend');
+      return;
+    }
+    addTearDown(native.dispose);
+    final reference = _reference(referenceLog);
+    addTearDown(reference.dispose);
+
+    final b = IrBuilder(0x100);
+    final image = b.ctxLoad(16, type: IrType.v128);
+    final side = IrExit(JitReason.user, 0x104, spent: 1, stores: [(24, image)]);
+    b.exitIf(b.ctxLoad(8), side);
+    final live = [
+      for (var k = 0; k < 16; k++)
+        b.vShuffle(b.ctxLoad(32 + k * 4, type: IrType.v128), 0x39),
+    ];
+    b.exitIf(b.ctxLoad(9), side);
+    // The store's source is dead after the call. Its raw bits must still
+    // reach every word of the slow store before the callback clobbers it.
+    final data = b.vInsert(image, b.ctxLoad(10), 1);
+    final address = b.c32(0x1000);
+    b.store(16, address, data);
+    final loaded = b.load(16, address, type: IrType.v128);
+    for (var k = 0; k < live.length; k++) {
+      b.ctxStore(128 + k * 4, live[k]);
+    }
+    final end = IrExit(JitReason.user, 0x108,
+        stores: [(24, image), (28, loaded)]);
+    final block = b.finish(IrExitTerm(end), cost: 2);
+    expect(block.exits, hasLength(1));
+    const images = [0x00000001, 0x80000000, 0x7f800000, 0x7fffffff];
+    for (final (first, second) in [(1, 0), (0, 1), (0, 0)]) {
+      nativeLog.clear();
+      referenceLog.clear();
+      for (final rt in [reference, native]) {
+        rt.clear();
+        rt.ctx.fillRange(8, rt.ctx.length, 0);
+        rt.ctx[8] = first;
+        rt.ctx[9] = second;
+        rt.ctx[10] = 0xdeadbeef;
+        rt.ctx.setAll(16, images);
+        rt.ctx.setAll(32, List.generate(64, (k) => k * 0x1020304));
+        rt.ctx[JitCtx.budget] = 10;
+        rt.install(block);
+        expect(rt.run(0x100, 0), JitReason.user);
+        expect(rt.exitPc, first != 0 || second != 0 ? 0x104 : 0x108);
+        expect(rt.ctx.sublist(24, 28), images);
+      }
+      expect(native.ctx.sublist(24, 192), reference.ctx.sublist(24, 192));
+      expect(nativeLog, referenceLog);
+      expect(nativeLog, hasLength(first != 0 || second != 0 ? 0 : 8));
+    }
+  });
+
   test('compiled vector operations match the reference', () {
     final referenceLog = <String>[], nativeLog = <String>[];
     final reference = _reference(referenceLog);

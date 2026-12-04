@@ -785,9 +785,9 @@ final class VuTranslator {
     final (y, lanes) = switch (bsel) {
       < 4 => _vec[ft] != null && !_own[ft * 4 + bsel]
           ? (_vec[ft]!, bsel * 0x55)
-          : (_splat(_lane(ft, bsel)), 0xe4),
+          : (_splat(_lane(ft, bsel)), 0),
       6 => (_vector(ft), 0xe4),
-      _ => (_splat(scalar!), 0xe4),
+      _ => (_splat(scalar!), 0),
     };
     final op = const [
       IrOp.vuAdd,
@@ -1179,8 +1179,12 @@ final class VuTranslator {
         _setVi(it & 15, _lane(fs, fsf));
       case const (0x0c << 2 | 1): // MR32
         if (it == 0) return;
-        final source = [for (var c = 0; c < 4; c++) _lane(fs, (c + 1) % 4)];
         _setReady(it, mask);
+        if (vectors && _vec[fs] != null && _lanesOf(mask) >= 2) {
+          _setVector(it, mask, b.vShuffle(_vector(fs), 0x39));
+          return;
+        }
+        final source = [for (var c = 0; c < 4; c++) _lane(fs, (c + 1) % 4)];
         for (var c = 0; c < 4; c++) {
           if (mask & (8 >> c) != 0) _setLane(it, c, source[c]);
         }
