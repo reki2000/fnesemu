@@ -15,7 +15,18 @@ bash "$MP_BUILD_SCRIPTS/test.sh" flutter "$runtime"
   fi
 )
 (cd packages/mp_jit_recompiler && dart pub get && bash "$MP_BUILD_SCRIPTS/test.sh" dart "$runtime")
-(cd packages/fnesemu_core && dart pub get && bash "$MP_BUILD_SCRIPTS/test.sh" dart "$runtime")
+(
+  cd packages/fnesemu_core
+  dart pub get
+  if [[ "$runtime" == vm ]]; then
+    bash "$MP_BUILD_SCRIPTS/test.sh" dart "$runtime"
+  else
+    # The browser compiles each suite on its own; a few suites that import the
+    # others take a fraction of the time.
+    mapfile -t shards < <(bash ../../.github/scripts/browser_shards.sh 4)
+    bash "$MP_BUILD_SCRIPTS/test.sh" dart "$runtime" "${shards[@]}"
+  fi
+)
 (cd packages/mp_pixel_image && flutter pub get && bash "$MP_BUILD_SCRIPTS/test.sh" flutter "$runtime")
 # dart:ffi programs on the GPU; the test skips on hosts without an adapter
 if [[ "$runtime" == vm ]]; then
