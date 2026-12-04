@@ -1028,6 +1028,23 @@ void main() {
       expect(jit.run(100), isTrue);
       expect(cpu.pc, _base + 0x84);
       expect(cpu.reg(6), 0x55667788);
+
+      // Constant-folded base at RAM end: lw at +0 succeeds, lw at +4 exits.
+      final constEdge = [
+        _i(15, 0, 8, (Ps2Bus.ramSize - 4) >>> 16), // lui r8, 0x01ff
+        _i(13, 8, 8, (Ps2Bus.ramSize - 4) & 0xffff), // ori r8, r8, 0xfffc
+        _i(35, 8, 9, 0), // lw r9, 0(r8) -> 0x01fffffc (folded const)
+        _i(35, 8, 10, 4), // lw r10, 4(r8) -> 0x02000000 (scratchAlias: must exit)
+      ];
+      for (var i = 0; i < constEdge.length; i++) {
+        bus.write32(_base + 0xc0 + i * 4, constEdge[i]);
+      }
+      cpu.jumpTo(_base + 0xc0);
+      expect(jit.run(100), isTrue);
+      expect(cpu.pc, _base + 0xcc);
+      expect(cpu.reg(9), 0x11223344);
+      cpu.step();
+      expect(cpu.reg(10), 0);
     }
   });
 
@@ -1101,6 +1118,12 @@ void main() {
       mmi(0x09, rd: 12, sa: 0x09), // pmflo r12
       mmi(0x20, rs: 2, rt: 3, rd: 13), // madd1 r13, r2, r3
       mmi(0x21, rs: 2, rt: 3, rd: 14), // maddu1 r14, r2, r3
+      mmi(0x08, rs: 2, rt: 3, rd: 18, sa: 0x12), // pextlw r18, r2, r3
+      mmi(0x28, rs: 2, rt: 3, rd: 19, sa: 0x12), // pextuw r19, r2, r3
+      mmi(0x08, rs: 2, rt: 3, rd: 20, sa: 0x13), // ppacw r20, r2, r3
+      _i(15, 0, 21, 0x7000), // lui r21, 0x7000 (const scratchpad base)
+      _i(43, 21, 2, 0x20), // sw r2, 0x20(r21)
+      _i(35, 21, 22, 0x20), // lw r22, 0x20(r21)
       _i(35, 1, 15, 0), // lw r15, 0(r1) (populates normal base cache)
       _i(9, 1, 1, 16), // addiu r1, r1, 16 (shifts both base caches)
       _i(35, 1, 16, 0), // lw r16, 0(r1) (reuses normal base cache)
