@@ -249,6 +249,51 @@ void main() {
     own.close();
   }, skip: skip);
 
+  test('a read of a prefetch does not take the work queued after it', () {
+    final program = addProgram();
+    final steps = Uint32List.fromList([1, 4, 1, 1]);
+    program.write(0, 0, Uint32List.fromList(List.filled(256, 1)));
+    for (var i = 0; i < 3; i++) {
+      program.run(steps, 1, Uint32List(4 * 64), wait: false);
+    }
+    program.prefetch(0, 0, 1024);
+    // a long queue after the prefetch, and a write that follows it
+    for (var round = 0; round < 40; round++) {
+      program.run(steps, 1, Uint32List(4 * 64), wait: false);
+    }
+    program.write(0, 0, Uint32List.fromList([9]));
+    final early = Uint32List(256);
+    program.read(0, 0, early);
+    expect(early.every((v) => v == 8), isTrue, reason: '${early.first}');
+    // the later work still runs, in order
+    final late = Uint32List(2);
+    program.read(0, 0, late);
+    // 40 doublings of the 8 that each of the words held wrap to zero, and
+    // the write came after them
+    expect(late, [9, 0]);
+    program.dispose();
+  }, skip: skip);
+
+  test('prefetches and reads of two programs keep their own ranges', () {
+    final a = addProgram(), b = addProgram();
+    final steps = Uint32List.fromList([1, 4, 1, 1]);
+    a.write(0, 0, Uint32List.fromList(List.filled(256, 1)));
+    b.write(0, 0, Uint32List.fromList(List.filled(256, 3)));
+    for (var i = 0; i < 20; i++) {
+      a.run(steps, 1, Uint32List(4 * 64), wait: false);
+      a.prefetch(0, 0, 64);
+      b.run(steps, 1, Uint32List(4 * 64), wait: false);
+      b.prefetch(0, 64, 64);
+      final x = Uint32List(16), y = Uint32List(16);
+      a.read(0, 0, x);
+      b.read(0, 64, y);
+      expect(x.every((v) => v == 2 << i), isTrue, reason: 'a $i');
+      expect(y.every((v) => v == 6 << i), isTrue, reason: 'b $i');
+    }
+    a.dispose();
+    b.dispose();
+  }, skip: skip);
+
   test('lists the adapters that a device chooses from', () {
     final listed = ComputeDevice.adapterList();
     expect(listed, [
