@@ -23,7 +23,11 @@ final class _Os {
     Abi.windowsArm64 => _Os(arm64: true),
     _ => null,
   };
+  static const featureAvx2 = 1, featureFma = 2;
   int get pageSize => nativePageSize();
+  late final int cpuFeatures = arm64 ? 0 : nativeCpuFeatures();
+  bool get avx2 => (cpuFeatures & featureAvx2) != 0;
+  bool get fma => (cpuFeatures & featureFma) != 0;
   int alloc(int size, {bool code = false}) =>
       nativeAlloc(size, code ? 1 : 0).address;
   void free(int address, int size) =>
@@ -37,12 +41,15 @@ JitRuntime? create(
   int addrMask,
   JitRead read,
   JitWrite write,
-  int pageShift,
-) {
+  int pageShift, {
+  bool avx2 = true,
+  bool fma = true,
+}) {
   final os = _Os.current;
   return os == null
       ? null
-      : _NativeRuntime(os, ctxWords, addrMask, read, write, pageShift);
+      : _NativeRuntime(os, ctxWords, addrMask, read, write, pageShift,
+          avx2: avx2 && os.avx2, fma: fma && os.fma);
 }
 
 /// Native runtimes own their memory; there is no shared pool to reset.
@@ -56,6 +63,7 @@ final class _NativeRuntime extends JitRuntime
     with CompiledRuntimeHelpers
     implements NativeEnv {
   final _Os _os;
+  final bool _avx2, _fma;
   final _allocs = <(int, int)>[];
   final _hostAddr = Map<Uint8List, int>.identity();
 
@@ -112,8 +120,11 @@ final class _NativeRuntime extends JitRuntime
     super.addrMask,
     super.read,
     super.write,
-    super.pageShift,
-  ) {
+    super.pageShift, {
+    required bool avx2,
+    required bool fma,
+  })  : _avx2 = avx2,
+        _fma = fma {
     try {
       final pages = (addrMask >>> pageShift) + 1;
       _ctxAddr = _alloc(ctxWords * 4);
@@ -140,17 +151,13 @@ final class _NativeRuntime extends JitRuntime
         return 0;
       });
 
-      final trampoline = _os.arm64
-          ? Arm64Backend.trampoline
-          : X64Backend.trampoline;
-      final (bytes, exitOffset) = trampoline(
-        win64: _os.win64,
-        ctx: _ctxAddr,
-        readTable: _readTable,
-        writeTable: _writeTable,
-        slots: _slots,
-        dyn: _dyn,
-      );
+      final (bytes, exitOffset) = _os.arm64
+          ? Arm64Backend.trampoline(
+              win64: _os.win64, ctx: _ctxAddr, readTable: _readTable,
+              writeTable: _writeTable, slots: _slots, dyn: _dyn)
+          : X64Backend.trampoline(
+              win64: _os.win64, ctx: _ctxAddr, readTable: _readTable,
+              writeTable: _writeTable, slots: _slots, dyn: _dyn, avx2: _avx2);
       _write(_code, bytes);
       exitStub = _code + exitOffset;
       _codeStart = (bytes.length + 63) & ~63;
@@ -291,6 +298,10 @@ final class _NativeRuntime extends JitRuntime
     return bytes == null ? null : (_hostAddr[bytes]!, bytes.length - 1);
   }
 
+  List<int> _compileX64(IrBlock block, int at, {bool function = false}) =>
+      X64Backend.compile(block, at, this, function: function,
+          localMemory: _localAddress, avx2: _avx2, fma: _fma);
+
   @override
   int addFunction(IrBlock function, JitHelper fallback) {
     _checkAlive();
@@ -303,8 +314,7 @@ final class _NativeRuntime extends JitRuntime
     final bytes = _os.arm64
         ? Arm64Backend.compile(function, at, this,
             function: true, localMemory: _localAddress)
-        : X64Backend.compile(function, at, this,
-            function: true, localMemory: _localAddress);
+        : _compileX64(function, at, function: true);
     // a full area leaves the further functions to their fallbacks
     if (_functionCodeEnd + bytes.length > _functionCodeSize) {
       return addHelper(fallback);
@@ -401,8 +411,7 @@ final class _NativeRuntime extends JitRuntime
       bytes = _os.arm64
           ? Arm64Backend.compile(block, _code + at, this,
               localMemory: _localAddress)
-          : X64Backend.compile(block, _code + at, this,
-              localMemory: _localAddress);
+          : _compileX64(block, _code + at);
       if (at + bytes.length > _codeSize) throw _Full();
     } on _Full {
       clear();
@@ -410,8 +419,7 @@ final class _NativeRuntime extends JitRuntime
       bytes = _os.arm64
           ? Arm64Backend.compile(block, _code + at, this,
               localMemory: _localAddress)
-          : X64Backend.compile(block, _code + at, this,
-              localMemory: _localAddress);
+          : _compileX64(block, _code + at);
     }
     try {
       _write(_code + at, bytes);
