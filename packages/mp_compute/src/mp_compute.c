@@ -98,8 +98,21 @@ typedef struct Item {
   uint64_t offset, bytes;
   // the bytes of input that the item holds in the queue
   uint64_t held;
+  // the number of the call, in the order of the queue
+  uint64_t seq;
   Block *data, *params;
 } Item;
+
+// A read that the worker does before the later calls of the queue.
+typedef struct ReadRequest {
+  MpcProgram *p;
+  uint32_t binding;
+  uint64_t offset, bytes;
+  void *target;
+  // the number of the last call that the read follows
+  uint64_t after;
+  int status, done;
+} ReadRequest;
 
 typedef struct MpcDevice {
   WGPUInstance instance;
@@ -116,6 +129,9 @@ typedef struct MpcDevice {
   int started, quit, busy;
   Item *head, *tail;
   uint64_t queued;
+  // the last number given to a call, and the last call that is done
+  uint64_t seq, completed;
+  ReadRequest *request;
   Block *cache;
   int cached;
 } MpcDevice;
@@ -135,6 +151,13 @@ struct MpcProgram {
   int prefetched, mapped;
   uint32_t prefetchBinding;
   uint64_t prefetchOffset, prefetchBytes;
+  // the submission of the copy of the prefetch
+  WGPUSubmissionIndex prefetchIndex;
+  // The last prefetch that was queued, and the number of its call: the
+  // caller's view, which the worker does not touch.
+  int queuedPrefetch;
+  uint32_t queuedBinding;
+  uint64_t queuedOffset, queuedBytes, queuedSeq;
   WGPUQuerySet queries;
   WGPUBuffer resolved, profileRead;
 };
@@ -217,7 +240,7 @@ static void on_mapped(WGPUMapAsyncStatus status, WGPUStringView message,
 }
 
 static WGPUBool poll_device(MpcDevice *d, WGPUBool wait, const int *flag,
-                            int *seen);
+                            int *seen, const WGPUSubmissionIndex *index);
 
 static WGPUBuffer buffer(MpcDevice *d, uint64_t size, WGPUBufferUsage usage) {
   WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
@@ -238,7 +261,7 @@ static int map_read(MpcDevice *d, WGPUBuffer b, uint64_t size) {
   wgpuBufferMapAsync(b, WGPUMapMode_Read, 0, size, cb);
   int emptyPolls = 0, seen = 0;
   while (!seen && !has_error(d)) {
-    WGPUBool empty = poll_device(d, 1, &done, &seen);
+    WGPUBool empty = poll_device(d, 1, &done, &seen, NULL);
     if (!seen && empty && ++emptyPolls >= 64) {
       if (!has_error(d)) {
         set_error(d, "map: buffer map did not complete");
@@ -312,10 +335,11 @@ static pthread_mutex_t events_lock = PTHREAD_MUTEX_INITIALIZER;
 
 // Polls [d], waiting for its work when [wait]. With [flag], also processes the
 // events of the instance and returns the flag as the last word of [*seen].
+// With [index], a wait is for that submission only.
 static WGPUBool poll_device(MpcDevice *d, WGPUBool wait, const int *flag,
-                            int *seen) {
+                            int *seen, const WGPUSubmissionIndex *index) {
   LOCK_EVENTS();
-  WGPUBool empty = wgpuDevicePoll(d->device, wait, NULL);
+  WGPUBool empty = wgpuDevicePoll(d->device, wait, index);
   if (flag) {
     wgpuInstanceProcessEvents(d->instance);
     *seen = *flag;
@@ -465,24 +489,46 @@ static void run_item(MpcDevice *d, Item *it) {
   }
 }
 
+static int do_read(MpcProgram *p, uint32_t binding, uint64_t offset,
+                   void *target, uint64_t bytes);
+
 static void worker_loop(MpcDevice *d) {
   MUTEX_LOCK(&d->mu);
   for (;;) {
-    while (!d->head && !d->quit) COND_WAIT(&d->work, &d->mu);
-    if (!d->head) break;
-    Item *it = d->head;
-    d->head = it->next;
-    if (!d->head) d->tail = NULL;
-    d->busy = 1;
-    MUTEX_UNLOCK(&d->mu);
-    run_item(d, it);
-    block_put(d, it->data);
-    block_put(d, it->params);
-    MUTEX_LOCK(&d->mu);
-    d->busy = 0;
-    d->queued -= it->held;
-    free(it);
-    COND_BROADCAST(&d->done);
+    ReadRequest *rq = d->request;
+    if (rq && d->completed >= rq->after) {
+      // the read goes before the calls that were queued after its prefetch
+      d->request = NULL;
+      d->busy = 1;
+      MUTEX_UNLOCK(&d->mu);
+      int status = do_read(rq->p, rq->binding, rq->offset, rq->target,
+                           rq->bytes);
+      MUTEX_LOCK(&d->mu);
+      d->busy = 0;
+      rq->status = status;
+      rq->done = 1;
+      COND_BROADCAST(&d->done);
+      continue;
+    }
+    if (d->head) {
+      Item *it = d->head;
+      d->head = it->next;
+      if (!d->head) d->tail = NULL;
+      d->busy = 1;
+      MUTEX_UNLOCK(&d->mu);
+      run_item(d, it);
+      block_put(d, it->data);
+      block_put(d, it->params);
+      MUTEX_LOCK(&d->mu);
+      d->busy = 0;
+      d->queued -= it->held;
+      d->completed = it->seq;
+      free(it);
+      COND_BROADCAST(&d->done);
+      continue;
+    }
+    if (d->quit) break;
+    COND_WAIT(&d->work, &d->mu);
   }
   MUTEX_UNLOCK(&d->mu);
 }
@@ -524,6 +570,7 @@ static void enqueue(MpcDevice *d, Item *it) {
     COND_WAIT(&d->done, &d->mu);
   }
   d->queued += it->held;
+  it->seq = ++d->seq;
   if (d->tail) {
     d->tail->next = it;
   } else {
@@ -755,7 +802,7 @@ EXPORT MpcProgram *mpc_program_create(MpcDevice *d, const char *wgsl,
     p->profileRead = buffer(d, PROFILE_DISPATCHES * 16,
                             WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
   }
-  poll_device(d, 1, NULL, NULL);
+  poll_device(d, 1, NULL, NULL, NULL);
   if (has_error(d)) {
     // the program stays allocated: its objects may be referenced by wgpu
     return NULL;
@@ -879,7 +926,7 @@ static int do_run(MpcProgram *p, const uint32_t *dispatches, uint32_t count,
   wgpuCommandBufferRelease(cmd);
   wgpuComputePassEncoderRelease(pass);
   wgpuCommandEncoderRelease(enc);
-  poll_device(d, wait || d->profile, NULL, NULL);
+  poll_device(d, wait || d->profile, NULL, NULL, NULL);
   if (d->profile && timed) report_profile(p, dispatches, timed);
   return has_error(d) ? 2 : 0;
 }
@@ -929,16 +976,17 @@ static void reserve_readback(MpcProgram *p, uint64_t bytes) {
 }
 
 // Submits a copy of [bytes] bytes at [offset] of [binding] into [readback].
-static void copy_to_readback(MpcProgram *p, uint32_t binding, uint64_t offset,
-                             uint64_t bytes) {
+static WGPUSubmissionIndex copy_to_readback(MpcProgram *p, uint32_t binding,
+                                            uint64_t offset, uint64_t bytes) {
   MpcDevice *d = p->d;
   WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(d->device, NULL);
   wgpuCommandEncoderCopyBufferToBuffer(enc, p->buffers[binding], offset,
                                        p->readback, 0, bytes);
   WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, NULL);
-  wgpuQueueSubmit(d->queue, 1, &cmd);
+  WGPUSubmissionIndex index = wgpuQueueSubmitForIndex(d->queue, 1, &cmd);
   wgpuCommandBufferRelease(cmd);
   wgpuCommandEncoderRelease(enc);
+  return index;
 }
 
 // Waits for the mapping of a prefetch. Returns its range in [readback] to
@@ -948,9 +996,17 @@ static int settle_prefetch(MpcProgram *p) {
   int emptyPolls = 0, seen = 0;
   // a mapping that is done, or that only waits for its events, must not
   // wait for the work that was submitted after the prefetch
-  poll_device(d, 0, &p->mapped, &seen);
+  poll_device(d, 0, &p->mapped, &seen, NULL);
+  if (!seen && !has_error(d)) {
+    // wait for the copy, not for the work that follows it
+    LOCK_EVENTS();
+    wgpuDevicePoll(d->device, 1, &p->prefetchIndex);
+    wgpuInstanceProcessEvents(d->instance);
+    seen = p->mapped;
+    UNLOCK_EVENTS();
+  }
   while (!seen && !has_error(d)) {
-    WGPUBool empty = poll_device(d, 1, &p->mapped, &seen);
+    WGPUBool empty = poll_device(d, 1, &p->mapped, &seen, &p->prefetchIndex);
     if (!seen && empty && ++emptyPolls >= 64) {
       if (!has_error(d)) {
         set_error(d, "map: prefetch map did not complete");
@@ -988,7 +1044,7 @@ static int do_prefetch(MpcProgram *p, uint32_t binding, uint64_t offset,
     if (!has_error(d)) set_error(d, "no readback buffer");
     return 2;
   }
-  copy_to_readback(p, binding, offset, bytes);
+  p->prefetchIndex = copy_to_readback(p, binding, offset, bytes);
   p->prefetched = 1;
   p->mapped = 0;
   p->prefetchBinding = binding;
@@ -1000,7 +1056,7 @@ static int do_prefetch(MpcProgram *p, uint32_t binding, uint64_t offset,
   cb.userdata1 = &p->mapped;
   cb.userdata2 = d;
   wgpuBufferMapAsync(p->readback, WGPUMapMode_Read, 0, bytes, cb);
-  poll_device(d, 0, NULL, NULL);
+  poll_device(d, 0, NULL, NULL, NULL);
   return has_error(d) ? 2 : 0;
 }
 
@@ -1012,21 +1068,27 @@ EXPORT int32_t mpc_prefetch(MpcProgram *p, uint32_t binding, uint64_t offset,
   if (!bytes) {
     // it still takes the earlier prefetch away
     drain(d);
+    p->queuedPrefetch = 0;
     if (has_error(d)) return 2;
     return do_prefetch(p, binding, offset, bytes);
   }
   if (!d->started) return do_prefetch(p, binding, offset, bytes);
-  return submit(p, ITEM_PREFETCH, binding, 0, offset, bytes, NULL, NULL, 0);
+  int status =
+      submit(p, ITEM_PREFETCH, binding, 0, offset, bytes, NULL, NULL, 0);
+  p->queuedPrefetch = 1;
+  p->queuedBinding = binding;
+  p->queuedOffset = offset;
+  p->queuedBytes = bytes;
+  p->queuedSeq = d->seq;
+  return status;
 }
 
-// Waits for the work of the program and copies [bytes] bytes at [offset] of
-// binding [binding] to [target].
-EXPORT int32_t mpc_read(MpcProgram *p, uint32_t binding, uint64_t offset,
-                        void *target, uint64_t bytes) {
+// Copies [bytes] bytes at [offset] of [binding] to [target], from the
+// prefetch when it holds them, else after the work submitted so far.
+static int do_read(MpcProgram *p, uint32_t binding, uint64_t offset,
+                   void *target, uint64_t bytes) {
   MpcDevice *d = p->d;
-  drain(d);
   if (has_error(d)) return 2;
-  if (check_range(p, binding, offset, bytes)) return 1;
   if (p->prefetched) {
     const int same = p->prefetchBinding == binding &&
                      p->prefetchOffset == offset && p->prefetchBytes == bytes;
@@ -1061,11 +1123,38 @@ EXPORT int32_t mpc_read(MpcProgram *p, uint32_t binding, uint64_t offset,
   return 0;
 }
 
+// Waits for the work of the program and copies [bytes] bytes at [offset] of
+// binding [binding] to [target]. When the last prefetch that was queued holds
+// the range, the worker reads it as soon as it has done that prefetch, and
+// the calls that were queued after it, and the work that they submitted, are
+// not waited for.
+EXPORT int32_t mpc_read(MpcProgram *p, uint32_t binding, uint64_t offset,
+                        void *target, uint64_t bytes) {
+  MpcDevice *d = p->d;
+  if (has_error(d)) return 2;
+  if (check_range(p, binding, offset, bytes)) return 1;
+  if (d->started && bytes && p->queuedPrefetch &&
+      p->queuedBinding == binding && p->queuedOffset == offset &&
+      p->queuedBytes == bytes) {
+    ReadRequest rq = {p, binding, offset, bytes, target, p->queuedSeq, 0, 0};
+    p->queuedPrefetch = 0;
+    MUTEX_LOCK(&d->mu);
+    d->request = &rq;
+    COND_SIGNAL(&d->work);
+    while (!rq.done) COND_WAIT(&d->done, &d->mu);
+    MUTEX_UNLOCK(&d->mu);
+    return rq.status;
+  }
+  drain(d);
+  p->queuedPrefetch = 0;
+  return do_read(p, binding, offset, target, bytes);
+}
+
 EXPORT void mpc_program_destroy(MpcProgram *p) {
   if (!p) return;
   drain(p->d);
   if (p->prefetched && !settle_prefetch(p)) wgpuBufferUnmap(p->readback);
-  poll_device(p->d, 1, NULL, NULL);
+  poll_device(p->d, 1, NULL, NULL, NULL);
   for (uint32_t i = 0; i < p->entryCount; i++) {
     if (p->pipes[i]) wgpuComputePipelineRelease(p->pipes[i]);
     free(p->names[i]);

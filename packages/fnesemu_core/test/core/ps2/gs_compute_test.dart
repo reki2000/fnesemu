@@ -706,6 +706,52 @@ void main() {
     });
   });
 
+  test('primitives inside the pages of the batch join it', () {
+    final sink = _Sink();
+    final gs = _gs()..computeSink = sink;
+    void sprite(int x0, int y0, int x1, int y1) {
+      gs.writeRegister(0x01, 0x00554433);
+      gs.writeRegister(0x05, (x0 * 16) | (y0 * 16) << 16);
+      gs.writeRegister(0x05, (x1 * 16) | (y1 * 16) << 16);
+    }
+
+    // one page of 64 x 32 pixels, drawn by sprites of different extents
+    sprite(0, 0, 16, 16);
+    sprite(16, 0, 32, 16);
+    sprite(0, 16, 40, 31);
+    sprite(3, 5, 9, 11);
+    sprite(1, 1, 60, 30);
+    gs.vblank();
+    expect(gs.compute!.stepCounts['raster'], 1);
+    expect(sink.made!.rasterBins.length, 1);
+    // a textured sprite that reads the page that the batch wrote splits it
+    sprite(0, 0, 8, 8);
+    gs.writeRegister(0x06, 1 << 14 | 6 << 26 | 6 << 30);
+    gs.writeRegister(0x00, Gs.primSprite | 1 << 4);
+    gs.writeRegister(0x03, 0);
+    gs.writeRegister(0x03, 0);
+    sprite(0, 0, 8, 8);
+    gs.vblank();
+    expect(gs.compute!.stepCounts['raster'], greaterThan(1));
+  });
+
+  test('a load of the CLUT that repeats the last one makes no version', () {
+    final sink = _Sink();
+    final gs = _gs()..computeSink = sink;
+    int tex0(int cbp) =>
+        1 << 14 | 0x13 << 20 | 6 << 26 | 6 << 30 | cbp << 37 | 1 << 61;
+    gs.writeRegister(0x06, tex0(64));
+    _sprite(gs);
+    gs.writeRegister(0x06, tex0(64));
+    _sprite(gs);
+    gs.writeRegister(0x06, tex0(96));
+    _sprite(gs);
+    gs.writeRegister(0x06, tex0(96));
+    _sprite(gs);
+    gs.vblank();
+    expect(sink.made!.clutVersions.length, 2);
+  });
+
   test('the CLUT versions of a group hold the entries loaded in it', () {
     final sink = _Sink();
     final gs = _gs()..computeSink = sink;
