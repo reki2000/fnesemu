@@ -859,6 +859,7 @@ EXPORT int32_t mpc_run(MpcProgram *p, const uint32_t *dispatches,
   }
   if (!d->started || wait || d->profile) {
     drain(d);
+    if (has_error(d)) return 2;
     return do_run(p, dispatches, count, params, wait);
   }
   if (!count) return 0;
@@ -971,6 +972,7 @@ EXPORT int32_t mpc_prefetch(MpcProgram *p, uint32_t binding, uint64_t offset,
   if (!bytes) {
     // it still takes the earlier prefetch away
     drain(d);
+    if (has_error(d)) return 2;
     return do_prefetch(p, binding, offset, bytes);
   }
   if (!d->started) return do_prefetch(p, binding, offset, bytes);
