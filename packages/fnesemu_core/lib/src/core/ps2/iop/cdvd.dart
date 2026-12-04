@@ -375,6 +375,9 @@ class Cdvd {
     }
   }
 
+  /// whether a drive command or sector read is in progress
+  bool get busy => _busyCycles > 0 || _reading;
+
   /// advances the drive by [cycles] IOP clocks
   void advance(int cycles) {
     final event = drive?.takeEvent();

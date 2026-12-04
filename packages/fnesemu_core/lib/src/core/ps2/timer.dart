@@ -54,6 +54,10 @@ class EeTimers {
     _vblank = v[2] != 0;
   }
 
+  /// bus clocks remaining until the next compare or overflow event
+  int get nextEventBusClocks =>
+      _quietClocks > _pendingClocks ? _quietClocks - _pendingClocks : 1;
+
   /// advances the timers by [busClocks] bus clock cycles
   void advance(int busClocks) {
     _pendingClocks += busClocks;

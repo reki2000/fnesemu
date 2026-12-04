@@ -365,6 +365,22 @@ class Dmac {
   /// true while the GIF channel transfers
   bool get path3Busy => _gifFinishing;
 
+  /// whether any DMA channel can advance now or GIF completion is pending
+  bool get hasRunnableTransfer {
+    if (_gifFinishing) return true;
+    if (ctrl & _dmaEnable == 0) return false;
+    final cs = channels;
+    for (var i = 0; i < cs.length; i++) {
+      if (cs[i].chcr & _str == 0) continue;
+      if ((i == sif0 || i == fromIpu) && endpoints[i]?.hasData == false) {
+        continue;
+      }
+      if (endpoints[i]?.canPut == false) continue;
+      return true;
+    }
+    return false;
+  }
+
   /// advances the GIF channel by [busClocks]
   void advance(int busClocks) {
     if (!_gifFinishing) return;

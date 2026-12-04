@@ -242,6 +242,28 @@ class Spu2 {
   /// true when the AutoDMA input of [core] has room for a block
   bool admaWants(int core) => cores[core].admaFree > 0;
 
+  /// IOP clocks until the next AutoDMA block request or sample with an
+  /// enabled SPU2 interrupt.
+  int get nextEventClocks {
+    final anyIrq = (cores[0].attr & 0x40 != 0) || (cores[1].attr & 0x40 != 0);
+    final anyActive = !cores[0].voicesIdle ||
+        cores[0].admaActive ||
+        !cores[1].voicesIdle ||
+        cores[1].admaActive;
+    var soonest = 1 << 40;
+    if (anyIrq && anyActive) {
+      soonest = clocksPerSample - _clocks;
+    }
+    for (final c in cores) {
+      if (c.admaActive) {
+        if (c.admaFree > 0) return 1;
+        final s = (256 - c.admaPos) * clocksPerSample - _clocks;
+        if (s < soonest) soonest = s;
+      }
+    }
+    return soonest < 1 ? 1 : soonest;
+  }
+
   /// stores an AutoDMA block of 256 left samples and 256 right samples
   void admaBlock(int core, List<int> halfwords) {
     final c = cores[core];

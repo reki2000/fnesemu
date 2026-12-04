@@ -89,6 +89,9 @@ class Ipu {
   /// the read position that the registers show
   int get _shownBit => _stall > 0 && _reach > _bit ? _reach : _bit;
 
+  /// whether an IPU command is currently in progress
+  bool get busy => _busy;
+
   // ---- output ----
 
   final _out = ListQueue<int>(); // 64-bit halves, low first
