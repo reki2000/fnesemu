@@ -98,7 +98,8 @@ abstract final class X64Backend {
   /// called from a block with the pinned registers set, keeps its own frame
   /// and returns after the stores of its exit term.
   static List<int> compile(IrBlock block, int base, NativeEnv env,
-      {bool function = false, (int, int)? localMemory}) {
+      {bool function = false, (int, int)? localMemory,
+      bool avx2 = false, bool fma = false}) {
     if (block.insts.length > maxValues) {
       throw StateError('block too long: ${block.insts.length} values');
     }
@@ -107,6 +108,8 @@ abstract final class X64Backend {
     }
     final a = Assembler();
     final insts = block.insts;
+    final ymm = avx2 && insts.any((i) =>
+        irIsVuArithmetic(i.op) || i.op == IrOp.vuItof || i.op == IrOp.vuFtoi);
     final allocation = X64Allocation(block, win64: env.win64);
     final registers = allocation.registers;
     // The slots are numbered densely, scalars and vectors apart, so that a
@@ -199,6 +202,82 @@ abstract final class X64Backend {
     Label laneMask(int mask) =>
         words([for (var k = 0; k < 4; k++) mask & (1 << k) != 0 ? -1 : 0]);
 
+    Label ymmLanes64(int v) =>
+        words([for (var i = 0; i < 4; i++) ...[v, v >> 32]]);
+    void loadVector(int x, Mem from, {bool wide = false}) {
+      if (ymm) {
+        a.vmovdquRM(x, from, y: wide);
+      } else {
+        a.movdquRM(x, from);
+      }
+    }
+
+    void storeVector(Mem to, int x, {bool wide = false}) {
+      if (ymm) {
+        a.vmovdquMR(to, x, y: wide);
+      } else {
+        a.movdquMR(to, x);
+      }
+    }
+
+    void moveVector(int dst, int src, {bool wide = false}) {
+      if (ymm) {
+        a.vmovdqaRR(dst, src, y: wide);
+      } else {
+        a.movdqaRR(dst, src);
+      }
+    }
+
+    void rawBinary(int op, int dst, int src) {
+      if (ymm) {
+        a.vexRR(1, 1, op, dst, dst, src, y: false);
+      } else {
+        a.sseRR(0x66, op, dst, src);
+      }
+    }
+
+    void rawConstant(int op, int dst, Label src) {
+      if (ymm) {
+        a.vexRL(1, 1, op, dst, dst, src, y: false);
+      } else {
+        a.sseRL(0x66, op, dst, src);
+      }
+    }
+
+    void rawShuffle(int dst, int src, int lanes) {
+      if (ymm) {
+        a.vpshufdRR(dst, src, lanes, y: false);
+      } else {
+        a.pshufd(dst, src, lanes);
+      }
+    }
+
+    void fromGpr(int dst, int src, {bool wide = false}) =>
+        a.vexRR(1, 1, 0x6e, dst, 0, src, y: false, w: wide);
+    void toGpr(int dst, int src, {bool wide = false}) =>
+        a.vexRR(1, 1, 0x7e, src, 0, dst, y: false, w: wide);
+
+    // Keep scalar operations VEX-encoded when YMM homes are live, while
+    // retaining the same binary64 intermediate as the SSE scalar path.
+    void fromDoubleBits(int x, int src, bool wide) {
+      fromGpr(x, src, wide: wide);
+      if (!wide) a.vexRR(2, 1, 0x5a, x, x, x, y: false); // VCVTSS2SD
+    }
+
+    void toDoubleBits(int x, bool wide) {
+      if (!wide) a.vexRR(3, 1, 0x5a, x, x, x, y: false); // VCVTSD2SS
+      toGpr(R.rax, x, wide: wide);
+    }
+
+    void leaveVectorCode() {
+      if (ymm) a.vzeroupper();
+    }
+
+    void hostCall() {
+      leaveVectorCode();
+      a.callR(R.rax);
+    }
+
     // The forms of each v128 value that its uses need: the bits, which
     // exits and lane operations take, and the binary64 values, which vector
     // unit operations take. A value computes them where it is defined: the
@@ -287,9 +366,9 @@ abstract final class X64Backend {
     final homeDirty = List<bool>.filled(homeCount, false);
     final homeOf = <int, int>{};
     var stamp = 0, at = 0;
-    // Both halves of a decoded splat have the same lanes.
+    // AVX keeps one decoded home. With SSE, the halves of a splat alias.
     int formOf(int v, int form) =>
-        form == 2 && insts[v].op == IrOp.vSplat ? 1 : form;
+        form == 2 && (ymm || insts[v].op == IrOp.vSplat) ? 1 : form;
     Mem formSlot(int v, int form) =>
         form == 0 ? vectorSlot(v) : decodedSlot(v, formOf(v, form) - 1);
 
@@ -297,7 +376,8 @@ abstract final class X64Backend {
         key & 3 == 0 ? lastBitsUse[key >> 2] : lastDecodedUse[key >> 2];
 
     void spillHome(int h, int key) {
-      a.movdquMR(formSlot(key >> 2, key & 3), firstHome + h);
+      storeVector(formSlot(key >> 2, key & 3), firstHome + h,
+          wide: ymm && key & 3 != 0);
     }
 
     /// the home of the form [form] of [v], or null
@@ -346,24 +426,29 @@ abstract final class X64Backend {
 
     int claimDecoded(int v, int half) => defineHome(v, 1 + half);
 
-    // An unconditional host call on this ABI clobbers the homes.
+    // Win64 preserves the low halves of the home registers only. Both
+    // ABIs clobber their upper halves, including through VZEROUPPER.
+    bool clobberedHome(int key) => !env.win64 || (ymm && key & 3 != 0);
+
     void spillAndForgetHomes() {
       for (var h = 0; h < homeCount; h++) {
         final key = homeKey[h];
+        if (key < 0 || !clobberedHome(key)) continue;
         if (homeDirty[h] && homeLastUse(key) > at) spillHome(h, key);
         homeDirty[h] = false;
         homeKey[h] = -1;
+        homeOf.remove(key);
       }
-      homeOf.clear();
     }
 
     /// Captures a returning memory stub's homes at its branch point.
     /// Only that path spills the dirty forms and reloads the live homes.
     (void Function(), void Function()) homeCallSaves() {
-      if (env.win64) return (() {}, () {});
+      if (env.win64 && !ymm) return (() {}, () {});
       final kept = [
         for (var h = 0; h < homeCount; h++)
-          if (homeKey[h] >= 0 && homeLastUse(homeKey[h]) > at)
+          if (homeKey[h] >= 0 && clobberedHome(homeKey[h]) &&
+              homeLastUse(homeKey[h]) > at)
             (h, homeKey[h], homeDirty[h]),
       ];
       return (
@@ -374,7 +459,8 @@ abstract final class X64Backend {
         },
         () {
           for (final (h, key, _) in kept) {
-            a.movdquRM(firstHome + h, formSlot(key >> 2, key & 3));
+            loadVector(firstHome + h, formSlot(key >> 2, key & 3),
+                wide: ymm && key & 3 != 0);
           }
         }
       );
@@ -384,17 +470,17 @@ abstract final class X64Backend {
     /// use reads it.
     void keep(int v, int form, int x) {
       final end = form == 0 ? lastBitsUse[v] : lastDecodedUse[v];
-      if (end > at) a.movdqaRR(claim(v, form), x);
+      if (end > at) moveVector(claim(v, form), x, wide: ymm && form != 0);
     }
 
     /// Loads the form [form] of [v] into XMM [x].
     void fetch(int x, int v, int form, {bool keepCopy = true}) {
       final h = home(v, form);
       if (h != null) {
-        if (h != x) a.movdqaRR(x, h);
+        if (h != x) moveVector(x, h, wide: ymm && form != 0);
         return;
       }
-      a.movdquRM(x, formSlot(v, form));
+      loadVector(x, formSlot(v, form), wide: ymm && form != 0);
       if (keepCopy) keep(v, form, x);
     }
 
@@ -413,13 +499,13 @@ abstract final class X64Backend {
     int rawTarget(int v) => needBits(v) ? defineHome(v, 0) : 0;
 
     void vsave(int v, int x) {
-      if (needBits(v)) a.movdqaRR(defineHome(v, 0), x);
+      if (needBits(v)) moveVector(defineHome(v, 0), x);
     }
 
     int rawSource(int v, int scratch) {
       final reg = home(v, 0);
       if (reg != null) return reg;
-      a.movdquRM(scratch, vectorSlot(v));
+      loadVector(scratch, vectorSlot(v));
       return scratch;
     }
 
@@ -431,17 +517,21 @@ abstract final class X64Backend {
     /// temporary [t]: the magnitude, negated for a sign, and 0 for an
     /// exponent 0
     void imageKey(int k, int x, int t) {
-      a.movdqaRR(k, x);
-      a.sseRL(0x66, pand, k, lanes32(0x7fffffff));
-      a.movdqaRR(t, x);
-      a.shiftDI(4, t, 31);
-      a.sseRR(0x66, pxor, k, t);
-      a.sseRR(0x66, psubd, k, t);
-      a.movdqaRR(t, x);
-      a.sseRL(0x66, pand, t, lanes32(0x7f800000));
-      a.sseRL(0x66, pcmpeqd, t, lanes32(0));
-      a.sseRR(0x66, pandn, t, k);
-      a.movdqaRR(k, t);
+      moveVector(k, x);
+      rawConstant(pand, k, lanes32(0x7fffffff));
+      moveVector(t, x);
+      if (ymm) {
+        a.vshiftDI(4, t, t, 31, y: false);
+      } else {
+        a.shiftDI(4, t, 31);
+      }
+      rawBinary(pxor, k, t);
+      rawBinary(psubd, k, t);
+      moveVector(t, x);
+      rawConstant(pand, t, lanes32(0x7f800000));
+      rawConstant(pcmpeqd, t, lanes32(0));
+      rawBinary(pandn, t, k);
+      moveVector(k, t);
     }
 
     /// Keeps the raw images of [encodeLanes] in lane order for [v].
@@ -598,8 +688,8 @@ abstract final class X64Backend {
         final (word, v) = stores[i];
         if (vector(v.index)) {
           final h = homes![i];
-          if (h < 0) a.movdquRM(0, vectorSlot(v.index));
-          a.movdquMR(_ctx(word), h < 0 ? 0 : firstHome + h);
+          if (h < 0) loadVector(0, vectorSlot(v.index));
+          storeVector(_ctx(word), h < 0 ? 0 : firstHome + h);
         } else {
           load(R.rcx, v.index);
           a.movMR(_ctx(word), R.rcx, w: wide(v.index));
@@ -627,6 +717,7 @@ abstract final class X64Backend {
       a.movMI(_ctx(JitCtx.exitPc), pc);
       a.movMI(_ctx(JitCtx.exitTag), tag);
       a.movRI(R.rax, reason);
+      leaveVectorCode();
       a.jmpAbs(env.exitStub, base);
     }
 
@@ -642,6 +733,7 @@ abstract final class X64Backend {
     linkTo = (pc, tag) {
       final s = env.slotFor(pc, tag);
       final miss = stub(() => exitTo(JitReason.miss, pc, tag));
+      leaveVectorCode();
       a.movRM64(R.rax, Mem(R.r14, disp: 8 * s));
       a.testRR64(R.rax, R.rax);
       a.jcc(Cc.e, miss);
@@ -660,7 +752,7 @@ abstract final class X64Backend {
       a.aluRI(Alu.sub, R.rsp, frame, w: true);
       if (win64) {
         for (var h = 0; h < _homes; h++) {
-          a.movdquMR(Mem(R.rsp, disp: _homeSave + 16 * h), _firstHome + h);
+          storeVector(Mem(R.rsp, disp: _homeSave + 16 * h), _firstHome + h);
         }
       }
     }
@@ -711,10 +803,10 @@ abstract final class X64Backend {
             guarded[k + 2].$1 == host + 8 &&
             guarded[k + 3].$1 == host + 12) {
           final x = groups == 0 ? 1 : 0;
-          a.movdquRM(x, at(host));
-          a.sseRL(0x66, 0x76, x, // PCMPEQD
+          loadVector(x, at(host));
+          rawConstant(0x76, x, // PCMPEQD
               words([for (var j = 0; j < 4; j++) guarded[k + j].$2]));
-          if (groups > 0) a.sseRR(0x66, 0xdb, 1, 0); // PAND
+          if (groups > 0) rawBinary(0xdb, 1, 0); // PAND
           groups++;
           k += 4;
           continue;
@@ -724,7 +816,11 @@ abstract final class X64Backend {
         k++;
       }
       if (groups > 0) {
-        a.movmskps(R.rcx, 1);
+        if (ymm) {
+          a.vmovmskps(R.rcx, 1);
+        } else {
+          a.movmskps(R.rcx, 1);
+        }
         a.aluRI(Alu.cmp, R.rcx, 15);
         a.jcc(Cc.ne, invalid);
       }
@@ -732,7 +828,7 @@ abstract final class X64Backend {
     if (!function) {
       if (env.blockEntryFn != 0) {
         a.movRI64(R.rax, env.blockEntryFn);
-        a.callR(R.rax);
+        hostCall();
       }
       a.aluMI(Alu.sub, _ctx(JitCtx.budget), block.cost);
     }
@@ -846,7 +942,7 @@ abstract final class X64Backend {
         a.movRI(arg1, inst.imm == 8 ? 4 : inst.imm);
         a.movRI(arg2, 0);
         a.movRI64(R.rax, env.readFn);
-        a.callR(R.rax);
+        hostCall();
         a.movRR(R.rax, R.rax);
       }
 
@@ -870,11 +966,152 @@ abstract final class X64Backend {
         a.movRM(arg1, Mem(R.rsp, disp: _shadow + 8 * (maxValues + 1) + offset));
         a.movRI(arg2, inst.imm == 8 ? 4 : inst.imm);
         a.movRI64(R.rax, env.writeFn);
-        a.callR(R.rax);
+        hostCall();
       }
 
       part(0);
       if (inst.imm == 8) part(4);
+    }
+
+    int ymmSource(int v, int scratch, [int lanes = 0xe4]) {
+      final h = home(v, 1);
+      if (h == null) {
+        loadVector(scratch, formSlot(v, 1), wide: true);
+      }
+      final src = h ?? scratch;
+      if (lanes == 0xe4 || insts[v].op == IrOp.vSplat) return src;
+      a.vpermqRR(scratch, src, lanes);
+      return scratch;
+    }
+
+    void decodeYmm(int v, int x) {
+      final dst = claimDecoded(v, 0);
+      // Build the binary64 images directly, including the largest input
+      // exponent. The exponent-zero mask flushes both signs to positive zero.
+      a.vpmovzxdqRR(0, x);
+      a.vpandRL(1, 0, ymmLanes64(0x7fffffff));
+      a.vpandRL(2, 0, ymmLanes64(0x7f800000));
+      a.vpxorRR(3, 3, 3);
+      a.vpcmpeqqRR(2, 2, 3);
+      a.vshiftQI(6, 0, 0, 32);
+      a.vpandRL(0, 0, ymmLanes64(-0x8000000000000000));
+      a.vshiftQI(6, 1, 1, 29);
+      a.vpaddqRL(1, 1, ymmLanes64(896 << 52));
+      a.vporRR(1, 1, 0);
+      a.vpandnRR(dst, 2, 1);
+    }
+
+    // Collect the low or high word of each binary64 lane, in guest order.
+    // The temporary XMM register must be distinct from the source.
+    void gatherWords(int dst, int src, int temp, int words) {
+      a.vextracti128RR(temp, src, 1);
+      a.vshufpsRR(dst, src, temp, words);
+    }
+
+    /// Encode the binary64 result in YMM0 and preserve only the requested
+    /// forms. The image and MAC use the same exponent tests.
+    void resultYmm(int i) {
+      final bits = needBits(i), decoded = needDecoded(i);
+      final flagUse = lastFlagUse[i], flags = flagUse >= 0;
+      if (!bits && !decoded && !flags) return;
+      final h = decoded ? claimDecoded(i, 0) : -1;
+      if (decoded) moveVector(h, 0, wide: true);
+      gatherWords(2, 0, 1, 0xdd);
+      if (flags) a.vshufpsRR(3, 0, 1, 0x88);
+      a.vpandRL(1, 2, lanes32(0x7fffffff), y: false);
+      a.vmovdqaRL(4, lanes32(897 << 20), y: false);
+      a.vpcmpgtdRR(4, 4, 1, y: false);
+      a.vexRL(1, 1, pcmpgtd, 5, 1, lanes32((1152 << 20) - 1), y: false);
+      if (flags) {
+        a.vporRR(3, 3, 1, y: false);
+        a.vpxorRR(1, 1, 1, y: false);
+        a.vpcmpeqdRR(3, 3, 1, y: false);
+        a.vpandnRR(3, 3, 4, y: false);
+      }
+      if (bits) {
+        a.vshiftQI(2, 0, 0, 29);
+        gatherWords(0, 0, 1, 0x88);
+        a.vpsubdRL(0, 0, lanes32(896 << 23), y: false);
+        a.vporRR(1, 4, 5, y: false);
+        a.vpandnRR(0, 1, 0, y: false);
+        a.vpandRL(1, 2, lanes32(0x80000000), y: false);
+        a.vporRR(0, 0, 1, y: false);
+        a.vshiftDI(2, 1, 5, 1, y: false);
+        a.vporRR(rawTarget(i), 0, 1, y: false);
+      }
+      if (decoded) {
+        a.vexRR(1, 2, 0x25, 1, 0, 4); // VPMOVSXDQ
+        a.vexRL(1, 1, pandn, 1, 1, ymmLanes64(-1 << 29));
+        a.vpandRR(h, h, 1);
+        a.vmovmskps(R.rcx, 5);
+        a.testRR(R.rcx, R.rcx);
+        final over = label(), back = label();
+        a.jcc(Cc.ne, over);
+        a.bind(back);
+        stubs.add(() {
+          a.bind(over);
+          a.vexRR(1, 2, 0x25, 1, 0, 5); // VPMOVSXDQ
+          a.vpandRL(0, h, ymmLanes64(-0x8000000000000000));
+          a.vexRL(1, 1, por, 0, 0, ymmLanes64(0x47ffffffe0000000));
+          a.vpandRR(0, 0, 1);
+          a.vpandnRR(h, 1, h);
+          a.vporRR(h, h, 0);
+          a.jmp(back);
+        });
+      }
+      if (flags) {
+        a.vexRR(1, 1, 0x6b, 4, 4, 2, y: false); // VPACKSSDW
+        a.vexRR(1, 1, 0x6b, 3, 3, 5, y: false);
+        a.vexRR(1, 1, 0x63, 4, 4, 3, y: false); // VPACKSSWB
+        // MAC numbers the lanes in reverse order within each group.
+        a.vexRL(1, 2, 0, 4, 4, words(const [
+          0x00010203, 0x04050607, 0x08090a0b, 0x0c0d0e0f,
+        ]), y: false); // VPSHUFB
+        final direct = flagUse == i + 1;
+        final dst = direct && registers[flagUse] >= 0
+            ? registers[flagUse] : R.rax;
+        a.vexRR(1, 1, 0xd7, dst, 0, 4, y: false); // VPMOVMSKB
+        if (direct) {
+          save(flagUse, dst);
+        } else {
+          a.movMR(flagSlot(i), dst);
+        }
+      }
+    }
+
+    void arithmeticYmm(int i) {
+      final inst = insts[i];
+      final x = ymmSource(inst.a, 1, inst.imm & 0xff);
+      final y = ymmSource(inst.b, 2, inst.imm >> 8);
+      switch (inst.op) {
+        case IrOp.vuAdd:
+          a.vaddpdRR(0, x, y);
+        case IrOp.vuSub:
+          a.vsubpdRR(0, x, y);
+        case IrOp.vuMul:
+          a.vmulpdRR(0, x, y);
+        default:
+          final acc = ymmSource(inst.c, 3);
+          final add = inst.op == IrOp.vuMadd;
+          if (fma) {
+            // Decoded operands have at most 24 significant bits. Their
+            // product is exact and within the normal binary64 exponent range.
+            moveVector(0, acc, wide: true);
+            if (add) {
+              a.vfmadd231pdRR(0, x, y);
+            } else {
+              a.vfnmadd231pdRR(0, x, y);
+            }
+          } else {
+            a.vmulpdRR(0, x, y);
+            if (add) {
+              a.vaddpdRR(0, acc, 0);
+            } else {
+              a.vsubpdRR(0, acc, 0);
+            }
+          }
+      }
+      resultYmm(i);
     }
 
     /// Keeps the binary64 values of the images in XMM [x] in the homes of
@@ -883,6 +1120,10 @@ abstract final class X64Backend {
     /// cleared to +0. A stub converts the images when one has exponent 255.
     void decodeAt(int v, int x) {
       if (!needDecoded(v)) return;
+      if (ymm) {
+        decodeYmm(v, x);
+        return;
+      }
       if (x != 0) {
         a.movdqaRR(0, x);
       }
@@ -1114,47 +1355,63 @@ abstract final class X64Backend {
           break; // Constants are materialized at their uses.
         case IrOp.ctxLoad when inst.type == IrType.v128:
           final dst = rawTarget(i);
-          a.movdquRM(dst, _ctx(inst.imm));
+          loadVector(dst, _ctx(inst.imm));
           decodeAt(i, dst);
         case IrOp.ctxStore when inst.type == IrType.v128:
-          a.movdquMR(_ctx(inst.imm), rawSource(inst.a, 0));
+          storeVector(_ctx(inst.imm), rawSource(inst.a, 0));
         case IrOp.vSplat:
           final dst = rawTarget(i);
           load(R.rax, inst.a);
-          a.movdXR(dst, R.rax);
-          a.pshufd(dst, dst, 0);
+          if (ymm) {
+            fromGpr(dst, R.rax);
+            a.vpbroadcastdRR(dst, dst, y: false);
+          } else {
+            a.movdXR(dst, R.rax);
+            a.pshufd(dst, dst, 0);
+          }
           decodeAt(i, dst);
         case IrOp.vExtract:
           final dst = registers[i] >= 0 ? registers[i] : R.rax;
           final src = home(inst.a, 0);
           if (src == null) {
             a.movRM(dst, vectorSlot(inst.a, inst.imm * 4));
-          } else if (inst.imm == 0) {
-            a.movdRX(dst, src);
           } else {
-            a.pshufd(0, src, inst.imm);
-            a.movdRX(dst, 0);
+            if (inst.imm != 0) rawShuffle(0, src, inst.imm);
+            final lane = inst.imm == 0 ? src : 0;
+            if (ymm) {
+              toGpr(dst, lane);
+            } else {
+              a.movdRX(dst, lane);
+            }
           }
           save(i, dst);
         case IrOp.vInsert:
           final dst = rawTarget(i);
           fetch(dst, inst.a, 0, keepCopy: false);
           load(R.rax, inst.b);
-          a.movdXR(1, R.rax);
-          if (inst.imm == 0) {
-            a.sseRR(0xf3, 0x10, dst, 1); // MOVSS, retaining the upper lanes
+          if (ymm) {
+            a.vexRR(1, 3, 0x22, dst, dst, R.rax, y: false); // VPINSRD
+            a.u8(inst.imm);
           } else {
-            a.shiftQI(7, 1, 4 * inst.imm); // PSLLDQ, keeping other lanes zero
-            a.sseRL(0x66, pand, dst, laneMask(15 ^ (1 << inst.imm)));
-            a.sseRR(0x66, por, dst, 1);
+            a.movdXR(1, R.rax);
+            if (inst.imm == 0) {
+              a.sseRR(0xf3, 0x10, dst, 1); // MOVSS, retaining the upper lanes
+            } else {
+              a.shiftQI(7, 1, 4 * inst.imm); // PSLLDQ, keeping other lanes zero
+              a.sseRL(0x66, pand, dst, laneMask(15 ^ (1 << inst.imm)));
+              a.sseRR(0x66, por, dst, 1);
+            }
           }
           decodeAt(i, dst);
         case IrOp.vShuffle:
           if (needBits(i)) {
             final dst = rawTarget(i);
-            a.pshufd(dst, rawSource(inst.a, 0), inst.imm);
+            rawShuffle(dst, rawSource(inst.a, 0), inst.imm);
           }
-          if (needDecoded(i)) {
+          if (needDecoded(i) && ymm) {
+            final dst = claimDecoded(i, 0);
+            a.vpermqRR(dst, ymmSource(inst.a, 0), inst.imm);
+          } else if (needDecoded(i)) {
             for (var half = 0; half < 2; half++) {
               decodedLanes(claimDecoded(i, half), inst.a, inst.imm, half,
                   keepCopy: false);
@@ -1165,23 +1422,35 @@ abstract final class X64Backend {
             final dst = rawTarget(i);
             final left = rawSource(inst.a, 0);
             final right = rawSource(inst.b, 1);
-            switch (inst.imm) {
-              case 0 || 15:
-                a.movdqaRR(dst, inst.imm == 0 ? left : right);
-              case 1 || 14:
-                a.movdqaRR(dst, inst.imm == 1 ? left : right);
-                a.sseRR(0xf3, 0x10, dst, inst.imm == 1 ? right : left);
-              case 3 || 12:
-                a.movdqaRR(dst, inst.imm == 12 ? left : right);
-                a.shufps(dst, inst.imm == 12 ? right : left, 0xe4);
-              default:
-                a.movdqaRR(dst, right);
-                a.sseRR(0x66, pxor, dst, left);
-                a.sseRL(0x66, pand, dst, laneMask(inst.imm));
-                a.sseRR(0x66, pxor, dst, left);
+            if (ymm) {
+              a.vpblenddRR(dst, left, right, inst.imm);
+            } else {
+              switch (inst.imm) {
+                case 0 || 15:
+                  a.movdqaRR(dst, inst.imm == 0 ? left : right);
+                case 1 || 14:
+                  a.movdqaRR(dst, inst.imm == 1 ? left : right);
+                  a.sseRR(0xf3, 0x10, dst, inst.imm == 1 ? right : left);
+                case 3 || 12:
+                  a.movdqaRR(dst, inst.imm == 12 ? left : right);
+                  a.shufps(dst, inst.imm == 12 ? right : left, 0xe4);
+                default:
+                  a.movdqaRR(dst, right);
+                  a.sseRR(0x66, pxor, dst, left);
+                  a.sseRL(0x66, pand, dst, laneMask(inst.imm));
+                  a.sseRR(0x66, pxor, dst, left);
+              }
             }
           }
-          if (needDecoded(i)) {
+          if (needDecoded(i) && ymm) {
+            var mask = 0;
+            for (var lane = 0; lane < 4; lane++) {
+              if (inst.imm & (1 << lane) != 0) mask |= 3 << (2 * lane);
+            }
+            final dst = claimDecoded(i, 0);
+            a.vpblenddRR(dst, ymmSource(inst.a, 0), ymmSource(inst.b, 1),
+                mask, y: true);
+          } else if (needDecoded(i)) {
             for (var half = 0; half < 2; half++) {
               final (low, high) = switch ((inst.imm >> 2 * half) & 3) {
                 0 => (inst.a, inst.a),
@@ -1199,13 +1468,25 @@ abstract final class X64Backend {
               IrOp.vuMul ||
               IrOp.vuMadd ||
               IrOp.vuMsub:
-          vuArithmetic(i);
+          if (ymm) {
+            arithmeticYmm(i);
+          } else {
+            vuArithmetic(i);
+          }
         case IrOp.vuMac:
           if (lastFlagUse[inst.a] == inst.a + 1) break;
           final dst = registers[i] >= 0 ? registers[i] : R.rax;
           a.movRM(dst, flagSlot(inst.a));
           save(i, dst);
         case IrOp.vuItof:
+          if (ymm) {
+            a.vcvtdq2pdRR(0, rawSource(inst.a, 0));
+            if (inst.imm != 0) {
+              a.vexRL(1, 1, 0x59, 0, 0, ymmLanes64((1023 - inst.imm) << 52));
+            }
+            resultYmm(i);
+            break;
+          }
           vload(0, inst.a);
           a.pshufd(1, 0, 0x0e);
           a.cvtdq2pd(0, 0);
@@ -1217,6 +1498,25 @@ abstract final class X64Backend {
           }
           vuResult(i);
         case IrOp.vuFtoi:
+          if (ymm) {
+            final src = ymmSource(inst.a, 0);
+            final int scaled;
+            if (inst.imm != 0) {
+              a.vexRL(1, 1, 0x59, 0, src,
+                  ymmLanes64((1023 + inst.imm) << 52));
+              scaled = 0;
+            } else {
+              scaled = src;
+            }
+            a.vmovdquRL(1, ymmLanes64((1023 + 31) << 52));
+            a.vcmppdRR(1, 1, scaled, 2);
+            gatherWords(1, 1, 2, 0x88);
+            a.vcvttpd2dqRR(0, scaled);
+            a.vpxorRR(0, 0, 1, y: false);
+            vsave(i, 0);
+            decodeAt(i, 0);
+            break;
+          }
           for (var half = 0; half < 2; half++) {
             fetch(half, inst.a, 1 + half);
             if (inst.imm != 0) {
@@ -1240,36 +1540,41 @@ abstract final class X64Backend {
           imageKey(3, 1, 4);
           // the lanes that take b
           final take = inst.op == IrOp.vuMax ? 3 : 2;
-          a.sseRR(0x66, pcmpgtd, take, take == 3 ? 2 : 3);
-          a.movdqaRR(4, take);
-          a.sseRR(0x66, pand, 4, 1);
-          a.sseRR(0x66, pandn, take, 0);
-          a.sseRR(0x66, por, take, 4);
+          rawBinary(pcmpgtd, take, take == 3 ? 2 : 3);
+          moveVector(4, take);
+          rawBinary(pand, 4, 1);
+          rawBinary(pandn, take, 0);
+          rawBinary(por, take, 4);
           vsave(i, take);
           decodeAt(i, take);
         case IrOp.vuClip:
           final dst = registers[i] >= 0 ? registers[i] : R.rax;
           vload(0, inst.a);
           vload(1, inst.b);
-          a.pshufd(1, 1, 0xff);
-          a.movdqaRR(2, 1);
-          a.sseRL(0x66, pand, 2, lanes32(0x7fffffff));
-          a.movdqaRR(3, 1);
-          a.sseRL(0x66, pand, 3, lanes32(0x7f800000));
-          a.sseRL(0x66, pcmpeqd, 3, lanes32(0));
-          a.sseRR(0x66, pandn, 3, 2);
+          rawShuffle(1, 1, 0xff);
+          moveVector(2, 1);
+          rawConstant(pand, 2, lanes32(0x7fffffff));
+          moveVector(3, 1);
+          rawConstant(pand, 3, lanes32(0x7f800000));
+          rawConstant(pcmpeqd, 3, lanes32(0));
+          rawBinary(pandn, 3, 2);
           imageKey(2, 0, 4);
-          a.sseRR(0x66, pxor, 4, 4);
-          a.sseRR(0x66, psubd, 4, 3);
-          a.movdqaRR(5, 2);
-          a.sseRR(0x66, pcmpgtd, 5, 3);
-          a.sseRR(0x66, pcmpgtd, 4, 2);
+          rawBinary(pxor, 4, 4);
+          rawBinary(psubd, 4, 3);
+          moveVector(5, 2);
+          rawBinary(pcmpgtd, 5, 3);
+          rawBinary(pcmpgtd, 4, 2);
           // above and below interleaved by lane
-          a.movdqaRR(1, 5);
-          a.sseRR(0x66, 0x62, 1, 4); // PUNPCKLDQ
-          a.sseRR(0x66, 0x6a, 5, 4); // PUNPCKHDQ
-          a.movmskps(dst, 1);
-          a.movmskps(R.rcx, 5);
+          moveVector(1, 5);
+          rawBinary(0x62, 1, 4); // PUNPCKLDQ
+          rawBinary(0x6a, 5, 4); // PUNPCKHDQ
+          if (ymm) {
+            a.vmovmskps(dst, 1);
+            a.vmovmskps(R.rcx, 5);
+          } else {
+            a.movmskps(dst, 1);
+            a.movmskps(R.rcx, 5);
+          }
           a.aluRI(Alu.and, R.rcx, 3);
           a.shiftRI(Shift.shl, R.rcx, 4);
           a.aluRR(Alu.or, dst, R.rcx);
@@ -1428,7 +1733,7 @@ abstract final class X64Backend {
           final mem = localAccess(inst);
           if (inst.type == IrType.v128) {
             final dst = rawTarget(i);
-            a.movdquRM(dst, mem);
+            loadVector(dst, mem);
             decodeAt(i, dst);
           } else {
             final dst = registers[i] >= 0 ? registers[i] : R.rax;
@@ -1438,7 +1743,7 @@ abstract final class X64Backend {
         case IrOp.store when inst.local:
           final mem = localAccess(inst);
           if (inst.type == IrType.v128) {
-            a.movdquMR(mem, rawSource(inst.b, 0));
+            storeVector(mem, rawSource(inst.b, 0));
           } else {
             final reg = registers[inst.b];
             if (reg < 0) load(R.rax, inst.b);
@@ -1459,11 +1764,11 @@ abstract final class X64Backend {
                     a.movRI(arg1, 4);
                     a.movRI(arg2, 0);
                     a.movRI64(R.rax, env.readFn);
-                    a.callR(R.rax);
+                    hostCall();
                     a.movMR(vectorSlot(i, 4 * k), R.rax);
                   }
                   reload();
-                  a.movdquRM(0, vectorSlot(i));
+                  loadVector(0, vectorSlot(i));
                   a.jmp(done);
                 });
           load(R.rax, inst.a);
@@ -1471,7 +1776,7 @@ abstract final class X64Backend {
           a.testRR64(R.rdx, R.rdx);
           a.jcc(Cc.e, slow);
           a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
-          a.movdquRM(0, Mem(R.rdx, index: R.rcx));
+          loadVector(0, Mem(R.rdx, index: R.rcx));
           a.bind(done);
           vsave(i, 0);
           decodeAt(i, 0);
@@ -1485,7 +1790,7 @@ abstract final class X64Backend {
               ? sideExit(block.exits[inst.exit], fault: true)
               : stub(() {
                   spill();
-                  a.movdquMR(vectorSlot(inst.b), 0);
+                  storeVector(vectorSlot(inst.b), 0);
                   a.movMR(_scratch(0), R.rax);
                   for (var k = 0; k < 4; k++) {
                     a.movRM(arg0, _scratch(0));
@@ -1493,7 +1798,7 @@ abstract final class X64Backend {
                     a.movRM(arg1, vectorSlot(inst.b, 4 * k));
                     a.movRI(arg2, 4);
                     a.movRI64(R.rax, env.writeFn);
-                    a.callR(R.rax);
+                    hostCall();
                   }
                   reload();
                   a.jmp(done);
@@ -1503,7 +1808,7 @@ abstract final class X64Backend {
           a.testRR64(R.rdx, R.rdx);
           a.jcc(Cc.e, slow);
           a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
-          a.movdquMR(Mem(R.rdx, index: R.rcx), 0);
+          storeVector(Mem(R.rdx, index: R.rcx), 0);
           a.bind(done);
         case IrOp.load:
           final done = label();
@@ -1603,36 +1908,58 @@ abstract final class X64Backend {
         case IrOp.floatAdd || IrOp.floatSub || IrOp.floatMul || IrOp.floatDiv:
           load(R.rax, inst.a);
           load(R.rcx, inst.b);
-          a.floatBinary(
-            inst.op == IrOp.floatAdd
-                ? 0x58
-                : inst.op == IrOp.floatSub
-                ? 0x5c
-                : inst.op == IrOp.floatMul
-                ? 0x59
-                : 0x5e,
-            wide: wide(i),
-          );
+          final op = switch (inst.op) {
+            IrOp.floatAdd => 0x58,
+            IrOp.floatSub => 0x5c,
+            IrOp.floatMul => 0x59,
+            _ => 0x5e,
+          };
+          if (ymm) {
+            fromDoubleBits(0, R.rax, w);
+            fromDoubleBits(1, R.rcx, w);
+            a.vexRR(3, 1, op, 0, 0, 1, y: false);
+            toDoubleBits(0, w);
+          } else {
+            a.floatBinary(op, wide: w);
+          }
           save(i, R.rax);
         case IrOp.floatSqrt:
           load(R.rax, inst.a);
-          a.floatSqrt(wide: wide(i));
+          if (ymm) {
+            fromDoubleBits(0, R.rax, w);
+            a.vexRR(3, 1, 0x51, 0, 0, 0, y: false);
+            toDoubleBits(0, w);
+          } else {
+            a.floatSqrt(wide: w);
+          }
           save(i, R.rax);
         case IrOp.floatConvert:
           load(R.rax, inst.a);
-          a.floatConvert(fromWide: wide(inst.a));
+          if (ymm) {
+            fromGpr(0, R.rax, wide: wide(inst.a));
+            a.vexRR(w ? 2 : 3, 1, 0x5a, 0, 0, 0, y: false);
+            toGpr(R.rax, 0, wide: w);
+          } else {
+            a.floatConvert(fromWide: wide(inst.a));
+          }
           save(i, R.rax);
         case IrOp.floatToInt:
           load(R.rax, inst.a);
-          a.floatToInt(wide: wide(inst.a), truncate: inst.imm == 1);
+          final truncate = inst.imm == 1;
+          if (ymm) {
+            fromDoubleBits(0, R.rax, wide(inst.a));
+            a.vexRR(3, 1, truncate ? 0x2c : 0x2d, R.rax, 0, 0, y: false);
+          } else {
+            a.floatToInt(wide: wide(inst.a), truncate: truncate);
+          }
           save(i, R.rax);
         case IrOp.call:
-          if (!win64) spillAndForgetHomes();
+          if (!win64 || ymm) spillAndForgetHomes();
           load(arg0, inst.a);
           load(arg1, inst.b);
           load(arg2, inst.c);
           a.movRI64(R.rax, env.helperFn(inst.imm));
-          a.callR(R.rax);
+          hostCall();
           save(i, R.rax);
         case IrOp.exitIf:
           final e = block.exits[inst.aux];
@@ -1674,6 +2001,7 @@ abstract final class X64Backend {
         a.bind(notTaken);
         linkTo(t.pcFalse, t.tagFalse);
       case IrJumpDyn(pc: final v, :final tag):
+        leaveVectorCode();
         final miss = stub(() {
           a.movMR(_ctx(JitCtx.exitPc), R.rax);
           a.movMI(_ctx(JitCtx.exitTag), tag);
@@ -1706,9 +2034,10 @@ abstract final class X64Backend {
         a.jmpR(R.rdx);
       case IrExitTerm(:final exit) when function:
         exitStores(exit.stores, exitHomes(exit));
+        leaveVectorCode();
         if (win64) {
           for (var h = 0; h < _homes; h++) {
-            a.movdquRM(_firstHome + h, Mem(R.rsp, disp: _homeSave + 16 * h));
+            loadVector(_firstHome + h, Mem(R.rsp, disp: _homeSave + 16 * h));
           }
         }
         a.aluRI(Alu.add, R.rsp, frame, w: true);
