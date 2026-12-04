@@ -9,9 +9,8 @@ import 'vu_translator.dart';
 
 /// Runs the micro programs of VU1 or VU0 compiled by [VuTranslator].
 ///
-/// Data memory is mapped at 0 and micro memory at [microBase]; both, and
-/// the registers and ready cycles in the context ([VuCtx]), are the
-/// buffers of the [Vu], so the interpreter and compiled code share them.
+/// The local data buffer, micro memory at [microBase] and the registers and
+/// ready cycles in [VuCtx] are shared with the interpreter.
 /// The pipeline state is copied through the context around each compiled
 /// run. Compiled code starts only at a pair boundary
 /// ([Vu.atPairBoundary]); the interpreter runs the pairs that do not
@@ -28,7 +27,7 @@ import 'vu_translator.dart';
 /// compiled run.
 final class VuJit extends JitAdapter implements VuCompiler {
   static const microBase = 0x8000;
-  final int _pairs, _dataQuads;
+  final int _index, _pairs, _dataQuads;
 
   final Uint8List microBytes, dataBytes;
   late final Uint32List micro =
@@ -56,6 +55,7 @@ final class VuJit extends JitAdapter implements VuCompiler {
       }),
       topHelper: rt.addHelper((a, b, c) => _vu!.top()),
       itopHelper: rt.addHelper((a, b, c) => _vu!.itop()),
+      traceStaticBranches: _index == 1,
       vectors: rt.vectors);
   late final _driver = JitDriver(rt,
       translate: (pc, tag) => _translator.translate(pc, tag: tag),
@@ -63,7 +63,7 @@ final class VuJit extends JitAdapter implements VuCompiler {
       threshold: compileThreshold);
 
   VuJit._(super.rt, super.native, int? threshold, this.microBytes,
-      this.dataBytes, this._pairs, this._dataQuads)
+      this.dataBytes, this._index, this._pairs, this._dataQuads)
       : super(compileThreshold: threshold);
 
   @override
@@ -95,7 +95,7 @@ final class VuJit extends JitAdapter implements VuCompiler {
     }
     runtime.mapPages(microBase, microBytes.length, microBytes, write: false);
     return VuJit._(runtime, native, compileThreshold, microBytes, dataBytes,
-        pairs, dataQuads);
+        index, pairs, dataQuads);
   }
 
   /// a VU1 on the buffers of this recompiler, which runs its programs
