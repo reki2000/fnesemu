@@ -143,29 +143,17 @@ class GifPath extends DmaEndpoint {
         _dataLeft--;
         switch (desc) {
           case 1:
-            gs.writeRegister(
-                1,
-                (d0 & 0xff) |
-                    ((d1 & 0xff) << 8) |
-                    ((d2 & 0xff) << 16) |
-                    ((d3 & 0xff) << 24) |
-                    (gs.qBits << 32));
+            gs.packedRgbaq(d0, d1, d2, d3);
           case 2:
-            gs.writeRegister(2, d0 | (d1 << 32));
-            gs.setQ(d2 | (d3 << 32));
+            gs.packedSt(d0, d1, d2, d3);
           case 3:
-            gs.writeRegister(3, (d0 & 0x3fff) | ((d1 & 0x3fff) << 16));
+            gs.packedUv(d0, d1);
           case 4 || 12:
-            final adc = (d3 >> 15) & 1 != 0;
-            final value = (d0 & 0xffff) |
-                ((d1 & 0xffff) << 16) |
-                (((d2 >> 4) & 0xffffff) << 32) |
-                (((d3 >> 4) & 0xff) << 56);
-            gs.writeRegister(desc == 12 || adc ? 0x0c : 0x04, value);
+            gs.packedVertex(
+                d0, d1, d2, d3, true, desc == 4 && (d3 >> 15) & 1 == 0);
           default:
-            final adc = (d3 >> 15) & 1 != 0;
-            final value = (d0 & 0xffff) | ((d1 & 0xffff) << 16) | (d2 << 32);
-            gs.writeRegister(desc == 13 || adc ? 0x0d : 0x05, value);
+            gs.packedVertex(
+                d0, d1, d2, d3, false, desc == 5 && (d3 >> 15) & 1 == 0);
         }
       } else {
         put(d0 | (d1 << 32), d2 | (d3 << 32));

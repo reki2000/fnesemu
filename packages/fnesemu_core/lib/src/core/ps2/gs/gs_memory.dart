@@ -110,11 +110,13 @@ class GsMemory {
   /// the layout of every PSM value; the invalid ones use the 32-bit layout
   final List<GsLayout> _layouts;
 
-  GsMemory() : this._(Uint8List(size));
+  GsMemory() : this._(Uint32List(size ~/ 4));
 
-  GsMemory._(this.bytes)
-      : _words = Uint32List.view(bytes.buffer, bytes.offsetInBytes),
-        _halves = Uint16List.view(bytes.buffer, bytes.offsetInBytes),
+  // The words are the plain list and the bytes and halves are the views:
+  // the word accesses of the transfers and the draws are the common ones.
+  GsMemory._(this._words)
+      : bytes = Uint8List.view(_words.buffer),
+        _halves = Uint16List.view(_words.buffer),
         _layouts = _buildLayouts();
 
   static List<GsLayout> _buildLayouts() {
