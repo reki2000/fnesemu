@@ -971,6 +971,115 @@ void main() {
     expect(cpu.reg(5), 0);
   });
 
+  aggCase('cached base checks still reject RAM and scratchpad boundary crossings',
+      () {
+    for (final native in [false, true]) {
+      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      if (jit == null) continue;
+      addTearDown(jit.dispose);
+      final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
+      final cpu = R5900(bus,
+          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+      jit.attach(cpu);
+
+      // RAM end to scratchAlias: lw at 0x01fffffc succeeds, lw at +4 must exit.
+      bus.write32(Ps2Bus.ramSize - 4, 0x11223344);
+      bus.write32(Ps2Bus.scratchBase, 0xdeadbeef);
+      final ramEdge = [
+        _i(35, 1, 2, 0), // lw r2, 0(r1) -> 0x01fffffc
+        _i(35, 1, 3, 4), // lw r3, 4(r1) -> 0x02000000 (scratchAlias: must exit)
+      ];
+      for (var i = 0; i < ramEdge.length; i++) {
+        bus.write32(_base + i * 4, ramEdge[i]);
+      }
+      cpu.setReg(1, Ps2Bus.ramSize - 4);
+      cpu.jumpTo(_base);
+      expect(jit.run(100), isTrue);
+      expect(cpu.pc, _base + 4);
+      expect(cpu.reg(2), 0x11223344);
+      cpu.step();
+      expect(cpu.reg(3), 0);
+
+      // Scratchpad base to -4: lw at 0x70000000 succeeds, lw at -4 must exit.
+      final scratchLow = [
+        _i(35, 1, 4, 0), // lw r4, 0(r1) -> 0x70000000
+        _i(35, 1, 5, -4), // lw r5, -4(r1) -> 0x6ffffffc (outside scratch: must exit)
+      ];
+      for (var i = 0; i < scratchLow.length; i++) {
+        bus.write32(_base + 0x40 + i * 4, scratchLow[i]);
+      }
+      cpu.setReg(1, Ps2Bus.scratchBase);
+      cpu.jumpTo(_base + 0x40);
+      expect(jit.run(100), isTrue);
+      expect(cpu.pc, _base + 0x44);
+      expect(cpu.reg(4), 0xdeadbeef.toSigned(32));
+
+      // Scratchpad end to +4: lw at 0x70003ffc succeeds, lw at +4 must exit.
+      bus.write32(Ps2Bus.scratchBase + Ps2Bus.scratchSize - 4, 0x55667788);
+      final scratchHigh = [
+        _i(35, 1, 6, 0), // lw r6, 0(r1) -> 0x70003ffc
+        _i(35, 1, 7, 4), // lw r7, 4(r1) -> 0x70004000 (outside scratch: must exit)
+      ];
+      for (var i = 0; i < scratchHigh.length; i++) {
+        bus.write32(_base + 0x80 + i * 4, scratchHigh[i]);
+      }
+      cpu.setReg(1, Ps2Bus.scratchBase + Ps2Bus.scratchSize - 4);
+      cpu.jumpTo(_base + 0x80);
+      expect(jit.run(100), isTrue);
+      expect(cpu.pc, _base + 0x84);
+      expect(cpu.reg(6), 0x55667788);
+    }
+  });
+
+  aggCase('128-bit LQ and SQ fast paths preserve all four words', () {
+    for (final native in [false, true]) {
+      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      if (jit == null) continue;
+      addTearDown(jit.dispose);
+      final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
+      final cpu = R5900(bus,
+          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+      jit.attach(cpu);
+      // Pre-load clean 128-bit register r2 and dirty register r3.
+      bus.write32(_data + 0x00, 0x01020304);
+      bus.write32(_data + 0x04, 0x05060708);
+      bus.write32(_data + 0x08, 0x090a0b0c);
+      bus.write32(_data + 0x0c, 0x0d0e0f10);
+      bus.write32(_data + 0x10, 0xa1a2a3a4);
+      bus.write32(_data + 0x14, 0xb1b2b3b4);
+      bus.write32(_data + 0x18, 0xc1c2c3c4);
+      bus.write32(_data + 0x1c, 0xd1d2d3d4);
+      final program = [
+        _i(30, 1, 2, 0x00), // lq r2, 0(r1)
+        _i(30, 1, 3, 0x10), // lq r3, 16(r1)
+        _i(31, 1, 2, 0x20), // sq r2, 32(r1) (clean)
+        _i(9, 3, 3, 1), // addiu r3, r3, 1 (marks r3 dirty)
+        _i(31, 1, 3, 0x30), // sq r3, 48(r1) (dirty)
+        _i(31, 1, 0, 0x40), // sq zero, 64(r1)
+        _i(30, 1, 4, 0x20), // lq r4, 32(r1)
+        _i(30, 1, 5, 0x30), // lq r5, 48(r1)
+      ];
+      for (var i = 0; i < program.length; i++) {
+        bus.write32(_base + i * 4, program[i]);
+      }
+      bus.write32(_data + 0x40, 0xffffffff);
+      bus.write32(_data + 0x4c, 0xffffffff);
+      cpu.setReg(1, _data);
+      cpu.jumpTo(_base);
+      expect(jit.run(100), isTrue);
+      for (var i = 0; i < 4; i++) {
+        expect(bus.read32(_data + 0x20 + i * 4), bus.read32(_data + i * 4));
+        expect(bus.read32(_data + 0x40 + i * 4), 0);
+      }
+      expect(bus.read32(_data + 0x30), (0xa1a2a3a4 + 1) & 0xffffffff);
+      expect(bus.read32(_data + 0x34), 0xffffffff); // sign-extended addiu
+      expect(bus.read32(_data + 0x38), 0xc1c2c3c4);
+      expect(bus.read32(_data + 0x3c), 0xd1d2d3d4);
+      expect(cpu.reg(4), bus.read64(_data));
+      expect(cpu.reg(5), bus.read64(_data + 0x30));
+    }
+  });
+
   const chunkCount = 2;
   final chunkSize = (aggCases.length + chunkCount - 1) ~/ chunkCount;
   for (var part = 0; part < chunkCount; part++) {
