@@ -20,6 +20,10 @@ Other native targets get no shim, and `ComputeDevice.open` returns null. Each ar
 
 To update wgpu-native, change `_version` and the SHA-256 in `hook/build.dart`, and check the shim against the headers of the release.
 
+## Worker thread
+
+A native device has a thread that makes the calls to wgpu for writes, runs that do not wait and prefetches. These calls copy their input into a queue in the order of the calls and return, so the caller goes on while the thread encodes and submits. A call that waits (`run` with `wait`, `read`), and `program` and `dispose`, first wait until the queue is empty, and then call wgpu on the thread of the caller. An error of a queued call is kept, and the next call of the device reports it. The input in the queue is limited, and a call waits for the thread when the limit is passed. A device is used by one thread at a time. `MPC_SYNC` set in the environment, a profiled run, and a thread that cannot start make the device run every call on the caller.
+
 ## Web
 
 On the Web (`dart:js_interop`), the device calls WebGPU on the thread of the page (`lib/src/device_web.dart`). WebGPU gives the results of the GPU only through promises, so `ComputeDevice.waits` is false: a run is only submitted, `wait` is ignored, and `read` takes only the range of the last `prefetch` of its binding after `ComputeProgram.fetching` has completed. The caller awaits `fetching` at a point where it can stop. `await ComputeDevice.prepare()` opens the GPU and must come before `ComputeDevice.open`; on native targets `prepare` does nothing, `waits` is true and `fetching` is null. WebGPU gives one adapter, so `adapterList` lists only it and `open` ignores the adapter name. The errors of WebGPU calls, such as a shader that does not compile, come later and make a later call or read throw a `ComputeException`.
@@ -35,6 +39,7 @@ The shim keeps one WebGPU instance per backend mask for the life of the process.
 ## Diagnostics
 
 - `MPC_PROFILE=1` writes GPU timestamps around each dispatch, when the adapter supports timestamps inside passes, and prints the time per entry point and the longest dispatches of each run.
+- `MPC_SYNC` runs every call on the thread of the caller, without the worker thread.
 - `MPC_SKIP` lists entry point indices (digits) that runs leave out.
 
 ## Tests
