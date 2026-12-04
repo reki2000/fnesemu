@@ -689,6 +689,17 @@ class GsCompute implements GsResidentSink {
   /// nothing: the entries hold the same descriptors of the same memory.
   int _memoryWrites = 0, _clutSerial = 0;
   final _pageWrite = Int32List(512);
+
+  /// Counts a write. The stamps are 32 bits, so before they wrap the counts
+  /// start again and the skip of a block load is not taken.
+  void _nextWrite() {
+    if (_memoryWrites == 0x7fffffff) {
+      _pageWrite.fillRange(0, 512, 0);
+      _memoryWrites = 0;
+      _clutSerial++;
+    }
+    _memoryWrites++;
+  }
   GsClutTable? _skipTable;
   int _skipKey = -1, _skipStart = 0, _skipCount = 0;
   int _skipWrites = 0, _skipSerial = 0;
@@ -1256,7 +1267,7 @@ class GsCompute implements GsResidentSink {
       return;
     }
     _target.clear();
-    _memoryWrites++;
+    _nextWrite();
     _markRect(_target, fpsm, (frame & 0x1ff) * 32, fbw, x0, y0, x1, y1,
         stamp: true);
     if (usesZ) {
@@ -1570,7 +1581,7 @@ class GsCompute implements GsResidentSink {
   /// that touches those pages.
   void _beforeWrite(_Pages writes, _Pages? reads) {
     _dirty.addAll(writes);
-    _memoryWrites++;
+    _nextWrite();
     for (final page in writes.pages) {
       _pageWrite[page] = _memoryWrites;
     }
