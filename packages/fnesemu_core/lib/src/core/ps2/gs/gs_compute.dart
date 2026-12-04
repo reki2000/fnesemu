@@ -129,6 +129,50 @@ class _Pages {
   }
 }
 
+/// A set of the 256-byte blocks of the local memory, which tells apart the
+/// writes of two transfers into one page.
+class _Blocks {
+  final bits = Uint32List(512);
+  bool any = false;
+
+  void clear() {
+    if (!any) return;
+    for (var i = 0; i < 512; i++) {
+      bits[i] = 0;
+    }
+    any = false;
+  }
+
+  void add(int block) {
+    block &= 16383;
+    bits[block >> 5] |= 1 << (block & 31);
+    any = true;
+  }
+
+  void addAll(_Blocks o) {
+    if (!o.any) return;
+    for (var i = 0; i < 512; i++) {
+      bits[i] |= o.bits[i];
+    }
+    any = true;
+  }
+
+  void fill() {
+    for (var i = 0; i < 512; i++) {
+      bits[i] = 0xffffffff;
+    }
+    any = true;
+  }
+
+  bool meets(_Blocks o) {
+    if (!any || !o.any) return false;
+    for (var i = 0; i < 512; i++) {
+      if (bits[i] & o.bits[i] != 0) return true;
+    }
+    return false;
+  }
+}
+
 /// Runs the GS on a [ComputeSink]. While attached, it takes the work of
 /// the Gs, and copies the local memory and the CLUT back into the Gs at each
 /// vblank and before a local to host transfer, so that the Gs makes its
@@ -401,6 +445,7 @@ class GsCompute implements GsResidentSink {
 
   final _preTable = Uint32List(_maxOps * _opWords);
   final _preWrites = _Pages(), _preReads = _Pages();
+  final _preBlocks = _Blocks();
   int _preCount = 0, _preGroups = 0;
   bool _preClut = false;
 
@@ -410,6 +455,7 @@ class GsCompute implements GsResidentSink {
     _preClut = false;
     _preWrites.clear();
     _preReads.clear();
+    _preBlocks.clear();
   }
 
   /// Adds an operation of [kind] on [groups] workgroups to the step that
@@ -418,13 +464,18 @@ class GsCompute implements GsResidentSink {
   /// reads pages another writes, ends the step first. A CLUT group can read
   /// the entries that an earlier group wrote, so it does too.
   void _addPre(int kind, int groups, List<int> params,
-      {_Pages? writes, _Pages? reads}) {
+      {_Pages? writes, _Blocks? blocks, _Pages? reads}) {
     if (groups == 0) return;
+    // Writes of two uploads to one page are in order only when they share
+    // a block, as the blocks are what the pages hold apart.
     if (_preCount > 0 &&
         (_preCount == _maxOps ||
             kind == _opClut && _preClut ||
             writes != null &&
-                (writes.meets(_preWrites) || writes.meets(_preReads)) ||
+                (blocks != null
+                        ? blocks.meets(_preBlocks)
+                        : writes.meets(_preWrites)) ||
+            writes != null && writes.meets(_preReads) ||
             reads != null && reads.meets(_preWrites))) {
       // the flush takes a step, and one stays free for a submit
       if (_stepCount + 2 > _maxSteps) {
@@ -440,6 +491,7 @@ class GsCompute implements GsResidentSink {
     _preGroups += groups;
     if (kind == _opClut) _preClut = true;
     if (writes != null) _preWrites.addAll(writes);
+    if (blocks != null) _preBlocks.addAll(blocks);
     if (reads != null) _preReads.addAll(reads);
     _count(opCounts, _opNames[kind]);
   }
@@ -562,6 +614,33 @@ class GsCompute implements GsResidentSink {
         final page = base + py * pages + px;
         set.add(page);
         if (spill) set.add(page + 1);
+      }
+    }
+  }
+
+  /// Adds the blocks that the rectangle of [w] x [h] pixels at [x], [y]
+  /// takes. A block holds a fixed rectangle of pixels of the format, so each
+  /// rectangle that meets the area gives the block at its corner.
+  void _markBlocks(
+      _Blocks set, int psm, int bp, int bw, int x, int y, int w, int h) {
+    final x1 = x + w - 1, y1 = y + h - 1;
+    if (x1 > 2047 || y1 > 2047) {
+      set.fill();
+      return;
+    }
+    final layout = gs.mem.layout(psm);
+    final pages = layout.pagesInRow(bw);
+    final xb = layout.xBits, yb = layout.yBits, shift = layout.unitShift;
+    final cx = shift == 0 ? 3 : 4, cy = shift < 2 ? 3 : 4;
+    final cw = shift == 3 ? 5 : cx;
+    final table = layout.table;
+    final xm = (1 << xb) - 1, ym = (1 << yb) - 1;
+    for (var j = y >> cy; j <= y1 >> cy; j++) {
+      final py = (j << cy) >> yb, iy = (j << cy) & ym;
+      for (var i = x >> cw; i <= x1 >> cw; i++) {
+        final px = (i << cw) >> xb, ix = (i << cw) & xm;
+        final word = table[iy << xb | ix] >> shift;
+        set.add(bp + (py * pages + px) * 32 + (word >> 6));
       }
     }
   }
@@ -1350,6 +1429,8 @@ class GsCompute implements GsResidentSink {
     return true;
   }
 
+  final _uploadBlocks = _Blocks();
+
   void _endUpload() {
     _uploading = false;
     final pixels = (_uploadReceived * 32) ~/ _uploadBits;
@@ -1361,10 +1442,13 @@ class GsCompute implements GsResidentSink {
     _markWrapped(writes, _uploadPsm, _uploadBp, _uploadBw, _uploadX, _uploadY,
         _uploadW, rows);
     _beforeWrite(writes, null);
+    final blocks = _uploadBlocks..clear();
+    _markBlocks(blocks, _uploadPsm, _uploadBp, _uploadBw, _uploadX, _uploadY,
+        _uploadW, rows);
     _addPre(_opUpload, (n + 255) >> 8, [
       _uploadPsm, _uploadBp, _uploadBw, _uploadX | _uploadY << 16, //
       _uploadW, n, _uploadAt, _uploadBits,
-    ], writes: writes);
+    ], writes: writes, blocks: blocks);
     if (n < total) _count(unsupported, 'partial upload');
   }
 

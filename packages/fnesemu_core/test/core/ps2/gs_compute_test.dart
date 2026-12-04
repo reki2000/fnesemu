@@ -404,6 +404,26 @@ void main() {
     }
   });
 
+  test('a block of every format is one rectangle of the cell size', () {
+    final gs = _gs();
+    for (final psm in [0, 1, 2, 10, 0x13, 0x14, 0x1b, 0x24, 0x2c, 0x30, 0x31,
+        0x32, 0x3a]) {
+      final layout = gs.mem.layout(psm);
+      final s = layout.unitShift;
+      final w = s == 3 ? 32 : s == 0 ? 8 : 16, h = s < 2 ? 8 : 16;
+      final blocks = <int, int>{};
+      for (var y = 0; y < 1 << layout.yBits; y++) {
+        for (var x = 0; x < 1 << layout.xBits; x++) {
+          final block = (layout.table[y << layout.xBits | x] >> s) >> 6;
+          final cell = (y ~/ h) << 8 | x ~/ w;
+          expect(blocks.putIfAbsent(block, () => cell), cell,
+              reason: 'psm $psm');
+        }
+      }
+      expect(blocks.length, 32, reason: 'psm $psm');
+    }
+  });
+
   group('the operations before a batch share a step', () {
     // an upload of 8 x 4 CT32 pixels to the page of block [bp]
     void upload(Gs gs, int bp) {
@@ -449,6 +469,40 @@ void main() {
       expect(sink.made!.preOps, [
         [0],
         [0, 0]
+      ]);
+    });
+
+    test('uploads to different blocks of a page run in one step', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      upload(gs, 0);
+      upload(gs, 1);
+      upload(gs, 31);
+      upload(gs, 1);
+      gs.vblank();
+      expect(sink.made!.preOps, [
+        [0, 0, 0],
+        [0]
+      ]);
+    });
+
+    test('an upload that takes several blocks keeps its order with one of them', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      // 8 x 4 pixels at block 0, and a 16 x 8 CT32 area at block 1 that
+      // takes blocks 1 and 2 of a row of two blocks
+      upload(gs, 0);
+      gs
+        ..writeRegister(0x50, 1 << 32 | 1 << 48)
+        ..writeRegister(0x51, 0)
+        ..writeRegister(0x52, 16 | 8 << 32)
+        ..writeRegister(0x53, 0);
+      gs.hostQuads(Uint32List.fromList(List.generate(128, (i) => i)), 0, 32);
+      upload(gs, 2);
+      gs.vblank();
+      expect(sink.made!.preOps, [
+        [0, 0],
+        [0]
       ]);
     });
 
