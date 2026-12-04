@@ -26,8 +26,7 @@ abstract final class X64Backend {
   static const _vectorSlots = _shadow + 8 * maxValues + 32;
   static const _vectorSlot = 64;
 
-  /// XMM8 to XMM15, which a block uses as copies of vector slots
-  /// ([compile]); Win64 hosts keep them, so the trampoline saves them there
+  /// Win64 preserves XMM8 through XMM15 across the trampoline and helpers.
   static const _homes = 8, _firstHome = 8;
   static const _homeSave = _vectorSlots + _vectorSlot * maxVectors;
 
@@ -205,34 +204,60 @@ abstract final class X64Backend {
     // unit operations take. A value computes them where it is defined: the
     // bits of a vector unit operation are encoded only when needed, and
     // the binary64 values of other values are decoded only when needed.
-    final needBits = List<bool>.filled(insts.length, false);
+    final lastBitsUse = List<int>.filled(insts.length, -1);
     final lastDecodedUse = List<int>.filled(insts.length, -1);
+    bool needBits(int v) => lastBitsUse[v] >= 0;
     bool needDecoded(int v) => lastDecodedUse[v] >= 0;
+    void useBits(int v, int at) {
+      if (!needBits(v)) lastBitsUse[v] = at;
+    }
+
     void useDecoded(int v, int at) {
       if (!needDecoded(v)) lastDecodedUse[v] = at;
     }
+
     final lastFlagUse = List<int>.filled(insts.length, -1);
-    void exitNeeds(IrExit e) {
+    final vectorExits = List<bool>.filled(block.exits.length, false);
+    bool exitNeeds(IrExit e, int at) {
+      var vectors = false;
       for (final (_, v) in e.stores) {
-        if (vector(v.index)) needBits[v.index] = true;
+        if (!vector(v.index)) continue;
+        useBits(v.index, at);
+        vectors = true;
       }
+      return vectors;
     }
 
-    block.exits.forEach(exitNeeds);
-    if (block.term case IrExitTerm(:final exit)) exitNeeds(exit);
+    if (block.term case IrExitTerm(:final exit)) {
+      exitNeeds(exit, insts.length);
+    }
     for (var i = insts.length - 1; i >= 0; i--) {
       final inst = insts[i];
+      final exit = switch (inst.op) {
+        IrOp.exitIf || IrOp.guardMapped => inst.aux,
+        _ => inst.exit,
+      };
+      if (exit >= 0 && exitNeeds(block.exits[exit], i)) {
+        vectorExits[exit] = true;
+      }
       switch (inst.op) {
         case IrOp.ctxStore when vector(inst.a):
-          needBits[inst.a] = true;
+          useBits(inst.a, i);
         case IrOp.store when vector(inst.b):
-          needBits[inst.b] = true;
-        case IrOp.vExtract || IrOp.vInsert || IrOp.vShuffle:
-          needBits[inst.a] = true;
+          useBits(inst.b, i);
+        case IrOp.vExtract || IrOp.vInsert || IrOp.vuItof:
+          useBits(inst.a, i);
+        case IrOp.vShuffle:
+          if (needBits(i)) useBits(inst.a, i);
+          if (needDecoded(i)) useDecoded(inst.a, i);
         case IrOp.vuMax || IrOp.vuMin || IrOp.vuClip:
-          needBits[inst.a] = needBits[inst.b] = true;
+          useBits(inst.a, i);
+          useBits(inst.b, i);
         case IrOp.vBlend:
-          if (needBits[i]) needBits[inst.a] = needBits[inst.b] = true;
+          if (needBits(i)) {
+            useBits(inst.a, i);
+            useBits(inst.b, i);
+          }
           if (needDecoded(i)) {
             useDecoded(inst.a, i);
             useDecoded(inst.b, i);
@@ -246,57 +271,51 @@ abstract final class X64Backend {
           useDecoded(inst.c, i);
         case IrOp.vuMac:
           if (lastFlagUse[inst.a] < 0) lastFlagUse[inst.a] = i;
-        case IrOp.vuItof:
-          needBits[inst.a] = true;
         case IrOp.vuFtoi:
           useDecoded(inst.a, i);
         default:
       }
     }
 
-    // The last use of each v128 value.
-    final lastUse = List<int>.filled(insts.length, -1);
-    for (var i = 0; i < insts.length; i++) {
-      final inst = insts[i];
-      for (final v in [inst.a, inst.b, inst.c]) {
-        if (v >= 0 && v < i && vector(v)) lastUse[v] = i;
-      }
-    }
-
-    // The register homes keep decoded halves until eviction or a host call.
-    // Raw bits always have a slot because side exits can read it directly.
     // A home key packs the value index and form: bits or either decoded half.
-    final homeKey = List<int>.filled(_homes, -1);
-    final homeStamp = List<int>.filled(_homes, 0);
-    final homeDirty = List<bool>.filled(_homes, false);
+    // Defined forms reach the stack only when a live home must be spilled.
+    // System V also has XMM6 and XMM7 available without a trampoline save.
+    final firstHome = env.win64 ? _firstHome : 6;
+    final homeCount = 16 - firstHome;
+    final homeKey = List<int>.filled(homeCount, -1);
+    final homeStamp = List<int>.filled(homeCount, 0);
+    final homeDirty = List<bool>.filled(homeCount, false);
     final homeOf = <int, int>{};
     var stamp = 0, at = 0;
+    // Both halves of a decoded splat have the same lanes.
+    int formOf(int v, int form) =>
+        form == 2 && insts[v].op == IrOp.vSplat ? 1 : form;
     Mem formSlot(int v, int form) =>
-        form == 0 ? vectorSlot(v) : decodedSlot(v, form - 1);
+        form == 0 ? vectorSlot(v) : decodedSlot(v, formOf(v, form) - 1);
 
     int homeLastUse(int key) =>
-        key & 3 == 0 ? lastUse[key >> 2] : lastDecodedUse[key >> 2];
+        key & 3 == 0 ? lastBitsUse[key >> 2] : lastDecodedUse[key >> 2];
 
     void spillHome(int h, int key) {
-      a.movdquMR(formSlot(key >> 2, key & 3), _firstHome + h);
+      a.movdquMR(formSlot(key >> 2, key & 3), firstHome + h);
     }
 
     /// the home of the form [form] of [v], or null
     int? home(int v, int form) {
-      final h = homeOf[v * 4 + form];
+      final h = homeOf[v * 4 + formOf(v, form)];
       if (h == null) return null;
       homeStamp[h] = ++stamp;
-      return _firstHome + h;
+      return firstHome + h;
     }
 
     /// a home for the form [form] of [v]: its own, a free or dead one, or
     /// the one used least recently
     int claim(int v, int form) {
-      final key = v * 4 + form;
+      final key = v * 4 + formOf(v, form);
       var h = homeOf[key];
       if (h == null) {
         var best = 0;
-        for (var k = 0; k < _homes; k++) {
+        for (var k = 0; k < homeCount; k++) {
           final other = homeKey[k];
           if (other < 0 || homeLastUse(other) < at) {
             best = k;
@@ -316,18 +335,20 @@ abstract final class X64Backend {
         homeOf[key] = h;
       }
       homeStamp[h] = ++stamp;
-      return _firstHome + h;
+      return firstHome + h;
     }
 
-    int claimDecoded(int v, int half) {
-      final reg = claim(v, 1 + half);
-      homeDirty[reg - _firstHome] = true;
+    int defineHome(int v, int form) {
+      final reg = claim(v, form);
+      homeDirty[reg - firstHome] = true;
       return reg;
     }
 
+    int claimDecoded(int v, int half) => defineHome(v, 1 + half);
+
     // An unconditional host call on this ABI clobbers the homes.
     void spillAndForgetHomes() {
-      for (var h = 0; h < _homes; h++) {
+      for (var h = 0; h < homeCount; h++) {
         final key = homeKey[h];
         if (homeDirty[h] && homeLastUse(key) > at) spillHome(h, key);
         homeDirty[h] = false;
@@ -337,11 +358,11 @@ abstract final class X64Backend {
     }
 
     /// Captures a returning memory stub's homes at its branch point.
-    /// Only that path spills the dirty halves and reloads the live homes.
+    /// Only that path spills the dirty forms and reloads the live homes.
     (void Function(), void Function()) homeCallSaves() {
       if (env.win64) return (() {}, () {});
       final kept = [
-        for (var h = 0; h < _homes; h++)
+        for (var h = 0; h < homeCount; h++)
           if (homeKey[h] >= 0 && homeLastUse(homeKey[h]) > at)
             (h, homeKey[h], homeDirty[h]),
       ];
@@ -353,7 +374,7 @@ abstract final class X64Backend {
         },
         () {
           for (final (h, key, _) in kept) {
-            a.movdquRM(_firstHome + h, formSlot(key >> 2, key & 3));
+            a.movdquRM(firstHome + h, formSlot(key >> 2, key & 3));
           }
         }
       );
@@ -362,19 +383,19 @@ abstract final class X64Backend {
     /// Copies the form [form] of [v] in XMM [x] to its home when a later
     /// use reads it.
     void keep(int v, int form, int x) {
-      final end = form == 0 ? lastUse[v] : lastDecodedUse[v];
+      final end = form == 0 ? lastBitsUse[v] : lastDecodedUse[v];
       if (end > at) a.movdqaRR(claim(v, form), x);
     }
 
     /// Loads the form [form] of [v] into XMM [x].
-    void fetch(int x, int v, int form) {
+    void fetch(int x, int v, int form, {bool keepCopy = true}) {
       final h = home(v, form);
       if (h != null) {
         if (h != x) a.movdqaRR(x, h);
         return;
       }
       a.movdquRM(x, formSlot(v, form));
-      keep(v, form, x);
+      if (keepCopy) keep(v, form, x);
     }
 
     /// SHUFPD of [x] with the form [form] of [v]
@@ -388,10 +409,18 @@ abstract final class X64Backend {
     }
 
     void vload(int x, int v) => fetch(x, v, 0);
+
+    int rawTarget(int v) => needBits(v) ? defineHome(v, 0) : 0;
+
     void vsave(int v, int x) {
-      if (!needBits[v]) return;
-      a.movdquMR(vectorSlot(v), x);
-      keep(v, 0, x);
+      if (needBits(v)) a.movdqaRR(defineHome(v, 0), x);
+    }
+
+    int rawSource(int v, int scratch) {
+      final reg = home(v, 0);
+      if (reg != null) return reg;
+      a.movdquRM(scratch, vectorSlot(v));
+      return scratch;
     }
 
     // SSE2 opcodes, all with the 0x66 prefix
@@ -415,7 +444,7 @@ abstract final class X64Backend {
       a.movdqaRR(k, t);
     }
 
-    /// the images of [encodeLanes] in order, to the slot of [v]
+    /// Keeps the raw images of [encodeLanes] in lane order for [v].
     void encodedImages(int v) {
       // the sign, the bits of a normal image, and the largest magnitude of
       // an overflow, which is the overflow mask shifted down; XMM2 to XMM5
@@ -472,10 +501,15 @@ abstract final class X64Backend {
 
     /// Loads into XMM [x] the binary64 values of half [half] of the lanes
     /// [lanes] of [v], as [IrOp.vShuffle] selects them.
-    void decodedLanes(int x, int v, int lanes, int half) {
+    void decodedLanes(int x, int v, int lanes, int half,
+        {bool keepCopy = true}) {
+      if (insts[v].op == IrOp.vSplat) {
+        fetch(x, v, 1, keepCopy: keepCopy);
+        return;
+      }
       final p = (lanes >> 4 * half) & 3, q = (lanes >> 4 * half + 2) & 3;
       final select = (p & 1) | (q & 1) << 1;
-      fetch(x, v, 1 + (p >> 1));
+      fetch(x, v, 1 + (p >> 1), keepCopy: keepCopy);
       if (p >> 1 != q >> 1) {
         shufpdForm(x, v, 1 + (q >> 1), select);
       } else if (select != 2) {
@@ -549,6 +583,30 @@ abstract final class X64Backend {
     final arg1 = win64 ? R.rdx : R.rsi;
     final arg2 = win64 ? R.r8 : R.rdx;
 
+    // Capture the homes where a branch leaves the block. Later code can
+    // evict them or reuse the same registers before the stub is emitted.
+    List<int>? exitHomes(IrExit e) {
+      if (!e.stores.any((store) => vector(store.$2.index))) return null;
+      return [
+        for (final (_, v) in e.stores)
+          if (vector(v.index)) homeOf[4 * v.index] ?? -1 else -1,
+      ];
+    }
+
+    void exitStores(List<(int, IrValue)> stores, List<int>? homes) {
+      for (var i = 0; i < stores.length; i++) {
+        final (word, v) = stores[i];
+        if (vector(v.index)) {
+          final h = homes![i];
+          if (h < 0) a.movdquRM(0, vectorSlot(v.index));
+          a.movdquMR(_ctx(word), h < 0 ? 0 : firstHome + h);
+        } else {
+          load(R.rcx, v.index);
+          a.movMR(_ctx(word), R.rcx, w: wide(v.index));
+        }
+      }
+    }
+
     // jumps to the exit with eax = reason after setting the exit pc and tag
     late void Function(int, int) linkTo;
     void exitTo(
@@ -558,16 +616,9 @@ abstract final class X64Backend {
       int refund = 0,
       List<(int, IrValue)> stores = const [],
       bool linked = false,
+      List<int>? homes,
     }) {
-      for (final (word, v) in stores) {
-        if (vector(v.index)) {
-          a.movdquRM(0, vectorSlot(v.index));
-          a.movdquMR(_ctx(word), 0);
-          continue;
-        }
-        load(R.rcx, v.index);
-        a.movMR(_ctx(word), R.rcx, w: wide(v.index));
-      }
+      exitStores(stores, homes);
       if (refund != 0) a.aluMI(Alu.add, _ctx(JitCtx.budget), refund);
       if (linked) {
         linkTo(pc, tag);
@@ -748,18 +799,21 @@ abstract final class X64Backend {
       }
     }
 
-    // leaves through e with the guest address in eax as the fault address
-    Label unmappedExit(IrExit e) => stub(() {
-      a.movMR(_ctx(JitCtx.faultAddr), R.rax);
-      exitTo(
-        e.reason,
-        e.pc,
-        e.tag,
-        refund: e.refund(block.cost),
-        stores: e.stores,
-        linked: e.link,
-      );
-    });
+    Label sideExit(IrExit e, {bool fault = false}) {
+      final homes = exitHomes(e);
+      return stub(() {
+        if (fault) a.movMR(_ctx(JitCtx.faultAddr), R.rax);
+        exitTo(
+          e.reason,
+          e.pc,
+          e.tag,
+          refund: e.refund(block.cost),
+          stores: e.stores,
+          linked: e.link,
+          homes: homes,
+        );
+      });
+    }
 
     void swap(int reg, int size, IrEndian endian) {
       if (endian == IrEndian.little || size == 1) return;
@@ -826,15 +880,15 @@ abstract final class X64Backend {
     /// [v] when a use needs them. CVTPS2PD converts the images with the
     /// exponents 1 to 254 exactly, after the images of exponent 0 are
     /// cleared to +0. A stub converts the images when one has exponent 255.
-    void decodeAt(int v, int x, {bool stored = false}) {
+    void decodeAt(int v, int x) {
       if (!needDecoded(v)) return;
-      if (stored) {
-        a.movdquRM(0, vectorSlot(v));
-      } else if (x != 0) {
+      if (x != 0) {
         a.movdqaRR(0, x);
       }
-      final splat = insts[v].op == IrOp.vSplat;
-      final homes = [claimDecoded(v, 0), claimDecoded(v, 1)];
+      final homes = [
+        claimDecoded(v, 0),
+        if (insts[v].op != IrOp.vSplat) claimDecoded(v, 1),
+      ];
 
       a.movdqaRR(1, 0);
       a.sseRL(0x66, pand, 1, lanes32(0x7f800000));
@@ -847,9 +901,7 @@ abstract final class X64Backend {
       a.jcc(Cc.ne, top);
       a.sseRR(0x66, pandn, 2, 0);
       a.cvtps2pd(homes[0], 2);
-      if (splat) {
-        a.movdqaRR(homes[1], homes[0]);
-      } else {
+      if (homes.length == 2) {
         a.pshufd(2, 2, 0x0e);
         a.cvtps2pd(homes[1], 2);
       }
@@ -859,7 +911,7 @@ abstract final class X64Backend {
       stubs.add(() {
         a.bind(top);
         a.movdqaRR(4, 0);
-        for (var half = 0; half < 2; half++) {
+        for (var half = 0; half < homes.length; half++) {
           final h = half * 2;
           a.pshufd(0, 4, h | h << 2 | (h + 1) << 4 | (h + 1) << 6);
           a.movdqaRR(1, 0);
@@ -884,7 +936,7 @@ abstract final class X64Backend {
     /// The forms and the flags of the vector unit result [i], from its
     /// binary64 lanes in XMM0 (lanes 0 and 1) and XMM1 (lanes 2 and 3).
     void vuResult(int i) {
-      final decoded = needDecoded(i), bits = needBits[i];
+      final decoded = needDecoded(i), bits = needBits(i);
       final flagUse = lastFlagUse[i];
       final flags = flagUse >= 0;
       if (!decoded && !bits && !flags) return;
@@ -989,7 +1041,7 @@ abstract final class X64Backend {
               final source = home(inst.b, form);
               if (source != null) {
                 a.sseRR(0x66, op, r, source);
-              } else if (lastUse[inst.b] == i) {
+              } else if (lastDecodedUse[inst.b] == i) {
                 a.sseRM(0x66, op, r, formSlot(inst.b, form));
               } else {
                 fetch(2, inst.b, form);
@@ -1060,51 +1112,73 @@ abstract final class X64Backend {
         case IrOp.constant:
           break; // Constants are materialized at their uses.
         case IrOp.ctxLoad when inst.type == IrType.v128:
-          a.movdquRM(0, _ctx(inst.imm));
-          vsave(i, 0);
-          decodeAt(i, 0);
+          final dst = rawTarget(i);
+          a.movdquRM(dst, _ctx(inst.imm));
+          decodeAt(i, dst);
         case IrOp.ctxStore when inst.type == IrType.v128:
-          vload(0, inst.a);
-          a.movdquMR(_ctx(inst.imm), 0);
+          a.movdquMR(_ctx(inst.imm), rawSource(inst.a, 0));
         case IrOp.vSplat:
+          final dst = rawTarget(i);
           load(R.rax, inst.a);
-          a.movdXR(0, R.rax);
-          a.pshufd(0, 0, 0);
-          vsave(i, 0);
-          decodeAt(i, 0);
+          a.movdXR(dst, R.rax);
+          a.pshufd(dst, dst, 0);
+          decodeAt(i, dst);
         case IrOp.vExtract:
           final dst = registers[i] >= 0 ? registers[i] : R.rax;
-          vload(0, inst.a);
-          if (inst.imm != 0) a.pshufd(0, 0, inst.imm);
-          a.movdRX(dst, 0);
+          final src = home(inst.a, 0);
+          if (src == null) {
+            a.movRM(dst, vectorSlot(inst.a, inst.imm * 4));
+          } else if (inst.imm == 0) {
+            a.movdRX(dst, src);
+          } else {
+            a.pshufd(0, src, inst.imm);
+            a.movdRX(dst, 0);
+          }
           save(i, dst);
         case IrOp.vInsert:
-          vload(0, inst.a);
+          final dst = rawTarget(i);
+          fetch(dst, inst.a, 0, keepCopy: false);
           load(R.rax, inst.b);
           a.movdXR(1, R.rax);
-          a.pshufd(1, 1, 0);
-          final mask = laneMask(1 << inst.imm);
-          a.sseRL(0x66, pand, 1, mask);
-          a.movdqaRL(2, mask);
-          a.sseRR(0x66, pandn, 2, 0);
-          a.sseRR(0x66, por, 1, 2);
-          vsave(i, 1);
-          decodeAt(i, 1);
+          if (inst.imm == 0) {
+            a.sseRR(0xf3, 0x10, dst, 1); // MOVSS, retaining the upper lanes
+          } else {
+            a.shiftQI(7, 1, 4 * inst.imm); // PSLLDQ, keeping other lanes zero
+            a.sseRL(0x66, pand, dst, laneMask(15 ^ (1 << inst.imm)));
+            a.sseRR(0x66, por, dst, 1);
+          }
+          decodeAt(i, dst);
         case IrOp.vShuffle:
-          vload(0, inst.a);
-          a.pshufd(0, 0, inst.imm);
-          vsave(i, 0);
-          decodeAt(i, 0);
+          if (needBits(i)) {
+            final dst = rawTarget(i);
+            a.pshufd(dst, rawSource(inst.a, 0), inst.imm);
+          }
+          if (needDecoded(i)) {
+            for (var half = 0; half < 2; half++) {
+              decodedLanes(claimDecoded(i, half), inst.a, inst.imm, half,
+                  keepCopy: false);
+            }
+          }
         case IrOp.vBlend:
-          if (needBits[i]) {
-            vload(0, inst.a);
-            vload(1, inst.b);
-            final mask = laneMask(inst.imm);
-            a.sseRL(0x66, pand, 1, mask);
-            a.movdqaRL(2, mask);
-            a.sseRR(0x66, pandn, 2, 0);
-            a.sseRR(0x66, por, 1, 2);
-            vsave(i, 1);
+          if (needBits(i)) {
+            final dst = rawTarget(i);
+            final left = rawSource(inst.a, 0);
+            final right = rawSource(inst.b, 1);
+            switch (inst.imm) {
+              case 0 || 15:
+                a.movdqaRR(dst, inst.imm == 0 ? left : right);
+              case 1 || 14:
+                a.movdqaRR(dst, inst.imm == 1 ? left : right);
+                a.sseRR(0xf3, 0x10, dst, inst.imm == 1 ? right : left);
+              case 3 || 12:
+                a.movdqaRR(dst, inst.imm == 12 ? left : right);
+                a.shufps(dst, inst.imm == 12 ? right : left, 0xe4);
+              default:
+                a.movdqaRR(dst, right);
+                a.sseRR(0x66, pxor, dst, left);
+                a.sseRL(0x66, pand, dst, laneMask(inst.imm));
+                a.sseRR(0x66, pxor, dst, left);
+            }
           }
           if (needDecoded(i)) {
             for (var half = 0; half < 2; half++) {
@@ -1114,9 +1188,9 @@ abstract final class X64Backend {
                 2 => (inst.a, inst.b),
                 _ => (inst.b, inst.b),
               };
-              fetch(0, low, 1 + half);
-              if (low != high) shufpdForm(0, high, 1 + half, 2);
-              a.movdqaRR(claimDecoded(i, half), 0);
+              final dst = claimDecoded(i, half);
+              fetch(dst, low, 1 + half, keepCopy: false);
+              if (low != high) shufpdForm(dst, high, 1 + half, 2);
             }
           }
         case IrOp.vuAdd ||
@@ -1352,9 +1426,9 @@ abstract final class X64Backend {
         case IrOp.load when inst.local:
           final mem = localAccess(inst);
           if (inst.type == IrType.v128) {
-            a.movdquRM(0, mem);
-            vsave(i, 0);
-            decodeAt(i, 0);
+            final dst = rawTarget(i);
+            a.movdquRM(dst, mem);
+            decodeAt(i, dst);
           } else {
             final dst = registers[i] >= 0 ? registers[i] : R.rax;
             a.movRM(dst, mem);
@@ -1363,8 +1437,7 @@ abstract final class X64Backend {
         case IrOp.store when inst.local:
           final mem = localAccess(inst);
           if (inst.type == IrType.v128) {
-            vload(0, inst.b);
-            a.movdquMR(mem, 0);
+            a.movdquMR(mem, rawSource(inst.b, 0));
           } else {
             final reg = registers[inst.b];
             if (reg < 0) load(R.rax, inst.b);
@@ -1375,7 +1448,7 @@ abstract final class X64Backend {
           final done = label();
           final (spill, reload) = homeCallSaves();
           final slow = inst.exit >= 0
-              ? unmappedExit(block.exits[inst.exit])
+              ? sideExit(block.exits[inst.exit], fault: true)
               : stub(() {
                   spill();
                   a.movMR(_scratch(0), R.rax);
@@ -1389,6 +1462,7 @@ abstract final class X64Backend {
                     a.movMR(vectorSlot(i, 4 * k), R.rax);
                   }
                   reload();
+                  a.movdquRM(0, vectorSlot(i));
                   a.jmp(done);
                 });
           load(R.rax, inst.a);
@@ -1397,9 +1471,9 @@ abstract final class X64Backend {
           a.jcc(Cc.e, slow);
           a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
           a.movdquRM(0, Mem(R.rdx, index: R.rcx));
-          a.movdquMR(vectorSlot(i), 0);
           a.bind(done);
-          decodeAt(i, 0, stored: true);
+          vsave(i, 0);
+          decodeAt(i, 0);
         case IrOp.store when insts[inst.b].type == IrType.v128:
           final done = label();
           // the value is fetched before the jump, so both ways keep the
@@ -1407,9 +1481,10 @@ abstract final class X64Backend {
           vload(0, inst.b);
           final (spill, reload) = homeCallSaves();
           final slow = inst.exit >= 0
-              ? unmappedExit(block.exits[inst.exit])
+              ? sideExit(block.exits[inst.exit], fault: true)
               : stub(() {
                   spill();
+                  a.movdquMR(vectorSlot(inst.b), 0);
                   a.movMR(_scratch(0), R.rax);
                   for (var k = 0; k < 4; k++) {
                     a.movRM(arg0, _scratch(0));
@@ -1433,7 +1508,7 @@ abstract final class X64Backend {
           final done = label();
           final (spill, reload) = homeCallSaves();
           final slow = inst.exit >= 0
-              ? unmappedExit(block.exits[inst.exit])
+              ? sideExit(block.exits[inst.exit], fault: true)
               : stub(() {
                   spill();
                   readCallback(inst);
@@ -1481,7 +1556,7 @@ abstract final class X64Backend {
           final done = label();
           final (spill, reload) = homeCallSaves();
           final slow = inst.exit >= 0
-              ? unmappedExit(block.exits[inst.exit])
+              ? sideExit(block.exits[inst.exit], fault: true)
               : stub(() {
                   spill();
                   writeCallback(inst);
@@ -1560,20 +1635,14 @@ abstract final class X64Backend {
           save(i, R.rax);
         case IrOp.exitIf:
           final e = block.exits[inst.aux];
-          // Conditions split from one exit share its stub.
-          final l = exitStubs[inst.aux] ??= stub(
-            () => exitTo(
-              e.reason,
-              e.pc,
-              e.tag,
-              refund: e.refund(block.cost),
-              stores: e.stores,
-              linked: e.link,
-            ),
-          );
+          // Scalar-only exits can share a stub. Vector homes can differ
+          // between the conditions that branch to the same IR exit.
+          final l = vectorExits[inst.aux]
+              ? sideExit(e)
+              : exitStubs[inst.aux] ??= sideExit(e);
           jumpOnCondition(inst.a, l, whenTrue: true);
         case IrOp.guardMapped:
-          final l = unmappedExit(block.exits[inst.aux]);
+          final l = sideExit(block.exits[inst.aux], fault: true);
           load(R.rax, inst.a);
           lookup(inst.imm != 0 ? R.r13 : R.r12);
           a.testRR64(R.rdx, R.rdx);
@@ -1624,15 +1693,7 @@ abstract final class X64Backend {
         a.jcc(Cc.e, miss);
         a.jmpR(R.rdx);
       case IrExitTerm(:final exit) when function:
-        for (final (word, v) in exit.stores) {
-          if (vector(v.index)) {
-            a.movdquRM(0, vectorSlot(v.index));
-            a.movdquMR(_ctx(word), 0);
-            continue;
-          }
-          load(R.rcx, v.index);
-          a.movMR(_ctx(word), R.rcx, w: wide(v.index));
-        }
+        exitStores(exit.stores, exitHomes(exit));
         if (win64) {
           for (var h = 0; h < _homes; h++) {
             a.movdquRM(_firstHome + h, Mem(R.rsp, disp: _homeSave + 16 * h));
@@ -1649,6 +1710,7 @@ abstract final class X64Backend {
           refund: exit.refund(block.cost),
           stores: exit.stores,
           linked: exit.link,
+          homes: exitHomes(exit),
         );
     }
 

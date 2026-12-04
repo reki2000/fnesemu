@@ -582,6 +582,37 @@ void main() {
       expect(_differences(_state(compiled, []), _state(reference, [])), isEmpty);
     });
 
+    test('a masked rotate preserves raw images and decoded lanes ($native)', () {
+      final jit = VuJit.create(native: native, compileThreshold: 1);
+      if (jit == null) {
+        markTestSkipped('no recompiler on this host');
+        return;
+      }
+      addTearDown(jit.dispose);
+      final ready = Int64List(128);
+      final reference = Vu(1, vfReady: ready), compiled = jit.newVu();
+      const pairs = [
+        (15 << 21 | 1 << 16, _upperNop), // LQ
+        (0x80000000 | 0xb << 21 | 1 << 16 | 1 << 11 | 0xc << 6 | 0x3d,
+            _upperNop), // MR32 to the same register
+        (1 << 25 | 15 << 21 | 1 << 11 | 1, _upperNop), // SQ
+        (_lowerNop, 15 << 21 | 1 << 11 | 2 << 6 | 0x03), // ADDw
+        (_lowerNop, _upperNop | 1 << 30),
+        (_lowerNop, _upperNop),
+      ];
+      const images = [0x00000001, 0x80000000, 0x7f800000, 0x7fffffff];
+      for (final vu in [reference, compiled]) {
+        _writePairs(vu, pairs);
+        vu.data.setAll(0, images);
+        vu.start(0);
+      }
+      expect(jit.driver.executedClocks, greaterThan(0));
+      expect(compiled.data.sublist(4, 8),
+          [images[1], images[1], images[3], images[0]]);
+      expect(_differences(_state(compiled, []), _state(reference, [])), isEmpty);
+      expect(jit.ready, orderedEquals(ready));
+    });
+
     for (final index in [0, 1]) {
       test('VU$index local memory wraps and preserves lanes (native: $native)',
           () {
