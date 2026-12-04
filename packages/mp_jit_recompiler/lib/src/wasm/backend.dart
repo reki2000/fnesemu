@@ -1349,33 +1349,38 @@ abstract final class WasmBackend {
         c.op(0x76);
         c.i32(tag);
         c.op(0x73);
-        c.i32(dynEntries - 1);
+        c.i32(DynTable.sets - 1);
         c.op(0x71);
-        c.i32(12);
+        c.i32(24);
         c.op(0x6c, 0x6a);
         c.set(temp);
-        c.get(temp);
-        c.load();
-        c.get(address);
-        c.op(0x47);
-        c.get(temp);
-        c.load(offset: 4);
-        c.i32(tag);
-        c.op(0x47, 0x72);
-        c.get(temp);
-        c.load(offset: 8);
-        c.tee(page);
-        c.op(0x45, 0x72, 0x04, 0x40);
-        exit(JitReason.miss, 0, tag, pcLocal: address);
-        c.op(0x0b);
-        c.get(page);
-        if (env.tailCalls) {
-          c.op(0x13);
-          c.u(0);
-          c.u(0); // return_call_indirect () -> i32
-        } else {
-          c.op(0x0f);
+        void jumpIfMatch(int offset) {
+          c.get(temp);
+          c.load(offset: offset);
+          c.get(address);
+          c.op(0x46);
+          c.get(temp);
+          c.load(offset: offset + 4);
+          c.i32(tag);
+          c.op(0x46, 0x71);
+          c.get(temp);
+          c.load(offset: offset + 8);
+          c.tee(page);
+          c.i32(0);
+          c.op(0x47, 0x71, 0x04, 0x40);
+          c.get(page);
+          if (env.tailCalls) {
+            c.op(0x13);
+            c.u(0);
+            c.u(0); // return_call_indirect () -> i32
+          } else {
+            c.op(0x0f);
+          }
+          c.op(0x0b);
         }
+        jumpIfMatch(0);
+        jumpIfMatch(12);
+        exit(JitReason.miss, 0, tag, pcLocal: address);
       case IrExitTerm(:final exit) when function:
         for (final (word, v) in exit.stores) {
           if (vector(v.index)) {
