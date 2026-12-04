@@ -200,6 +200,9 @@ class GsCompute implements GsResidentSink {
   /// the pages that the recorded work writes and the Gs has not copied back
   final _dirty = _Pages();
 
+  /// the pages that draws wrote since the last vblank
+  final _drawn = _Pages();
+
   /// the pages of the range that [requestSync] or [vblank] fetches
   int _fetchFirst = 0, _fetchLast = -1;
 
@@ -238,6 +241,7 @@ class GsCompute implements GsResidentSink {
   void attach() {
     _dropPrefetch();
     _dirty.clear();
+    _drawn.clear();
     _program.write(_vramBinding, 0, gs.mem.words);
     _version = 0;
     _fetched = false;
@@ -1248,7 +1252,9 @@ class GsCompute implements GsResidentSink {
         (!usesZ ||
             _rectCovered(_batchWrites, 0x30 | (zbuf >> 24 & 0xf),
                 (zbuf & 0x1ff) * 32, fbw, x0, y0, x1, y1)) &&
-        (attrs & 0x10 == 0 || _textureFootprint(c, check: true))) {
+        (attrs & 0x10 == 0 ||
+            _texCovered(key) ||
+            _textureFootprint(c, check: true) && _noteTexCovered(key))) {
       if (x0 < _bx0) _bx0 = x0;
       if (y0 < _by0) _by0 = y0;
       if (x1 > _bx1) _bx1 = x1;
@@ -1276,7 +1282,16 @@ class GsCompute implements GsResidentSink {
           stamp: true);
     }
     _tex.clear();
-    if (attrs & 0x10 != 0) _textureFootprint(c);
+    if (attrs & 0x10 != 0) {
+      _textureFootprint(c);
+      if (_wholeUsed && _tex.meets(_target)) {
+        // the whole texture meets the target where the texels read may not
+        _textureRanges(c, attrs, v, exact: true);
+        key[9] = _fu0 | _fu1 << 16 | _fw0 << 32 | _fw1 << 48;
+        _tex.clear();
+        _textureFootprint(c);
+      }
+    }
 
     if (_batchCount > 0 &&
         (frame != _batchFrame ||
@@ -1310,8 +1325,10 @@ class GsCompute implements GsResidentSink {
       _batchZ = zbuf;
     }
     _batchWrites.addAll(_target);
+    _drawn.addAll(_target);
     _dirty.addAll(_target);
     _batchReads.addAll(_tex);
+    if (attrs & 0x10 != 0) _noteTexCovered(key);
     _batchCount++;
     if (snap) {
       _fastEpoch = -1;
@@ -1353,6 +1370,96 @@ class GsCompute implements GsResidentSink {
   /// [_textureRanges]
   int _fu0 = 0, _fu1 = 0, _fw0 = 0, _fw1 = 0;
 
+  /// whether [_textureRanges] took the whole texture
+  bool _wholeUsed = false;
+
+  // The pages of the whole texture of the texture states seen lately, with
+  // the texel ranges that take all of it. A state is the words that the
+  // footprint depends on; a texture of more than [_wholeLimit] pages is not
+  // taken whole.
+  static const _wholeEntries = 32, _wholeLimit = 64;
+  final _wholeKeys = Int64List(_wholeEntries * 5);
+  final _wholeRect = Int32List(_wholeEntries * 4);
+  final _wholeValid = List<bool>.filled(_wholeEntries, false);
+  final _wholeSmall = List<bool>.filled(_wholeEntries, false);
+  final _wholePages = List<_Pages>.generate(_wholeEntries, (_) => _Pages());
+
+  int _wholeEntry(GsContext c, int t0, int t1, int cl, int tw, int th, int wms,
+      int wmt, int minu, int maxu, int minv, int maxv) {
+    final k0 = t0 & 0x3ffffffff, k1 = t1 & 0x3fc, k2 = cl & 0xfffffffffff;
+    final k3 = c.miptbp1, k4 = c.miptbp2;
+    var h = k0 ^ k1 * 7 ^ k2 * 31 ^ k3 * 17 ^ k4 * 13;
+    h ^= h >>> 15 ^ h >>> 31;
+    final e = h & (_wholeEntries - 1), at = e * 5;
+    final keys = _wholeKeys;
+    if (_wholeValid[e] &&
+        keys[at] == k0 &&
+        keys[at + 1] == k1 &&
+        keys[at + 2] == k2 &&
+        keys[at + 3] == k3 &&
+        keys[at + 4] == k4) {
+      return e;
+    }
+    keys[at] = k0;
+    keys[at + 1] = k1;
+    keys[at + 2] = k2;
+    keys[at + 3] = k3;
+    keys[at + 4] = k4;
+    _wholeValid[e] = true;
+    final (u0, u1) = _range(-1, 1 << 20, wms, tw, minu, maxu);
+    final (w0, w1) = _range(-1, 1 << 20, wmt, th, minv, maxv);
+    _wholeRect[e * 4] = u0;
+    _wholeRect[e * 4 + 1] = u1;
+    _wholeRect[e * 4 + 2] = w0;
+    _wholeRect[e * 4 + 3] = w1;
+    final saved0 = _fu0, saved1 = _fu1, saved2 = _fw0, saved3 = _fw1;
+    _fu0 = u0;
+    _fu1 = u1;
+    _fw0 = w0;
+    _fw1 = w1;
+    _tex.clear();
+    _textureFootprint(c);
+    final pages = _wholePages[e];
+    pages.clear();
+    pages.addAll(_tex);
+    _tex.clear();
+    var count = 0;
+    for (var i = 0; i < 16; i++) {
+      var w = pages.bits[i];
+      while (w != 0) {
+        w &= w - 1;
+        count++;
+      }
+    }
+    _wholeSmall[e] = count <= _wholeLimit;
+    _fu0 = saved0;
+    _fu1 = saved1;
+    _fw0 = saved2;
+    _fw1 = saved3;
+    return e;
+  }
+
+  // the texture words of the last footprint that [_batchReads] holds, and
+  // the batch it was found in
+  int _covEpoch = -1;
+  final _covKey = Int64List(7);
+
+  bool _texCovered(List<int> key) {
+    if (_covEpoch != _batchEpoch) return false;
+    for (var k = 0; k < 7; k++) {
+      if (_covKey[k] != key[3 + k]) return false;
+    }
+    return true;
+  }
+
+  bool _noteTexCovered(List<int> key) {
+    _covEpoch = _batchEpoch;
+    for (var k = 0; k < 7; k++) {
+      _covKey[k] = key[3 + k];
+    }
+    return true;
+  }
+
   /// Sets the texel ranges of level 0 that a textured primitive reads, from
   /// its texel coordinates. A texture with mipmaps, or ST coordinates that
   /// are not all positive in Q, takes the whole texture. Without a
@@ -1360,7 +1467,8 @@ class GsCompute implements GsResidentSink {
   /// ratio S / Q of a linear S and a positive linear Q does too), and two
   /// texels more cover the taps of the bilinear filter and the rounding of
   /// the GPU.
-  void _textureRanges(GsContext c, int attrs, List<GsVertex> v) {
+  void _textureRanges(GsContext c, int attrs, List<GsVertex> v,
+      {bool exact = false}) {
     final t0 = c.tex0, t1 = c.tex1;
     final tw = (t0 >> 26 & 15) < 10 ? t0 >> 26 & 15 : 10;
     final th = (t0 >> 30 & 15) < 10 ? t0 >> 30 & 15 : 10;
@@ -1372,6 +1480,21 @@ class GsCompute implements GsResidentSink {
     final mmin = t1 >> 6 & 7;
     final mipmap =
         (mmin == 1 || mmin >= 4) != (t1 >> 5 & 1 != 0) || mxl > 0 && mmin >= 2;
+    if (!exact) {
+      // A texture that no draw wrote is taken whole: its pages are the same
+      // for every primitive, which skips the texel ranges of the vertices.
+      final e = _wholeEntry(c, t0, t1, cl, tw, th, wms, wmt, minu, maxu, minv,
+          maxv);
+      if (_wholeSmall[e] && !_wholePages[e].meets(_drawn)) {
+        _fu0 = _wholeRect[e * 4];
+        _fu1 = _wholeRect[e * 4 + 1];
+        _fw0 = _wholeRect[e * 4 + 2];
+        _fw1 = _wholeRect[e * 4 + 3];
+        _wholeUsed = true;
+        return;
+      }
+    }
+    _wholeUsed = false;
     var ulo = -1, uhi = 1 << 20, vlo = -1, vhi = 1 << 20;
     if (!mipmap) {
       if (attrs & 0x100 != 0) {
@@ -1646,6 +1769,7 @@ class GsCompute implements GsResidentSink {
   @override
   void vblank(int field) {
     _close(materialize: true);
+    _drawn.clear();
     final scan = this.scan;
     this.scan = null;
     final scanned = gpuDisplay && scan != null && _scannable(scan);
