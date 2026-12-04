@@ -226,10 +226,12 @@ class Spu2 {
 
   void _keyOn(Spu2Core core, int bits) {
     for (var i = 0; i < 24; i++) {
-      if (bits & (1 << i) != 0) {
+      final bit = 1 << i;
+      if (bits & bit != 0) {
         core.voices[i].keyOn();
+        core.activeMask |= bit;
         core.voicesIdle = false;
-        core.endx &= ~(1 << i);
+        core.endx &= ~bit;
       }
     }
   }
@@ -300,14 +302,21 @@ class Spu2 {
   /// raises the interrupt of a core whose address is in [address] ..
   /// [address] + [length]
   void _checkIrq(int address, int length) {
-    for (final c in cores) {
-      if (c.attr & 0x40 == 0) continue;
-      if (c.irqa >= address && c.irqa < address + length) {
-        if (irqInfo & (4 << c.index) == 0) {
-          irqInfo |= 4 << c.index;
-          onInterrupt?.call();
-        }
-      }
+    final c0 = cores[0], c1 = cores[1];
+    if ((c0.attr | c1.attr) & 0x40 == 0) return;
+    if (c0.attr & 0x40 != 0 &&
+        c0.irqa >= address &&
+        c0.irqa < address + length &&
+        irqInfo & 4 == 0) {
+      irqInfo |= 4;
+      onInterrupt?.call();
+    }
+    if (c1.attr & 0x40 != 0 &&
+        c1.irqa >= address &&
+        c1.irqa < address + length &&
+        irqInfo & 8 == 0) {
+      irqInfo |= 8;
+      onInterrupt?.call();
     }
   }
 
@@ -324,7 +333,8 @@ class Spu2 {
 
   void _sample() {
     var left = 0, right = 0;
-    for (final c in cores) {
+    for (var ci = 0; ci < 2; ci++) {
+      final c = cores[ci];
       var l = left, r = right;
       left = right = 0;
       if (c.voicesIdle && !c.admaActive) {
@@ -332,26 +342,33 @@ class Spu2 {
         right = r * c.mvolxR >> 15;
         continue;
       }
-      var prev = 0;
-      var sounding = 0;
-      final voices = c.voices;
-      for (var i = 0; i < 24; i++) {
-        final v = voices[i];
-        if (v.phase == Spu2Voice.off) {
-          prev = 0;
-          continue;
+      if (!c.voicesIdle) {
+        var prev = 0;
+        var m = c.activeMask;
+        final voices = c.voices;
+        final pmon = c.pmon;
+        final vmixl = c.vmixl;
+        final vmixr = c.vmixr;
+        for (var i = 0; m != 0; i++) {
+          final bit = 1 << i;
+          if (m & bit == 0) {
+            prev = 0;
+            continue;
+          }
+          m &= ~bit;
+          final v = voices[i];
+          final s = v.clock(this, pmon & bit != 0 && i > 0, prev);
+          if (v.phase == Spu2Voice.off) c.activeMask &= ~bit;
+          if (v.endReached) {
+            v.endReached = false;
+            c.endx |= bit;
+          }
+          prev = s;
+          if (vmixl & bit != 0) l += s * v.volxL >> 15;
+          if (vmixr & bit != 0) r += s * v.volxR >> 15;
         }
-        final s = v.clock(this, c.pmon & (1 << i) != 0 && i > 0, prev);
-        if (v.phase != Spu2Voice.off) sounding++;
-        if (v.endReached) {
-          v.endReached = false;
-          c.endx |= 1 << i;
-        }
-        prev = s;
-        if (c.vmixl & (1 << i) != 0) l += s * v.volxL >> 15;
-        if (c.vmixr & (1 << i) != 0) r += s * v.volxR >> 15;
+        if (c.activeMask == 0) c.voicesIdle = true;
       }
-      if (sounding == 0) c.voicesIdle = true;
       if (c.admaActive) {
         final at = 0x2000 + c.index * 0x400 + c.admaPlayHalf * 0x100;
         l += ram[at + c.admaPos].toSigned(16);
@@ -393,6 +410,9 @@ class Spu2Core {
   /// sample loop, so an idle core costs only its master volume scaling
   bool voicesIdle = true;
 
+  /// bitmask of voices whose phase is not [Spu2Voice.off]
+  int activeMask = 0;
+
   // the AutoDMA input: two halves of 256 samples per side, one plays while
   // the DMA fills the other
   bool admaActive = false;
@@ -430,10 +450,13 @@ class Spu2Core {
     admaWriteHalf = v[12];
     admaFree = v[13];
     admaActive = s.boolean();
-    for (final voice in voices) {
-      voice.loadState(s);
+    var mask = 0;
+    for (var i = 0; i < 24; i++) {
+      voices[i].loadState(s);
+      if (voices[i].phase != Spu2Voice.off) mask |= 1 << i;
     }
-    voicesIdle = voices.every((v) => v.phase == Spu2Voice.off);
+    activeMask = mask;
+    voicesIdle = mask == 0;
   }
 
   void reset() {
@@ -443,6 +466,7 @@ class Spu2Core {
     regs.fillRange(0, regs.length, 0);
     attr = irqa = tsa = admaCtrl = endx = 0;
     pmon = vmixl = vmixr = mvolxL = mvolxR = 0;
+    activeMask = 0;
     voicesIdle = true;
     setAdmaCtrl(0);
   }
@@ -638,14 +662,20 @@ class Spu2Voice {
       samples[i] = samples[28 + i];
     }
     var h1 = _hist1, h2 = _hist2;
-    for (var i = 0; i < 28; i++) {
-      final word = ram[(nax + 1 + (i >> 2)) & 0xfffff];
-      final nibble = ((word >> ((i & 3) * 4)) & 0xf) << 28 >> 28;
-      var v = (nibble << 12 >> shift) + ((c1 * h1 + c2 * h2 + 32) >> 6);
-      v = v < -0x8000 ? -0x8000 : (v > 0x7fff ? 0x7fff : v);
-      samples[4 + i] = v;
-      h2 = h1;
-      h1 = v;
+    var addr = nax;
+    var out = 4;
+    for (var w = 0; w < 7; w++) {
+      addr = (addr + 1) & 0xfffff;
+      var word = ram[addr];
+      for (var k = 0; k < 4; k++) {
+        final nibble = (word & 0xf) << 28 >> 28;
+        word >>= 4;
+        var v = (nibble << 12 >> shift) + ((c1 * h1 + c2 * h2 + 32) >> 6);
+        v = v < -0x8000 ? -0x8000 : (v > 0x7fff ? 0x7fff : v);
+        samples[out++] = v;
+        h2 = h1;
+        h1 = v;
+      }
     }
     _hist1 = h1;
     _hist2 = h2;
@@ -691,15 +721,13 @@ class Spu2Voice {
   /// one envelope clock at [rate] as described for the PS1 SPU ADSR
   void _step(int rate, bool decrease, bool exponential) {
     final shift = rate >> 2;
-    var step = decrease ? -8 + (rate & 3) : 7 - (rate & 3);
-    var cycles = 1 << (shift > 11 ? shift - 11 : 0);
-    if (shift < 11) step <<= 11 - shift;
-    if (exponential) {
-      if (!decrease && envx > 0x6000) cycles <<= 2;
-      if (decrease) step = step * envx >> 15;
-    }
+    var cycles = shift > 11 ? 1 << (shift - 11) : 1;
+    if (exponential && !decrease && envx > 0x6000) cycles <<= 2;
     if (++_envCycles < cycles) return;
     _envCycles = 0;
+    var step = decrease ? -8 + (rate & 3) : 7 - (rate & 3);
+    if (shift < 11) step <<= 11 - shift;
+    if (exponential && decrease) step = step * envx >> 15;
     var v = envx + step;
     if (v < 0) v = 0;
     if (v > 0x7fff) v = 0x7fff;
