@@ -493,6 +493,26 @@ final class _WasmRuntime extends JitRuntime
       return _ctx[JitCtx.exitReason] = JitReason.miss;
     }
     nativeEntries++;
+    if (_profileFn == null && onNativeExit == null) {
+      var target = slot;
+      var retries = 0;
+      while (true) {
+        final before = _ctx[JitCtx.budget].toSigned(32);
+        final reason = _dispatcher.run(target);
+        if (reason != JitReason.miss) return reason;
+        final next = _refreshExitTarget();
+        final after = _ctx[JitCtx.budget].toSigned(32);
+        if (next == null ||
+            ++retries >= 8 ||
+            after <= 0 ||
+            after >= before ||
+            _ctx[JitCtx.stop] != 0) {
+          return reason;
+        }
+        target = next;
+        nativeEntries++;
+      }
+    }
     return enterCompiled(
         pc,
         () => _dispatcher.run(slot),
@@ -502,10 +522,13 @@ final class _WasmRuntime extends JitRuntime
 
   // A cold installation may evict a hot indirect target from its 2-way set.
   // A miss to an installed block refreshes it without compilation.
-  void _refreshExitTarget() => refreshExitTarget(
-        (pc, tag) => _blocks[jitKey(pc, tag)],
-        _writeDyn,
-      );
+  int? _refreshExitTarget() {
+    final pc = exitPc, tag = exitTag;
+    final target = _blocks[jitKey(pc, tag)];
+    if (target == null) return null;
+    _writeDyn(pc, tag, target);
+    return target;
+  }
 
   @override
   void clear() {
