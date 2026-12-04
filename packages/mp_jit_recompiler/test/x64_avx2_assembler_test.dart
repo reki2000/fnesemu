@@ -1,3 +1,6 @@
+@TestOn('vm')
+library;
+
 import 'package:mp_jit_recompiler/src/native_memory.dart';
 import 'package:mp_jit_recompiler/src/x64/assembler.dart';
 import 'package:test/test.dart';
