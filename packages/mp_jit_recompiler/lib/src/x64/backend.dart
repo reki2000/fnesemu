@@ -517,7 +517,7 @@ abstract final class X64Backend {
       }
     }
 
-    final fused = irFusedCompareConsumers(block, selects: true);
+    final fused = allocation.fused;
     // A single-use comparison can set the flags for its branch or select
     // directly instead of producing a boolean with SETcc/MOVZX followed by
     // CMP against zero. Sets the flags for [v] and returns the condition
@@ -1064,7 +1064,6 @@ abstract final class X64Backend {
     }
 
 
-    final exitTails = allocation.exitTails;
     void emitInst(int i) {
       final inst = insts[i];
       at = i;
@@ -1639,10 +1638,10 @@ abstract final class X64Backend {
           final e = block.exits[inst.aux];
           // Scalar-only exits can share a stub. Vector homes can differ
           // between the conditions that branch to the same IR exit.
-          final start = exitTails[i];
-          final l = start != null
+          final values = allocation.exitValues[i];
+          final l = values != null
               ? sideExit(e, prepare: () {
-                  for (var v = start; v < i; v++) {
+                  for (final v in values) {
                     emitInst(v);
                   }
                 })
@@ -1659,13 +1658,8 @@ abstract final class X64Backend {
       }
     }
 
-    final tailEnds = {
-      for (final MapEntry(key: exit, value: start) in exitTails.entries)
-        start: exit,
-    };
     for (var i = 0; i < insts.length; i++) {
-      i = tailEnds[i] ?? i;
-      emitInst(i);
+      if (allocation.exitOwners[i] < 0) emitInst(i);
     }
 
     // jumps to the block (pc, tag) through its link slot
