@@ -76,7 +76,7 @@ abstract final class WasmBackend {
   /// [JitRuntime.addFunction]: it has no entry checks, does not take its
   /// cost and returns 0 after the stores of its exit term.
   static Uint8List compile(IrBlock block, WasmEnv env,
-      {bool function = false}) {
+      {bool function = false, (int, int)? localMemory}) {
     final c = _Code();
     if (function) {
       // the three helper parameters come before the locals
@@ -1068,6 +1068,23 @@ abstract final class WasmBackend {
         case IrOp.trunc32:
           a();
           c.op(0xa7);
+        case IrOp.load when inst.local:
+        case IrOp.store when inst.local:
+          final (base, mask) = localMemory!;
+          a();
+          c.i32(mask & ~(inst.imm - 1));
+          c.op(0x71); // i32.and
+          final write = inst.op == IrOp.store;
+          if (write) b();
+          if (inst.type == IrType.v128) {
+            c.simd(write ? 0x0b : 0x00);
+            c.u(2);
+            c.u(base);
+          } else if (write) {
+            c.store(offset: base);
+          } else {
+            c.load(offset: base);
+          }
         case IrOp.load when inst.type == IrType.v128:
           a();
           c.set(address);
@@ -1543,10 +1560,10 @@ final class _Code {
     u(offset);
   }
 
-  void store({int opcode = 0x36, int align = 2}) {
+  void store({int opcode = 0x36, int align = 2, int offset = 0}) {
     op(opcode);
     u(align);
-    u(0);
+    u(offset);
   }
 
   void name(String value) {

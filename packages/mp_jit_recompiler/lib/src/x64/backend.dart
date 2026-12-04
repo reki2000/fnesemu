@@ -99,7 +99,7 @@ abstract final class X64Backend {
   /// called from a block with the pinned registers set, keeps its own frame
   /// and returns after the stores of its exit term.
   static List<int> compile(IrBlock block, int base, NativeEnv env,
-      {bool function = false}) {
+      {bool function = false, (int, int)? localMemory}) {
     if (block.insts.length > maxValues) {
       throw StateError('block too long: ${block.insts.length} values');
     }
@@ -694,6 +694,20 @@ abstract final class X64Backend {
       a.movRR(R.rdx, R.rcx);
       a.shiftRI(Shift.shr, R.rdx, env.pageShift);
       a.movRM64(R.rdx, Mem(table, index: R.rdx, scale: 8));
+    }
+
+    Mem localAccess(IrInst inst) {
+      final (base, mask) = localMemory!;
+      final alignedMask = mask & ~(inst.imm - 1);
+      final offset = constant(inst.a);
+      if (offset != null || alignedMask == 0) {
+        a.movRI64(R.rdx, base + ((offset ?? 0) & alignedMask));
+        return Mem(R.rdx);
+      }
+      load(R.rcx, inst.a);
+      a.aluRI(Alu.and, R.rcx, alignedMask);
+      a.movRI64(R.rdx, base);
+      return Mem(R.rdx, index: R.rcx);
     }
 
     // Like lookup, through the translation of inst for an address outside
@@ -1335,6 +1349,27 @@ abstract final class X64Backend {
             a.movzx16RM(R.rax, slot(inst.a));
           }
           save(i, R.rax);
+        case IrOp.load when inst.local:
+          final mem = localAccess(inst);
+          if (inst.type == IrType.v128) {
+            a.movdquRM(0, mem);
+            vsave(i, 0);
+            decodeAt(i, 0);
+          } else {
+            final dst = registers[i] >= 0 ? registers[i] : R.rax;
+            a.movRM(dst, mem);
+            save(i, dst);
+          }
+        case IrOp.store when inst.local:
+          final mem = localAccess(inst);
+          if (inst.type == IrType.v128) {
+            vload(0, inst.b);
+            a.movdquMR(mem, 0);
+          } else {
+            final reg = registers[inst.b];
+            if (reg < 0) load(R.rax, inst.b);
+            a.movMR(mem, reg >= 0 ? reg : R.rax);
+          }
         case IrOp.load when inst.type == IrType.v128:
           // the callbacks read the words into the slot
           final done = label();

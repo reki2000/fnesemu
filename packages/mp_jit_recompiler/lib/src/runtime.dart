@@ -126,6 +126,9 @@ abstract class JitRuntime {
   void checkBlock(IrBlock block) {
     block.checkContext(ctx.length);
     for (final inst in block.insts) {
+      if (inst.local && localMemory == null) {
+        throw ArgumentError('block uses unallocated local memory');
+      }
       if (inst.translation < 0) continue;
       final id = inst.translationTable;
       if (id >= translationTables.length ||
@@ -138,6 +141,21 @@ abstract class JitRuntime {
 
   /// zeroed memory which can be mapped with [mapPages]
   Uint8List alloc(int size);
+
+  Uint8List? _localMemory;
+  Uint8List? get localMemory => _localMemory;
+
+  /// Allocates the single fixed buffer used by local memory instructions.
+  /// Its size is a power of two and it remains valid until disposal.
+  Uint8List allocLocalMemory(int size) {
+    if (size < 16 || (size & (size - 1)) != 0) {
+      throw ArgumentError.value(size, 'size', 'expected a power of two >= 16');
+    }
+    if (_localMemory != null) {
+      throw StateError('local memory is already allocated');
+    }
+    return _localMemory = alloc(size);
+  }
 
   int get exitPc => ctx[JitCtx.exitPc];
   int get exitTag => ctx[JitCtx.exitTag];

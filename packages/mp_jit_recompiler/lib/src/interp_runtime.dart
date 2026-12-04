@@ -294,8 +294,32 @@ final class IrInterpreterRuntime extends JitRuntime {
     final insts = block.insts;
     final wide = block.usesI64;
     final values = List<Object>.filled(insts.length, 0);
+    final local = localMemory;
+    final localData = local == null ? null : ByteData.sublistView(local);
     for (int i = 0; i < insts.length; i++) {
       final inst = insts[i];
+      if (inst.local) {
+        final data = localData!;
+        final offset = (values[inst.a] as int) & (data.lengthInBytes - inst.imm);
+        if (inst.type == IrType.v128) {
+          if (inst.op == IrOp.load) {
+            values[i] = Uint32List.fromList([
+              for (var lane = 0; lane < 4; lane++)
+                data.getUint32(offset + 4 * lane, Endian.little),
+            ]);
+          } else {
+            final vector = values[inst.b] as Uint32List;
+            for (var lane = 0; lane < 4; lane++) {
+              data.setUint32(offset + 4 * lane, vector[lane], Endian.little);
+            }
+          }
+        } else if (inst.op == IrOp.load) {
+          values[i] = data.getUint32(offset, Endian.little);
+        } else {
+          data.setUint32(offset, values[inst.b] as int, Endian.little);
+        }
+        continue;
+      }
       // addresses are i32 at every value width
       var address = -1;
       if (inst.translation >= 0) {
