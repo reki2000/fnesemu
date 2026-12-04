@@ -267,6 +267,9 @@ class Gs {
   _Display? _pending;
   int _pendingParity = 0;
   ImageBuffer? _shown;
+
+  /// the pixels of the last interlaced field that the GPU converted
+  Uint32List? _fieldPixels;
   int _pendingInterrupts = 0;
 
   // general registers
@@ -1106,8 +1109,12 @@ class Gs {
     if (display == null) return;
     _pending = null;
     _compute?.takeMemory();
-    final image =
-        _readImage(_pendingParity, display, _compute?.takeDisplay());
+    // an interlaced field is copied into the picture of both fields, so its
+    // pixels go to a list that the next field reuses
+    final interlaced = display.smode2 & 1 != 0;
+    final taken = _compute?.takeDisplay(interlaced ? _fieldPixels : null);
+    if (interlaced && taken != null) _fieldPixels = taken;
+    final image = _readImage(_pendingParity, display, taken);
     _shown = display.smode2 & 1 != 0 ? null : image;
   }
 
@@ -1192,21 +1199,34 @@ class Gs {
       final sy = dby + (interlaced ? sourceY ~/ (magv + 1) : sourceY);
       final row = (sy & yMask) << xBits;
       final rowBase = bp * 64 + (sy >> yBits) * pages * 2048;
-      final o = y * width;
-      for (var x = 0; x < width; x++) {
-        final px = dbx + x;
-        final i = ((rowBase + (px >> xBits) * 2048) << unitShift) +
-            table[row | (px & xMask)];
+      final o = y * width - dbx;
+      // a page of the row takes its units from one row of the page table,
+      // so the address of the page is taken once for its pixels
+      final lastX = dbx + width - 1;
+      for (var pg = dbx >> xBits; pg <= lastX >> xBits; pg++) {
+        final base = (rowBase + pg * 2048) << unitShift;
+        final from = pg << xBits > dbx ? pg << xBits : dbx;
+        final to = (pg + 1) << xBits <= lastX ? (pg + 1) << xBits : lastX + 1;
         if (is32) {
-          out[o + x] = 0xff000000 | (words[i & 0xfffff] & 0xffffff);
+          for (var px = from; px < to; px++) {
+            out[o + px] = 0xff000000 |
+                (words[(base + table[row | (px & xMask)]) & 0xfffff] &
+                    0xffffff);
+          }
         } else if (is16) {
-          final h = words[(i >> 1) & 0xfffff] >>> ((i & 1) << 4);
-          out[o + x] = 0xff000000 |
-              (((h >> 10) & 31) << 19) |
-              (((h >> 5) & 31) << 11) |
-              ((h & 31) << 3);
+          for (var px = from; px < to; px++) {
+            final i = base + table[row | (px & xMask)];
+            final h = words[(i >> 1) & 0xfffff] >>> ((i & 1) << 4);
+            out[o + px] = 0xff000000 |
+                (((h >> 10) & 31) << 19) |
+                (((h >> 5) & 31) << 11) |
+                ((h & 31) << 3);
+          }
         } else {
-          out[o + x] = _displayColor(psm, mem.readAt(psm, i));
+          for (var px = from; px < to; px++) {
+            out[o + px] = _displayColor(
+                psm, mem.readAt(psm, base + table[row | (px & xMask)]));
+          }
         }
       }
     }
