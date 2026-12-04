@@ -585,6 +585,33 @@ final class Assembler {
       vexRR(1, 1, 0x50, dstGpr, 0, src, y: y);
   void vmovmskps(int dstGpr, int src, {bool y = false}) =>
       vexRR(0, 1, 0x50, dstGpr, 0, src, y: y);
+  void vpmovmskb(int dstGpr, int src, {bool y = false}) =>
+      vexRR(1, 1, 0xd7, dstGpr, 0, src, y: y);
+  void vmovdXR(int x, int src) => vexRR(1, 1, 0x6e, x, 0, src, y: false);
+  void vmovdRX(int dst, int x) => vexRR(1, 1, 0x7e, x, 0, dst, y: false);
+  void vmovssRR(int dst, int a, int b) => vexRR(2, 1, 0x10, dst, a, b, y: false);
+  void vpunpcklqdqRR(int dst, int a, int b, {bool y = false}) =>
+      vexRR(1, 1, 0x6c, dst, a, b, y: y);
+
+  void vpshuflwRR(int dst, int src, int imm, {bool y = false}) {
+    vexRR(3, 1, 0x70, dst, 0, src, y: y);
+    u8(imm);
+  }
+
+  void vpshufhwRR(int dst, int src, int imm, {bool y = false}) {
+    vexRR(2, 1, 0x70, dst, 0, src, y: y);
+    u8(imm);
+  }
+
+  void vshufpdRR(int dst, int a, int b, int imm, {bool y = false}) {
+    vexRR(1, 1, 0xc6, dst, a, b, y: y);
+    u8(imm);
+  }
+
+  void vshufpdRM(int dst, int a, Mem m, int imm, {bool y = false}) {
+    vexRM(1, 1, 0xc6, dst, a, m, y: y);
+    u8(imm);
+  }
 
   void vpermqRR(int dst, int src, int imm) {
     vexRR(1, 3, 0x00, dst, 0, src, w: true);

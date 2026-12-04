@@ -10,14 +10,14 @@
 #else
 #include <sys/mman.h>
 #include <unistd.h>
-#if defined(__x86_64__)
-#include <cpuid.h>
-#endif
 #define EXPORT __attribute__((visibility("default"))) __attribute__((used))
 #if defined(__APPLE__)
 #include <pthread.h>
 #include <libkern/OSCacheControl.h>
 #endif
+#endif
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(_MSC_VER)
+#include <cpuid.h>
 #endif
 
 #if defined(__APPLE__)
@@ -93,11 +93,11 @@ EXPORT int32_t mp_jit_cpu_features(void) {
     return 0;
   }
   uint32_t xcr0 = 0;
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) && !defined(__clang__)
   xcr0 = (uint32_t)_xgetbv(0);
 #else
   uint32_t xhi = 0;
-  __asm__ volatile("xgetbv" : "=a"(xcr0), "=d"(xhi) : "c"(0));
+  __asm__ volatile(".byte 0x0f, 0x01, 0xd0" : "=a"(xcr0), "=d"(xhi) : "c"(0));
   (void)xhi;
 #endif
   /* OS must save both XMM (bit 1) and YMM (bit 2) register state. */
