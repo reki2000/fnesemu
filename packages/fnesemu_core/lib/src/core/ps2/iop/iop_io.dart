@@ -422,6 +422,34 @@ class IopIo implements IopPort {
     if (handler == null || handler(channels[ch])) _complete(ch);
   }
 
+  /// whether any IOP DMA channel can advance now (ignoring channels parked on
+  /// an empty peripheral FIFO or full AutoDMA buffer)
+  bool get hasRunnableDma {
+    final cs = channels;
+    for (var ch = 0; ch < _channelCount; ch++) {
+      if (cs[ch].chcr & _start == 0) continue;
+      if (!_enabled(ch)) continue;
+      if (ch == 10 && sif.sif1Fifo.isEmpty) continue;
+      if (ch == 3 && _cdvdLeft > 0 && !cdvd.dataAvailable) continue;
+      if (ch == 12 && !sio2.replyReady) continue;
+      if (ch == 4 && _spu2Left[0] >= 512 && !spu2.admaWants(0)) continue;
+      if (ch == 7 && _spu2Left[1] >= 512 && !spu2.admaWants(1)) continue;
+      return true;
+    }
+    return false;
+  }
+
+  /// whether either SIF FIFO holds pending data
+  bool get sifActive => sif.sif0Fifo.isNotEmpty || sif.sif1Fifo.isNotEmpty;
+
+  /// IOP clocks remaining until the next timer or SPU2 AutoDMA/IRQ event
+  int get nextEventClocks {
+    final timer =
+        _quietClocks > _pendingClocks ? _quietClocks - _pendingClocks : 1;
+    final audio = spu2.nextEventClocks;
+    return timer < audio ? timer : audio;
+  }
+
   /// Retries the channels that are waiting, in channel order. A handler can
   /// change a later channel, so each start bit must be read at its turn.
   void service() {
