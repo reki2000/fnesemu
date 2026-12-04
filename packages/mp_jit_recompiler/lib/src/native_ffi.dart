@@ -513,13 +513,18 @@ final class _NativeRuntime extends JitRuntime
     final observe = onNativeExit;
     if (blockEntryFn == 0 && observe == null) {
       var target = entry;
+      var retries = 0;
       while (true) {
+        final before = _ctx[JitCtx.budget].toSigned(32);
         final reason = _enter(target);
         if (reason != JitReason.miss) return reason;
         final next = _refreshExitTarget();
+        final after = _ctx[JitCtx.budget].toSigned(32);
         if (next == IntMap.absent ||
-            _ctx[JitCtx.stop] != 0 ||
-            _ctx[JitCtx.budget].toSigned(32) <= 0) {
+            ++retries >= 8 ||
+            after <= 0 ||
+            after >= before ||
+            _ctx[JitCtx.stop] != 0) {
           return reason;
         }
         target = next;
