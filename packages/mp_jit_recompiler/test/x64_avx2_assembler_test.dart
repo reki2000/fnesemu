@@ -3,6 +3,23 @@ import 'package:mp_jit_recompiler/src/x64/assembler.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('VEX-only mode rejects legacy SIMD and scalar encodings', () {
+    final a = Assembler(vexOnly: true);
+    final mem = Mem(R.rsp);
+    expect(() => a.movdqaRR(0, 1), throwsStateError);
+    expect(() => a.movdquRM(0, mem), throwsStateError);
+    expect(() => a.movdqaRL(0, Label()), throwsStateError);
+    expect(() => a.floatBinary(0x58, wide: false), throwsStateError);
+    expect(() => a.floatSqrt(wide: true), throwsStateError);
+    expect(() => a.floatConvert(fromWide: false), throwsStateError);
+    expect(() => a.floatToInt(wide: true, truncate: true), throwsStateError);
+    expect(a.bytes, isEmpty);
+    a.vmovdqaRR(0, 1, y: false);
+    expect(a.bytes, [0xc5, 0xf9, 0x6f, 0xc1]);
+    final legacy = Assembler()..movdqaRR(0, 1);
+    expect(legacy.bytes, [0x66, 0x0f, 0x6f, 0xc1]);
+  });
+
   test('VEX 2-byte and 3-byte AVX2/FMA encodings match Intel SDM', () {
     List<int> emit(void Function(Assembler a) f) {
       final a = Assembler();

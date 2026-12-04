@@ -151,17 +151,13 @@ final class _NativeRuntime extends JitRuntime
         return 0;
       });
 
-      final trampoline = _os.arm64
-          ? Arm64Backend.trampoline
-          : X64Backend.trampoline;
-      final (bytes, exitOffset) = trampoline(
-        win64: _os.win64,
-        ctx: _ctxAddr,
-        readTable: _readTable,
-        writeTable: _writeTable,
-        slots: _slots,
-        dyn: _dyn,
-      );
+      final (bytes, exitOffset) = _os.arm64
+          ? Arm64Backend.trampoline(
+              win64: _os.win64, ctx: _ctxAddr, readTable: _readTable,
+              writeTable: _writeTable, slots: _slots, dyn: _dyn)
+          : X64Backend.trampoline(
+              win64: _os.win64, ctx: _ctxAddr, readTable: _readTable,
+              writeTable: _writeTable, slots: _slots, dyn: _dyn, avx2: _avx2);
       _write(_code, bytes);
       exitStub = _code + exitOffset;
       _codeStart = (bytes.length + 63) & ~63;

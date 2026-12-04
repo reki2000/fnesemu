@@ -12,7 +12,9 @@ import 'package:test/test.dart';
 
 final class _Env implements NativeEnv {
   @override
-  bool get win64 => false;
+  final bool win64;
+
+  _Env({this.win64 = false});
 
   @override
   int get blockEntryFn => 0;
@@ -89,6 +91,33 @@ void main() {
       }
       expect(clearsUpper, avx2);
       expect(fused, avx2 && fma);
+    }
+  });
+
+  test('Win64 uses VEX for trampoline and helper frame saves', () {
+    int vexFrameMoves(List<int> code) {
+      var count = 0;
+      for (var i = 0; i + 3 < code.length; i++) {
+        if (code[i] == 0xc5 && code[i + 1] == 0x7a &&
+            (code[i + 2] == 0x6f || code[i + 2] == 0x7f) &&
+            code[i + 3] & 0xc7 == 0x84) {
+          count++;
+        }
+      }
+      return count;
+    }
+
+    final b = IrBuilder(0);
+    final x = b.ctxLoad(16, type: IrType.v128);
+    b.ctxStore(20, b.vuArithmetic(IrOp.vuAdd, x, x));
+    final function = b.finish(const IrExitTerm(IrExit(0, 0)), cost: 0);
+    for (final avx2 in [false, true]) {
+      final (trampoline, _) = X64Backend.trampoline(win64: true, ctx: 0,
+          readTable: 0, writeTable: 0, slots: 0, dyn: 0, avx2: avx2);
+      final helper = X64Backend.compile(function, 0, _Env(win64: true),
+          function: true, avx2: avx2);
+      expect(vexFrameMoves(trampoline), avx2 ? 16 : 0);
+      expect(vexFrameMoves(helper), avx2 ? 16 : 0);
     }
   });
 

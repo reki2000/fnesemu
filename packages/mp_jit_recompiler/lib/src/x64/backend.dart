@@ -51,8 +51,9 @@ abstract final class X64Backend {
       required int readTable,
       required int writeTable,
       required int slots,
-      required int dyn}) {
-    final a = Assembler();
+      required int dyn,
+      bool avx2 = false}) {
+    final a = Assembler(vexOnly: avx2);
     for (final r in _saved) {
       a.push(r);
     }
@@ -68,7 +69,12 @@ abstract final class X64Backend {
     a.aluRI(Alu.sub, R.rsp, frame, w: true);
     if (win64) {
       for (var h = 0; h < _homes; h++) {
-        a.movdquMR(Mem(R.rsp, disp: _homeSave + 16 * h), _firstHome + h);
+        final slot = Mem(R.rsp, disp: _homeSave + 16 * h);
+        if (avx2) {
+          a.vmovdquMR(slot, _firstHome + h, y: false);
+        } else {
+          a.movdquMR(slot, _firstHome + h);
+        }
       }
     }
     a.movRI64(R.rbx, ctx);
@@ -82,7 +88,12 @@ abstract final class X64Backend {
     a.movMR(_ctx(JitCtx.exitReason), R.rax);
     if (win64) {
       for (var h = 0; h < _homes; h++) {
-        a.movdquRM(_firstHome + h, Mem(R.rsp, disp: _homeSave + 16 * h));
+        final slot = Mem(R.rsp, disp: _homeSave + 16 * h);
+        if (avx2) {
+          a.vmovdquRM(_firstHome + h, slot, y: false);
+        } else {
+          a.movdquRM(_firstHome + h, slot);
+        }
       }
     }
     a.aluRI(Alu.add, R.rsp, frame, w: true);
@@ -106,10 +117,10 @@ abstract final class X64Backend {
     if (function && (block.exits.isNotEmpty || block.term is! IrExitTerm)) {
       throw ArgumentError('A function leaves only through its exit term');
     }
-    final a = Assembler();
     final insts = block.insts;
     final ymm = avx2 && insts.any((i) =>
         irIsVuArithmetic(i.op) || i.op == IrOp.vuItof || i.op == IrOp.vuFtoi);
+    final a = Assembler(vexOnly: ymm);
     final allocation = X64Allocation(block, win64: env.win64);
     final registers = allocation.registers;
     // The slots are numbered densely, scalars and vectors apart, so that a
@@ -252,21 +263,16 @@ abstract final class X64Backend {
       }
     }
 
-    void fromGpr(int dst, int src, {bool wide = false}) =>
-        a.vexRR(1, 1, 0x6e, dst, 0, src, y: false, w: wide);
-    void toGpr(int dst, int src, {bool wide = false}) =>
-        a.vexRR(1, 1, 0x7e, src, 0, dst, y: false, w: wide);
-
     // Keep scalar operations VEX-encoded when YMM homes are live, while
     // retaining the same binary64 intermediate as the SSE scalar path.
     void fromDoubleBits(int x, int src, bool wide) {
-      fromGpr(x, src, wide: wide);
+      a.vmovdXR(x, src, wide: wide);
       if (!wide) a.vexRR(2, 1, 0x5a, x, x, x, y: false); // VCVTSS2SD
     }
 
     void toDoubleBits(int x, bool wide) {
       if (!wide) a.vexRR(3, 1, 0x5a, x, x, x, y: false); // VCVTSD2SS
-      toGpr(R.rax, x, wide: wide);
+      a.vmovdRX(R.rax, x, wide: wide);
     }
 
     void leaveVectorCode() {
@@ -1070,7 +1076,7 @@ abstract final class X64Backend {
         final direct = flagUse == i + 1;
         final dst = direct && registers[flagUse] >= 0
             ? registers[flagUse] : R.rax;
-        a.vexRR(1, 1, 0xd7, dst, 0, 4, y: false); // VPMOVMSKB
+        a.vpmovmskb(dst, 4);
         if (direct) {
           save(flagUse, dst);
         } else {
@@ -1363,7 +1369,7 @@ abstract final class X64Backend {
           final dst = rawTarget(i);
           load(R.rax, inst.a);
           if (ymm) {
-            fromGpr(dst, R.rax);
+            a.vmovdXR(dst, R.rax);
             a.vpbroadcastdRR(dst, dst, y: false);
           } else {
             a.movdXR(dst, R.rax);
@@ -1379,7 +1385,7 @@ abstract final class X64Backend {
             if (inst.imm != 0) rawShuffle(0, src, inst.imm);
             final lane = inst.imm == 0 ? src : 0;
             if (ymm) {
-              toGpr(dst, lane);
+              a.vmovdRX(dst, lane);
             } else {
               a.movdRX(dst, lane);
             }
@@ -1936,9 +1942,9 @@ abstract final class X64Backend {
         case IrOp.floatConvert:
           load(R.rax, inst.a);
           if (ymm) {
-            fromGpr(0, R.rax, wide: wide(inst.a));
+            a.vmovdXR(0, R.rax, wide: wide(inst.a));
             a.vexRR(w ? 2 : 3, 1, 0x5a, 0, 0, 0, y: false);
-            toGpr(R.rax, 0, wide: w);
+            a.vmovdRX(R.rax, 0, wide: w);
           } else {
             a.floatConvert(fromWide: wide(inst.a));
           }

@@ -43,6 +43,14 @@ final class Label {
 }
 
 final class Assembler {
+  final bool _vexOnly;
+
+  Assembler({bool vexOnly = false}) : _vexOnly = vexOnly;
+
+  void _checkLegacySse() {
+    if (_vexOnly) throw StateError('Legacy SSE in VEX-only code');
+  }
+
   var _b = Uint8List(4096);
   int _length = 0;
 
@@ -128,6 +136,7 @@ final class Assembler {
 
   /// Uses only caller-saved XMM0/XMM1 and RAX/RCX at an IR operation.
   void floatBinary(int opcode, {required bool wide}) {
+    _checkLegacySse();
     u8(0x66);
     _opReg([0x0f, 0x6e], 0, R.rax, w: wide);
     u8(0x66);
@@ -151,6 +160,7 @@ final class Assembler {
   /// The square root of the bits in RAX, through binary64 as in
   /// [floatBinary], using only XMM0.
   void floatSqrt({required bool wide}) {
+    _checkLegacySse();
     u8(0x66);
     _opReg([0x0f, 0x6e], 0, R.rax, w: wide);
     if (!wide) {
@@ -170,6 +180,7 @@ final class Assembler {
   /// Converts the binary32 or binary64 bits in RAX to the other width,
   /// using XMM0; narrowing rounds by MXCSR, which hosts keep at nearest.
   void floatConvert({required bool fromWide}) {
+    _checkLegacySse();
     u8(0x66);
     _opReg([0x0f, 0x6e], 0, R.rax, w: fromWide);
     u8(fromWide ? 0xf2 : 0xf3); // cvtsd2ss or cvtss2sd
@@ -181,6 +192,7 @@ final class Assembler {
   /// Converts the binary32 or binary64 bits in RAX to a signed word in EAX,
   /// toward zero or by MXCSR rounding (nearest), using XMM0.
   void floatToInt({required bool wide, required bool truncate}) {
+    _checkLegacySse();
     u8(0x66);
     _opReg([0x0f, 0x6e], 0, R.rax, w: wide);
     if (!wide) {
@@ -369,11 +381,13 @@ final class Assembler {
   // SSE2 on XMM registers by number; [prefix] 0 for none
 
   void sseRR(int prefix, int op, int reg, int rm) {
+    _checkLegacySse();
     if (prefix != 0) u8(prefix);
     _opReg([0x0f, op], reg, rm);
   }
 
   void sseRM(int prefix, int op, int reg, Mem m) {
+    _checkLegacySse();
     if (prefix != 0) u8(prefix);
     _opMem([0x0f, op], reg, m);
   }
@@ -381,6 +395,7 @@ final class Assembler {
   /// with the RIP-relative memory operand at [l], which the instruction
   /// ends with
   void sseRL(int prefix, int op, int reg, Label l) {
+    _checkLegacySse();
     if (prefix != 0) u8(prefix);
     _rex(false, reg, 0, 0);
     u8(0x0f);
@@ -587,8 +602,10 @@ final class Assembler {
       vexRR(0, 1, 0x50, dstGpr, 0, src, y: y);
   void vpmovmskb(int dstGpr, int src, {bool y = false}) =>
       vexRR(1, 1, 0xd7, dstGpr, 0, src, y: y);
-  void vmovdXR(int x, int src) => vexRR(1, 1, 0x6e, x, 0, src, y: false);
-  void vmovdRX(int dst, int x) => vexRR(1, 1, 0x7e, x, 0, dst, y: false);
+  void vmovdXR(int x, int src, {bool wide = false}) =>
+      vexRR(1, 1, 0x6e, x, 0, src, y: false, w: wide);
+  void vmovdRX(int dst, int x, {bool wide = false}) =>
+      vexRR(1, 1, 0x7e, x, 0, dst, y: false, w: wide);
   void vmovssRR(int dst, int a, int b) => vexRR(2, 1, 0x10, dst, a, b, y: false);
   void vpunpcklqdqRR(int dst, int a, int b, {bool y = false}) =>
       vexRR(1, 1, 0x6c, dst, a, b, y: y);
