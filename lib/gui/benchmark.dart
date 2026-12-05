@@ -158,10 +158,27 @@ class BenchResult {
           required DateTime date,
           Map<String, Object?> host = const {}}) =>
       {
+        ...shared(machine: machine, build: build, date: date, host: host),
+        ...ofScene,
+      };
+
+  /// the fields of [record] that all the results of a run share
+  static Map<String, Object?> shared(
+          {required String machine,
+          required AppBuild build,
+          required DateTime date,
+          Map<String, Object?> host = const {}}) =>
+      {
         'date': date.toIso8601String().substring(0, 10),
         'machine': machine,
         'commit': build.shortCommit,
         ...build.toJson(),
+        'platform': benchPlatform,
+        if (host.isNotEmpty) 'host': host,
+      };
+
+  /// the fields of [record] of this scene
+  Map<String, Object?> get ofScene => {
         'core': scene.core,
         'case': scene.name,
         if (timing case final t?) ...{
@@ -176,9 +193,20 @@ class BenchResult {
         'target': scene.target,
         if (jit != null) 'jit': jit,
         if (cpuMHzEnd != null) 'cpuMHzEnd': cpuMHzEnd,
-        'platform': benchPlatform,
-        if (host.isNotEmpty) 'host': host,
       };
+
+  /// The results as lines of JSON: the [shared] fields once, then the
+  /// fields of each scene ([ofScene]). A reader adds the fields of a line
+  /// without a `case` to the lines after it.
+  static String lines(List<BenchResult> results,
+          {required String machine,
+          required AppBuild build,
+          required DateTime date,
+          Map<String, Object?> host = const {}}) =>
+      [
+        shared(machine: machine, build: build, date: date, host: host),
+        for (final r in results) r.ofScene,
+      ].map(jsonEncode).join('\n');
 }
 
 /// the platform in the results, such as android or web-ios
@@ -230,13 +258,11 @@ class BenchResultsDialog extends StatefulWidget {
 class _BenchResultsDialogState extends State<BenchResultsDialog> {
   late final _machine = TextEditingController(text: widget.machine);
 
-  String get _lines => widget.results
-      .map((r) => jsonEncode(r.record(
-          machine: _machine.text,
-          build: widget.build,
-          date: widget.date,
-          host: widget.host)))
-      .join('\n');
+  String get _lines => BenchResult.lines(widget.results,
+      machine: _machine.text,
+      build: widget.build,
+      date: widget.date,
+      host: widget.host);
 
   @override
   void dispose() {

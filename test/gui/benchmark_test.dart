@@ -93,6 +93,37 @@ void main() {
     expect(failed.containsKey('host'), isFalse);
   });
 
+  test('the copied lines give the shared fields once', () {
+    const scene = BenchScene(name: 'a', core: 'nes', state: 's', target: 60);
+    final results = [
+      BenchResult(scene,
+          timing: const BenchmarkTiming(120, 1000000, 500000), jit: false),
+      const BenchResult(scene, error: 'disc not found'),
+    ];
+    final lines = BenchResult.lines(results,
+            machine: 'm',
+            build: const AppBuild(version: '1.2.3', commit: '0123456789abcdef'),
+            date: DateTime(2026, 11, 23),
+            host: {'cpu': 'c'})
+        .split('\n')
+        .map((l) => jsonDecode(l) as Map<String, Object?>)
+        .toList();
+    expect(lines, hasLength(3));
+    expect(lines[0].containsKey('case'), isFalse);
+    expect(lines[0]['machine'], 'm');
+    expect(lines[0]['host'], {'cpu': 'c'});
+    expect(lines[1].containsKey('host'), isFalse);
+    expect((lines[1]['case'], lines[1]['fps']), ('a', 120.0));
+    expect(lines[2]['error'], 'disc not found');
+    // a header and a scene line make the full record
+    expect({...lines[0], ...lines[1]},
+        results[0].record(
+            machine: 'm',
+            build: const AppBuild(version: '1.2.3', commit: '0123456789abcdef'),
+            date: DateTime(2026, 11, 23),
+            host: {'cpu': 'c'}));
+  });
+
   test('opens the files of a 7z and a zip archive', () async {
     final seven = await BenchArchive.open(MemoryPickedFile(
         'bench.7z', base64.decode(sevenZipFixtures['lzma2']!)));
@@ -148,11 +179,12 @@ void main() {
         find.byKey(const ValueKey('bench-machine')), 'pixel7');
     await tester.tap(find.text('Copy'));
     await tester.pump();
+    // the shared fields, then one line per scene
     final lines = copied!.split('\n').map(jsonDecode).toList();
-    expect(lines, hasLength(2));
+    expect(lines, hasLength(3));
     expect((lines[0] as Map)['machine'], 'pixel7');
-    expect((lines[0] as Map)['fps'], 120.0);
     expect(((lines[0] as Map)['host'] as Map)['cpu'], 'Test CPU');
+    expect((lines[1] as Map)['fps'], 120.0);
     await tester.tap(find.text('Close'));
     expect(machine, 'pixel7');
   });
