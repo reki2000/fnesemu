@@ -403,8 +403,37 @@ class Sh2 extends SsCpu with Sh2Interpreter {
   @override
   bool run(int targetClocks) {
     final before = clocks;
-    final jit = this.jit, status = _jitFtcsr;
+    final jit = this.jit;
     bool ok = true;
+    if (jit == null && executionStats == null) {
+      final mem = _mem, st = state, idle = _idle;
+      final doIdle = idleSkip;
+      while (clocks < targetClocks) {
+        final prev = pc;
+        if (delayTarget < 0 && _interruptRequested && _acceptInterrupt()) {
+          // interrupt accepted
+        } else if (!execInterpreted()) {
+          ok = false;
+          break;
+        }
+        if (doIdle) {
+          if (sleeping) {
+            clocks = targetClocks;
+            break;
+          }
+          final diff = prev - pc;
+          if (diff > 0 &&
+              diff <= Sh2Jit.idleBranchDistance &&
+              idle.check(pc, mem.writes + st[7])) {
+            clocks = targetClocks;
+            break;
+          }
+        }
+      }
+      onchip.tick(clocks - before);
+      return ok;
+    }
+    final status = _jitFtcsr;
     while (clocks < targetClocks) {
       final prev = pc;
       (int, int)? compiled;
@@ -523,12 +552,16 @@ class Sh2 extends SsCpu with Sh2Interpreter {
     return 'device';
   }
 
+  @override
+  @pragma('vm:prefer-inline')
+  int fetch16(int addr) => _fetch(addr);
+
   @pragma('vm:prefer-inline')
   bool _exec() {
     if (delayTarget < 0 && _interruptRequested && _acceptInterrupt()) {
       return true;
     }
-    return execInterpreted(_fetch);
+    return execInterpreted();
   }
 
   @override
