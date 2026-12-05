@@ -358,6 +358,43 @@ void main() {
       expect(jit.rt.exitPc, 0);
     });
 
+    test('overwritten MAC flags still contribute sticky status ($native)', () {
+      final jit = VuJit.create(native: native, compileThreshold: 1);
+      if (jit == null) {
+        markTestSkipped('no recompiler on this host');
+        return;
+      }
+      addTearDown(jit.dispose);
+      final reference = Vu(1), compiled = jit.newVu();
+      int readStatus(int vi) => 0x16 << 25 | 1 << 21 | vi << 16 | 0x7ff;
+      final pairs = [
+        (_lowerNop, 15 << 21 | 2 << 16 | 1 << 11 | 4 << 6 | 0x2a),
+        (_lowerNop, 15 << 21 | 3 << 16 | 3 << 11 | 4 << 6 | 0x28),
+        (_lowerNop, _upperNop),
+        (_lowerNop, _upperNop),
+        (readStatus(1), _upperNop),
+        (readStatus(2), _upperNop),
+        (0x15 << 25, _upperNop), // Reset sticky bits after both results mature.
+        (readStatus(3), _upperNop),
+        (0x1a << 25 | 4 << 16 | 5 << 11, _upperNop),
+        (_lowerNop, _upperNop | 1 << 30),
+        (_lowerNop, _upperNop),
+      ];
+      for (final vu in [reference, compiled]) {
+        _writePairs(vu, pairs);
+        vu.vf.setAll(4, [0x00800000, 0x80800000, 0, 0x7fffffff]);
+        vu.vf.setAll(8, [0x00800000, 0x00800000, 0x3f800000, 0x40000000]);
+        vu.vf.fillRange(12, 16, 0x3f800000);
+        vu.vi[5] = 0xffff;
+        vu.start(0);
+      }
+      expect(_differences(_state(compiled, []), _state(reference, [])), isEmpty);
+      expect(compiled.vi[1], 0x3cf);
+      expect(compiled.vi[2], 0x3c0);
+      expect(compiled.vi[3], 0);
+      expect(compiled.vi[4], 0);
+    });
+
     test('an internal loop preserves delayed writes and flags ($native)', () {
       final jit = VuJit.create(native: native, compileThreshold: 1);
       if (jit == null) {

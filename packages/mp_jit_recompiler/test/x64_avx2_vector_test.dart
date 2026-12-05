@@ -185,6 +185,65 @@ void main() {
     }
   });
 
+  test('FMAC zero masks distinguish cancellation from tiny nonzero results', () {
+    final reference = JitRuntime.interpreter(ctxWords: 64, addrMask: 0xffff,
+        read: (_, __) => 0, write: (_, __, ___) {});
+    addTearDown(reference.dispose);
+    const inputs = [
+      [0x00800000, 0x80800000, 0x20000001, 0xa0000001,
+       0x00800000, 0x00800000, 0x20000001, 0x20000001,
+       0, 0, 0x00800002, 0x80800002],
+      [0x3f800000, 0xbf800000, 0x80000000, 0,
+       0x3f800000, 0x3f800000, 0xbf800000, 0x3f800000,
+       0xbf800000, 0x3f800000, 0, 0x80000000],
+      [0x7fffffff, 0xffffffff, 0x7f800000, 0xff800000,
+       0x40000000, 0x40000000, 0x3f800000, 0x3f800000,
+       0x3f800000, 0xbf800000, 0x7f800000, 0xff800000],
+    ];
+    for (final (avx2, fma) in [(false, false), (true, false), (true, true)]) {
+      final features = nativeCpuFeatures();
+      if (avx2 && (features & 1 == 0 || fma && features & 2 == 0)) continue;
+      final native = host.create(64, 0xffff, (_, __) => 0, (_, __, ___) {},
+          JitRuntime.pageBits, avx2: avx2, fma: fma);
+      if (native == null) continue;
+      addTearDown(native.dispose);
+      for (final op in [IrOp.vuAdd, IrOp.vuSub, IrOp.vuMul,
+                        IrOp.vuMadd, IrOp.vuMsub]) {
+        for (final raw in [false, true]) {
+          for (final decoded in [false, true]) {
+            final b = IrBuilder(0x100);
+            final x = b.ctxLoad(16, type: IrType.v128);
+            final y = b.ctxLoad(20, type: IrType.v128);
+            final acc = b.ctxLoad(24, type: IrType.v128);
+            final result = b.vuArithmetic(op, x, y,
+                c: op == IrOp.vuMadd || op == IrOp.vuMsub ? acc : null);
+            b.ctxStore(36, b.vuMac(result));
+            if (raw) b.ctxStore(28, result);
+            if (decoded) {
+              b.ctxStore(32, b.vuArithmetic(IrOp.vuMul, result, y));
+            }
+            final block = b.finish(
+                const IrExitTerm(IrExit(JitReason.user, 0x104)), cost: 1);
+            for (final rt in [reference, native]) {
+              rt.clear();
+              rt.install(block);
+            }
+            for (final words in inputs) {
+              for (final rt in [reference, native]) {
+                rt.ctx.fillRange(0, 64, 0);
+                rt.ctx.setAll(16, words);
+                rt.ctx[JitCtx.budget] = 10;
+                expect(rt.run(0x100, 0), JitReason.user);
+              }
+              expect(native.ctx, orderedEquals(reference.ctx),
+                  reason: 'packed $avx2 fused $fma op $op raw $raw decoded $decoded');
+            }
+          }
+        }
+      }
+    }
+  });
+
   test('Vector clamps preserve images and flags across result forms', () {
     final reference = JitRuntime.interpreter(ctxWords: 64, addrMask: 0xffff,
         read: (_, __) => 0, write: (_, __, ___) {});
