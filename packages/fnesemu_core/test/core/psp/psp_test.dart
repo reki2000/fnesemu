@@ -137,7 +137,7 @@ void main() {
     expect(CoreFactory.findRom('game.elf', plain)?.id, 'ps2');
     final core = Psp();
     addTearDown(core.dispose);
-    expect(core.buttons.length, 20);
+    expect(core.buttons.length, 13);
     expect(core.axes, [PadAxis.leftX, PadAxis.leftY]);
   });
 
