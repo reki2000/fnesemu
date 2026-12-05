@@ -6,6 +6,8 @@ import 'package:fnesemu_core/src/core/ps/r3000/r3000.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 
+import '../../support/rounds.dart';
+
 /// a random register value of mixed magnitudes, to reach the saturations
 int _value(Random rnd) => switch (rnd.nextInt(4)) {
       0 => rnd.nextInt(0x100) - 0x80,
@@ -38,7 +40,7 @@ void _compare(PsJit jit) {
   jit.attach(cpu, bus);
   final rt = jit.rt;
   var pc = 0x80010000;
-  for (var n = 0; n < 40000; n++) {
+  for (var n = 0; n < rounds(40000); n++) {
     final values = [for (var i = 0; i < 64; i++) _value(rnd)];
     for (final c in [reference.cop2, cpu.cop2]) {
       for (var i = 0; i < 32; i++) {
