@@ -880,7 +880,8 @@ extension PspGeDrawing on PspGe {
     if (through) {
       v.x = px;
       v.y = py;
-      v.z = pz < 0.0 ? 0.0 : (pz > 65535.0 ? 65535.0 : pz);
+      // as clamp does, a NaN depth takes the upper limit
+      v.z = pz < 0.0 ? 0.0 : (pz <= 65535.0 ? pz : 65535.0);
       v.su = u;
       v.sv = w;
       v.invW = 1;
@@ -1009,7 +1010,8 @@ extension PspGeDrawing on PspGe {
     v.x = nx * _vpSx + _vpTx - _vpOffX;
     v.y = ny * _vpSy + _vpTy - _vpOffY;
     final sz = nz * _vpSz + _vpTz;
-    v.z = sz < _vpMinZ ? _vpMinZ : (sz > _vpMaxZ ? _vpMaxZ : sz);
+    // as clamp does, a NaN depth takes the upper limit
+    v.z = sz < _vpMinZ ? _vpMinZ : (sz <= _vpMaxZ ? sz : _vpMaxZ);
     v.su = v.tu * invW;
     v.sv = v.tv * invW;
     v.invW = invW;
