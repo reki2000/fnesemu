@@ -673,7 +673,7 @@ class Dc extends Core {
   }
 
   @override
-  List<PadButton> get buttons => DcMapleController.buttons;
+  List<PadControl> get controls => DcMapleController.controls;
 
   @override
   List<PadAxis> get axes => const [

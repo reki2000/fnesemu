@@ -52,30 +52,21 @@ class Ps2Pad {
   int responseMask = 0x3f;
   final _rumble = List<int>.filled(6, 0xff);
 
-  /// The buttons in the unified key order: S is ^, Z is #, X is x, C is
-  /// o, Q is L1, E is R1, the digit keys 1 2 3 4 are L2 L3 R2 R3, Enter
-  /// is Start and Shift is Select.
-  List<PadButton> get buttons => const [
-        PadButton.up,
-        PadButton.down,
-        PadButton.left,
-        PadButton.right,
-        PadButton("^"),
-        PadButton("#"),
-        PadButton("x"),
-        PadButton("o"),
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton("L1"),
-        PadButton("R1"),
-        PadButton("L2"),
-        PadButton("L3"),
-        PadButton("R2"),
-        PadButton("R3"),
-        PadButton.none,
-        PadButton("Start"),
-        PadButton("Select"),
+  /// The buttons by position.
+  List<PadControl> get controls => const [
+        ...PadControl.directions,
+        PadControl(PadButton("^"), PadSlot.north),
+        PadControl(PadButton("#"), PadSlot.west),
+        PadControl(PadButton("x"), PadSlot.south),
+        PadControl(PadButton("o"), PadSlot.east),
+        PadControl(PadButton("L1"), PadSlot.l1),
+        PadControl(PadButton("R1"), PadSlot.r1),
+        PadControl(PadButton("L2"), PadSlot.l2),
+        PadControl(PadButton("R2"), PadSlot.r2),
+        PadControl(PadButton("L3"), PadSlot.l3),
+        PadControl(PadButton("R3"), PadSlot.r3),
+        PadControl(PadButton("Start"), PadSlot.start),
+        PadControl(PadButton("Select"), PadSlot.select),
       ];
 
   void saveState(StateWriter w) {

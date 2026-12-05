@@ -57,30 +57,19 @@ class Pad {
     _z, // 11
   ];
 
-  /// The buttons in the unified key order: S is Y, Z is A, X is B, C is
-  /// C, the A key is X, the D key is Z, Enter is Start and Shift is Mode.
-  /// A 3-button pad simply never reports X, Y, Z and Mode.
-  List<PadButton> get buttons => const [
-        PadButton.up,
-        PadButton.down,
-        PadButton.left,
-        PadButton.right,
-        _y,
-        _a,
-        _b,
-        _c,
-        _x,
-        _z,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        _start,
-        _mode,
+  /// The buttons by position: A B C are the lower row west, south, east and
+  /// X Y Z the upper row north, nne, nen; Mode is on select. A 3-button pad
+  /// simply never reports X, Y, Z and Mode.
+  List<PadControl> get controls => const [
+        ...PadControl.directions,
+        PadControl(_a, PadSlot.west),
+        PadControl(_b, PadSlot.south),
+        PadControl(_c, PadSlot.east),
+        PadControl(_x, PadSlot.north),
+        PadControl(_y, PadSlot.nne),
+        PadControl(_z, PadSlot.nen),
+        PadControl(_start, PadSlot.start),
+        PadControl(_mode, PadSlot.select),
       ];
 
   /// the buttons read at each TH edge of the 6 button pad (bit 5 to 0): -1

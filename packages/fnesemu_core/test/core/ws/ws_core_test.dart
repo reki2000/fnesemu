@@ -105,7 +105,8 @@ void main() {
     final flat = ws.imageBuffer();
     // mark the top-left pixel to follow it through the turn
     flat.buffer[0] = 0x12345678;
-    expect(ws.buttons[17], Ws.rotate);
+    expect(ws.controls.firstWhere((c) => c.button == Ws.rotate).slot,
+        PadSlot.func1);
 
     tap(ws, Ws.rotate);
     final turned = ws.imageBuffer();

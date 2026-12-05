@@ -9,17 +9,18 @@ import 'package:fnesemu_core/app_api.dart';
 
 class _Controller extends CoreController {
   _Controller() : super((_) {}, (_) {}, (_) {}, Sram());
+  // one button on each key of the rows 1234 / QWER / ASD / ZXC, and on
+  // Enter and Shift
   @override
-  List<PadButton> get buttons => [
-        PadButton.up,
-        PadButton.down,
-        PadButton.left,
-        PadButton.right,
-        // the key slots S Z X C / A D W / Q E / 1 2 3 4 / R / Enter Shift
-        ...[
-          'B', 'Y', 'A', 'C', 'Select', 'D', 'W', 'L', 'R', //
-          '1', '2', '3', '4', 'X', 'Start', 'Shift'
-        ].map(PadButton.new)
+  List<PadControl> get controls => [
+        ...PadControl.directions,
+        ...{
+          'B': PadSlot.nne, 'Y': PadSlot.west, 'A': PadSlot.south, //
+          'C': PadSlot.east, 'Select': PadSlot.north, 'D': PadSlot.nen,
+          'W': PadSlot.func2, 'L': PadSlot.l1, 'R': PadSlot.r1,
+          '1': PadSlot.l2, '2': PadSlot.l3, '3': PadSlot.r2, '4': PadSlot.r3,
+          'X': PadSlot.func1, 'Start': PadSlot.start, 'Shift': PadSlot.select
+        }.entries.map((e) => PadControl(PadButton(e.key), e.value))
       ];
 }
 

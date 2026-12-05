@@ -8,7 +8,7 @@ void main() {
   test('all five controllers can be read through a port scan', () {
     final state = PadState();
     final pad = Pad()..source = state;
-    state.press(2, pad.buttons[7]);
+    state.press(2, Pad.i);
     pad.port = 3;
     for (var i = 0; i < Pad.controllerNum; i++) {
       pad.port = 0;
@@ -21,4 +21,4 @@ void main() {
 }
 
 PadButton pad0Button(String name) =>
-    Pad().buttons.firstWhere((b) => b.name == name);
+    Pad().controls.map((c) => c.button).firstWhere((b) => b.name == name);

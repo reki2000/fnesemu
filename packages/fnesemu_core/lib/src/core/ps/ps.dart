@@ -482,7 +482,7 @@ class Ps extends Core {
   }
 
   @override
-  List<PadButton> get buttons => pad.buttons;
+  List<PadControl> get controls => pad.controls;
 
   @override
   List<PadAxis> get axes => Pad.axes;

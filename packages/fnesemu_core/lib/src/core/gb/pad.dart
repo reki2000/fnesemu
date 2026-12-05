@@ -13,29 +13,12 @@ class Pad {
   static const b = PadButton("B");
   static const a = PadButton("A");
 
-  // In the unified key order: the X key is B, the C key is A, Enter is
-  // Start and Shift is Select; the other slots are empty.
-  final buttons = const [
-    PadButton.up,
-    PadButton.down,
-    PadButton.left,
-    PadButton.right,
-    PadButton.none,
-    PadButton.none,
-    b,
-    a,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    start,
-    select,
+  final controls = const [
+    ...PadControl.directions,
+    PadControl(b, PadSlot.south),
+    PadControl(a, PadSlot.east),
+    PadControl(start, PadSlot.start),
+    PadControl(select, PadSlot.select),
   ];
 
   /// where the held buttons are read from, set by the core

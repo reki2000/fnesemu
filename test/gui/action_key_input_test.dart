@@ -9,23 +9,23 @@ import 'package:fnesemu_core/app_api.dart';
 // what the core does with the button is tested in the core (fds_test)
 const flipDisk = PadButton('Flip Disk');
 
-/// a core whose R key slot is [flipDisk], and the C slot is unused
+/// a core with [flipDisk] as its own function (the R key), and nothing on
+/// the east slot (the C key)
 class _Controller extends CoreController {
   _Controller() : super((_) {}, (_) {}, (_) {}, Sram());
   @override
-  List<PadButton> get buttons => [
-        PadButton.up, PadButton.down, PadButton.left, PadButton.right, //
-        PadButton.none, PadButton.none, PadButton.none, PadButton.none,
-        const PadButton('A'), const PadButton('B'), PadButton.none,
-        PadButton.none, PadButton.none,
-        PadButton.none, PadButton.none, PadButton.none, PadButton.none,
-        flipDisk,
-        const PadButton('Start'), const PadButton('Select'),
+  List<PadControl> get controls => const [
+        ...PadControl.directions,
+        PadControl(PadButton('A'), PadSlot.north),
+        PadControl(PadButton('B'), PadSlot.nen),
+        PadControl(flipDisk, PadSlot.func1),
+        PadControl(PadButton('Start'), PadSlot.start),
+        PadControl(PadButton('Select'), PadSlot.select),
       ];
 }
 
 void main() {
-  testWidgets('R keyboard and touch share the button of the R slot',
+  testWidgets('R keyboard and touch share the button of the R key',
       (tester) async {
     final controller = _Controller();
     final input = PadInput();

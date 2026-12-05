@@ -16,6 +16,7 @@ import 'arm7tdmi/arm_disasm.dart';
 import 'arm_jit.dart';
 import 'bus.dart';
 import 'irq.dart';
+import 'pad.dart';
 import 'ppu.dart';
 
 /// gba core.
@@ -368,7 +369,7 @@ class Gba extends Core {
   }
 
   @override
-  List<PadButton> get buttons => bus.pad.buttons;
+  List<PadControl> get controls => Pad.controls;
 
   @override
   void setRom(Uint8List body) {

@@ -266,7 +266,7 @@ class Ps2 extends Core {
   late final _pad = Ps2Pad()..source = padPort;
 
   @override
-  List<PadButton> get buttons => _pad.buttons;
+  List<PadControl> get controls => _pad.controls;
 
   @override
   List<PadAxis> get axes => Ps2Pad.axes;

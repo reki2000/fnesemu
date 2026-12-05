@@ -506,6 +506,9 @@ class CoreController {
     _core.mediaDecoder = decoder;
   }
 
+  // returns the core's buttons with their suggested positions
+  List<PadControl> get controls => _core.controls;
+
   // returns a list of core's buttons
   List<PadButton> get buttons => _core.buttons;
 
