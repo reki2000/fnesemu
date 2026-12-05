@@ -49,7 +49,9 @@ class _BenchmarkRun {
   Future<BenchResult> _scene(BenchScene scene, String label) async {
     final system = CoreFactory.systemOrNull(scene.core);
     if (system == null) return BenchResult(scene, error: 'unknown core');
+    final clock = Stopwatch()..start();
     final media = await BenchSceneMedia.read(scene, archive);
+    final readMs = clock.elapsedMilliseconds;
     final bios = media.bios;
     await _registerBios(system, scene, bios);
     final drive = page._drive;
@@ -73,6 +75,7 @@ class _BenchmarkRun {
     drive.clearPendingWait();
     await _controller.loadState(media.state);
     if (_cancelled) return BenchResult(scene, error: 'cancelled');
+    final loadMs = clock.elapsedMilliseconds;
     onStatus('$label: warmup');
     final timing = await _controller.benchmark(
         warmup: scene.warmup,
@@ -84,7 +87,9 @@ class _BenchmarkRun {
     final result = BenchResult(scene,
         timing: timing,
         jit: _controller.debugger.state.jitEnabled,
-        cpuMHzEnd: await currentCpuMHz());
+        cpuMHzEnd: await currentCpuMHz(),
+        readMs: readMs,
+        loadMs: loadMs);
     final record = result.record(
         machine: benchPlatform,
         build: AppBuild.current,
