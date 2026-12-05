@@ -3866,15 +3866,25 @@ extension on DcGpuRender {
           a1 = d[rankRow + 1],
           a2 = d[rankRow + 2],
           a3 = d[rankRow + 3];
-      if (_native64 && first & 3 == 0) {
+      if (first & 3 == 0) {
         final u32 = _vramU32;
         final at = first >> 2;
-        final pair0 = a0 | (a1 << 30);
-        final pair1 = a2 | (a3 << 30);
-        for (var x = 0; x < 16; x += 2) {
-          final i = row + (x << 1);
-          u32[at + x] = _pack565Pair(colors[i], colors[i + 1], pair0);
-          u32[at + x + 1] = _pack565Pair(colors[i + 2], colors[i + 3], pair1);
+        if (_native64) {
+          final pair0 = a0 | (a1 << 30);
+          final pair1 = a2 | (a3 << 30);
+          for (var x = 0; x < 16; x += 2) {
+            final i = row + (x << 1);
+            u32[at + x] = _pack565Pair(colors[i], colors[i + 1], pair0);
+            u32[at + x + 1] = _pack565Pair(colors[i + 2], colors[i + 3], pair1);
+          }
+        } else {
+          for (var x = 0; x < 16; x += 2) {
+            final i = row + (x << 1);
+            u32[at + x] =
+                _pack565(colors[i], a0) | (_pack565(colors[i + 1], a1) << 16);
+            u32[at + x + 1] = _pack565(colors[i + 2], a2) |
+                (_pack565(colors[i + 3], a3) << 16);
+          }
         }
         return;
       }
