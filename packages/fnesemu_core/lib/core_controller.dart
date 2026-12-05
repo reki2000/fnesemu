@@ -231,14 +231,10 @@ class CoreController {
     if (!_muted) _onAudio(buffer);
   }
 
-  /// Runs [warmup] frames and then measures up to [measure] frames, as fast
-  /// as the core can, without the real-time pacing of [run]. The pictures
-  /// are shown and the audio is dropped. The measurement ends early after
-  /// [limit] of real time, or when [stop] is called. [onProgress] receives
-  /// the frames measured so far. The emulation stays stopped afterwards.
-  /// [input] is a sequence in the syntax of `src/input_sequence.dart`, played
-  /// on controller 0 instead of the source [input] during the run; its frame
-  /// 0 is the first frame of the warmup.
+  /// Runs [warmup] then up to [measure] frames as fast as the core can, showing
+  /// the pictures and dropping the audio, until [limit] or [stop]. [input], in
+  /// the syntax of `src/input_sequence.dart`, replaces the source on controller
+  /// 0; its frame 0 is the first warmup frame.
   Future<BenchmarkTiming> benchmark(
       {required int warmup,
       required int measure,

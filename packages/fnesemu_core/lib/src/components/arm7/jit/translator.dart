@@ -2,21 +2,12 @@ import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../../util/int.dart';
 
-/// Which instruction forms a core's ARM translator emits.
-///
-/// The DC policy is exactly the set the ARM7DI translator has always
-/// supported over sound RAM: data processing with immediate or
-/// immediately shifted operands, unconditional single transfers and
-/// branches. The GBA policy adds the forms the TDMI interpreter
-/// executes but the DI core prohibits or lacks: register-controlled
-/// shifts, multiply, swap, halfword transfers and block transfers, with
-/// the TDMI's lenient transfer rules. Both policies leave the rest to
-/// the interpreter by ending the block before the instruction, so the
-/// interpreter executes it with its exact state and cycle count.
-///
-/// Instructions charge their executed cycle counts even when their
-/// condition fails, where the interpreter charges one cycle. That is
-/// the ARM7DI translator's documented divergence, kept for both cores.
+/// Which instruction forms a core's ARM translator emits; the others end the
+/// block so the interpreter runs them. The DC set is data processing with
+/// immediate or immediately shifted operands, unconditional single transfers
+/// and branches; the GBA adds register shifts, multiply, swap, halfword and
+/// block transfers. A failed condition still charges the executed cycles
+/// (the interpreter charges one).
 final class ArmTranslatorPolicy {
   const ArmTranslatorPolicy({
     required this.registerShift,
@@ -108,18 +99,10 @@ final class ArmTranslatorPolicy {
   );
 }
 
-/// ARM block translator shared by the DC and GBA cores.
-///
-/// Data processing, single transfers and branches follow the ARM7DI
-/// translator's emission. The GBA policy's extra forms (see
-/// [ArmTranslatorPolicy]) emit through the same value cache, snapshot
-/// and flush machinery. The Thumb front-end runs only when a halfword
-/// fetch is supplied (the GBA); it exits back to the interpreter for
-/// SWI and BX, whose state change the interpreter performs exactly.
-///
-/// Registers live in the runtime context at [regs], the CPSR at
-/// [cpsr]; compiled code and the interpreter share them through the
-/// owning adapter.
+/// ARM block translator shared by the DC and GBA cores. Thumb is translated
+/// only when a halfword fetch is supplied (the GBA); SWI and BX exit to the
+/// interpreter. Registers live in the context at [regs] and the CPSR at
+/// [cpsr], shared with the interpreter through the owning adapter.
 final class ArmTranslator {
   static const regs = JitCtx.user;
   static const cpsr = regs + 16;

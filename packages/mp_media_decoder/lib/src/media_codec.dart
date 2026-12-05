@@ -6,15 +6,10 @@ import 'package:ffi/ffi.dart';
 import 'types.dart';
 import 'yuv.dart';
 
-// The H.264 decoder of Android: MediaCodec through the C API of the NDK
-// (libmediandk.so), in synchronous mode with byte buffers. The codec
-// decodes on its own threads, so a decode waits a little for the picture of
-// the unit it was given. The pictures come out as YUV 4:2:0 and turn into
-// RGBA here.
-//
-// The functions, the structures and the codes follow NdkMediaCodec.h and
-// NdkMediaFormat.h of the NDK; the format keys and the color formats are
-// those of the public MediaFormat and MediaCodecInfo.CodecCapabilities.
+// The H.264 decoder of Android: MediaCodec through the NDK C API
+// (libmediandk.so), synchronous with byte buffers. It decodes on its own
+// threads, so a decode waits briefly for its picture, which turns from YUV
+// 4:2:0 into RGBA here. Definitions follow NdkMediaCodec.h and NdkMediaFormat.h.
 
 typedef _CreateC = Pointer<Void> Function(Pointer<Utf8>);
 typedef _Create = Pointer<Void> Function(Pointer<Utf8>);

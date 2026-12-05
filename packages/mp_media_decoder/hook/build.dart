@@ -1,13 +1,9 @@
 // Bundles the native code of the package:
-//
-// - mmd_libav, the ATRAC-only LGPL libavcodec of
-//   tool/build_libav_atrac.sh, downloaded from the GitHub Release that the
-//   libav-atrac workflow made and checked against the SHA-256 below. The
-//   user-defines of this package change it: `libav_file: <path>` bundles a
-//   library built with the script instead, and `bundle_libav: false`
-//   builds without one.
-// - the VideoToolbox shim (src/videotoolbox.c) for macOS and iOS. The
-//   other platforms decode H.264 without native code of this package.
+// - mmd_libav, the ATRAC-only LGPL libavcodec of tool/build_libav_atrac.sh,
+//   from the libav-atrac workflow release, checked against the SHA-256 below.
+//   User-defines: `libav_file: <path>` bundles a local build instead and
+//   `bundle_libav: false` bundles none.
+// - the VideoToolbox shim (src/videotoolbox.c) for macOS and iOS.
 import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';
