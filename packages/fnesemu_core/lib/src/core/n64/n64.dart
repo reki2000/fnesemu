@@ -337,7 +337,8 @@ class N64 extends Core {
   @override
   Uint8List saveState() {
     graphics.syncCompute(depth: true);
-    final w = StateWriter('n64', _stateVersion, _media);
+    final w = StateWriter('n64', _stateVersion, _media,
+        frame: elapsedFrames);
     w.section('n64');
     w.int64(_nextLine);
     w.int64(_frame);

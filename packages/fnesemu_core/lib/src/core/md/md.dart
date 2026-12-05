@@ -515,7 +515,8 @@ class Md extends Core {
 
   @override
   Uint8List saveState() {
-    final w = StateWriter(_stateCore, _stateVersion, _stateMedia);
+    final w = StateWriter(_stateCore, _stateVersion, _stateMedia,
+        frame: elapsedFrames);
     w.section('md');
     w.ints([
       _clocks,

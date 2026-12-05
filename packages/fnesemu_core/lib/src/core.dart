@@ -89,6 +89,12 @@ class Core extends CoreDebug {
   /// used afterwards
   void dispose() {}
 
+  /// The frames the core has run since it started, counted by its runner
+  /// ([CoreController] or a headless session). A state keeps it in its
+  /// header ([StateHeader.frame]) and the runner restores it with the state,
+  /// so that frame numbers, such as those of an input sequence, go on.
+  int elapsedFrames = 0;
+
   /// Saves the logical emulation state at a frame boundary, for restoring
   /// into a new instance of the same core with the same media. Cores
   /// without state support throw [UnsupportedError].

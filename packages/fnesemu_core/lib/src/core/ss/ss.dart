@@ -475,7 +475,8 @@ class Ss extends Core {
 
   @override
   Uint8List saveState() {
-    final w = StateWriter('ss', _stateVersion, _media);
+    final w = StateWriter('ss', _stateVersion, _media,
+        frame: elapsedFrames);
     saveDeviceState(w);
     return w.take();
   }

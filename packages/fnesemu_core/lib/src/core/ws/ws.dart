@@ -180,7 +180,8 @@ class Ws extends Core {
   @override
   Uint8List saveState() {
     _requireRom();
-    final w = StateWriter('ws', _stateVersion, _stateMedia);
+    final w = StateWriter('ws', _stateVersion, _stateMedia,
+        frame: elapsedFrames);
     w.section('ws');
     w.ints([_nextLineCycles, _soundCycles, frames, speakerVolume]);
     w.boolean(_soundHeld);

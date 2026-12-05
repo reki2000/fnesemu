@@ -18,6 +18,7 @@ import 'package:fnesemu_core/src/pad_button.dart';
 import 'package:fnesemu_core/src/pad_source.dart';
 import 'package:fnesemu_core/src/sram.dart';
 import 'package:fnesemu_core/src/types.dart';
+import 'package:fnesemu_core/src/util/state.dart';
 import 'package:image/image.dart' as img;
 
 import '../cdrom_drive.dart';
@@ -134,8 +135,9 @@ class Session {
   /// dc: the frame after which the disc program is booted
   int? dcBootFrame;
 
-  /// the frames run so far
-  int frame = 0;
+  /// the frames run so far, kept by the core so that a state restores it
+  int get frame => core.elapsedFrames;
+  set frame(int value) => core.elapsedFrames = value;
   int _lines = 0;
 
   /// the audio output as 16bit pcm, when it is recorded
@@ -400,21 +402,17 @@ class Session {
     return true;
   }
 
-  /// Writes the core state after [frame] to [path]: the frame number as
-  /// eight little-endian bytes followed by the core's state.
-  void saveState(String path) {
-    final head = ByteData(8)..setInt64(0, frame, Endian.little);
-    File(path).writeAsBytesSync(
-        [...head.buffer.asUint8List(), ...core.saveState()],
-        flush: true);
-  }
+  /// Writes the core state after [frame] to [path]; its header keeps the
+  /// frame, as the states of the app do.
+  void saveState(String path) =>
+      File(path).writeAsBytesSync(core.saveState(), flush: true);
 
-  /// Restores a state from [saveState]; the input continues from its frame.
+  /// Restores a state from [saveState] or the app; the input continues from
+  /// the frame in its header.
   void loadState(String path) {
     final bytes = File(path).readAsBytesSync();
-    if (bytes.length < 8) throw UsageError("$path is not a state file");
-    core.loadState(Uint8List.sublistView(bytes, 8));
-    frame = ByteData.sublistView(bytes, 0, 8).getInt64(0, Endian.little);
+    core.loadState(bytes);
+    frame = StateHeader.of(bytes).frame;
     pad.seek(frame);
   }
 

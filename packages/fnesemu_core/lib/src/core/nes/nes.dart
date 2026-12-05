@@ -268,7 +268,8 @@ class Nes extends Core {
 
   @override
   Uint8List saveState() {
-    final w = StateWriter('nes', _stateVersion, _stateMedia);
+    final w = StateWriter('nes', _stateVersion, _stateMedia,
+        frame: elapsedFrames);
     w.section('nes');
     w.ints([_nextPpuCycle, _nextApuCycle]);
     w.boolean(_flipDiskHeld);

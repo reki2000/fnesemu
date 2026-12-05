@@ -368,7 +368,8 @@ class Ps2 extends Core {
 
   @override
   Uint8List saveState() {
-    final w = StateWriter('ps2', _stateVersion, _media);
+    final w = StateWriter('ps2', _stateVersion, _media,
+        frame: elapsedFrames);
     w.section('ps2');
     w.ints([
       _nextScanlineClock, _lastDeviceClock, _nextDeviceClock, _busRemainder, //

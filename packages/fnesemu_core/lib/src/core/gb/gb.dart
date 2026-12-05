@@ -143,7 +143,8 @@ class Gb extends Core {
   @override
   Uint8List saveState() {
     _requireRom();
-    final w = StateWriter('gb', _stateVersion, _stateMedia);
+    final w = StateWriter('gb', _stateVersion, _stateMedia,
+        frame: elapsedFrames);
     w.section('gb');
     w.int32(_nextScanlineClocks);
     bus.saveState(w);

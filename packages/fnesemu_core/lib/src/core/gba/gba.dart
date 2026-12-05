@@ -317,7 +317,8 @@ class Gba extends Core {
     if (bus.cart.rom.isEmpty) {
       throw const StateMismatch('GBA state requires a cartridge');
     }
-    final w = StateWriter('gba', _stateVersion, _media);
+    final w = StateWriter('gba', _stateVersion, _media,
+        frame: elapsedFrames);
     w.section('gba');
     w.ints([_clocks, _nextEventClock, _scanline, _audioIndex]);
     w.boolean(_inHblank);

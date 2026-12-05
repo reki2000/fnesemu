@@ -16,6 +16,7 @@ import 'src/pad_source.dart';
 import 'src/sram.dart';
 import 'src/types.dart';
 import 'src/util/debug.dart';
+import 'src/util/state.dart';
 
 class CoreControllerState {
   bool _running = false;
@@ -366,6 +367,7 @@ class CoreController {
     await stop();
     try {
       _core.loadState(state);
+      _core.elapsedFrames = StateHeader.of(state).frame;
       _currentCpuClocks = _scanline = 0;
       _renderAll();
     } finally {
@@ -413,6 +415,7 @@ class CoreController {
     }
 
     _scanline = 0;
+    core.elapsedFrames++;
 
     if (debugger.stopAfterFrame) {
       _stopRequested = true;
