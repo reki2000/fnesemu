@@ -882,6 +882,10 @@ class DcAica {
       _syncArm();
       return read(address - 0x800000, size, fromArm: true);
     }
+    // A sound driver can follow a stale pointer far above the register
+    // block. What the ARM bus decodes there is not documented, so such a
+    // read gives 0 instead of stopping the machine.
+    if (address >= 0x808000) return 0;
     throw DcUnsupported('AICA ARM memory read at $address ($size bytes)');
   }
 
@@ -915,6 +919,8 @@ class DcAica {
       write(address - 0x800000, size, value, fromArm: true);
       return;
     }
+    // Like a read above the register block, such a write is dropped.
+    if (address >= 0x808000) return;
     throw DcUnsupported('AICA ARM memory write at $address ($size bytes)');
   }
 }
