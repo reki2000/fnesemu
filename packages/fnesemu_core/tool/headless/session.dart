@@ -23,6 +23,7 @@ import 'package:image/image.dart' as img;
 import '../cdrom_drive.dart';
 import '../local_disc.dart';
 import '../ps_io.dart';
+import 'gpu_sink.dart';
 import 'media_decoder.dart';
 import 'options.dart';
 
@@ -46,7 +47,8 @@ const mediaFlags = {
   "--log-cd",
   "--jit-stats",
   "--frame-runner",
-  "--media-decoder"
+  "--media-decoder",
+  "--gpu"
 };
 const mediaAliases = {
   "-b": "--bios",
@@ -79,7 +81,9 @@ const mediaUsage = """
   --jit on|off      select native compilation for ps, n64, ss, 32x, dc or psp
   -r, --frame-runner run whole frames inside the core instead of exec()
   --media-decoder    decodes the movies and music of the media with
-                     mp_media_decoder (psp)""";
+                     mp_media_decoder (psp)
+  --gpu              runs the video chips on the compute GPU as the app does
+                     (ps2, dc, psp, n64); FNESEMU_GPU_ADAPTER picks the adapter""";
 
 /// the core name and the media files of the positional arguments
 (String, List<String>) coreAndFiles(Options o) {
@@ -238,6 +242,11 @@ class Session {
     final buttons = buttonNames(core);
     final pad = PadPlayer(readPresses(o["--input"], buttons), buttons.length);
     core.setSram(Sram());
+    if (o.flag("--gpu")) {
+      core.computeSink = WgpuComputeSink.open(
+              adapter: Platform.environment["FNESEMU_GPU_ADAPTER"] ?? "") ??
+          (throw UsageError("--gpu: no compute GPU"));
+    }
 
     final bios = o["--bios"];
     if (bios != null && core is! Dc) {

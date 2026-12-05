@@ -16,7 +16,7 @@ import 'package:fnesemu_core/src/core/dc/dc.dart';
 import 'package:fnesemu_core/src/core/dc/dc_compute.dart';
 import 'package:fnesemu_core/src/core/dc/gpu_render.dart';
 import 'package:gs_compute_check/dc_capture.dart';
-import 'package:gs_compute_check/sink.dart';
+import '../../../packages/fnesemu_core/tool/headless/gpu_sink.dart';
 
 import '../../../packages/fnesemu_core/tool/headless/options.dart';
 import '../../../packages/fnesemu_core/tool/headless/session.dart';

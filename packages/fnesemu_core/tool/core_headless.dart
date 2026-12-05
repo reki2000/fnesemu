@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:fnesemu_core/src/input_sequence.dart';
 
+import 'headless/ab.dart';
 import 'headless/bench.dart';
 import 'headless/options.dart';
 import 'headless/run.dart';
@@ -28,6 +29,8 @@ $runUsage
 $serveUsage
 
 $benchUsage
+
+$abUsage
 
 $traceUsage
 
@@ -50,6 +53,8 @@ Future<void> main(List<String> args) async {
         await serve(rest);
       case "bench":
         await bench(rest);
+      case "ab":
+        await ab(rest);
       case "trace":
         await trace(rest);
       case "buttons":

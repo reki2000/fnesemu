@@ -21,9 +21,10 @@ import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs_memory.dart';
-import 'package:gs_compute_check/sink.dart';
 import 'package:gs_compute_check/trace.dart';
 import 'package:image/image.dart' as img;
+
+import '../../../packages/fnesemu_core/tool/headless/gpu_sink.dart';
 
 /// the display buffer of [gs] read from [mem], one row per buffer row
 img.Image display(Gs gs, GsMemory mem) {

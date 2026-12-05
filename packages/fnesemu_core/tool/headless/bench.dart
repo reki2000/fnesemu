@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/n64/n64.dart';
 import 'package:fnesemu_core/src/types.dart';
@@ -34,6 +35,10 @@ bench <core> <media...> [options]: times the frames after a warmup
                      requires --jit on|off and an available compiled backend
   --profile-exits    diagnostic return reasons, budgets and hot PCs; timing is perturbed
   --checksum         also print fnv-1a hashes of the frame images and the audio
+  --motion           also print how much the picture moves in each timed block:
+                     the mean percentage of pixels that change from frame to
+                     frame, and the percentage that differ between its first
+                     and last frame (a static picture times little work)
   --hashes FILE      write the image hash of every frame to FILE
   -o, --out DIR      write frame_NNNNN.png every --every frames, audio.wav and
                      state.txt
@@ -63,6 +68,7 @@ Future<void> bench(List<String> args) async {
   }, flags: {
     ...mediaFlags,
     "--checksum",
+    "--motion",
     "--profile-blocks",
     "--profile-exits",
     "--profile-cpu",
@@ -79,6 +85,7 @@ Future<void> bench(List<String> args) async {
   final every = o.integer("--every", 300);
   final outDir = o["--out"];
   final checksum = o.flag("--checksum");
+  final motion = o.flag("--motion") ? _Motion() : null;
   final hashes = o["--hashes"] == null ? null : StringBuffer();
   if (measure <= 0 || repetitions <= 0 || warmup < 0) {
     throw UsageError("--measure and --repetitions take positive numbers");
@@ -194,6 +201,7 @@ Future<void> bench(List<String> args) async {
         }
         countersStart = JitCounters(core);
         jitStart = core.jitClocks;
+        motion?.clear();
       }
       final timed = s.frame >= warmup;
       if (timed) timer.start();
@@ -208,6 +216,7 @@ Future<void> bench(List<String> args) async {
       if (!running) throw StateError("stopped at frame ${s.frame}");
       await s.endFrame();
 
+      if (timed && image != null) motion?.add(image.buffer);
       if (image != null && (checksum || hashes != null)) {
         final h = _hashImage(image);
         imageHash = _fnv(imageHash, h);
@@ -275,6 +284,7 @@ Future<void> bench(List<String> args) async {
           "pc": core.programCounter(0),
           if (checksum) "imageHash": imageHash.toRadixString(16),
           if (checksum) "audioHash": audioHash.toRadixString(16),
+          if (motion != null) ...motion.report(),
         }));
       }
     }
@@ -366,4 +376,46 @@ Map<String, Object?> _blockStats(List<JitRuntime> runtimes, int nativeCycles) {
     'p90Cycles': p90,
     'histogram': {for (final e in histogram.entries) '${e.key}': e.value}
   };
+}
+
+/// the picture changes of a timed block
+class _Motion {
+  Uint32List? _first, _last;
+  double _sum = 0;
+  int _pairs = 0;
+
+  void clear() {
+    _first = _last = null;
+    _sum = 0;
+    _pairs = 0;
+  }
+
+  void add(Uint32List frame) {
+    final copy = Uint32List.fromList(frame);
+    final last = _last;
+    if (last != null && last.length == copy.length) {
+      _sum += _changed(last, copy);
+      _pairs++;
+    }
+    _first ??= copy;
+    _last = copy;
+  }
+
+  static double _changed(Uint32List a, Uint32List b) {
+    var n = 0;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) n++;
+    }
+    return a.isEmpty ? 0 : n * 100 / a.length;
+  }
+
+  Map<String, double> report() {
+    final first = _first, last = _last;
+    return {
+      "motionPercent": _pairs == 0 ? 0 : _sum / _pairs,
+      "firstLastPercent": first != null && last != null && first.length == last.length
+          ? _changed(first, last)
+          : 100,
+    };
+  }
 }

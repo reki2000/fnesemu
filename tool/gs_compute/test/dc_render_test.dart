@@ -6,7 +6,6 @@
 // library of fnesemu_core.
 import 'package:fnesemu_core/src/core/dc/dc_compute.dart';
 import 'package:fnesemu_core/src/core/dc/gpu_render.dart';
-import 'package:gs_compute_check/sink.dart';
 import 'package:test/test.dart';
 
 import '../../../packages/fnesemu_core/test/core/dc/gpu_background_test.dart'
@@ -42,6 +41,7 @@ import '../../../packages/fnesemu_core/test/core/dc/gpu_two_volume_test.dart'
 import '../../../packages/fnesemu_core/test/core/dc/gpu_vq_test.dart' as gpu_vq;
 import '../../../packages/fnesemu_core/test/core/dc/gpu_yuv_test.dart'
     as gpu_yuv;
+import '../../../packages/fnesemu_core/tool/headless/gpu_sink.dart';
 
 void main() {
   final sink = WgpuComputeSink.open();
