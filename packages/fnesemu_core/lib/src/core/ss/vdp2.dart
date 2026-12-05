@@ -285,10 +285,10 @@ class Vdp2 {
 
     if (bgon.bit4 && reg(0xfc).mask3 != 0) {
       final buf = _lines[_layerRbg0];
-      buf.fillRange(0, w, 0);
-      _renderRbg0(y, w, buf);
-      _applyWindow(reg(0xd4), y, w, buf);
-      _active[_activeCount++] = _layerRbg0;
+      if (_renderRbg0(y, w, buf)) {
+        _applyWindow(reg(0xd4), y, w, buf);
+        _active[_activeCount++] = _layerRbg0;
+      }
     }
 
     for (int n = 0; n < 4; n++) {
@@ -423,15 +423,15 @@ class Vdp2 {
     cfg.planeH = plsz == 3 ? 2 : 1;
     cfg.mapW = 2;
 
-    final mapOffset = (reg(0x3c) >> (n * 4)).mask3;
+    final mapOffset = (reg(0x3c) >> (n * 4)).mask3.shl6;
     final ab = reg(0x40 + n * 4);
     final cd = reg(0x42 + n * 4);
-    final nums = [ab.mask6, ab.shr8.mask6, cd.mask6, cd.shr8.mask6];
-    for (int i = 0; i < 4; i++) {
-      cfg.planeAddr[i] = cfg.planeAddrOf(mapOffset.shl6 | nums[i]);
-    }
+    cfg.planeAddr[0] = cfg.planeAddrOf(mapOffset | ab.mask6);
+    cfg.planeAddr[1] = cfg.planeAddrOf(mapOffset | ab.shr8.mask6);
+    cfg.planeAddr[2] = cfg.planeAddrOf(mapOffset | cd.mask6);
+    cfg.planeAddr[3] = cfg.planeAddrOf(mapOffset | cd.shr8.mask6);
 
-    cfg.bitmapAddr = mapOffset * 0x20000;
+    cfg.bitmapAddr = (mapOffset >> 6) * 0x20000;
     cfg.craOffset = (reg(0xe4) >> (n * 4)).mask3.shl8;
     cfg.transparentEnabled = reg(0x20) & (0x100 << n) == 0;
     cfg.priority = n < 2
@@ -524,6 +524,63 @@ class Vdp2 {
     int cellPri = 0, cellAddr = 0, cellPal = 0, priBits = 0, rowBase = 0, palBase = 0;
     bool cellHf = false;
     final unzoomed = dx == 0x100;
+    if (unzoomed && colorMode <= 1) {
+      int ux = sx.shr8;
+      int x = 0;
+      while (x < w) {
+        final cx = ux & maskW;
+        final sub = cx & 7;
+        final rem = w - x;
+        final run = 8 - sub < rem ? 8 - sub : rem;
+        final key = rowKey | cx.shr3;
+        if (key != lastKey) {
+          lastKey = key;
+          _setupCell(cfg, cx, cy);
+          cellPri = _cellPri;
+          cellAddr = _cellAddr;
+          cellPal = _cellPalette;
+          cellHf = _cellHf;
+          cellDy = _cellVf ? 7 - cy.mask3 : cy.mask3;
+          priBits = cellPri.shl24 | ccBit;
+          if (colorMode == 0) {
+            rowBase = cellAddr + (cellDy << 2);
+            palBase = craOffset + (cellPal << 4);
+          } else {
+            rowBase = cellAddr + (cellDy << 3);
+            palBase = craOffset + ((cellPal & 0x70) << 4);
+          }
+        }
+        final end = x + run;
+        if (cellPri == 0) {
+          buf.fillRange(x, end, 0);
+        } else if (colorMode == 0) {
+          int cdx = cellHf ? 7 - sub : sub;
+          final step = cellHf ? -1 : 1;
+          for (int i = x; i < end; i++) {
+            final b = vr[(rowBase + (cdx >> 1)) & 0x7ffff];
+            final d = cdx & 1 != 0 ? b & 15 : b >> 4;
+            buf[i] = d == 0 && transparent
+                ? 0
+                : priBits | colors[(palBase + d) & cramMask];
+            cdx += step;
+          }
+        } else {
+          int cdx = cellHf ? 7 - sub : sub;
+          final step = cellHf ? -1 : 1;
+          for (int i = x; i < end; i++) {
+            final d = vr[(rowBase + cdx) & 0x7ffff];
+            buf[i] = d == 0 && transparent
+                ? 0
+                : priBits | colors[(palBase + d) & cramMask];
+            cdx += step;
+          }
+        }
+        ux += run;
+        x = end;
+      }
+      _lastCellKey = lastKey;
+      return true;
+    }
     int ux = sx.shr8;
     for (int x = 0; x < w; x++) {
       final cx = (unzoomed ? ux++ : (sx + x * dx).shr8) & maskW;
@@ -584,6 +641,7 @@ class Vdp2 {
   bool _pnHf = false, _pnVf = false;
   bool _pnSpr = false;
 
+  @pragma('vm:unsafe:no-bounds-checks')
   void _decodePattern(_MapCfg cfg, int addr) {
     final pncn = cfg.pncn;
     int charNum;
@@ -642,6 +700,7 @@ class Vdp2 {
     return _dot(cfg, _cellAddr, dx, dy, 8, _cellPalette, _cellPri);
   }
 
+  @pragma('vm:unsafe:no-bounds-checks')
   void _setupCell(_MapCfg cfg, int x, int y) {
     final planeW = cfg.planeDotsW;
     final planeH = cfg.planeDotsH;
@@ -978,11 +1037,12 @@ class Vdp2 {
     }
     final sprRatio = _spriteRatio, ratios = _ratios;
 
-    if (n <= 4 && !hasOff) {
+    if (n <= 5 && !hasOff) {
       final b0 = bufs[0], l0 = active[0];
       final b1 = n > 1 ? bufs[1] : null, l1 = n > 1 ? active[1] : -1;
       final b2 = n > 2 ? bufs[2] : null, l2 = n > 2 ? active[2] : -1;
       final b3 = n > 3 ? bufs[3] : null, l3 = n > 3 ? active[3] : -1;
+      final b4 = n > 4 ? bufs[4] : null, l4 = n > 4 ? active[4] : -1;
       for (int x = 0; x < w; x++) {
         int top = -1, topPri = 0, topPixel = 0;
         int second = -1, secondPri = 0, secondPixel = 0;
@@ -1042,6 +1102,24 @@ class Vdp2 {
                   second = l3;
                   secondPri = pri;
                   secondPixel = p3;
+                }
+              }
+              if (b4 != null) {
+                final p4 = b4[x];
+                if (p4 != 0) {
+                  final pri = (p4 >> 24) & 7;
+                  if (pri > topPri) {
+                    second = top;
+                    secondPri = topPri;
+                    secondPixel = topPixel;
+                    top = l4;
+                    topPri = pri;
+                    topPixel = p4;
+                  } else if (pri > secondPri) {
+                    second = l4;
+                    secondPri = pri;
+                    secondPixel = p4;
+                  }
                 }
               }
             }

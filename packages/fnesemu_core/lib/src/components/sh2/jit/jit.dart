@@ -219,19 +219,28 @@ final class Sh2Jit extends JitAdapter {
   int? get idleCheckPc =>
       rt.ctx[JitCtx.stop] == 0 ? null : rt.ctx[Sh2Translator.idleFromPc];
 
+  /// Source of the last native edge requesting the adapter's idle check, or -1.
+  @pragma('vm:prefer-inline')
+  int get idleCheckPcRaw =>
+      rt.ctx[JitCtx.stop] == 0 ? -1 : rt.ctx[Sh2Translator.idleFromPc];
+
+  /// Exit PC of the last [runClocks] call that returned a positive clock count.
+  @pragma('vm:prefer-inline')
+  int get exitPc => rt.exitPc;
+
   /// the PC of the instruction that the last batch left to the interpreter,
   /// or -1; entering the code there again would leave before any work
   int _interpretPc = -1;
 
-  /// Returns the next PC and elapsed clocks, or null when CPU execution is due.
-  (int, int)? run(int pc, int budget) {
+  /// Returns elapsed clocks (0 when CPU execution is due); next PC is [exitPc].
+  int runClocks(int pc, int budget) {
     idleDetected = false;
     if (pc == _interpretPc) {
       _interpretPc = -1;
-      return null;
+      return 0;
     }
-    if (budget <= 0 || pc.isOdd) return null;
-    if (_driver.isFallback(pc, 0)) return null;
+    if (budget <= 0 || pc.isOdd) return 0;
+    if (_driver.isFallback(pc, 0)) return 0;
     if (releaseCodePages) rt.ctx[JitCtx.faultAddr] = 0xffffffff;
     final reason = _driver.runBudgeted(pc, 0, budget);
     if (releaseCodePages && reason == Sh2Translator.interpret) {
@@ -248,9 +257,15 @@ final class Sh2Jit extends JitAdapter {
           .disableSpecialization();
     }
     final elapsed = _driver.lastClocks;
-    if (elapsed == 0) return null;
+    if (elapsed == 0) return 0;
     if (reason == Sh2Translator.interpret) _interpretPc = rt.exitPc;
-    return (rt.exitPc, elapsed);
+    return elapsed;
+  }
+
+  /// Returns the next PC and elapsed clocks, or null when CPU execution is due.
+  (int, int)? run(int pc, int budget) {
+    final elapsed = runClocks(pc, budget);
+    return elapsed == 0 ? null : (rt.exitPc, elapsed);
   }
 
   IrBlock? _translate(int pc, int tag) {
