@@ -19,6 +19,7 @@ import 'debug/debug_pane.dart';
 import 'debug/game_layout.dart';
 import 'floating_game_menu.dart';
 import 'game_list.dart';
+import 'gamepad_input.dart';
 import 'host_info/host_info.dart';
 import 'key_handler.dart';
 import 'media_decoder/media_decoder.dart';
@@ -110,6 +111,7 @@ class MainPageState extends State<MainPage> {
   late final SoundPlayer _mPlayer;
   final _imageContainer = ImageContainer();
   late final KeyHandler _keyHandler;
+  late final GamepadInput _gamepadInput;
   late final PadInput _padInput;
   late final AppLifecycleListener _inputLifecycle;
   late final CoreController _controller;
@@ -234,6 +236,8 @@ class MainPageState extends State<MainPage> {
     _log.info("media decoders: ${mediaDecoder.name}");
     _controller.mediaDecoder = mediaDecoder;
     _keyHandler = KeyHandler(controller: _controller, input: _padInput);
+    _gamepadInput = GamepadInput(controller: _controller, input: _padInput)
+      ..start();
     _inputLifecycle = AppLifecycleListener(
         onInactive: _padInput.clear,
         onHide: _padInput.clear,
@@ -274,6 +278,7 @@ class MainPageState extends State<MainPage> {
     _debugGameWidth.dispose();
     unawaited(_controller.stop());
     ServicesBinding.instance.keyboard.removeHandler(_keyHandler.handle);
+    _gamepadInput.stop();
     _inputLifecycle.dispose();
     _padInput.clear();
     _padInput.dispose();
@@ -522,6 +527,7 @@ class MainPageState extends State<MainPage> {
         "in ${watch.elapsedMilliseconds}ms");
 
     _keyHandler.init();
+    _gamepadInput.init();
     _nextDisc = null;
     _romName = name;
     // a disc boot gets its identity from _insertItem, which records the

@@ -85,4 +85,19 @@ class PadBinding {
           e.key: bySlot[e.value]!,
     };
   }
+
+  /// The button of the core on each position of a standard gamepad, which
+  /// has no [PadSlot.nne] and [PadSlot.nen]: those go to the shoulders and
+  /// triggers the core leaves free, in the order R1, R2, L1, L2.
+  static Map<PadSlot, PadButton> gamepadButtons(List<PadControl> controls) {
+    final bySlot = {for (final c in controls) c.slot: c.button};
+    final free = [PadSlot.r1, PadSlot.r2, PadSlot.l1, PadSlot.l2]
+        .where((slot) => bySlot[slot] == null)
+        .iterator;
+    for (final extra in [PadSlot.nne, PadSlot.nen]) {
+      final button = bySlot.remove(extra);
+      if (button != null && free.moveNext()) bySlot[free.current] = button;
+    }
+    return bySlot;
+  }
 }
