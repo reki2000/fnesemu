@@ -5,18 +5,11 @@ import 'int_map.dart';
 import 'ir.dart';
 import 'runtime.dart';
 
-/// Shared dispatch, warmup and fallback policy for a core adapter.
-///
-/// [run] enters compiled code and keeps going while missing successors
-/// become hot and translate. A missing block is translated once it has been
-/// reached [threshold] times; until then the adapter executes it with its
-/// interpreter. A block that does not translate is remembered with its code
-/// word, so later entries go straight to the interpreter until that word
-/// changes. Counters and the fallback cache are bounded by [capacity]
-/// entries together and cleared when full.
-///
-/// The adapter keeps guest-specific policy: when to enter, how to translate,
-/// the budget, interrupts, timing and interpreter execution.
+/// Dispatch, warmup and fallback for a core adapter. A block is translated
+/// after [threshold] entries and run by the interpreter until then; one that
+/// fails to translate goes to the interpreter until its code word changes.
+/// Counters and the fallback cache share [capacity] entries and clear when
+/// full. Entry, budget, interrupts and timing stay with the adapter.
 final class JitDriver {
   final JitRuntime rt;
   final JitCodeMemory? _codeMemory;

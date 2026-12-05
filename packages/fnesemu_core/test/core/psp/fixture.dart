@@ -124,18 +124,11 @@ class TestElfLayout {
   TestElfLayout(this.entry, this.dataAt, this.stubOf);
 }
 
-/// Builds a minimal ELF executable with one loadable segment:
-///
-/// ```
-/// [code][module info][stub structs][nid tables][library names][stubs]
-/// ```
-///
-/// The module info and stub tables follow the documented on-disk layout
-/// the loader parses. With [prx] the file is a relocatable module (type
-/// 0xffa0) linked at address zero, and [relocs] (segment offset, MIPS
-/// relocation info) pairs are emitted in a relocation section. With
-/// [secondSegmentAt] an empty second segment at that address follows,
-/// for relocations relative to it.
+/// Builds a minimal ELF with one loadable segment:
+/// [code][module info][stub structs][nid tables][library names][stubs].
+/// With [prx] it is a relocatable module (type 0xffa0) at address zero with
+/// [relocs] (segment offset, MIPS relocation info); [secondSegmentAt] adds an
+/// empty second segment there for relocations relative to it.
 (Uint8List, TestElfLayout) buildTestElf({
   required List<int> code,
   List<(String, List<int>)> imports = const [],

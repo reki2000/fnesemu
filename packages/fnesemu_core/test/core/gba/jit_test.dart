@@ -7,15 +7,10 @@ import 'package:fnesemu_core/src/core/gba/bus.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 
-// JIT versus interpreter comparison for the GBA core, in the style of
-// the PS and PS2 JIT tests: the same program runs on an interpreter
-// machine and on machines whose CPU shares its registers with a
-// GbaJit (the reference IR runtime and, when the host has one, the
-// native runtime), and the full architectural state and memory must
-// agree. Cycle counts are compared only for programs without failing
-// conditions: compiled code charges a predicated instruction's full
-// cost where the interpreter charges one cycle, the ARM7DI
-// translator's documented divergence.
+// The same program runs on the interpreter and on the JIT (the reference IR
+// runtime and the native one when present); state and memory must agree.
+// Cycles are compared only without failing conditions, which compiled code
+// charges in full.
 
 const _code = 0x03000000; // IWRAM
 const _dataI = 0x03004000; // IWRAM data page

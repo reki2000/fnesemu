@@ -3,19 +3,11 @@ import 'dart:typed_data';
 import '../../util/int.dart';
 import 'bus.dart';
 
-/// The shared SH-2 (SH7604) integer interpreter: the register and control
-/// state, the single-step execution around fetch and delay slots, exception
-/// entry and the instruction dispatch itself.
-///
-/// The SS and 32X CPUs apply this mixin and supply the parts that are
-/// genuinely core-specific through [execBus], [div1], [macL] and [macW]:
-/// each core wires its own address map in front of the CPU, and the DIV1 and
-/// MAC instructions keep the exact semantics and clock charges the two cores
-/// have today (the SS forms saturate through the 48-bit accumulator and set
-/// the MACH overflow flag in MAC.W, the 32X forms charge two extra clocks
-/// for MAC.L and MAC.W), so they stay as per-core hooks instead of being
-/// forced onto one formulation. Interrupt acceptance, compiled-block
-/// dispatch, on-chip ticking and save states also stay in the core layers.
+/// The shared SH-2 (SH7604) interpreter: registers, stepping with delay slots,
+/// exception entry and dispatch. The SS and 32X CPUs supply their address map
+/// ([execBus]) and their DIV1 and MAC forms ([div1], [macL], [macW]), which
+/// differ in saturation and clock charges. Interrupts, compiled blocks,
+/// on-chip devices and states stay in the cores.
 mixin Sh2Interpreter {
   /// the bus seen by the instructions, supplied by the core
   Sh2Bus get execBus;

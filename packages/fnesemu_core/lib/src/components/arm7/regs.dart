@@ -13,19 +13,11 @@ class CpuMode {
   static const sys = 0x1f;
 }
 
-/// Banked register file and CPSR/SPSR handling shared by the ARM7 cores.
-///
-/// The visible [r] holds r0 to r15 of the current mode. r13 and r14 are
-/// banked per privileged mode, r8 to r12 are banked for FIQ, and each
-/// privileged mode has its own SPSR in [saved]. Banking follows the lazy
-/// mirror discipline both cores used: switching banks stores the visible
-/// r13/r14 (and r8 to r12 across FIQ) into the old bank and loads the new
-/// bank's stored values, leaving the new bank's stored copy stale until
-/// the next switch away from it.
-///
-/// r[15] is the fetch pointer: the address of the executing instruction
-/// plus 8 in ARM state, plus 4 in Thumb state. Instruction execution
-/// in the shared engine derives the executing address from it.
+/// Banked register file and CPSR/SPSR of the ARM7 cores. [r] holds r0-r15 of
+/// the current mode; r13/r14 are banked per privileged mode, r8-r12 for FIQ,
+/// and [saved] holds each mode's SPSR. A mode switch stores the visible bank
+/// and loads the new one. r[15] is the fetch pointer: the executing address
+/// plus 8 (ARM) or 4 (Thumb).
 class Arm7Regs {
   Arm7Regs({
     Uint32List? registers,

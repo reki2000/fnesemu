@@ -1,12 +1,8 @@
-// The device on WebGPU, on the thread of the page. WebGPU gives the results
-// of the GPU only through promises, so a read cannot wait for them. Instead,
-// [ComputeProgram.prefetch] copies a range and starts to map it,
-// [ComputeProgram.fetching] completes when the range is mapped, and only then
-// [ComputeProgram.read] takes it. [ComputeDevice.waits] is false, so that the
-// caller awaits [ComputeProgram.fetching] at a point where it can stop.
-//
-// WebGPU reports the errors of its calls later, too: an error of the device,
-// such as a shader that does not compile, makes the next call or read throw.
+// The device on WebGPU, on the page thread. Results come only through
+// promises, so [ComputeProgram.prefetch] starts mapping a range,
+// [ComputeProgram.fetching] completes when it is mapped, and only then
+// [ComputeProgram.read] takes it ([ComputeDevice.waits] is false). Errors,
+// such as a shader that does not compile, throw at the next call or read.
 import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';

@@ -1,12 +1,7 @@
-// The GBA workloads of tool/bench.dart: a synthetic cartridge that
-// needs no BIOS (the core's HLE boot reaches the entry directly).
-//
-// The entry fills a 4 KiB buffer in IWRAM, then an ARM outer loop
-// calls a Thumb inner loop that folds the buffer into an accumulator
-// with loads, multiplies and stores, for a fixed number of passes.
-// The 'cpu' workload runs it on the interpreter and 'jit' on the JIT;
-// both must produce the same checksum, which covers the buffer, the
-// accumulator and the registers the program leaves behind.
+// The GBA workloads of tool/bench.dart, on a synthetic cartridge booted by
+// the HLE BIOS: an ARM outer loop calls a Thumb inner loop that folds a 4 KiB
+// IWRAM buffer with loads, multiplies and stores. 'cpu' (interpreter) and
+// 'jit' must give the same checksum of the buffer and the registers.
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/gba/gba.dart';

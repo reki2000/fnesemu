@@ -1,14 +1,9 @@
-/// The IR of a guest code block.
-///
-/// A block is straight-line SSA code with one entry, optional side exits
-/// ([IrBuilder.exitIf]) and one terminator. Values have explicit i32, i64 or
-/// v128 widths; v128 values exist only on runtimes with [JitRuntime.vectors]
-/// and take part only in context accesses, exit stores and the vector
-/// operations.
-/// Guest state lives in the context, an array of 32-bit words shared with the
-/// host; [IrBuilder.ctxLoad] and [IrBuilder.ctxStore] access it by a constant
-/// word index; i64 context values occupy two words, low word first. Guest
-/// addresses remain i32 independently of value width. Memory byte order is
+/// The IR of a guest code block: straight-line SSA with one entry, optional
+/// side exits ([IrBuilder.exitIf]) and one terminator. Values are i32, i64 or
+/// v128 (only with [JitRuntime.vectors]). Guest state is a context of 32-bit
+/// words accessed by constant index ([IrBuilder.ctxLoad], [IrBuilder.ctxStore]);
+/// an i64 takes two words, low first. Addresses are i32, and each memory access
+/// states its byte order.
 /// explicit on each access and is independent of the context layout.
 library;
 
@@ -348,16 +343,11 @@ final class IrInst {
   }
 }
 
-/// The translation of a load or store address through a table of the
-/// runtime, see [JitRuntime.addTranslationTable].
-///
-/// An address outside the table's direct window is virtual. Its slot is
-/// chosen by the bits above the page offset, and it hits when the slot key
-/// equals the page bits of the address combined with [key]; the access then
-/// goes to the guest page that the slot maps. A miss leaves through the
-/// unmapped exit of the access, which is required, with the virtual address
-/// as the fault address. An address in the window is a guest address, as
-/// for an access without a translation.
+/// Address translation through a runtime table ([JitRuntime.addTranslationTable]).
+/// An address outside the table's direct window is virtual: the slot chosen by
+/// its page bits hits when its key equals those bits combined with [key], and
+/// a miss leaves through the required unmapped exit with the virtual address.
+/// An address in the window is a guest address.
 final class IrTranslation {
   final int table;
 

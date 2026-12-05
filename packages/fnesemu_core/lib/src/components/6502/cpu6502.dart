@@ -29,18 +29,11 @@ class Cpu6502Flags {
   static const N = 0x80;
 }
 
-/// The shared NMOS 6502 opcode engine: instruction decode and execute,
-/// addressing modes and flag computation for the base 6502 instruction set.
-///
-/// Variant behaviour is layered on top through hooks, never averaged into
-/// the engine. The Ricoh 2A03 (NES) keeps decimal mode disabled so ADC and
-/// SBC always run in binary even when the D flag is set. The Hudson HuC6280
-/// (PCE) enables decimal mode and the T flag memory operations, drops the
-/// page-cross cycle penalties, maps the zero page and the stack through its
-/// MPR paging (expressed here as the zero page and stack bases), and adds
-/// the 65C02 zero page indirect addressing mode. The 65C02 and HuC6280
-/// instruction additions themselves live in the PCE variant layer, as do
-/// each core's bus translation, interrupt wiring and reset sequence.
+/// The shared NMOS 6502 engine: decode, execute, addressing modes and flags.
+/// Variants differ only through hooks: the 2A03 (NES) ignores decimal mode;
+/// the HuC6280 (PCE) enables decimal mode and the T flag, drops the page-cross
+/// penalties and bases the zero page and stack on its MPRs. The 65C02 and
+/// HuC6280 additions live in the PCE layer.
 abstract class Cpu6502<R extends Cpu6502Regs> {
   Cpu6502(this.regs);
 

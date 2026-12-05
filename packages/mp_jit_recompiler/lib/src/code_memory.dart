@@ -2,18 +2,11 @@ import 'dart:typed_data';
 
 import 'runtime.dart';
 
-/// Write protection for guest pages that hold translated code.
-///
-/// The host declares its guest mappings through [map]. Protecting a page
-/// removes the write mapping of every writable guest alias of the same host
-/// bytes, so a compiled store to code leaves its block through the
-/// unmapped-page path before it can change upcoming instructions. Writes
-/// made outside compiled code, such as by the CPU interpreter, DMA or
-/// another CPU, are detected by the block guards instead.
-///
-/// A page that compiled code keeps writing, such as data next to code, can
-/// be [release]d: its blocks are dropped and it is never protected again
-/// until [reset].
+/// Write protection for guest pages that hold translated code. Protecting a
+/// page unmaps every writable guest alias ([map]), so a compiled store to code
+/// leaves its block before changing it; other writers (interpreter, DMA,
+/// another CPU) are caught by the block guards. A page written often can be
+/// [release]d: its blocks are dropped and it stays unprotected until [reset].
 final class JitCodeMemory {
   final JitRuntime rt;
   final _mappings = <(int, int, Uint8List, int, bool)>[];

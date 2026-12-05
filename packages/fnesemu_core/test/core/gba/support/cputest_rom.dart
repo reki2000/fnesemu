@@ -4,19 +4,14 @@ import 'package:fnesemu_core/src/util/int.dart';
 
 import 'arm7_asm.dart';
 
-/// Builds a self-checking ARM7TDMI test ROM (.gba image).
-///
-/// Each case computes a value into r0 and compares it against the expected
-/// value. Results are reported in EWRAM so both this emulator's test runner
-/// and a reference emulator (mGBA etc.) can verify them:
+/// Builds a self-checking ARM7TDMI test ROM. Each case computes r0 and
+/// compares it; the results are in EWRAM:
 ///
 ///   0x02000000  fail count (0 = all passed)
 ///   0x02000004  id of the last failing case (1-based, 0 = none)
-///   0x02000008  completion magic 0x600dc0de, written when the run finishes
+///   0x02000008  0x600dc0de when the run finishes
 ///
-/// The ROM needs no BIOS: it never uses SWI or interrupts. Note the header
-/// carries no boot logo, so it boots on emulators but not on real
-/// hardware via the official BIOS check.
+/// It needs no BIOS (no SWI or interrupts) and has no boot logo.
 Uint8List buildCpuTestRom() {
   final code = <int>[];
   var id = 0;
