@@ -44,13 +44,16 @@ class StateWriter {
   var _data = ByteData(0);
   int _length = 0;
 
-  StateWriter(String core, int version, int media, {int frame = 0}) {
+  /// A core passes [frame], its [Core.elapsedFrames]. Without it the header
+  /// has no frame count, as the earlier header; the media identities that
+  /// cores hash from a writer stay the same that way.
+  StateWriter(String core, int version, int media, {int? frame}) {
     _data = ByteData.sublistView(_buffer);
-    string(_magicWithFrame);
+    string(frame == null ? _magicWithoutFrame : _magicWithFrame);
     string(core);
     int32(version);
     int64(media);
-    int64(frame);
+    if (frame != null) int64(frame);
   }
 
   // makes room for [bytes] more bytes
