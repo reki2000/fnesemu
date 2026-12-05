@@ -1,17 +1,10 @@
-import 'dart:typed_data';
-
-import 'package:fnesemu_core/src/core/dc/aica.dart';
 import 'package:fnesemu_core/src/core/dc/aica_dsp.dart';
-import 'package:fnesemu_core/src/core/dc/aica_sound.dart';
-import 'package:fnesemu_core/src/types.dart';
 import 'package:test/test.dart';
 
 void main() {
   late DcAicaDsp dsp;
-  late Uint8List wave;
   setUp(() {
     dsp = DcAicaDsp();
-    wave = Uint8List(0x200000);
   });
   test(
       'all four ring sizes decrement once per sample and wrap in constant time',

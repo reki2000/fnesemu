@@ -1,6 +1,4 @@
 import 'package:fnesemu_core/src/core/ss/pad.dart';
-import 'package:fnesemu_core/src/pad_button.dart';
-import 'package:fnesemu_core/src/pad_source.dart';
 import 'package:test/test.dart';
 
 void main() {

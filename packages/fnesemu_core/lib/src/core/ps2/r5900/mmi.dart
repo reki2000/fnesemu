@@ -14,7 +14,7 @@ import 'r5900.dart';
 extension R5900Mmi on R5900 {
   static final _out = ByteData(16);
 
-  ByteData get _regs => ByteData.sublistView(gpr);
+  ByteData get _regs => gprBytes;
 
   int _lane(int reg, int width, int index, bool signed) {
     final offset = reg * 16 + index * width;

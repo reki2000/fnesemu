@@ -256,8 +256,12 @@ class Sh2 with Sh2Interpreter {
       }
     }
     executionStats?.resumeCpuStep();
-    return execInterpreted(_fetchInstruction);
+    return execInterpreted();
   }
+
+  @override
+  @pragma('vm:prefer-inline')
+  int fetch16(int addr) => _fetchInstruction(addr);
 
   @override
   void div1(int n, int rm) {

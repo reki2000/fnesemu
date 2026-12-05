@@ -1,14 +1,11 @@
 import 'dart:typed_data';
 
-import 'package:fnesemu_core/debugger.dart';
 import 'package:fnesemu_core/src/core/dc/dc.dart';
-import 'package:fnesemu_core/src/core/dc/fault.dart';
-import 'package:fnesemu_core/src/core/dc/sh4.dart';
 import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
 
 void main() {
-  const base = 0xa0700000, wave = 0xa0800000;
+  const base = 0xa0700000;
   late Dc core;
   setUp(() {
     core = Dc(jit: false)..setRom(Uint8List.fromList([0xfe, 0xaf, 9, 0]));

@@ -385,10 +385,12 @@ class Cop2 implements R3000Cop2 {
   int clipOverflow(int val, int min, int max, int bit) =>
       clipAndSetFlag2(val, min, max, bit, bit);
 
-  final unrTable = List.generate(
-      0x100, (i) => ((0x40000 ~/ (i + 0x100) + 1) ~/ 2 - 0x101).max(0),
-      growable: true)
-    ..add(0);
+  // 0x101 entries from 0 to 0xff, the last one 0
+  static final unrTable = Uint8List.fromList([
+    for (var i = 0; i < 0x100; i++)
+      ((0x40000 ~/ (i + 0x100) + 1) ~/ 2 - 0x101).max(0),
+    0,
+  ]);
 
   // https://psx-spx.consoledev.net/geometrytransformationenginegte/#gte-division-inaccuracy
   int divUnr(int h, int sz) {
@@ -433,7 +435,8 @@ class Cop2 implements R3000Cop2 {
       _ir0, _ir1, _ir2, _ir3, //
       _mac0, _mac1, _mac2, _mac3, //
       rgbc, rgb0, rgb1, rgb2, res1, //
-      lzcs, lzcr, flag, cmd, shift,
+      // FLAG from the register, which the JIT's commands write by themselves
+      lzcs, lzcr, _regs[63] & 0x7ffff000, cmd, shift,
     ]);
     w.boolean(lm);
     w.boolean(sf);

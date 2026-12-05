@@ -550,6 +550,7 @@ extension VdpRenderer on Vdp {
     final spLine = s.spLine;
     final buf = buffer;
     final cr = cram;
+    final palette = rgba;
     final vsr = vsram;
     final track = trackOpacity;
     final opq = track ? opaque : null;
@@ -594,7 +595,7 @@ extension VdpRenderer on Vdp {
         }
       }
 
-      buf[bufferOffset + hc] = rgba[cr[color & _pixelColorMask]];
+      buf[bufferOffset + hc] = palette[cr[color & _pixelColorMask]];
       if (opq != null) opq[bufferOffset + hc] = visible ? 1 : 0;
     }
 

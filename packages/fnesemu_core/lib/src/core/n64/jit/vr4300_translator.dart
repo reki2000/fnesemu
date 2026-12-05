@@ -10,6 +10,10 @@ final class Vr4300Translator {
   static const ctxLo = ctxRegs + 66;
   static const ctxFpu = ctxRegs + 68;
   static const ctxFpuControl = ctxFpu + 64;
+
+  /// the COP0 registers as 64-bit words, which the CPU shares
+  static const ctxCop0 = ctxFpuControl + 2;
+  static const ctxWords = ctxCop0 + 64;
   final int? fpuHelper;
   final bool cop1;
   final bool nativeFpu;
@@ -116,8 +120,17 @@ final class Vr4300Translator {
         _fpEnabled && code == 17 && ((op >>> 21) & 31) == 8;
   }
 
+  // MFC0 and DMFC0 of a register other than Count and Cause, which the CPU
+  // updates as it polls, and MTC0 of Status.
+  bool _cop0Move(int op) {
+    if (op >>> 26 != 16) return false;
+    final s = (op >>> 21) & 31, d = (op >>> 11) & 31;
+    return (s == 0 || s == 1) && d != 9 && d != 13 || s == 4 && d == 12;
+  }
+
   bool _supported(int op) {
     final code = op >>> 26;
+    if (code == 16) return _cop0Move(op);
     if (code == 17) {
       if (!_fpEnabled) return false;
       final fmt = (op >>> 21) & 31, fn = op & 63;
@@ -206,6 +219,7 @@ final class Vr4300Translator {
 
   bool _mayExit(int op) =>
       _memory(op) ||
+      _cop0Move(op) && (op >>> 21) & 31 == 4 ||
       _trapping(op) ||
       op >>> 26 == 17 && _nativeFpuOp((op >>> 21) & 31, op & 63);
 
@@ -215,14 +229,19 @@ final class Vr4300Translator {
   // ROUND.W, TRUNC.W and CVT.W; CVT.S from double and CVT.D from single.
   static const _nativeToWord = [12, 13, 36];
 
+  // ADD, SUB, MUL, DIV, SQRT, ABS, MOV and NEG.
+  static const _nativeArithmetic = 7;
+
   bool _nativeFpuOp(int fmt, int fn) =>
       nativeFpu &&
-      const [16, 17].contains(fmt) &&
-      (fn <= 2 ||
-          _nativeCompares.contains(fn) ||
-          _nativeToWord.contains(fn) ||
-          (fn == 32 && fmt == 17) ||
-          (fn == 33 && fmt == 16));
+      (const [16, 17].contains(fmt) &&
+              (fn <= _nativeArithmetic ||
+                  _nativeCompares.contains(fn) ||
+                  _nativeToWord.contains(fn) ||
+                  (fn == 32 && fmt == 17) ||
+                  (fn == 33 && fmt == 16)) ||
+          // CVT.S.W and CVT.D.W
+          fmt == 20 && (fn == 32 || fn == 33));
 
   // Condition for finite operands. Zeros of either sign are equal, and
   // less-than compares the sign bits first. Equal sign bits order the
@@ -248,8 +267,40 @@ final class Vr4300Translator {
     final compare = _nativeCompares.contains(fn);
     final type = fmt == 16 ? IrType.i32 : IrType.i64;
     final fs = (op >>> 11) & 31, ft = (op >>> 16) & 31, fd = (op >>> 6) & 31;
+    if (fmt == 20) {
+      // The bits 0x43300000 : (word ^ 0x80000000) are 2^52 + 2^31 + word,
+      // so the difference with 2^52 + 2^31 is the word exactly.
+      final word = b.ctxLoad(_fpWord(fs));
+      final biased = b.or(b.zext32(b.xor(word, _c(0x80000000))),
+          b.c64Parts(0, 0x43300000));
+      final value = b.floatBinary(
+          IrOp.floatSub, biased, b.c64Parts(0x80000000, 0x43300000));
+      b.ctxStore(_fpWord(fd), fn == 33 ? value : b.floatConvert(value));
+      return true;
+    }
     final a = b.ctxLoad(_fpWord(fs), type: type);
+    if (fn == 6) {
+      // MOV copies the bits.
+      b.ctxStore(_fpWord(fd), a);
+      return true;
+    }
     final mask = fmt == 16 ? _c(0x7f800000) : b.c64Parts(0, 0x7ff00000);
+    if (fn >= 4 && fn <= 7) {
+      b.exitIf(b.eq(b.and(a, mask), mask), exit!);
+      final sign = fmt == 16 ? _c(0x80000000) : b.c64Parts(0, 0x80000000);
+      switch (fn) {
+        case 4:
+          // A negative operand, -0 as well, leaves for the CPU's NaN.
+          b.exitIf(b.ltS(a, fmt == 16 ? _c(0) : _c64(0)), exit);
+          b.ctxStore(_fpWord(fd), b.floatSqrt(a));
+        case 5:
+          final ones = fmt == 16 ? _c(-1) : _c64(-1);
+          b.ctxStore(_fpWord(fd), b.and(a, b.xor(sign, ones)));
+        default:
+          b.ctxStore(_fpWord(fd), b.xor(a, sign));
+      }
+      return true;
+    }
     if (fn >= 12 && !compare) {
       // Conversions read only fs. Nonfinite operands and words out of
       // range leave for the CPU, as does CVT.W outside round-to-nearest.
@@ -271,6 +322,13 @@ final class Vr4300Translator {
     // Preserve interpreter NaN payload behavior through the CPU path.
     b.exitIf(b.or(b.eq(b.and(a, mask), mask), b.eq(b.and(value, mask), mask)),
         exit!);
+    if (fn == 3) {
+      // A zero divisor leaves for the CPU's infinity or NaN.
+      final magnitude =
+          fmt == 16 ? _c(0x7fffffff) : b.c64Parts(-1, 0x7fffffff);
+      b.exitIf(b.eq(b.and(value, magnitude), fmt == 16 ? _c(0) : _c64(0)),
+          exit);
+    }
     if (compare) {
       final cond = _fpCompare(fn & 15, a, value, type);
       // Only the condition bit (FCSR bit 23) changes.
@@ -286,7 +344,9 @@ final class Vr4300Translator {
                 ? IrOp.floatAdd
                 : fn == 1
                     ? IrOp.floatSub
-                    : IrOp.floatMul,
+                    : fn == 2
+                        ? IrOp.floatMul
+                        : IrOp.floatDiv,
             a,
             value));
     return true;
@@ -514,6 +574,25 @@ final class Vr4300Translator {
         default:
           b.call(fpuHelper!, _c(op));
       }
+      return;
+    }
+    if (code == 16) {
+      final d = (op >>> 11) & 31;
+      if (s != 4) {
+        _word(t, b.ctxLoad(ctxCop0 + 2 * d));
+        return;
+      }
+      // MTC0 Status leaves for the CPU before a change of the bits that
+      // select the block or the mode, or one that lets an interrupt in.
+      final status = b.ctxLoad(ctxCop0 + 2 * 12), value = _low(t);
+      final changed =
+          b.ne(b.and(b.xor(status, value), _c(0x2400001e)), _c(0));
+      final cause = b.ctxLoad(ctxCop0 + 2 * 13);
+      final interrupt = b.and(b.eq(b.and(value, _c(7)), _c(1)),
+          b.ne(b.and(b.and(value, cause), _c(0xff00)), _c(0)));
+      b.exitIf(b.or(changed, interrupt), sideExit!);
+      b.ctxStore(ctxCop0 + 2 * 12, value);
+      b.ctxStore(ctxCop0 + 2 * 12 + 1, _c(0));
       return;
     }
     switch (code) {

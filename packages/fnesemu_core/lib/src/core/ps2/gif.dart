@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:typed_data';
 
 import 'dmac.dart';
 import 'gs/gs.dart';
@@ -91,6 +92,18 @@ class GifPath extends DmaEndpoint {
     }
   }
 
+  /// Takes up to [quads] quadwords of image data from [src] at word [start]
+  /// at once when the path is inside an image transfer the Gs can take in
+  /// bulk. Returns the number of quadwords taken, 0 when each quadword must
+  /// go through [put].
+  int putImage(Uint32List src, int start, int quads) {
+    if (_dataLeft == 0 || _flg != 2) return 0;
+    final n = quads < _dataLeft ? quads : _dataLeft;
+    if (!gs.hostQuads(src, start, n)) return 0;
+    _dataLeft -= n;
+    return n;
+  }
+
   void _tag(int low, int high) {
     onTag?.call(low, high);
     _loops = low & 0x7fff;
@@ -110,6 +123,44 @@ class GifPath extends DmaEndpoint {
       _reglist => _loops * _nreg,
       _ => _loops,
     };
+  }
+
+  /// Sends the quadwords of a PATH1 packet from the data memory [data] of
+  /// VU1, which holds [quads] quadwords, from quadword [quad] on, until the
+  /// packet ends or the memory has been wrapped once. The data of a PACKED
+  /// tag goes in from the 32-bit words without forming the 64-bit halves.
+  void kick(Uint32List data, int quad, int quads) {
+    final mask = quads - 1;
+    var q = quad;
+    for (var n = 0; n < quads; n++) {
+      final w = q * 4;
+      final d0 = data[w], d1 = data[w + 1], d2 = data[w + 2], d3 = data[w + 3];
+      final desc = (_regs >> (_index * 4)) & 15;
+      if (_dataLeft > 0 &&
+          _flg == _packed &&
+          (desc >= 1 && desc <= 5 || desc == 12 || desc == 13)) {
+        if (++_index == _nreg) _index = 0;
+        _dataLeft--;
+        switch (desc) {
+          case 1:
+            gs.packedRgbaq(d0, d1, d2, d3);
+          case 2:
+            gs.packedSt(d0, d1, d2, d3);
+          case 3:
+            gs.packedUv(d0, d1);
+          case 4 || 12:
+            gs.packedVertex(
+                d0, d1, d2, d3, true, desc == 4 && (d3 >> 15) & 1 == 0);
+          default:
+            gs.packedVertex(
+                d0, d1, d2, d3, false, desc == 5 && (d3 >> 15) & 1 == 0);
+        }
+      } else {
+        put(d0 | (d1 << 32), d2 | (d3 << 32));
+      }
+      q = (q + 1) & mask;
+      if (!busy && lastEop) break;
+    }
   }
 
   void _packedQuad(int low, int high) {
@@ -194,6 +245,10 @@ class Path3 extends GifPath {
         ..add(high);
     }
   }
+
+  @override
+  int putImage(Uint32List src, int start, int quads) =>
+      _fifo.isEmpty && !_holding ? super.putImage(src, start, quads) : 0;
 
   /// sends the queued data on once the mask is lifted
   void drain() {

@@ -3,6 +3,9 @@
 #include <string.h>
 #if defined(_WIN32)
 #include <windows.h>
+#if defined(_MSC_VER) && defined(_M_X64)
+#include <intrin.h>
+#endif
 #define EXPORT __declspec(dllexport)
 #else
 #include <sys/mman.h>
@@ -12,6 +15,9 @@
 #include <pthread.h>
 #include <libkern/OSCacheControl.h>
 #endif
+#endif
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(_MSC_VER)
+#include <cpuid.h>
 #endif
 
 #if defined(__APPLE__)
@@ -60,6 +66,63 @@ static int free_jit(void *p) {
   return found;
 }
 #endif
+
+EXPORT int32_t mp_jit_cpu_features(void) {
+#if defined(__x86_64__) || defined(_M_X64)
+  uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
+#if defined(_MSC_VER)
+  int regs[4];
+  __cpuid(regs, 0);
+  uint32_t max_leaf = (uint32_t)regs[0];
+  if (max_leaf < 1) return 0;
+  __cpuid(regs, 1);
+  eax = (uint32_t)regs[0];
+  ebx = (uint32_t)regs[1];
+  ecx = (uint32_t)regs[2];
+  edx = (uint32_t)regs[3];
+#else
+  uint32_t max_leaf = __get_cpuid_max(0, NULL);
+  if (max_leaf < 1) return 0;
+  __cpuid(1, eax, ebx, ecx, edx);
+#endif
+  (void)eax;
+  (void)ebx;
+  (void)edx;
+  /* OSXSAVE (bit 27) and AVX (bit 28) are required before reading XCR0. */
+  if ((ecx & ((1u << 27) | (1u << 28))) != ((1u << 27) | (1u << 28))) {
+    return 0;
+  }
+  uint32_t xcr0 = 0;
+#if defined(_MSC_VER) && !defined(__clang__)
+  xcr0 = (uint32_t)_xgetbv(0);
+#else
+  uint32_t xhi = 0;
+  __asm__ volatile(".byte 0x0f, 0x01, 0xd0" : "=a"(xcr0), "=d"(xhi) : "c"(0));
+  (void)xhi;
+#endif
+  /* OS must save both XMM (bit 1) and YMM (bit 2) register state. */
+  if ((xcr0 & 0x6u) != 0x6u) return 0;
+  int32_t features = 0;
+  if (ecx & (1u << 12)) features |= 2; /* FMA */
+  if (max_leaf >= 7) {
+    uint32_t ebx7 = 0;
+#if defined(_MSC_VER)
+    __cpuidex(regs, 7, 0);
+    ebx7 = (uint32_t)regs[1];
+#else
+    uint32_t eax7 = 0, ecx7 = 0, edx7 = 0;
+    __cpuid_count(7, 0, eax7, ebx7, ecx7, edx7);
+    (void)eax7;
+    (void)ecx7;
+    (void)edx7;
+#endif
+    if (ebx7 & (1u << 5)) features |= 1; /* AVX2 */
+  }
+  return features;
+#else
+  return 0;
+#endif
+}
 
 EXPORT intptr_t mp_jit_page_size(void) {
 #if defined(_WIN32)

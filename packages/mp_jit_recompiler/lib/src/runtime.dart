@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'compilation_stats.dart';
+import 'int_map.dart';
 import 'interp_runtime.dart';
 import 'ir.dart';
 import 'native_stub.dart'
@@ -121,11 +122,17 @@ abstract class JitRuntime {
   /// IR ([irIsVector]).
   bool get vectors => false;
 
+  /// Whether a conditional exit can run its pure store calculations out of line.
+  bool get supportsDeferredExitStores => false;
+
   /// Validate before compiling or publishing links to a block. Every
   /// executor supports the complete IR on every platform.
   void checkBlock(IrBlock block) {
     block.checkContext(ctx.length);
     for (final inst in block.insts) {
+      if (inst.local && localMemory == null) {
+        throw ArgumentError('block uses unallocated local memory');
+      }
       if (inst.translation < 0) continue;
       final id = inst.translationTable;
       if (id >= translationTables.length ||
@@ -138,6 +145,21 @@ abstract class JitRuntime {
 
   /// zeroed memory which can be mapped with [mapPages]
   Uint8List alloc(int size);
+
+  Uint8List? _localMemory;
+  Uint8List? get localMemory => _localMemory;
+
+  /// Allocates the single fixed buffer used by local memory instructions.
+  /// Its size is a power of two and it remains valid until disposal.
+  Uint8List allocLocalMemory(int size) {
+    if (size < 16 || (size & (size - 1)) != 0) {
+      throw ArgumentError.value(size, 'size', 'expected a power of two >= 16');
+    }
+    if (_localMemory != null) {
+      throw StateError('local memory is already allocated');
+    }
+    return _localMemory = alloc(size);
+  }
 
   int get exitPc => ctx[JitCtx.exitPc];
   int get exitTag => ctx[JitCtx.exitTag];
@@ -246,13 +268,21 @@ abstract class JitRuntime {
       _clearSlot(table, slot);
       return;
     }
+    final slotKey = (address & ~(pageBytes - 1) & 0xffffffff) | key;
+    if (t._keys[slot] == slotKey && t._pages[slot] == page) return;
     if (t._keys[slot] == 0) t._live++;
     if (t.keyed) {
-      final page = (address & 0xffffffff) >>> pageShift;
-      final keys = t._pageKeys[page] ??= <int>[];
-      if (!keys.contains(key)) keys.add(key);
+      final vpage = (address & 0xffffffff) >>> pageShift;
+      final first = t._pageFirstKey.get(vpage);
+      if (first == IntMap.absent) {
+        t._pageFirstKey.put(vpage, key);
+      } else if (first != key) {
+        final extra = t._pageExtraKeys[vpage] ??= <int>[];
+        if (!extra.contains(key)) extra.add(key);
+      }
+      final bitIdx = vpage & 4095;
+      t._pageKeyBits[bitIdx >> 5] |= 1 << (bitIdx & 31);
     }
-    final slotKey = (address & ~(pageBytes - 1) & 0xffffffff) | key;
     t._keys[slot] = slotKey;
     t._pages[slot] = page;
     writeTranslationSlot(table, slot, slotKey, host);
@@ -262,14 +292,24 @@ abstract class JitRuntime {
   /// every key that a [keyed] table has mapped it under.
   void unmapTranslation(int table, int address) {
     final t = translationTables[table];
+    if (t._live == 0) return;
     if (!t.keyed) {
       _unmapSlot(table, t.slotOf(address, pageShift, 0), address);
       return;
     }
-    final keys = t._pageKeys.remove((address & 0xffffffff) >>> pageShift);
-    if (keys == null) return;
-    for (final key in keys) {
-      _unmapSlot(table, t.slotOf(address, pageShift, key), address);
+    final vpage = (address & 0xffffffff) >>> pageShift;
+    final bitIdx = vpage & 4095;
+    if (t._pageKeyBits[bitIdx >> 5] & (1 << (bitIdx & 31)) == 0) return;
+    final first = t._pageFirstKey.take(vpage);
+    if (first == IntMap.absent) return;
+    _unmapSlot(table, t.slotOf(address, pageShift, first), address);
+    if (t._pageExtraKeys.isNotEmpty) {
+      final extra = t._pageExtraKeys.remove(vpage);
+      if (extra != null) {
+        for (final key in extra) {
+          _unmapSlot(table, t.slotOf(address, pageShift, key), address);
+        }
+      }
     }
   }
 
@@ -284,7 +324,9 @@ abstract class JitRuntime {
   /// Empties every slot of a table.
   void clearTranslations(int table) {
     final t = translationTables[table];
-    t._pageKeys.clear();
+    t._pageFirstKey.clear();
+    t._pageExtraKeys.clear();
+    t._pageKeyBits.fillRange(0, t._pageKeyBits.length, 0);
     if (t._live == 0) return;
     for (var slot = 0; slot < t.slots; slot++) {
       if (t._keys[slot] != 0) _clearSlot(table, slot);
@@ -331,6 +373,15 @@ abstract class JitRuntime {
         endian == IrEndian.big ? Endian.big : Endian.little);
   }
 
+  /// Adds [function] as a helper that blocks call like the helpers of
+  /// [addHelper], and returns its id. The function computes on the context
+  /// and the memory only: it has no exits and leaves through an
+  /// [IrExitTerm], whose stores it makes and whose reason and target it
+  /// ignores. A runtime that does not compile functions calls [fallback]
+  /// instead, which must behave the same.
+  int addFunction(IrBlock function, JitHelper fallback) =>
+      addHelper(fallback);
+
   /// registers [f] and returns its id for [IrBuilder.call]
   int addHelper(JitHelper f);
 
@@ -369,6 +420,10 @@ abstract class JitRuntime {
   /// runs from the block (pc, tag) until a block exits, and returns the
   /// reason; see [JitReason] and [JitCtx]
   int run(int pc, int tag);
+
+  /// Runs from (pc, tag) when installed; returns -1 without modifying exit
+  /// state when not installed.
+  int tryRun(int pc, int tag) => contains(pc, tag) ? run(pc, tag) : -1;
 
   void dispose();
 }
@@ -440,8 +495,11 @@ final class JitTranslationTable {
   final Int32List _pages;
 
   /// The keys that a [keyed] table has mapped each virtual page under, by
-  /// page number, until the page is unmapped.
-  final _pageKeys = <int, List<int>>{};
+  /// page number, until the page is unmapped. Most pages use a single key,
+  /// kept in [_pageFirstKey] without allocating a list.
+  final _pageFirstKey = IntMap();
+  final _pageExtraKeys = <int, List<int>>{};
+  final _pageKeyBits = Uint32List(128);
   int _live = 0;
   JitTranslationTable._(
     this.write,

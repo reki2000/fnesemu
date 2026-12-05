@@ -1,5 +1,8 @@
 import 'dart:ffi';
 
+@Native<Int32 Function()>(symbol: 'mp_jit_cpu_features')
+external int nativeCpuFeatures();
+
 @Native<IntPtr Function()>(symbol: 'mp_jit_page_size')
 external int nativePageSize();
 

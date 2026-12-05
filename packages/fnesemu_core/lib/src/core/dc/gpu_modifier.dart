@@ -5,14 +5,60 @@ import 'fault.dart';
 /// Functional closed-volume parity and planar masks, System Architecture §§3.4.5, 3.7.8–9.
 /// Coplanar comparisons, parameter packing and raster precision need hardware validation.
 class DcGpuModifier {
-  DcGpuModifier({required this.readWord, required this.culled});
+  DcGpuModifier({required this.readWord, required this.culled, Uint8List? memory})
+      : _memoryLength = memory?.length ?? 0,
+        _words = memory != null && memory.offsetInBytes & 3 == 0
+            ? Uint32List.view(
+                memory.buffer, memory.offsetInBytes, memory.length >> 2)
+            : null,
+        _floats = memory != null && memory.offsetInBytes & 3 == 0
+            ? Float32List.view(
+                memory.buffer, memory.offsetInBytes, memory.length >> 2)
+            : null {
+    _tri = [_p0, _p1, _p2];
+    _tri2 = [_p0, _p2, _p3];
+    _quad = [_p0, _p1, _p2, _p3];
+  }
   final int Function(int) readWord;
   final bool Function(double, int) culled;
+  final int _memoryLength;
+  final Uint32List? _words;
+  final Float32List? _floats;
   final _float = ByteData(4);
+  final _visited = <int>{};
+  final _p0 = _Point(0, 0, 0);
+  final _p1 = _Point(0, 0, 0);
+  final _p2 = _Point(0, 0, 0);
+  final _p3 = _Point(0, 0, 0);
+  late final List<_Point> _tri;
+  late final List<_Point> _tri2;
+  late final List<_Point> _quad;
 
+  @pragma('vm:prefer-inline')
+  int _word(int address) {
+    final words = _words;
+    if (words != null) {
+      if (address < 0 || address + 4 > _memoryLength || address & 3 != 0) {
+        throw const DcUnsupported('CORE display-list read outside retail VRAM');
+      }
+      return words[address >> 2];
+    }
+    return readWord(address);
+  }
+
+  @pragma('vm:prefer-inline')
   double _number(int address) {
-    _float.setUint32(0, readWord(address), Endian.little);
-    final value = _float.getFloat32(0, Endian.little);
+    final floats = _floats;
+    final double value;
+    if (floats != null) {
+      if (address < 0 || address + 4 > _memoryLength || address & 3 != 0) {
+        throw const DcUnsupported('CORE display-list read outside retail VRAM');
+      }
+      value = floats[address >> 2];
+    } else {
+      _float.setUint32(0, readWord(address), Endian.little);
+      value = _float.getFloat32(0, Endian.little);
+    }
     if (!value.isFinite) {
       throw const DcUnsupported('CORE nonfinite modifier coordinate');
     }
@@ -23,10 +69,14 @@ class DcGpuModifier {
       int originY, Float64List depth, double sampleOffset,
       {Uint8List? active}) {
     final area = Uint8List(1024), parity = Uint8List(1024);
+    var dirty = false;
     walk(objectList, parameterBase, (triangle, plane) {
-      _triangle(triangle, plane, parity, depth, originX, originY,
-          sampleOffset, active);
+      if (_triangle(triangle, plane, parity, depth, originX, originY,
+          sampleOffset, active)) {
+        dirty = true;
+      }
     }, (instruction) {
+      if (!dirty) return;
       for (var pixel = 0; pixel < 1024; pixel++) {
         // Outside Last retains the previous area only outside this volume.
         area[pixel] = instruction == 1
@@ -34,6 +84,7 @@ class DcGpuModifier {
             : area[pixel] & (parity[pixel] ^ 1);
       }
       parity.fillRange(0, 1024, 0);
+      dirty = false;
     });
     return area;
   }
@@ -50,13 +101,11 @@ class DcGpuModifier {
               List<DcModifierPoint> plane)
           triangle,
       void Function(int instruction) close) {
-    final visited = <int>{};
+    if (_visited.isNotEmpty) _visited.clear();
     var unfinished = false;
+    final p0 = _p0, p1 = _p1, p2 = _p2, p3 = _p3;
     for (var address = objectList;; address += 4) {
-      if (!visited.add(address)) {
-        throw const DcUnsupported('CORE cyclic modifier object list');
-      }
-      final pointer = readWord(address);
+      final pointer = _word(address);
       if (pointer >> 29 == 7) {
         if (pointer & 0x10000000 != 0) {
           if (unfinished) {
@@ -64,6 +113,9 @@ class DcGpuModifier {
                 'CORE modifier volume has no last polygon');
           }
           return;
+        }
+        if (!_visited.add(address)) {
+          throw const DcUnsupported('CORE cyclic modifier object list');
         }
         address = (pointer & 0xfffffc) - 4;
         continue;
@@ -76,37 +128,38 @@ class DcGpuModifier {
       var parameter = parameterBase + (pointer & 0x1fffff) * 4;
       final count = ((pointer >> 25) & 15) + 1;
       for (var object = 0; object < count; object++) {
-        final isp = readWord(parameter), instruction = isp >> 29;
+        final isp = _word(parameter), instruction = isp >> 29;
         if (instruction > 2) {
           throw const DcUnsupported(
               'CORE reserved modifier volume instruction');
         }
-        final vertices = [
-          for (var i = 0; i < 3; i++)
-            _Point(
-                _number(parameter + 12 + i * 12),
-                _number(parameter + 16 + i * 12),
-                _number(parameter + 20 + i * 12))
-        ];
-        final determinant =
-            _edge(vertices[0], vertices[1], vertices[2].x, vertices[2].y);
+        p0.x = _number(parameter + 12);
+        p0.y = _number(parameter + 16);
+        p0.z = _number(parameter + 20);
+        p1.x = _number(parameter + 24);
+        p1.y = _number(parameter + 28);
+        p1.z = _number(parameter + 32);
+        p2.x = _number(parameter + 36);
+        p2.y = _number(parameter + 40);
+        p2.z = _number(parameter + 44);
+        final determinant = _edge(p0, p1, p2.x, p2.y);
         if (!determinant.isFinite) {
           throw const DcUnsupported('CORE modifier determinant overflow');
         }
         if (!culled(determinant, isp)) {
-          triangle(vertices, vertices);
+          triangle(_tri, _tri);
           if (kind == 5) {
-            final d =
-                _Point(_number(parameter + 48), _number(parameter + 52), 0);
-            final quad = [...vertices, d];
+            p3.x = _number(parameter + 48);
+            p3.y = _number(parameter + 52);
+            p3.z = 0;
             for (var i = 1; i < 4; i++) {
-              final e = quad[i], f = quad[(i + 1) & 3], g = quad[(i + 2) & 3];
+              final e = _quad[i], f = _quad[(i + 1) & 3], g = _quad[(i + 2) & 3];
               if (_edge(e, f, g.x, g.y) * determinant.sign < 0) {
                 throw const DcUnsupported(
                     'CORE concave/crossed modifier quad is unverified');
               }
             }
-            triangle([vertices[0], vertices[2], d], vertices);
+            triangle(_tri2, _tri);
           }
         }
         unfinished = true;
@@ -131,7 +184,7 @@ class DcGpuModifier {
   static int _highBound(double value) =>
       value < -2 ? 0 : (value >= 30 ? 32 : value.ceil() + 2);
 
-  void _triangle(
+  bool _triangle(
       List<_Point> vertices,
       List<_Point> plane,
       Uint8List parity,
@@ -143,7 +196,7 @@ class DcGpuModifier {
     var a = vertices[0], b = vertices[1];
     final c = vertices[2];
     var determinant = _edge(a, b, c.x, c.y);
-    if (determinant == 0) return;
+    if (determinant == 0) return false;
     if (determinant < 0) {
       final first = a;
       a = b;
@@ -160,6 +213,8 @@ class DcGpuModifier {
         right = _highBound(maxX - originX - offset),
         top = _lowBound(minY - originY - offset),
         bottom = _highBound(maxY - originY - offset);
+    if (left >= right || top >= bottom) return false;
+    var touched = false;
     // The factors of [_edge], computed once with the same operations.
     final abx = b.x - a.x, aby = b.y - a.y;
     final bcx = c.x - b.x, bcy = c.y - b.y;
@@ -216,16 +271,20 @@ class DcGpuModifier {
           throw const DcUnsupported('CORE modifier depth overflow');
         }
         // Equal-depth behavior is a functional GEq policy pending hardware measurements.
-        if (z >= depth[index]) parity[index] ^= 1;
+        if (z >= depth[index]) {
+          parity[index] ^= 1;
+          touched = true;
+        }
       }
     }
+    return touched;
   }
 }
 
 /// A vertex of a modifier volume.
 class DcModifierPoint {
-  const DcModifierPoint(this.x, this.y, this.z);
-  final double x, y, z;
+  DcModifierPoint(this.x, this.y, this.z);
+  double x, y, z;
 }
 
 typedef _Point = DcModifierPoint;

@@ -7,7 +7,7 @@ import 'dart:io';
 
 import 'package:fnesemu_core/src/core/dc/dc_compute.dart';
 import 'package:gs_compute_check/dc_capture.dart';
-import 'package:gs_compute_check/sink.dart';
+import '../../../packages/fnesemu_core/tool/headless/gpu_sink.dart';
 
 Future<void> main(List<String> args) async {
   final i = args.indexOf('--adapter');

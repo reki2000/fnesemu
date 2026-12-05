@@ -31,7 +31,16 @@ abstract interface class GsResidentSink {
 
   /// Returns true after the last word of the transfer.
   bool uploadWord(int word);
+
+  /// Takes [words] words of image data from [src] at [start] as [uploadWord]
+  /// does for each. Returns true when the transfer is complete.
+  bool uploadWords(Uint32List src, int start, int words);
   void loadClut(int entry, int psm, int index);
+
+  /// Loads [count] entries from entry [start] on, wrapping at 512, as
+  /// [loadClut] does for each: entry i comes from the unit [table] holds for
+  /// it, in the format [psm].
+  void loadClutBlock(int start, int count, int psm, GsClutTable table);
 
   /// Copies the rectangle of a local to local transfer, with the fields of
   /// BITBLTBUF, TRXPOS and TRXREG, in the order of DIR of TRXPOS.
@@ -51,7 +60,32 @@ abstract interface class GsResidentSink {
   void primitive(int type, int attrs, List<GsVertex> vertices);
 }
 
+/// The local memory units that the entries of a CLUT of up to 256 entries
+/// come from, and the pages of the local memory that hold them.
+final class GsClutTable {
+  final index = Int32List(256);
+  final pages = Uint16List(256);
+  int pageCount = 0;
+  int key = -1;
+}
+
 final _log = DebugLog('ps2 gs');
+
+/// What the picture of the display reads from the local memory: its size,
+/// the frame buffer (format, base, buffer width, origin), the vertical
+/// magnification, and how the rows of an interlaced picture are read.
+typedef GsScan = ({
+  int width,
+  int height,
+  int psm,
+  int bp,
+  int bw,
+  int x,
+  int y,
+  int magv,
+  bool interlaced,
+  bool consecutive,
+});
 
 /// A vertex of the primitive being assembled.
 class GsVertex {
@@ -233,6 +267,9 @@ class Gs {
   _Display? _pending;
   int _pendingParity = 0;
   ImageBuffer? _shown;
+
+  /// the pixels of the last interlaced field that the GPU converted
+  Uint32List? _fieldPixels;
   int _pendingInterrupts = 0;
 
   // general registers
@@ -247,8 +284,13 @@ class Gs {
   double _q = 1, _s = 0, _t = 0;
   int _u = 0, _v = 0, _fog = 0;
   final vertices = [GsVertex(), GsVertex(), GsVertex()];
-  final _incoming = GsVertex();
+  GsVertex _incoming = GsVertex();
   int _vertexCount = 0;
+
+  /// Counts the writes of the registers that [GsCompute] takes as the state
+  /// of a primitive (contexts, TEXA, FOGCOL, PABE, COLCLAMP, DTHE, DIMX), so
+  /// that it can tell an unchanged state without comparing the registers.
+  int stateGeneration = 0;
 
   // host <-> local transfer
   int _trxX = 0, _trxY = 0, _trxLeft = 0;
@@ -280,6 +322,7 @@ class Gs {
 
   void loadState(StateReader s) {
     s.section('gs');
+    stateGeneration++;
     final v = s.fields(49, 'gs');
     var k = 0;
     pmode = v[k++];
@@ -357,6 +400,7 @@ class Gs {
   }
 
   void reset() {
+    stateGeneration++;
     _field = 0;
     _fields.reset();
     _pending = null;
@@ -522,8 +566,11 @@ class Gs {
       // The picture of this vblank is made at the next one, when the GPU
       // has drawn it, so the core does not wait for the GPU here.
       showPicture();
+      final display = _display;
+      final scan = _scan(display);
+      compute.scan = scan;
       compute.vblank(_field);
-      _pending = _display;
+      _pending = display;
       _pendingParity = _field;
     } else {
       residentSink?.vblank(_field);
@@ -538,17 +585,77 @@ class Gs {
   GsContext _ctx(int n) => contexts[n];
 
   static double _float(int bits) {
-    _convert.setUint32(0, bits & 0xffffffff);
-    return _convert.getFloat32(0);
+    _convertBits[0] = bits;
+    return _convertFloat[0];
   }
 
-  static final _convert = ByteData(4);
+  static final _convertBits = Uint32List(1);
+  static final _convertFloat = Float32List.view(_convertBits.buffer);
 
   /// the current Q as register bits, for the packed RGBAQ format
   int get qBits {
     if (_stopped) return _heldQ;
-    _convert.setFloat32(0, _q);
-    return _convert.getUint32(0);
+    _convertFloat[0] = _q;
+    return _convertBits[0];
+  }
+
+  // The packed formats of the paths set the registers directly. While the
+  // writes are held or recorded they take the general route.
+
+  /// the packed RGBAQ quadword, as its four words
+  void packedRgbaq(int d0, int d1, int d2, int d3) {
+    if (_stopped || gsCommandRecorder != null) {
+      writeRegister(
+          1,
+          (d0 & 0xff) |
+              ((d1 & 0xff) << 8) |
+              ((d2 & 0xff) << 16) |
+              ((d3 & 0xff) << 24) |
+              (qBits << 32));
+      return;
+    }
+    _r = d0 & 0xff;
+    _g = d1 & 0xff;
+    _b = d2 & 0xff;
+    _a = d3 & 0xff;
+  }
+
+  /// the packed ST quadword: S and T in the first two words, Q in the third
+  void packedSt(int d0, int d1, int d2, int d3) {
+    if (_stopped || gsCommandRecorder != null) {
+      writeRegister(2, d0 | (d1 << 32));
+      setQ(d2 | (d3 << 32));
+      return;
+    }
+    _s = _float(d0);
+    _t = _float(d1);
+    _q = _float(d2);
+  }
+
+  /// the packed UV quadword
+  void packedUv(int d0, int d1) {
+    if (_stopped || gsCommandRecorder != null) {
+      writeRegister(3, (d0 & 0x3fff) | ((d1 & 0x3fff) << 16));
+      return;
+    }
+    _u = d0 & 0x3fff;
+    _v = d1 & 0x3fff;
+  }
+
+  /// A packed XYZ2 or XYZF2 quadword. [kick] is false for the form that
+  /// does not draw (the ADC bit or the XYZ3 and XYZF3 descriptors).
+  void packedVertex(int d0, int d1, int d2, int d3, bool fog, bool kick) {
+    final data = fog
+        ? (d0 & 0xffff) |
+            ((d1 & 0xffff) << 16) |
+            (((d2 >> 4) & 0xffffff) << 32) |
+            (((d3 >> 4) & 0xff) << 56)
+        : (d0 & 0xffff) | ((d1 & 0xffff) << 16) | (d2 << 32);
+    if (_stopped || gsCommandRecorder != null) {
+      writeRegister(fog ? (kick ? 0x04 : 0x0c) : (kick ? 0x05 : 0x0d), data);
+      return;
+    }
+    _vertex(data, fog, kick);
   }
 
   void setQ(int bits) {
@@ -578,6 +685,7 @@ class Gs {
   /// the timing of the transfers.
   var _held = Int64List(3 * 256);
   int _heldNext = 0, _heldEnd = 0;
+  final _resumeWords = Uint32List(1024);
 
   bool get _stopped => _heldNext < _heldEnd;
 
@@ -601,9 +709,37 @@ class Gs {
   void _resume() {
     final held = _held, end = _heldEnd;
     var k = _heldNext;
-    for (; k < end; k += 3) {
+    while (k < end) {
       final kind = held[k], a = held[k + 1], b = held[k + 2];
       if (kind == _heldRegister && a == 0x60 && csr & csrSignal != 0) break;
+      final resident = residentSink;
+      if (resident != null && gsCommandRecorder == null &&
+          trxdir == 0 && _trxLeft > 0 &&
+          (kind == _heldHostQuad || kind == _heldRegister && a == 0x54)) {
+        // Registers between transfers remain barriers. Only consecutive
+        // image data is staged, in the same word order as the scalar path.
+        final words = _resumeWords;
+        var n = 0;
+        do {
+          final kind = held[k], a = held[k + 1], b = held[k + 2];
+          if (kind == _heldHostQuad) {
+            words[n] = a;
+            words[n + 1] = a >>> 32;
+            words[n + 2] = b;
+            words[n + 3] = b >>> 32;
+            n += 4;
+          } else if (kind == _heldRegister && a == 0x54) {
+            words[n] = b;
+            words[n + 1] = b >>> 32;
+            n += 2;
+          } else {
+            break;
+          }
+          k += 3;
+        } while (k < end && n + 4 <= words.length);
+        if (resident.uploadWords(words, 0, n)) _trxLeft = 0;
+        continue;
+      }
       switch (kind) {
         case _heldRegister:
           _writeRegister(a, b);
@@ -612,6 +748,7 @@ class Gs {
         default:
           _hostQuad(a, b);
       }
+      k += 3;
     }
     _heldNext = k;
     if (k == _heldEnd) _heldNext = _heldEnd = 0;
@@ -629,6 +766,10 @@ class Gs {
 
   void _writeRegister(int reg, int data) {
     if (reg != 0x54) gsCommandRecorder?.call(0, reg, data);
+    if (reg >= 0x14 && reg < 0x50 && reg != 0x1a && reg != 0x1b ||
+        reg >= 0x06 && reg <= 0x09) {
+      stateGeneration++;
+    }
     switch (reg) {
       case 0x00:
         prim = data & 0x7ff;
@@ -754,15 +895,20 @@ class Gs {
 
   void _pushVertex(GsVertex incoming, bool drawing) {
     final type = prim & 7;
+    // The vertices move by reference: the oldest object that drops out of
+    // the queue becomes the next incoming vertex.
+    final vs = vertices;
     if (type == primTriangleFan && _vertexCount >= 3) {
       // the first vertex of a fan stays; the newest replaces the second
-      vertices[1].copyFrom(vertices[2]);
-      vertices[2].copyFrom(incoming);
+      _incoming = vs[1];
+      vs[1] = vs[2];
+      vs[2] = incoming;
       _vertexCount = 3;
     } else {
-      vertices[0].copyFrom(vertices[1]);
-      vertices[1].copyFrom(vertices[2]);
-      vertices[2].copyFrom(incoming);
+      _incoming = vs[0];
+      vs[0] = vs[1];
+      vs[1] = vs[2];
+      vs[2] = incoming;
       if (_vertexCount < 3) _vertexCount++;
     }
     if (!drawing) {
@@ -915,6 +1061,39 @@ class Gs {
     }
   }
 
+  /// Takes [quads] quadwords of image data of a host to local transfer at
+  /// once from [src] (32-bit words) at word [start]. Returns false, taking
+  /// nothing, when the words must go through [hostQuad] one by one.
+  bool hostQuads(Uint32List src, int start, int quads) {
+    if (_stopped) {
+      if (quads <= 0) return true;
+      var held = _held;
+      final end = _heldEnd + quads * 3;
+      if (end > held.length) {
+        var length = held.length;
+        while (length < end) { length *= 2; }
+        _held = held = Int64List(length)..setAll(0, held);
+      }
+      var k = _heldEnd;
+      for (var q = 0; q < quads; q++) {
+        final w = start + q * 4;
+        held[k] = _heldHostQuad;
+        held[k + 1] = src[w] | src[w + 1] << 32;
+        held[k + 2] = src[w + 2] | src[w + 3] << 32;
+        k += 3;
+      }
+      _heldEnd = end;
+      return true;
+    }
+    if (trxdir != 0 || _trxLeft <= 0 || gsCommandRecorder != null) {
+      return false;
+    }
+    final resident = residentSink;
+    if (resident == null) return false;
+    if (resident.uploadWords(src, start, quads * 4)) _trxLeft = 0;
+    return true;
+  }
+
   void hostQuad(int low, int high) {
     if (_stopped) {
       _hold(_heldHostQuad, low, high);
@@ -980,19 +1159,22 @@ class Gs {
     if (display == null) return;
     _pending = null;
     _compute?.takeMemory();
-    final image = _readImage(_pendingParity, display);
+    // an interlaced field is copied into the picture of both fields, so its
+    // pixels go to a list that the next field reuses
+    final interlaced = display.smode2 & 1 != 0;
+    final taken = _compute?.takeDisplay(interlaced ? _fieldPixels : null);
+    if (interlaced && taken != null) _fieldPixels = taken;
+    final image = _readImage(_pendingParity, display, taken);
     _shown = display.smode2 & 1 != 0 ? null : image;
   }
 
-  ImageBuffer _readImage(int parity, _Display display) {
+  /// What the picture of [display] reads, or null when it is empty.
+  GsScan? _scan(_Display display) {
     final (:pmode, :smode2, :dispfb1, :display1, :dispfb2, :display2) =
         display;
     final interlaced = smode2 & 1 != 0;
     final useCircuit2 = pmode & 2 != 0;
-    if (pmode & 3 == 0) {
-      _fields.reset();
-      return ImageBuffer.empty();
-    }
+    if (pmode & 3 == 0) return null;
     final fb = useCircuit2 ? dispfb2 : dispfb1;
     final disp = useCircuit2 ? display2 : display1;
     final magh = (disp >> 23) & 15, magv = (disp >> 27) & 3;
@@ -1006,19 +1188,50 @@ class Gs {
         ? (displayLines + 1) ~/ 2
         : displayLines ~/ (magv + 1);
     if (width <= 0 || height <= 0 || width > 2048 || height > 2048) {
+      return null;
+    }
+    return (
+      width: width,
+      height: height,
+      psm: (fb >> 15) & 0x1f,
+      bp: (fb & 0x1ff) * 32,
+      bw: (fb >> 9) & 0x3f,
+      x: (fb >> 32) & 0x7ff,
+      y: (fb >> 43) & 0x7ff,
+      magv: magv,
+      interlaced: interlaced,
+      consecutive: smode2 & 2 != 0,
+    );
+  }
+
+  /// Makes the picture of [display]. [pixels] are the converted pixels of
+  /// the picture when the GPU made them, [width] * [height] of them.
+  ImageBuffer _readImage(int parity, _Display display, [Uint32List? pixels]) {
+    final scan = _scan(display);
+    if (scan == null) {
       _fields.reset();
       return ImageBuffer.empty();
     }
-    final psm = (fb >> 15) & 0x1f;
-    final bp = (fb & 0x1ff) * 32, bw = (fb >> 9) & 0x3f;
-    final dbx = (fb >> 32) & 0x7ff, dby = (fb >> 43) & 0x7ff;
-    final out = Uint32List(width * height);
+    final (
+      :width,
+      :height,
+      :psm,
+      :bp,
+      :bw,
+      x: dbx,
+      y: dby,
+      :magv,
+      :interlaced,
+      :consecutive,
+    ) = scan;
+    final out = pixels != null && pixels.length == width * height
+        ? pixels
+        : Uint32List(width * height);
     if (!GsPsm.isValid(psm)) {
       _fields.reset();
       return ImageBuffer(width, height, out);
     }
     // FFMD=0 reads alternating source rows; FFMD=1 reads consecutive rows.
-    final consecutive = smode2 & 2 != 0;
     final mem = this.mem;
     // the layout is looked up per row: a row of a page takes its units from
     // one row of the page table
@@ -1030,26 +1243,40 @@ class Gs {
     final words = mem.words;
     final is16 = psm == GsPsm.ct16 || psm == GsPsm.ct16s;
     final is32 = psm == GsPsm.ct32 || psm == GsPsm.ct24;
-    for (var y = 0; y < height; y++) {
+    final converted = identical(out, pixels);
+    for (var y = 0; y < (converted ? 0 : height); y++) {
       final sourceY = interlaced && !consecutive ? y * 2 + parity : y;
       final sy = dby + (interlaced ? sourceY ~/ (magv + 1) : sourceY);
       final row = (sy & yMask) << xBits;
       final rowBase = bp * 64 + (sy >> yBits) * pages * 2048;
-      final o = y * width;
-      for (var x = 0; x < width; x++) {
-        final px = dbx + x;
-        final i = ((rowBase + (px >> xBits) * 2048) << unitShift) +
-            table[row | (px & xMask)];
+      final o = y * width - dbx;
+      // a page of the row takes its units from one row of the page table,
+      // so the address of the page is taken once for its pixels
+      final lastX = dbx + width - 1;
+      for (var pg = dbx >> xBits; pg <= lastX >> xBits; pg++) {
+        final base = (rowBase + pg * 2048) << unitShift;
+        final from = pg << xBits > dbx ? pg << xBits : dbx;
+        final to = (pg + 1) << xBits <= lastX ? (pg + 1) << xBits : lastX + 1;
         if (is32) {
-          out[o + x] = 0xff000000 | (words[i & 0xfffff] & 0xffffff);
+          for (var px = from; px < to; px++) {
+            out[o + px] = 0xff000000 |
+                (words[(base + table[row | (px & xMask)]) & 0xfffff] &
+                    0xffffff);
+          }
         } else if (is16) {
-          final h = words[(i >> 1) & 0xfffff] >>> ((i & 1) << 4);
-          out[o + x] = 0xff000000 |
-              (((h >> 10) & 31) << 19) |
-              (((h >> 5) & 31) << 11) |
-              ((h & 31) << 3);
+          for (var px = from; px < to; px++) {
+            final i = base + table[row | (px & xMask)];
+            final h = words[(i >> 1) & 0xfffff] >>> ((i & 1) << 4);
+            out[o + px] = 0xff000000 |
+                (((h >> 10) & 31) << 19) |
+                (((h >> 5) & 31) << 11) |
+                ((h & 31) << 3);
+          }
         } else {
-          out[o + x] = _displayColor(psm, mem.readAt(psm, i));
+          for (var px = from; px < to; px++) {
+            out[o + px] = _displayColor(
+                psm, mem.readAt(psm, base + table[row | (px & xMask)]));
+          }
         }
       }
     }

@@ -11,6 +11,7 @@ import '../../types.dart';
 import '../../util/debug.dart';
 import '../../util/disasm.dart';
 import '../../util/int.dart';
+import '../../util/jit_adapter.dart';
 import '../../util/uint8list.dart';
 import '../../video_debug.dart';
 import 'bus.dart';
@@ -36,7 +37,7 @@ final _log = DebugLog('ps');
 const _fastboot = bool.fromEnvironment("FASTBOOT", defaultValue: false);
 
 /// runs the cpu with the recompiler where the host supports it
-const _jit = bool.fromEnvironment("JIT", defaultValue: true);
+const _jit = bool.fromEnvironment("JIT", defaultValue: defaultCoreJit);
 
 class Ps extends Core {
   @override
@@ -119,8 +120,6 @@ class Ps extends Core {
 
   static const _systemClockHz = 33868800; // 33.8688MHz
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => _systemClockHz;
@@ -237,15 +236,26 @@ class Ps extends Core {
       cpu.step();
     } else {
       // the clock up to which none of the checks below fires
-      int limit = nextTimerClock;
-      if (nextScanlineClock < limit) limit = nextScanlineClock;
+      int limit = nextScanlineClock;
+      final timerActive = (bus.timer.timers[0].mode_ & 0x30) != 0 ||
+          (bus.timer.timers[1].mode_ & 0x30) != 0 ||
+          (bus.timer.timers[2].mode_ & 0x30) != 0;
+      if (timerActive && nextTimerClock < limit) limit = nextTimerClock;
       if (_waitFinishLine && nextScanlineClock - 201 < limit) {
         limit = nextScanlineClock - 201;
       }
       if (dma.active && nextDmaClock < limit) limit = nextDmaClock;
-      if (nextSpuClock < limit) limit = nextSpuClock;
-      if (nextSerialClock < limit) limit = nextSerialClock;
-      if (nextCdromClock < limit) limit = nextCdromClock;
+      // The serial port runs in steps of 100 clocks, so its interrupt comes
+      // after the step that covers its delay.
+      if (serial.irqDelay > 0) {
+        final at = nextSerialClock + (serial.irqDelay + 99) ~/ 100 * 100 - 100;
+        if (at < limit) limit = at;
+      }
+      final cdActive = cdrom.cmdResults.isNotEmpty ||
+          cdrom.isReading ||
+          cdrom.isPlaying ||
+          cdrom.cmdDelay > 0;
+      if (cdActive && nextCdromClock < limit) limit = nextCdromClock;
 
       // A DMA register write can shorten this batch through _scheduleDma.
       _cpuLimit = limit;
@@ -259,7 +269,8 @@ class Ps extends Core {
     }
 
     if (cpu.clocks > nextTimerClock) {
-      nextTimerClock += 100;
+      final skip = (cpu.clocks - nextTimerClock) ~/ 100 + 1;
+      nextTimerClock += skip * 100;
       bus.timer.catchUp();
     }
 
@@ -282,7 +293,7 @@ class Ps extends Core {
       dma.exec(_dmaClocks);
     }
 
-    if (cpu.clocks > nextSpuClock) {
+    while (cpu.clocks > nextSpuClock) {
       nextSpuClock += 768; // master clock 33.8688MHz / 44100Hz
       spu.renderSample();
       audioBuffer[audioBufferIndex + 0] = spu.outLeft;
@@ -295,13 +306,17 @@ class Ps extends Core {
     }
 
     if (cpu.clocks > nextSerialClock) {
-      nextSerialClock += 100;
-      bus.serial.exec(100);
+      final skip = (cpu.clocks - nextSerialClock) ~/ 100 + 1;
+      final dt = skip * 100;
+      nextSerialClock += dt;
+      bus.serial.exec(dt);
     }
 
     if (cpu.clocks > nextCdromClock) {
-      nextCdromClock += 200;
-      bus.cdrom.exec(200);
+      final skip = (cpu.clocks - nextCdromClock) ~/ 200 + 1;
+      final dt = skip * 200;
+      nextCdromClock += dt;
+      bus.cdrom.exec(dt);
     }
 
     debugStatus.clock = cpu.clocks;
@@ -327,8 +342,12 @@ class Ps extends Core {
   }
 
   @override
+  int get stateMedia => _media;
+
+  @override
   Uint8List saveState() {
-    final w = StateWriter('ps', _stateVersion, _media);
+    final w = StateWriter('ps', _stateVersion, _media,
+        frame: elapsedFrames);
     w.section('ps');
     w.ints([
       nextScanlineClock, nextTimerClock, nextDmaClock, _cpuLimit, //

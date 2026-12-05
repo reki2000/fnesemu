@@ -1,10 +1,8 @@
 import 'package:fnesemu_core/src/core/gba/bus.dart';
-import 'package:fnesemu_core/src/core/gba/gba.dart';
 import 'package:fnesemu_core/src/core/gba/ppu.dart';
 import 'package:fnesemu_core/src/util/int.dart';
 import 'package:test/test.dart';
 
-import 'support/arm7_asm.dart';
 
 // expected ABGR8888 value for a BGR555 colour (mirrors Ppu's internal table).
 int abgr(int bgr555) {

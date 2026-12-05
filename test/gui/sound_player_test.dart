@@ -54,4 +54,18 @@ void main() {
     player.dispose();
     expect(stream.closes, 2);
   });
+
+  test('the output rate follows the input rate across short pushes', () async {
+    final stream = FakeAudioStream();
+    final player = SoundPlayer(audioStream: stream);
+    await player.resume();
+    // 10 seconds of 48kHz stereo in pushes of 100 frames: 441000 output
+    // frames fill 430 buffers of 1024 frames. Restarting the position at
+    // each push would emit 92 frames per push and fill 431.
+    for (var i = 0; i < 4800; i++) {
+      player.push(Float32List(200), 48000, 2);
+    }
+    expect(stream.samples.length, 430);
+    player.dispose();
+  });
 }

@@ -13,16 +13,18 @@ import 'package:fnesemu_core/src/core/ps/ps.dart';
 import 'package:fnesemu_core/src/core/ps2/ps2.dart';
 import 'package:fnesemu_core/src/core/psp/psp.dart';
 import 'package:fnesemu_core/src/core/ss/ss.dart';
+import 'package:fnesemu_core/src/input_sequence.dart';
 import 'package:fnesemu_core/src/pad_button.dart';
 import 'package:fnesemu_core/src/pad_source.dart';
 import 'package:fnesemu_core/src/sram.dart';
 import 'package:fnesemu_core/src/types.dart';
+import 'package:fnesemu_core/src/util/state.dart';
 import 'package:image/image.dart' as img;
 
 import '../cdrom_drive.dart';
-import '../input_sequence.dart';
 import '../local_disc.dart';
 import '../ps_io.dart';
+import 'gpu_sink.dart';
 import 'media_decoder.dart';
 import 'options.dart';
 
@@ -46,7 +48,8 @@ const mediaFlags = {
   "--log-cd",
   "--jit-stats",
   "--frame-runner",
-  "--media-decoder"
+  "--media-decoder",
+  "--gpu"
 };
 const mediaAliases = {
   "-b": "--bios",
@@ -60,7 +63,7 @@ const mediaUsage = """
   <core> <rom|bios> [disc]   the core (nes fds pce md mdcd 32x ps ps2 ss snes gb gba n64
                              sms mk3 smstms gg ws wsc dc psp) and its media;
                              psp takes an executable, or a disc image alone
-  -i, --input SEQ    the button presses, in the syntax of tool/input_sequence.dart
+  -i, --input SEQ    the button presses, in the syntax of lib/src/input_sequence.dart
   -b, --bios FILE    gba / fds: BIOS; dc: flash image (positional media is boot ROM)
   -3, --boot A,B,C   32x: the boot roms (main 256B, master 2048B, slave 1024B)
   -x, --exe FILE     ps: run this PS-EXE after the BIOS boot
@@ -79,7 +82,9 @@ const mediaUsage = """
   --jit on|off      select native compilation for ps, n64, ss, 32x, dc or psp
   -r, --frame-runner run whole frames inside the core instead of exec()
   --media-decoder    decodes the movies and music of the media with
-                     mp_media_decoder (psp)""";
+                     mp_media_decoder (psp)
+  --gpu              runs the video chips on the compute GPU as the app does
+                     (ps2, dc, psp, n64); FNESEMU_GPU_ADAPTER picks the adapter""";
 
 /// the core name and the media files of the positional arguments
 (String, List<String>) coreAndFiles(Options o) {
@@ -130,8 +135,9 @@ class Session {
   /// dc: the frame after which the disc program is booted
   int? dcBootFrame;
 
-  /// the frames run so far
-  int frame = 0;
+  /// the frames run so far, kept by the core so that a state restores it
+  int get frame => core.elapsedFrames;
+  set frame(int value) => core.elapsedFrames = value;
   int _lines = 0;
 
   /// the audio output as 16bit pcm, when it is recorded
@@ -238,6 +244,11 @@ class Session {
     final buttons = buttonNames(core);
     final pad = PadPlayer(readPresses(o["--input"], buttons), buttons.length);
     core.setSram(Sram());
+    if (o.flag("--gpu")) {
+      core.computeSink = WgpuComputeSink.open(
+              adapter: Platform.environment["FNESEMU_GPU_ADAPTER"] ?? "") ??
+          (throw UsageError("--gpu: no compute GPU"));
+    }
 
     final bios = o["--bios"];
     if (bios != null && core is! Dc) {
@@ -391,21 +402,17 @@ class Session {
     return true;
   }
 
-  /// Writes the core state after [frame] to [path]: the frame number as
-  /// eight little-endian bytes followed by the core's state.
-  void saveState(String path) {
-    final head = ByteData(8)..setInt64(0, frame, Endian.little);
-    File(path).writeAsBytesSync(
-        [...head.buffer.asUint8List(), ...core.saveState()],
-        flush: true);
-  }
+  /// Writes the core state after [frame] to [path]; its header keeps the
+  /// frame, as the states of the app do.
+  void saveState(String path) =>
+      File(path).writeAsBytesSync(core.saveState(), flush: true);
 
-  /// Restores a state from [saveState]; the input continues from its frame.
+  /// Restores a state from [saveState] or the app; the input continues from
+  /// the frame in its header.
   void loadState(String path) {
     final bytes = File(path).readAsBytesSync();
-    if (bytes.length < 8) throw UsageError("$path is not a state file");
-    core.loadState(Uint8List.sublistView(bytes, 8));
-    frame = ByteData.sublistView(bytes, 0, 8).getInt64(0, Endian.little);
+    core.loadState(bytes);
+    frame = StateHeader.of(bytes).frame;
     pad.seek(frame);
   }
 

@@ -10,84 +10,122 @@ class StateMismatch implements Exception {
   String toString() => 'StateMismatch: $message';
 }
 
-/// The header of a saved state: the core that saved it, its format version
-/// and the identity of the media it was saved with.
+/// The header of a saved state: the core that saved it, its format version,
+/// the identity of the media it was saved with and the number of frames the
+/// core had run ([Core.elapsedFrames]).
 class StateHeader {
   final String core;
   final int version;
   final int media;
+  final int frame;
 
-  const StateHeader(this.core, this.version, this.media);
+  const StateHeader(this.core, this.version, this.media, [this.frame = 0]);
 
   /// Reads the header of [state]; throws [StateMismatch] when it is not a
   /// state written by [StateWriter].
   factory StateHeader.of(Uint8List state) {
     final r = StateReader._header(state);
-    if (r._tryString() != 'fnesemu-state') {
-      throw const StateMismatch('not a fnesemu state');
-    }
-    return StateHeader(r.string(), r.int32(), r.int64());
+    final withFrame = r._magic();
+    return StateHeader(
+        r.string(), r.int32(), r.int64(), withFrame ? r.int64() : 0);
   }
 }
 
 /// Writes the logical state of a core as typed little-endian values.
 ///
-/// A state starts with a header naming the core, its format version and an
-/// identity of the loaded media. Sections are tagged so that a reader detects
+/// A state starts with a header naming the core, its format version, an
+/// identity of the loaded media and the frame count of the core. Sections are tagged so that a reader detects
 /// a component order or format mismatch instead of loading shifted data.
 /// 64-bit integers use [ByteData.setInt64], which dart2js does not support.
 class StateWriter {
-  final _out = BytesBuilder(copy: false);
-  final _scratch = ByteData(8);
+  // the written bytes are [_buffer] up to [_length]; the buffer grows by
+  // doubling, so a value is written in place without a per-value allocation
+  var _buffer = Uint8List(4096);
+  var _data = ByteData(0);
+  int _length = 0;
 
-  StateWriter(String core, int version, int media) {
-    string('fnesemu-state');
+  /// A core passes [frame], its [Core.elapsedFrames]. Without it the header
+  /// has no frame count, as the earlier header; the media identities that
+  /// cores hash from a writer stay the same that way.
+  StateWriter(String core, int version, int media, {int? frame}) {
+    _data = ByteData.sublistView(_buffer);
+    string(frame == null ? _magicWithoutFrame : _magicWithFrame);
     string(core);
     int32(version);
     int64(media);
+    if (frame != null) int64(frame);
   }
 
-  void _put(int bytes) =>
-      _out.add(Uint8List.fromList(_scratch.buffer.asUint8List(0, bytes)));
+  // makes room for [bytes] more bytes
+  void _reserve(int bytes) {
+    final needed = _length + bytes;
+    if (needed <= _buffer.length) return;
+    var size = _buffer.length * 2;
+    while (size < needed) {
+      size *= 2;
+    }
+    _buffer = Uint8List(size)..setRange(0, _length, _buffer);
+    _data = ByteData.sublistView(_buffer);
+  }
 
   void section(String tag) => string(tag);
 
   void boolean(bool value) => int32(value ? 1 : 0);
 
   void int32(int value) {
-    _scratch.setInt32(0, value.toSigned(32), Endian.little);
-    _put(4);
+    _reserve(4);
+    _data.setInt32(_length, value.toSigned(32), Endian.little);
+    _length += 4;
   }
 
   void int64(int value) {
-    _scratch.setInt64(0, value, Endian.little);
-    _put(8);
+    _reserve(8);
+    _data.setInt64(_length, value, Endian.little);
+    _length += 8;
   }
 
   void float64(double value) {
-    _scratch.setFloat64(0, value, Endian.little);
-    _put(8);
+    _reserve(8);
+    _data.setFloat64(_length, value, Endian.little);
+    _length += 8;
   }
 
   void string(String value) => bytes(utf8.encode(value));
 
   void bytes(List<int> value) {
-    int32(value.length);
-    _out.add(Uint8List.fromList(value));
+    final length = value.length;
+    int32(length);
+    _reserve(length);
+    // a Uint8List keeps the low 8 bits of each value
+    _buffer.setRange(_length, _length + length, value);
+    _length += length;
   }
 
   void ints(List<int> values) {
     int32(values.length);
-    values.forEach(int64);
+    for (final v in values) {
+      int64(v);
+    }
   }
 
   void floats(List<double> values) {
     int32(values.length);
-    values.forEach(float64);
+    for (final v in values) {
+      float64(v);
+    }
   }
 
-  Uint8List take() => _out.takeBytes();
+  /// Returns the written bytes and clears the writer.
+  Uint8List take() {
+    final out = _buffer.sublist(0, _length);
+    _length = 0;
+    return out;
+  }
 }
+
+// the magic of the header with the frame count, and of the earlier header
+const _magicWithFrame = 'fnesemu-state2';
+const _magicWithoutFrame = 'fnesemu-state';
 
 /// Reads a state written by [StateWriter], checking its header and tags.
 class StateReader {
@@ -95,15 +133,17 @@ class StateReader {
   int _at = 0;
   late final int version;
 
+  /// the frame count of the core in the header; 0 for a state of the
+  /// earlier header without it
+  late final int frame;
+
   /// Reads and validates the header; throws [StateMismatch] when the core,
   /// version or media identity differs. Versions from [minimumVersion] up to
   /// [currentVersion] are accepted, only [currentVersion] without it.
   StateReader(Uint8List state, String core, int currentVersion, int media,
       {int? minimumVersion})
       : _data = ByteData.sublistView(state) {
-    if (_tryString() != 'fnesemu-state') {
-      throw const StateMismatch('not a fnesemu state');
-    }
+    final withFrame = _magic();
     final savedCore = string();
     if (savedCore != core) {
       throw StateMismatch('state of $savedCore, not $core');
@@ -114,9 +154,17 @@ class StateReader {
       throw StateMismatch('format version $version, expected $currentVersion');
     }
     if (int64() != media) throw const StateMismatch('different media');
+    frame = withFrame ? int64() : 0;
   }
 
   StateReader._header(Uint8List state) : _data = ByteData.sublistView(state);
+
+  /// reads the magic; true for the header with the frame count
+  bool _magic() => switch (_tryString()) {
+        _magicWithFrame => true,
+        _magicWithoutFrame => false,
+        _ => throw const StateMismatch('not a fnesemu state'),
+      };
 
   String? _tryString() {
     try {

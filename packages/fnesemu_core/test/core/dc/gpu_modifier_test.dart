@@ -2,16 +2,11 @@ import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/dc/bus.dart';
 import 'package:fnesemu_core/src/core/dc/fault.dart';
-import 'package:fnesemu_core/src/core/dc/gpu_modifier.dart';
 import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
 
 void main() {
-  const secondaryDestination = 0x01000000, secondarySource = 0x02000000;
-  const reg = 0xa05f8000,
-      object = 0x100000,
-      copy = 0x20800000,
-      alpha = 0x94900000;
+  const reg = 0xa05f8000, object = 0x100000, copy = 0x20800000;
   late DcBus bus;
   final lists = <int>{};
   setUp(() {
@@ -252,36 +247,6 @@ void main() {
 
 
 
-  group('CPU-authored modifier geometry', () {
-    late DcGpuModifier engine;
-    setUp(() {
-      engine = DcGpuModifier(
-          readWord: bus.gpu.vram.getUint32LE, culled: (area, isp) => area == 0);
-    });
-    void record(int address, int instruction, double z, {bool quad = false}) {
-      put(address, [
-        instruction << 29,
-        0x7fc00000,
-        0xffffffff,
-        bits(0),
-        bits(0),
-        bits(z),
-        bits(32),
-        bits(0),
-        bits(z),
-        bits(quad ? 32 : 0),
-        bits(32),
-        bits(z),
-        if (quad) ...[bits(0), bits(32), 0x7fc00000]
-      ]);
-    }
-
-    Uint8List evaluate() => engine.evaluate(
-        0x100000, 0, 0, 0, Float64List(1024)..fillRange(0, 1024, 1), 0.5);
-
-
-
-  });
 
   for (final (near, shadowed) in [(3.0, false), (1.5, true)]) {
     test(

@@ -6,20 +6,27 @@ This document records what each core currently does with the recompiler: default
 
 | Core | Frontend | Default | Notes |
 | --- | --- | --- | --- |
-| PS1 | R3000 (`core/ps/jit`) | enabled on supported hosts | Shared CPU state, memory aliases and precise CPU fallback |
+| PS1 | R3000 (`components/r3000/jit`, adapter `core/ps/jit`) | enabled on supported hosts | Shared CPU state, memory aliases and precise CPU fallback |
 | N64 | VR4300 (`core/n64/jit`) | enabled on supported hosts | Native integer and supported COP1 execution |
-| SS | SH-2 (`components/sh2/jit`) | disabled | Optional JIT, default CPU quantum 64 clocks |
+| SS | SH-2 (`components/sh2/jit`) | enabled on supported hosts | Default CPU quantum 64 clocks |
 | 32X | SH-2 (`components/sh2/jit`) | enabled on supported hosts | Default CPU quantum 64 clocks |
+| GBA | ARM7TDMI (`components/arm7/jit`, adapter `core/gba/arm_jit.dart`) | enabled on supported hosts | Shared work RAM, cartridge ROM and registers; other regions exit to the interpreter |
+| DC | SH-4 (`core/dc/sh4_translator.dart`, adapter `core/dc/sh4_jit.dart`) | enabled on supported hosts | Shared registers and main RAM at each mirror, translation tables that follow the TLB |
+| DC | ARM7DI (`components/arm7/jit`, adapter `core/dc/arm_jit.dart`) | enabled with the SH-4 frontend | AICA sound CPU |
 | PS2 | R5900 (`core/ps2/jit`) | enabled on supported hosts | EE integer subset, shared registers and main memory |
+| PS2 | IOP R3000 (`components/r3000/jit`, adapter `core/ps2/jit/iop_jit.dart`) | enabled with the EE frontend | Shared IOP RAM and registers |
 | PS2 | VU1 and VU0 micro code (`core/ps2/jit`) | enabled with the EE frontend | Whole micro programs with the interpreter's pair timing |
+| PSP | Allegrex (`core/psp/allegrex_translator.dart`, adapter `core/psp/psp_jit.dart`) | enabled on supported hosts | Shared registers and memory |
 
-A host without an available compiled backend uses the interpreter. `JIT=false` selects the interpreter for PS1, N64 and PS2, `VU_JIT=false` selects the PS2 VU interpreter alone, and `JIT=true` enables SS recompilation. `SH2_JIT_32X=false` selects the 32X interpreter. `PS_TRACE=true` disables PS1 recompilation.
+"Supported hosts" are native hosts with a compiled backend and the Web. The default comes from `defaultCoreJit` in `fnesemu_core/lib/src/util/jit_adapter.dart`: the cores use the JIT on native hosts and the Wasm JIT on the Web unless the build passes `--dart-define=USE_JIT=false`. A host without an available compiled backend uses the interpreter. `JIT=false` selects the interpreter for PS1, N64, SS, PS2 and PSP, and `VU_JIT=false` selects the PS2 VU interpreter alone. `SH2_JIT_32X=false`, `GBA_JIT=false` and `DC_JIT=false` select the 32X, GBA and DC interpreters. `PS_TRACE=true` disables PS1 recompilation.
+
+Without a JIT, PS1 and N64 run guest code through the plain interpreter, and so does PS1 tracing (`PS_TRACE=true`).
 
 Changing a default needs the evidence described in the [performance guide](performance.md#changing-a-default), and this table must then be updated.
 
 ## Common behavior
 
-PS1, N64 and SH-2 use `JitDriver` for warmup, fallback, batch accounting and reset. The runtime chains installed static and dynamic targets while the budget and stop conditions allow it. Linked precise exits keep their snapshots and refund only the unexecuted block cost.
+Every core adapter extends `JitAdapter` (`fnesemu_core/lib/src/util/jit_adapter.dart`) and uses `JitDriver` for warmup, fallback, batch accounting and reset. The runtime chains installed static and dynamic targets while the budget and stop conditions allow it. Linked precise exits keep their snapshots and refund only the unexecuted block cost.
 
 A positive budget lets the final block complete or take a precise exit, so adapters account for deadline overshoot. Budget preparation avoids entering with exhausted work. Where return causes need investigation, use `core_headless bench --profile-exits` as described in [Diagnostics](diagnostics.md#native-return-profile).
 
@@ -33,11 +40,11 @@ N64 blocks use native i64 values, big-endian memory, and register and FPU views 
 
 ### Integer coverage
 
-Besides the integer ALU, shifts, branches and aligned memory access, the frontend translates MULT, MULTU, MFHI, MFLO, MTHI and MTLO. HI and LO live in the register storage that the interpreter shares (`N64Registers`), so exits and the interpreter see them without copying. The 64-bit multiplies and COP0 moves still use the CPU fallback. DIV/DIVU and DDIV/DDIVU now translate through the shared IR, preserving HI/LO zero-divisor and overflow behavior.
+Besides the integer ALU, shifts, branches and aligned memory access, the frontend translates MULT, MULTU, MFHI, MFLO, MTHI and MTLO. HI and LO live in the register storage that the interpreter shares (`N64Registers`), so exits and the interpreter see them without copying. The COP0 registers also live in the context that the CPU shares. MFC0 and DMFC0 of registers other than Count and Cause translate to context loads, and MTC0 of Status to a store; MTC0 of Status leaves for the CPU first when it changes the FR, CU1, KSU, ERL or EXL bits or lets a pending interrupt in. The 64-bit multiplies and the other COP0 moves still use the CPU fallback. DIV/DIVU and DDIV/DDIVU now translate through the shared IR, preserving HI/LO zero-divisor and overflow behavior.
 
 ### COP1 coverage
 
-The default native path supports transfers, aligned memory access, branches, ADD/SUB/MUL, finite C.EQ/C.LT/C.LE comparisons, supported word rounding and conversion, CVT.S from double and CVT.D from single. Nonfinite operands, out-of-range word conversions and unsupported rounding modes use CPU fallback. Additional architectural floating-point exceptions and rounding modes are not implemented.
+The default native path supports transfers, aligned memory access, branches, ADD/SUB/MUL/DIV/SQRT/ABS/MOV/NEG, finite C.EQ/C.LT/C.LE comparisons, supported word rounding and conversion, CVT.S and CVT.D from word, CVT.S from double and CVT.D from single. A word converts exactly to binary64 through the bits of 2^52 + 2^31 + word. Nonfinite operands, zero divisors, negative square roots, out-of-range word conversions and unsupported rounding modes use CPU fallback. Additional architectural floating-point exceptions and rounding modes are not implemented.
 
 `--jit-cop1 off|transfers|native|helpers` selects the coverage in `core_headless`; `helpers` uses Dart arithmetic callbacks. The `N64` constructor parameters `jitCop1`, `jitNativeFpu` and `jitFpu` select the same coverage for tests and tools; there are no build defines for them. Untaken branch-likely continuations use linked precise exits after snapshot stores and cost refunds.
 
@@ -81,7 +88,7 @@ SS uses a default 64-clock quantum. 32X alternates the CPUs in bounded 64-clock 
 
 ### SS
 
-- Recompilation is opt-in through `--jit on`, `Ss(jit: true)` or `JIT=true`. CPU slices are clipped at scanline boundaries, and the last block may overshoot its deadline. Master and slave ordering and on-chip updates are adapter-owned.
+- Recompilation is enabled by default on supported hosts (`JIT=false` or `--jit off` selects the interpreter). CPU slices are clipped at scanline boundaries, and the last block may overshoot its deadline. Master and slave ordering and on-chip updates are adapter-owned.
 - MAC.L and MAC.W are enabled (`jitMacLong`, `jitMacWord`) using the CPU model's saturation, aliasing and access-order semantics with its one-clock instruction model.
 - `jitFtcsr` allows the FTCSR byte to be read from a context word. Its read has no side effect and its value remains stable until CPU or on-chip processing resumes, so it is refreshed before every native attempt rather than frozen as a compile-time value.
 - `jitIdleGuards` enables the native check of unchanged pure self-loops. The adapter then advances to its deadline, ticks devices normally and excludes the skipped clocks from the native counter. Selected backward-edge yields feed the adapter's idle detector; multi-block waits keep the CPU detector and its wake path. The no-store condition alone is not an idle proof.

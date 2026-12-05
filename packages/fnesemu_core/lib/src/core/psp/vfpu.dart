@@ -18,16 +18,18 @@ import 'allegrex.dart';
 /// zero, and the transcendental operations use double-precision
 /// approximations whose results are rounded to single precision.
 extension PspVfpuExec on Allegrex {
-  static final _scratch = Float32List(1);
-  static final _scratchBits = ByteData.view(_scratch.buffer);
+  // A float view of a word list: on the Web this is much faster than a
+  // ByteData or a word view of a float list.
+  static final _scratchBits = Uint32List(1);
+  static final _scratch = Float32List.view(_scratchBits.buffer);
 
   static int _bits(double value) {
     _scratch[0] = value;
-    return _scratchBits.getUint32(0, Endian.little);
+    return _scratchBits[0];
   }
 
   static double _floatOf(int bits) {
-    _scratchBits.setUint32(0, bits & 0xffffffff, Endian.little);
+    _scratchBits[0] = bits;
     return _scratch[0];
   }
 
@@ -62,6 +64,19 @@ extension PspVfpuExec on Allegrex {
     return _bits(_round(value));
   }
 
+  /// The storage index of lane [i] of the [count] lanes of [operand],
+  /// as [_elems] lists them, without building the list.
+  static int _elem(int operand, int count, int i) {
+    final base = ((operand >> 2) & 7) * 16;
+    final line = operand & 3;
+    if (count == 1) return base + ((operand >> 5) & 3) * 4 + line;
+    final half = (operand >> 6) & 1;
+    final start = count == 2 ? half * 2 : (count == 3 ? half : 0);
+    return operand & 0x20 == 0
+        ? base + (start + i) * 4 + line
+        : base + line * 4 + start + i;
+  }
+
   /// The storage indices of a vector operand's lanes, in lane order.
   ///
   /// The operand names an anchor element by its matrix, its row (bits
@@ -74,19 +89,19 @@ extension PspVfpuExec on Allegrex {
     final matrix = (operand >> 2) & 7;
     final base = matrix * 16;
     final line = operand & 3;
+    final out = Int32List(count);
     if (count == 1) {
-      return [base + ((operand >> 5) & 3) * 4 + line];
+      out[0] = base + ((operand >> 5) & 3) * 4 + line;
+      return out;
     }
     final half = (operand >> 6) & 1;
     final start = count == 2 ? half * 2 : (count == 3 ? half : 0);
-    if (operand & 0x20 == 0) {
-      return [
-        for (var i = 0; i < count; i++) base + (start + i) * 4 + line
-      ];
+    for (var i = 0; i < count; i++) {
+      out[i] = operand & 0x20 == 0
+          ? base + (start + i) * 4 + line
+          : base + line * 4 + start + i;
     }
-    return [
-      for (var i = 0; i < count; i++) base + line * 4 + start + i
-    ];
+    return out;
   }
 
   int _sizeOf(int w) =>
@@ -115,6 +130,12 @@ extension PspVfpuExec on Allegrex {
   /// signed-zero results at whole turns pin down.
   static const _halfPi = 1.5707963705062866;
 
+  /// A register lane as an operation reads it: zero for a lane past
+  /// the size (-1), and denormals flushed unless [raw] is set.
+  double _readLane(bool raw, int at) => at < 0
+      ? 0.0
+      : (raw ? _floatOf(v[at]) : _clean(_floatOf(v[at])));
+
   /// Reads the four lanes of [operand]'s vector through a source
   /// prefix: swizzle or constant selection, absolute value, negation.
   /// The view covers the vector's own lanes (per [size]); positions
@@ -137,20 +158,24 @@ extension PspVfpuExec on Allegrex {
       bool raw = false,
       bool second = false,
       int pipes = 0]) {
+    final out = Float64List(4);
+    if (prefix == AllegrexState.pfxDefault && pipes != 2) {
+      // the lanes as they are, and zero past the size
+      for (var i = 0; i < size; i++) {
+        out[i] = _readLane(raw, _elem(operand, size, i));
+      }
+      return out;
+    }
     final lanes = _viewLanes(operand, size);
-    final out = List<double>.filled(4, 0);
-    double readLane(int at) => at < 0
-        ? 0.0
-        : (raw ? _floatOf(v[at]) : _clean(_floatOf(v[at])));
     if (pipes == 2) {
       // The reciprocal pipe reads its lanes before the last raw,
       // with no prefix at all; only the last lane interacts with
       // the prefix, through its first field (handled below).
       for (var i = 0; i < size - 1; i++) {
-        out[i] = readLane(lanes[i]);
+        out[i] = _readLane(raw, lanes[i]);
       }
       for (var i = size; i < 4; i++) {
-        out[i] = readLane(lanes[i]);
+        out[i] = _readLane(raw, lanes[i]);
       }
     }
     for (var i = 0; i < 4; i++) {
@@ -167,7 +192,7 @@ extension PspVfpuExec on Allegrex {
             (i < size - 1 || (pipes == 1 && i == size - 1))) {
           vfpuZeroLanes |= 1 << i;
         }
-        value = readLane(lanes[swizzle]);
+        value = _readLane(raw, lanes[swizzle]);
         if ((prefix >> (8 + i)) & 1 != 0) value = value.abs();
       }
       if ((prefix >> (16 + i)) & 1 != 0) value = -value;
@@ -180,7 +205,7 @@ extension PspVfpuExec on Allegrex {
         final abs = (prefix >> 8) & 1;
         out[last] = _prefixConstants[(prefix & 3) + abs * 4];
       } else if ((prefix & 3) == 0) {
-        var value = readLane(lanes[last]);
+        var value = _readLane(raw, lanes[last]);
         if ((prefix >> 8) & 1 != 0) value = value.abs();
         if ((prefix >> 16) & 1 != 0) value = -value;
         out[last] = value;
@@ -200,7 +225,7 @@ extension PspVfpuExec on Allegrex {
   /// here with -1).
   List<int> _viewLanes(int operand, int size) {
     final vec = _elems(operand, size);
-    final lanes = List<int>.filled(4, -1);
+    final lanes = Int32List(4)..fillRange(0, 4, -1);
     for (var i = 0; i < size; i++) {
       lanes[i] = vec[i];
     }
@@ -211,11 +236,10 @@ extension PspVfpuExec on Allegrex {
   /// destination prefix (write mask and saturation), then consumes all
   /// pending prefixes.
   void _writeDest(int operand, int count, List<double> values) {
-    final lanes = _elems(operand, count);
     for (var i = 0; i < count; i++) {
       if ((vpfxd >> (8 + i)) & 1 != 0) continue;
       if ((vfpuZeroLanes >> i) & 1 != 0) {
-        v[lanes[i]] = 0;
+        v[_elem(operand, count, i)] = 0;
         continue;
       }
       var value = values[i];
@@ -227,7 +251,7 @@ extension PspVfpuExec on Allegrex {
           value = value.clamp(-1.0, 1.0).toDouble();
         }
       }
-      v[lanes[i]] = _resultBits(value);
+      v[_elem(operand, count, i)] = _resultBits(value);
     }
     _consumePrefixes();
   }
@@ -237,15 +261,14 @@ extension PspVfpuExec on Allegrex {
   /// lane takes the destination prefix's first field (its mask and
   /// its saturation). Consumes all pending prefixes.
   void _writeDestPipeB(int operand, int count, List<double> values) {
-    final lanes = _elems(operand, count);
     for (var i = 0; i < count; i++) {
       if (i != count - 1) {
-        v[lanes[i]] = _resultBits(values[i]);
+        v[_elem(operand, count, i)] = _resultBits(values[i]);
         continue;
       }
       if ((vpfxd >> 8) & 1 != 0) continue;
       if ((vfpuZeroLanes >> i) & 1 != 0) {
-        v[lanes[i]] = 0;
+        v[_elem(operand, count, i)] = 0;
         continue;
       }
       var value = values[i];
@@ -257,7 +280,7 @@ extension PspVfpuExec on Allegrex {
           value = value.clamp(-1.0, 1.0).toDouble();
         }
       }
-      v[lanes[i]] = _resultBits(value);
+      v[_elem(operand, count, i)] = _resultBits(value);
     }
     _consumePrefixes();
   }
@@ -265,11 +288,10 @@ extension PspVfpuExec on Allegrex {
   /// Writes raw words to [count] lanes of [operand], honouring only the
   /// destination write mask, then consumes all pending prefixes.
   void _writeDestBits(int operand, int count, List<int> words) {
-    final lanes = _elems(operand, count);
     for (var i = 0; i < count; i++) {
       if ((vpfxd >> (8 + i)) & 1 != 0) continue;
       if ((vfpuZeroLanes >> i) & 1 != 0) {
-        v[lanes[i]] = 0;
+        v[_elem(operand, count, i)] = 0;
         continue;
       }
       var word = words[i] & 0xffffffff;
@@ -286,7 +308,7 @@ extension PspVfpuExec on Allegrex {
           word = _bits(clamped.toDouble());
         }
       }
-      v[lanes[i]] = word;
+      v[_elem(operand, count, i)] = word;
     }
     _consumePrefixes();
   }
@@ -307,6 +329,36 @@ extension PspVfpuExec on Allegrex {
   }
 
   static int memoryOffset(int w) => (w & 0xfffc).toSigned(16);
+
+  /// The storage indices of [count] lanes of a vector operand.
+  static List<int> operandLanes(int operand, int count) =>
+      _elems(operand, count);
+
+  /// The single-precision bits of source prefix constant [index], the
+  /// swizzle code plus four when the absolute-value bit is set.
+  static int prefixConstantBits(int index) => _bits(_prefixConstants[index]);
+
+  /// Whether source prefix constant [index] is exact at single precision.
+  static bool prefixConstantExact(int index) =>
+      _floatOf(prefixConstantBits(index)) == _prefixConstants[index];
+
+  /// The bits VIIM stores for the immediate of [w].
+  static int immediateIntBits(int w) =>
+      _bits((w & 0xffff).toSigned(16).toDouble());
+
+  /// The bits VFIM stores for the immediate of [w].
+  static int immediateHalfBits(int w) => _halfBits(w & 0xffff);
+
+  /// The lane count of an operation's size field.
+  static int sizeOfWord(int w) => ((w >> 15) & 1) * 2 + ((w >> 7) & 1) + 1;
+
+  /// The storage index of a matrix element, as [_matrixAt] reads it.
+  static int matrixIndex(int operand, int row, int column) {
+    final matrix = (operand >> 2) & 7;
+    return (operand & 0x20) == 0
+        ? matrix * 16 + row * 4 + column
+        : matrix * 16 + column * 4 + row;
+  }
 
   bool execVfpu(int w) {
     vfpuZeroLanes = 0;
@@ -423,19 +475,39 @@ extension PspVfpuExec on Allegrex {
     final b = _readSource(vt, vpfxt, key == 0x192 ? 1 : n, false, true, pipes);
     switch (key) {
       case 0x180: // VADD
-        _writeDest(vd, n, [for (var i = 0; i < n; i++) a[i] + b[i]]);
+        final result = Float64List(n);
+        for (var i = 0; i < n; i++) {
+          result[i] = a[i] + b[i];
+        }
+        _writeDest(vd, n, result);
         return true;
       case 0x181: // VSUB
-        _writeDest(vd, n, [for (var i = 0; i < n; i++) a[i] - b[i]]);
+        final result = Float64List(n);
+        for (var i = 0; i < n; i++) {
+          result[i] = a[i] - b[i];
+        }
+        _writeDest(vd, n, result);
         return true;
       case 0x187: // VDIV
-        _writeDestPipeB(vd, n, [for (var i = 0; i < n; i++) a[i] / b[i]]);
+        final result = Float64List(n);
+        for (var i = 0; i < n; i++) {
+          result[i] = a[i] / b[i];
+        }
+        _writeDestPipeB(vd, n, result);
         return true;
       case 0x190: // VMUL
-        _writeDest(vd, n, [for (var i = 0; i < n; i++) a[i] * b[i]]);
+        final result = Float64List(n);
+        for (var i = 0; i < n; i++) {
+          result[i] = a[i] * b[i];
+        }
+        _writeDest(vd, n, result);
         return true;
       case 0x192: // VSCL: the second source is a single scalar
-        _writeDest(vd, n, [for (var i = 0; i < n; i++) a[i] * b[0]]);
+        final result = Float64List(n);
+        for (var i = 0; i < n; i++) {
+          result[i] = a[i] * b[0];
+        }
+        _writeDest(vd, n, result);
         return true;
       case 0x191: // VDOT: the products of the whole prefix view,
         // whose lanes past the size read as zero (constants count)
@@ -443,7 +515,9 @@ extension PspVfpuExec on Allegrex {
         for (var i = 0; i < 4; i++) {
           sum += a[i] * b[i];
         }
-        _writeDest(vd, 1, [sum]);
+        final result = Float64List(1);
+        result[0] = sum;
+        _writeDest(vd, 1, result);
         return true;
       case 0x194: // VHDP: the dot product with the last used lane's
         // product replaced by the second source's lane itself; the first
@@ -452,19 +526,23 @@ extension PspVfpuExec on Allegrex {
         for (var i = 0; i < 4; i++) {
           sum += i == n - 1 ? b[i] : a[i] * b[i];
         }
-        _writeDest(vd, 1, [sum]);
+        final result = Float64List(1);
+        result[0] = sum;
+        _writeDest(vd, 1, result);
         return true;
       case 0x196: // VDET of a pair; a zero result is a positive zero
         final det = a[0] * b[1] - a[1] * b[0];
-        _writeDest(vd, 1, [det == 0 ? 0.0 : det]);
+        final result = Float64List(1);
+        result[0] = det == 0 ? 0.0 : det;
+        _writeDest(vd, 1, result);
         return true;
       case 0x195: // VCRS: the cyclic products of two triples, the
         // positive terms of a cross product
-        _writeDest(vd, 3, [
-          a[1] * b[2],
-          a[2] * b[0],
-          a[0] * b[1],
-        ]);
+        final result = Float64List(3);
+        result[0] = a[1] * b[2];
+        result[1] = a[2] * b[0];
+        result[2] = a[0] * b[1];
+        _writeDest(vd, 3, result);
         return true;
       case 0x1b2: // VMIN
       case 0x1b3: // VMAX: select an operand by the sort ordering
@@ -478,20 +556,25 @@ extension PspVfpuExec on Allegrex {
         ]);
         return true;
       case 0x1b5: // VSCMP: the three-way comparison of the lanes
-        _writeDest(vd, n, [
-          for (var i = 0; i < n; i++)
-            a[i] > b[i] ? 1.0 : (a[i] < b[i] ? -1.0 : 0.0),
-        ]);
+        final result = Float64List(n);
+        for (var i = 0; i < n; i++) {
+          result[i] = a[i] > b[i] ? 1.0 : (a[i] < b[i] ? -1.0 : 0.0);
+        }
+        _writeDest(vd, n, result);
         return true;
       case 0x1b6: // VSGE
-        _writeDest(vd, n, [
-          for (var i = 0; i < n; i++) a[i] >= b[i] ? 1.0 : 0.0,
-        ]);
+        final result = Float64List(n);
+        for (var i = 0; i < n; i++) {
+          result[i] = a[i] >= b[i] ? 1.0 : 0.0;
+        }
+        _writeDest(vd, n, result);
         return true;
       case 0x1b7: // VSLT
-        _writeDest(vd, n, [
-          for (var i = 0; i < n; i++) a[i] < b[i] ? 1.0 : 0.0,
-        ]);
+        final result = Float64List(n);
+        for (var i = 0; i < n; i++) {
+          result[i] = a[i] < b[i] ? 1.0 : 0.0;
+        }
+        _writeDest(vd, n, result);
         return true;
       default:
         return false;
@@ -556,11 +639,11 @@ extension PspVfpuExec on Allegrex {
         vpfxd = w & 0xfffff;
         return true;
       case 6: // VIIM: the signed immediate converts to a float
-        final at = _elems((w >> 16) & 0x7f, 1)[0];
+        final at = _elem((w >> 16) & 0x7f, 1, 0);
         v[at] = _bits((w & 0xffff).toSigned(16).toDouble());
         return true;
       case 7: // VFIM: the immediate is a half-precision float
-        final at = _elems((w >> 16) & 0x7f, 1)[0];
+        final at = _elem((w >> 16) & 0x7f, 1, 0);
         v[at] = _halfBits(w & 0xffff);
         return true;
       default:
@@ -609,11 +692,11 @@ extension PspVfpuExec on Allegrex {
     switch (rs) {
       case 0: // MFC2
         final reg = ((w >> 11) & 0x1f) | (((w >> 6) & 3) << 5);
-        if (rt != 0) r[rt] = v[_elems(reg, 1)[0]].toSigned(32);
+        if (rt != 0) r[rt] = v[_elem(reg, 1, 0)].toSigned(32);
         return true;
       case 4: // MTC2
         final reg = ((w >> 11) & 0x1f) | (((w >> 6) & 3) << 5);
-        v[_elems(reg, 1)[0]] = r[rt] & 0xffffffff;
+        v[_elem(reg, 1, 0)] = r[rt] & 0xffffffff;
         return true;
       case 2: // CFC2: register 31 reads the condition codes
         if (rt != 0) {
@@ -662,7 +745,7 @@ extension PspVfpuExec on Allegrex {
         return vcc;
       default:
         if (index >= 0 && index < 128) {
-          return v[_elems(index, 1)[0]];
+          return v[_elem(index, 1, 0)];
         }
         if (index >= 136 && index < 144) return rcx[index - 136];
         return 0;
@@ -681,7 +764,7 @@ extension PspVfpuExec on Allegrex {
         vcc = value & 0xff;
       default:
         if (index >= 0 && index < 128) {
-          v[_elems(index, 1)[0]] = value & 0xffffffff;
+          v[_elem(index, 1, 0)] = value & 0xffffffff;
         } else if (index >= 136 && index < 144) {
           // The random state registers hold a float in [1, 2): a
           // write keeps only the low twenty bits as its mantissa.
@@ -714,10 +797,11 @@ extension PspVfpuExec on Allegrex {
         // VI2F, with a scale.
         final scale = math.pow(2.0, -((w >> 16) & 31)).toDouble();
         final lanes = _elems(vs, n);
-        _writeDest(vd, n, [
-          for (var i = 0; i < n; i++)
-            v[lanes[i]].toSigned(32) * scale,
-        ]);
+        final result = Float64List(n);
+        for (var i = 0; i < n; i++) {
+          result[i] = v[lanes[i]].toSigned(32) * scale;
+        }
+        _writeDest(vd, n, result);
         return true;
       }
       if (sub == 1) {
@@ -732,10 +816,11 @@ extension PspVfpuExec on Allegrex {
         if (code == 6) {
           final a = _readSource(vs, vpfxs, n);
           final lanes = _elems(vd, n);
-          _writeDest(vd, n, [
-            for (var i = 0; i < n; i++)
-              moves(i) ? a[i] : _floatOf(v[lanes[i]]),
-          ]);
+          final result = Float64List(n);
+          for (var i = 0; i < n; i++) {
+            result[i] = moves(i) ? a[i] : _floatOf(v[lanes[i]]);
+          }
+          _writeDest(vd, n, result);
         } else if (moves(0)) {
           _writeDest(vd, n, _readSource(vs, vpfxs, n));
         } else {
@@ -748,9 +833,11 @@ extension PspVfpuExec on Allegrex {
     if (family != 0) return false;
     if (sel >= 0x60 && sel <= 0x73) {
       // VCST: a named constant into every lane.
-      _writeDest(vd, n, [
-        for (var i = 0; i < n; i++) _floatOf(_vcstBits[sel - 0x60]),
-      ]);
+      final result = Float64List(n);
+      for (var i = 0; i < n; i++) {
+        result[i] = _floatOf(_vcstBits[sel - 0x60]);
+      }
+      _writeDest(vd, n, result);
       return true;
     }
     switch (sel) {
@@ -763,12 +850,14 @@ extension PspVfpuExec on Allegrex {
         final along = n == 1
             ? (((vd >> 5) & 3) == (vd & 3) ? 0 : -1)
             : (vd & 3) - start;
-        _writeDest(vd, n, [
-          for (var i = 0; i < n; i++) i == along ? 1.0 : 0.0,
-        ]);
+        final result = Float64List(n);
+        for (var i = 0; i < n; i++) {
+          result[i] = i == along ? 1.0 : 0.0;
+        }
+        _writeDest(vd, n, result);
         return true;
       case 0x20: // VRNDS: seed the generator from the source register
-        _seedRandom(v[_elems(vs, 1)[0]]);
+        _seedRandom(v[_elem(vs, 1, 0)]);
         return true;
       case 0x21: // VRNDI: draw integers
         _writeDestBits(vd, n, [for (var i = 0; i < n; i++) _drawRandom()]);
@@ -876,7 +965,10 @@ extension PspVfpuExec on Allegrex {
         final a = _readSource(vs, vpfxs, n);
         if (n == 2) {
           if (sel == 0x43) return false;
-          _writeDest(vd, 2, [a[0] + a[1], a[0] - a[1]]);
+          final result = Float64List(2);
+          result[0] = a[0] + a[1];
+          result[1] = a[0] - a[1];
+          _writeDest(vd, 2, result);
           return true;
         }
         _writeDest(
@@ -907,14 +999,16 @@ extension PspVfpuExec on Allegrex {
         for (var i = 0; i < 4; i++) {
           sum += a[i];
         }
-        _writeDest(vd, 1, [sum]);
+        final result = Float64List(1);
+        result[0] = sum;
+        _writeDest(vd, 1, result);
         return true;
       case 0x50: // VMFVC: a control register into a vector register
         _writeDestBits(vd, 1, [_readControl((w >> 8) & 0xff)]);
         return true;
       case 0x51: // VMTVC: a vector register into a control register
         _writeControl(
-            (w >> 8) & 0xff, v[_elems(vs, 1)[0]]);
+            (w >> 8) & 0xff, v[_elem(vs, 1, 0)]);
         _consumePrefixes();
         return true;
       case 0x47: // VAVG: the view's sum over the operation's size
@@ -923,7 +1017,9 @@ extension PspVfpuExec on Allegrex {
         for (var i = 0; i < 4; i++) {
           sum += a[i];
         }
-        _writeDest(vd, 1, [sum / n]);
+        final result = Float64List(1);
+        result[0] = sum / n;
+        _writeDest(vd, 1, result);
         return true;
       case 0x59: // VT4444
       case 0x5a: // VT5551
@@ -1091,7 +1187,7 @@ extension PspVfpuExec on Allegrex {
   /// NaN payloads and signs survive for the selecting operations.
   List<int> _readSourceBits(int operand, int prefix, [int size = 4]) {
     final lanes = _viewLanes(operand, size);
-    final out = List<int>.filled(4, 0);
+    final out = Uint32List(4);
     for (var i = 0; i < 4; i++) {
       final swizzle = (prefix >> (2 * i)) & 3;
       int bits;
@@ -1211,18 +1307,19 @@ extension PspVfpuExec on Allegrex {
       // second lane; the sine fills that lane, or every other lane
       // when the two coincide, and its top bit negates the sine.
       final imm = sel & 0x1f;
-      final angle = _clean(_floatOf(v[_elems(vs, 1)[0]]));
+      final angle = _clean(_floatOf(v[_elem(vs, 1, 0)]));
       final cosine = math.cos(angle * _halfPi);
       var sine = math.sin(angle * _halfPi);
       if (imm & 0x10 != 0) sine = -sine;
       final n = _sizeOf(w);
       final cosLane = imm & 3, sinLane = (imm >> 2) & 3;
-      _writeDest(vd, n, [
-        for (var i = 0; i < n; i++)
-          i == cosLane
-              ? cosine
-              : (sinLane == cosLane || i == sinLane ? sine : 0.0),
-      ]);
+      final result = Float64List(n);
+      for (var i = 0; i < n; i++) {
+        result[i] = i == cosLane
+            ? cosine
+            : (sinLane == cosLane || i == sinLane ? sine : 0.0);
+      }
+      _writeDest(vd, n, result);
       return true;
     }
     if (func == 7) {
@@ -1268,7 +1365,7 @@ extension PspVfpuExec on Allegrex {
       } else {
         // VMSCL: every element of the source matrix scaled by a
         // single, over the size's submatrix.
-        final scalar = _clean(_floatOf(v[_elems(vt, 1)[0]]));
+        final scalar = _clean(_floatOf(v[_elem(vt, 1, 0)]));
         for (var r = 0; r < n; r++) {
           for (var c = 0; c < n; c++) {
             _writeMatrixElement(vd, r, c, _matrixAt(vs, r, c) * scalar);
@@ -1304,12 +1401,12 @@ extension PspVfpuExec on Allegrex {
       final a = _readSource(vs, vpfxs, 4);
       final b = _readSource(vt, vpfxt, 4);
       double z(double x) => x == 0 ? 0.0 : x;
-      _writeDest(vd, 4, [
-        z(a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1]),
-        z(a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0]),
-        z(a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3]),
-        z(a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]),
-      ]);
+      final result = Float64List(4);
+      result[0] = z(a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1]);
+      result[1] = z(a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0]);
+      result[2] = z(a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3]);
+      result[3] = z(a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]);
+      _writeDest(vd, 4, result);
       return true;
     }
     if (func == 5) {

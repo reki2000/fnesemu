@@ -7,6 +7,7 @@ import '../../../util/int.dart';
 import '../../../util/jit_adapter.dart';
 import '../bus.dart';
 import '../r3000/r3000.dart';
+import 'gte_ir.dart';
 
 /// Runs the R3000 with [JitRuntime] blocks and falls back to the
 /// interpreter for what the blocks leave out.
@@ -96,6 +97,24 @@ final class PsJit extends JitAdapter {
     return jit = PsJit._(rt, native, compileThreshold);
   }
 
+  late final _gte = GteIr(ctx: ctxCop2);
+
+  /// the GTE command functions by command word
+  final _gteFunctions = <int, int>{};
+
+  /// the helper id of the function of the GTE command word [inst]; a
+  /// runtime that does not compile functions runs [Cop2.execCmd]
+  int gteCommand(int inst) {
+    final key = inst & 0x1ffffff;
+    return _gteFunctions.putIfAbsent(key, () {
+      final cop2 = cpu.cop2;
+      return rt.addFunction(_gte.build(key), (_, __, ___) {
+        cop2.execCmd(key);
+        return 0;
+      });
+    });
+  }
+
   /// whether the GTE registers live in the context
   bool _holdsCop2 = false;
 
@@ -155,6 +174,7 @@ final class PsJit extends JitAdapter {
         write: Cop2.writeForms
       ),
       isHook: _isHook,
+      cop2Command: gteCommand,
       maxInstructions: 64,
       clocksPerInstruction: 2,
     );

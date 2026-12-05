@@ -1,12 +1,10 @@
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/dc/bus.dart';
-import 'package:fnesemu_core/src/core/dc/fault.dart';
 import 'package:fnesemu_core/src/core/dc/maple_controller.dart';
 import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
 
-import '../../support/fake_cdrom_drive.dart';
 
 void main() {
   const maple = 0xa05f6c00, dmac = 0xffa00000;

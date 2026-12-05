@@ -26,11 +26,18 @@ const _dataWords = 16 * 1024 * 1024;
 const _versions = 2048;
 
 // step kinds: the indices of the entry points in [_entryPoints]
-const _setup = 0, _raster = 1, _clut = 2, _upload = 3, _copy = 4, _snapshot = 5;
-const _bin = 6;
-const _entryPoints = [
-  'setup', 'raster', 'clut', 'upload', 'copy', 'snapshot', 'bin', //
-];
+const _setup = 0, _raster = 1, _pre = 2, _copy = 3, _bin = 4, _display = 5;
+const _entryPoints = ['setup', 'raster', 'pre', 'copy', 'bin', 'display'];
+
+// the kinds of the operations of a [_pre] step, which does the operations
+// that do not depend on each other in one dispatch
+const _opUpload = 0, _opClut = 1, _opSnapshot = 2;
+const _opNames = ['upload', 'clut', 'snapshot'];
+const _opWords = 10, _maxOps = 8192;
+
+// the binding that [_display] writes the pixels to: the snapshot, which no
+// step reads after the step that took it
+const _snapBinding = 1;
 
 // the words of the bit sets of the primitives that meet each tile of a batch,
 // with their summary words
@@ -122,6 +129,50 @@ class _Pages {
   }
 }
 
+/// A set of the 256-byte blocks of the local memory, which tells apart the
+/// writes of two transfers into one page.
+class _Blocks {
+  final bits = Uint32List(512);
+  bool any = false;
+
+  void clear() {
+    if (!any) return;
+    for (var i = 0; i < 512; i++) {
+      bits[i] = 0;
+    }
+    any = false;
+  }
+
+  void add(int block) {
+    block &= 16383;
+    bits[block >> 5] |= 1 << (block & 31);
+    any = true;
+  }
+
+  void addAll(_Blocks o) {
+    if (!o.any) return;
+    for (var i = 0; i < 512; i++) {
+      bits[i] |= o.bits[i];
+    }
+    any = true;
+  }
+
+  void fill() {
+    for (var i = 0; i < 512; i++) {
+      bits[i] = 0xffffffff;
+    }
+    any = true;
+  }
+
+  bool meets(_Blocks o) {
+    if (!any || !o.any) return false;
+    for (var i = 0; i < 512; i++) {
+      if (bits[i] & o.bits[i] != 0) return true;
+    }
+    return false;
+  }
+}
+
 /// Runs the GS on a [ComputeSink]. While attached, it takes the work of
 /// the Gs, and copies the local memory and the CLUT back into the Gs at each
 /// vblank and before a local to host transfer, so that the Gs makes its
@@ -149,12 +200,18 @@ class GsCompute implements GsResidentSink {
   /// the pages that the recorded work writes and the Gs has not copied back
   final _dirty = _Pages();
 
+  /// the pages that draws wrote since the last vblank
+  final _drawn = _Pages();
+
   /// the pages of the range that [requestSync] or [vblank] fetches
   int _fetchFirst = 0, _fetchLast = -1;
 
   /// counts of the work that is not done as on the hardware, for tools
   final unsupported = <String, int>{};
   final stepCounts = <String, int>{};
+
+  /// the operations that the [_pre] steps did, by kind
+  final opCounts = <String, int>{};
   int draws = 0, submits = 0;
 
   /// the milliseconds spent in runs, including the waits
@@ -168,6 +225,11 @@ class GsCompute implements GsResidentSink {
   final _params = Uint32List(_maxSteps * 64);
   int _primCount = 0, _dataLength = 0, _stepCount = 0;
 
+  // The bins of the batches of a group come from one bin step, which sits
+  // before the first raster of the group. A group ends when the bins are full.
+  final _binTable = Uint32List(_maxSteps * 8);
+  int _binSlot = -1, _binUsed = 0, _groupBatches = 0, _groupPrims = 0;
+
   /// the steps after which a run is submitted without waiting, so that the
   /// GPU works while the core issues the rest; 0 submits once at each sync
   int chunkSteps = 64;
@@ -179,6 +241,7 @@ class GsCompute implements GsResidentSink {
   void attach() {
     _dropPrefetch();
     _dirty.clear();
+    _drawn.clear();
     _program.write(_vramBinding, 0, gs.mem.words);
     _version = 0;
     _fetched = false;
@@ -269,8 +332,45 @@ class GsCompute implements GsResidentSink {
   /// On a sink that does not wait, returns the future of the pending vblank
   /// display copy if it has not settled yet; null when the next vblank can
   /// read it immediately.
-  Future<void>? vblankWait() =>
-      _waits ? null : (_prefetched ? _program.fetching : null);
+  Future<void>? vblankWait() => _waits
+      ? null
+      : (_prefetched || _scanLength > 0 ? _program.fetching : null);
+
+  /// Whether a vblank has the GPU convert the displayed frame buffer into
+  /// pixels, which are copied instead of its pages.
+  bool gpuDisplay = true;
+
+  /// What the picture of the next vblank reads, set by the Gs before
+  /// [vblank]; null when it shows nothing.
+  GsScan? scan;
+
+  /// the pixels that the last vblank has the GPU make and the host not yet
+  /// taken
+  int _scanLength = 0;
+
+  /// The pixels that the GPU made for the last vblank, or null when it made
+  /// none, or on a sink that does not wait, has not delivered them.
+  ///
+  /// When [into] has the length of the pixels, they are read into it
+  /// instead of a new list.
+  Uint32List? takeDisplay([Uint32List? into]) {
+    final n = _scanLength;
+    if (n == 0) return null;
+    _scanLength = 0;
+    if (!_waits && _program.fetching != null) return null;
+    final pixels = into != null && into.length == n ? into : Uint32List(n);
+    _program.read(_snapBinding, 0, pixels);
+    return pixels;
+  }
+
+  /// whether the GPU converts [s] to pixels: the formats of the CRT output
+  /// that fit the snapshot
+  bool _scannable(GsScan s) =>
+      (s.psm == GsPsm.ct32 ||
+          s.psm == GsPsm.ct24 ||
+          s.psm == GsPsm.ct16 ||
+          s.psm == GsPsm.ct16s) &&
+      s.width * s.height <= GsMemory.size ~/ 4;
 
   /// whether the copy of the local memory that [vblank] started is still
   /// on the GPU
@@ -292,6 +392,10 @@ class GsCompute implements GsResidentSink {
   /// same range would get the copy instead of the memory then. Its pages
   /// count as not copied again.
   void _dropPrefetch() {
+    if (_scanLength > 0) {
+      if (_waits) _program.read(_snapBinding, 0, Uint32List(_scanLength));
+      _scanLength = 0;
+    }
     if (!_prefetched) return;
     _prefetched = false;
     if (_fetchLast < _fetchFirst) return;
@@ -304,13 +408,18 @@ class GsCompute implements GsResidentSink {
   }
 
   void _resetOrdering() {
+    _clutSerial++;
     _group = 1;
     _groupCount = 0;
     _pendingCount = 0;
     _pendingGeneration++;
     _clutStamp.fillRange(0, 512, 0);
+    _curDescriptor.fillRange(0, 512, 0);
+    _groupEntryCount = 0;
+    _lastClutPage = -1;
     _groupReads.clear();
     _pendingReads.clear();
+    _clearPre();
     _batchCount = 0;
     _batchWrites.clear();
     _batchReads.clear();
@@ -318,6 +427,9 @@ class GsCompute implements GsResidentSink {
     _batchUsesZ = false;
     _uploading = false;
     _lastRegs.fillRange(0, _lastRegs.length, -1);
+    _lastGeneration = -1;
+    _fastEpoch = -1;
+    _batchEpoch++;
   }
 
   @override
@@ -330,17 +442,126 @@ class GsCompute implements GsResidentSink {
     _dataLength = 0;
     // step 0 is the setup of all primitives of the run
     _stepCount = 1;
+    _binSlot = -1;
+    _binUsed = 0;
+    _groupBatches = 0;
+    _groupPrims = 0;
+    _clearPre();
+  }
+
+  // ---- the operations before a batch ----
+
+  final _preTable = Uint32List(_maxOps * _opWords);
+  final _preWrites = _Pages(), _preReads = _Pages();
+  final _preBlocks = _Blocks();
+  int _preCount = 0, _preGroups = 0;
+  bool _preClut = false;
+
+  void _clearPre() {
+    _preCount = 0;
+    _preGroups = 0;
+    _preClut = false;
+    _preWrites.clear();
+    _preReads.clear();
+    _preBlocks.clear();
+  }
+
+  /// Adds an operation of [kind] on [groups] workgroups to the step that
+  /// runs before the next step of another kind. The operations of a step run
+  /// at once, so one that writes pages another reads or writes, or that
+  /// reads pages another writes, ends the step first. A CLUT group can read
+  /// the entries that an earlier group wrote, so it does too.
+  void _addPre(int kind, int groups, List<int> params,
+      {_Pages? writes, _Blocks? blocks, _Pages? reads}) {
+    if (groups == 0) return;
+    // Writes of two uploads to one page are in order only when they share
+    // a block, as the blocks are what the pages hold apart.
+    if (_preCount > 0 &&
+        (_preCount == _maxOps ||
+            kind == _opClut && _preClut ||
+            writes != null &&
+                (blocks != null
+                        ? blocks.meets(_preBlocks)
+                        : writes.meets(_preWrites)) ||
+            writes != null && writes.meets(_preReads) ||
+            reads != null && reads.meets(_preWrites))) {
+      // the flush takes a step, and one stays free for a submit
+      if (_stepCount + 2 > _maxSteps) {
+        _submit();
+      } else {
+        _flushPre();
+      }
+    }
+    final at = _preCount++ * _opWords;
+    _preTable[at] = _preGroups;
+    _preTable[at + 1] = kind;
+    _preTable.setRange(at + 2, at + 2 + params.length, params);
+    _preGroups += groups;
+    if (kind == _opClut) _preClut = true;
+    if (writes != null) _preWrites.addAll(writes);
+    if (blocks != null) _preBlocks.addAll(blocks);
+    if (reads != null) _preReads.addAll(reads);
+    _count(opCounts, _opNames[kind]);
+  }
+
+  /// Ends the step of the operations. There is always a step left for it
+  /// ([_step] keeps one).
+  void _flushPre() {
+    final count = _preCount;
+    if (count == 0) return;
+    final groups = _preGroups;
+    final n = count * _opWords;
+    _clearPre();
+    final at = _allocData(n);
+    _data.setRange(at, at + n, _preTable);
+    final x = groups < 65535 ? groups : 65535;
+    _rawStep(_pre, x, (groups + x - 1) ~/ x, [at, count, groups]);
+  }
+
+  /// Fills the step that bins the batches of the group and ends the group.
+  void _closeBinGroup() {
+    final slot = _binSlot;
+    if (slot < 0) return;
+    final batches = _groupBatches, prims = _groupPrims;
+    final n = batches * 8;
+    _groupBatches = 0;
+    final at = _allocData(n);
+    _data.setRange(at, at + n, _binTable);
+    final groups = (prims + 255) >> 8;
+    final x = groups < 65535 ? groups : 65535;
+    _steps[slot * 4 + 1] = x;
+    _steps[slot * 4 + 2] = (groups + x - 1) ~/ x;
+    _params
+      ..[slot * 64] = at
+      ..[slot * 64 + 1] = batches
+      ..[slot * 64 + 2] = prims;
+    _binSlot = -1;
+    _binUsed = 0;
+    _groupBatches = 0;
+    _groupPrims = 0;
   }
 
   int _allocData(int words) {
     final at = _dataLength;
     _dataLength += words;
-    if (_dataLength > _dataWords) throw StateError('data overflow');
+    // the open group of bins still needs room for its table
+    // and the operations of the step, with the next one
+    if (_dataLength + _groupBatches * 8 + (_preCount + 1) * _opWords >
+        _dataWords) {
+      throw StateError('data overflow');
+    }
     return at;
   }
 
+  /// Adds a step after the pending operations. A step is kept free for the
+  /// operations that are still pending at a submit.
   void _step(int kind, int x, int y, List<int> params) {
-    if (_stepCount >= _maxSteps) _submit();
+    if (_stepCount + (_preCount > 0 ? 3 : 2) > _maxSteps) _submit();
+    _flushPre();
+    _rawStep(kind, x, y, params);
+  }
+
+  void _rawStep(int kind, int x, int y, List<int> params) {
     final k = _stepCount++;
     _steps
       ..[k * 4] = kind
@@ -360,7 +581,9 @@ class GsCompute implements GsResidentSink {
   }
 
   void _submit({bool wait = true}) {
-    if (_stepCount <= 1 && _primCount == 0) return;
+    if (_stepCount <= 1 && _primCount == 0 && _preCount == 0) return;
+    _flushPre();
+    _closeBinGroup();
     _steps
       ..[0] = _setup
       ..[1] = (_primCount + 63) >> 6
@@ -389,7 +612,8 @@ class GsCompute implements GsResidentSink {
   // ---- page footprints ----
 
   void _markRect(
-      _Pages set, int psm, int bp, int bw, int x0, int y0, int x1, int y1) {
+      _Pages set, int psm, int bp, int bw, int x0, int y0, int x1, int y1,
+      {bool stamp = false}) {
     final layout = gs.mem.layout(psm);
     final pages = layout.pagesInRow(bw);
     final xb = layout.xBits, yb = layout.yBits;
@@ -399,8 +623,58 @@ class GsCompute implements GsResidentSink {
         final page = base + py * pages + px;
         set.add(page);
         if (spill) set.add(page + 1);
+        if (stamp) {
+          _pageWrite[page & 511] = _memoryWrites;
+          if (spill) _pageWrite[(page + 1) & 511] = _memoryWrites;
+        }
       }
     }
+  }
+
+  /// Adds the blocks that the rectangle of [w] x [h] pixels at [x], [y]
+  /// takes. A block holds a fixed rectangle of pixels of the format, so each
+  /// rectangle that meets the area gives the block at its corner.
+  void _markBlocks(
+      _Blocks set, int psm, int bp, int bw, int x, int y, int w, int h) {
+    final x1 = x + w - 1, y1 = y + h - 1;
+    if (x1 > 2047 || y1 > 2047) {
+      set.fill();
+      return;
+    }
+    final layout = gs.mem.layout(psm);
+    final pages = layout.pagesInRow(bw);
+    final xb = layout.xBits, yb = layout.yBits, shift = layout.unitShift;
+    final cx = shift == 0 ? 3 : 4, cy = shift < 2 ? 3 : 4;
+    final cw = shift == 3 ? 5 : cx;
+    final table = layout.table;
+    final xm = (1 << xb) - 1, ym = (1 << yb) - 1;
+    for (var j = y >> cy; j <= y1 >> cy; j++) {
+      final py = (j << cy) >> yb, iy = (j << cy) & ym;
+      for (var i = x >> cw; i <= x1 >> cw; i++) {
+        final px = (i << cw) >> xb, ix = (i << cw) & xm;
+        final word = table[iy << xb | ix] >> shift;
+        set.add(bp + (py * pages + px) * 32 + (word >> 6));
+      }
+    }
+  }
+
+  /// Whether every page that the rectangle takes is in [set], which
+  /// [_markRect] would add.
+  bool _rectCovered(
+      _Pages set, int psm, int bp, int bw, int x0, int y0, int x1, int y1) {
+    final layout = gs.mem.layout(psm);
+    final pages = layout.pagesInRow(bw);
+    final xb = layout.xBits, yb = layout.yBits;
+    final base = bp >> 5, spill = bp & 31 != 0;
+    for (var py = y0 >> yb; py <= y1 >> yb; py++) {
+      for (var px = x0 >> xb; px <= x1 >> xb; px++) {
+        final page = (base + py * pages + px) & 511;
+        if (!set.has(page) || spill && !set.has((page + 1) & 511)) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   // ---- CLUT versions ----
@@ -417,24 +691,135 @@ class GsCompute implements GsResidentSink {
   final _descriptors = Uint32List(_versions * 512);
   final _groupReads = _Pages(), _pendingReads = _Pages();
 
+  /// Counts the writes to the local memory and the loads of CLUT entries. A
+  /// block load that repeats the last one, with neither between, changes
+  /// nothing: the entries hold the same descriptors of the same memory.
+  int _memoryWrites = 0, _clutSerial = 0;
+  final _pageWrite = Int32List(512);
+
+  /// Counts a write. The stamps are 32 bits, so before they wrap the counts
+  /// start again and the skip of a block load is not taken.
+  void _nextWrite() {
+    if (_memoryWrites == 0x7fffffff) {
+      _pageWrite.fillRange(0, 512, 0);
+      _memoryWrites = 0;
+      _clutSerial++;
+    }
+    _memoryWrites++;
+  }
+  GsClutTable? _skipTable;
+  int _skipKey = -1, _skipStart = 0, _skipCount = 0;
+  int _skipWrites = 0, _skipSerial = 0;
+
+  /// Whether no page of the table was written after the write [since].
+  bool _pagesUnwritten(GsClutTable table, int since) {
+    final pages = table.pages, written = _pageWrite;
+    for (var k = 0; k < table.pageCount; k++) {
+      if (written[pages[k]] > since) return false;
+    }
+    return true;
+  }
+
+  @override
+  void loadClutBlock(int start, int count, int psm, GsClutTable table) {
+    if (identical(table, _skipTable) &&
+        table.key == _skipKey &&
+        start == _skipStart &&
+        count == _skipCount &&
+        _clutSerial == _skipSerial &&
+        _pagesUnwritten(table, _skipWrites)) {
+      return;
+    }
+    if (psm != _clutPsm) {
+      _clutPsm = psm;
+      _clutShift = gs.mem.layout(psm).unitShift + 11;
+    }
+    final pages = table.pages, pageCount = table.pageCount;
+    for (var k = 0; k < pageCount; k++) {
+      if (_batchWrites.has(pages[k])) {
+        // a load that meets the open batch closes it at its entry
+        final index = table.index;
+        for (var i = 0; i < count; i++) {
+          loadClut((start + i) & 511, psm, index[i]);
+        }
+        return;
+      }
+    }
+    final index = table.index;
+    final base = 0x80000000 | psm << 24;
+    final source = _clutSource, current = _curDescriptor;
+    final mark = _pendingMark, stamp = _clutStamp;
+    final generation = _pendingGeneration, group = _group;
+    for (var i = 0; i < count; i++) {
+      final entry = (start + i) & 511;
+      final descriptor = base | index[i];
+      source[entry] = descriptor;
+      current[entry] = descriptor;
+      if (mark[entry] != generation) {
+        mark[entry] = generation;
+        _pendingEntries[_pendingCount++] = entry;
+      }
+      if (stamp[entry] != group) {
+        stamp[entry] = group;
+        _groupEntries[_groupEntryCount++] = entry;
+      }
+    }
+    for (var k = 0; k < pageCount; k++) {
+      _pendingReads.add(pages[k]);
+    }
+    _lastClutPage = (index[count - 1] >> _clutShift) & 511;
+    _lastClutDraws = draws;
+    _lastClutEpoch = _batchEpoch;
+    _skipTable = table;
+    _skipKey = table.key;
+    _skipStart = start;
+    _skipCount = count;
+    _skipWrites = _memoryWrites;
+    _skipSerial = ++_clutSerial;
+  }
+
   @override
   void loadClut(int entry, int psm, int index) {
-    _clutSource[entry] = 0x80000000 | psm << 24 | index;
+    _clutSerial++;
+    final descriptor = 0x80000000 | psm << 24 | index;
+    _clutSource[entry] = descriptor;
+    _curDescriptor[entry] = descriptor;
     if (_pendingMark[entry] != _pendingGeneration) {
       _pendingMark[entry] = _pendingGeneration;
       _pendingEntries[_pendingCount++] = entry;
     }
-    _clutStamp[entry] = _group;
+    if (_clutStamp[entry] != _group) {
+      _clutStamp[entry] = _group;
+      _groupEntries[_groupEntryCount++] = entry;
+    }
     if (psm != _clutPsm) {
       _clutPsm = psm;
       _clutShift = gs.mem.layout(psm).unitShift + 11;
     }
     final page = (index >> _clutShift) & 511;
+    // a load of the page that the last load of the burst took changes no
+    // set: no primitive came between, and the batch is the same
+    if (page == _lastClutPage &&
+        draws == _lastClutDraws &&
+        _batchEpoch == _lastClutEpoch) {
+      return;
+    }
     if (_batchWrites.has(page)) _close(materialize: false);
     _pendingReads.add(page);
+    _lastClutPage = page;
+    _lastClutDraws = draws;
+    _lastClutEpoch = _batchEpoch;
   }
 
   int _clutPsm = -1, _clutShift = 0;
+  int _lastClutPage = -1, _lastClutDraws = -1, _lastClutEpoch = -1;
+
+  /// The descriptors of the entries loaded in the open group, 0 for the
+  /// others, and the list of those entries, so that a version copies the
+  /// descriptors instead of choosing among 512 entries.
+  final _curDescriptor = Uint32List(512);
+  final _groupEntries = Int32List(512);
+  int _groupEntryCount = 0;
 
   void _materialize() {
     if (_pendingCount == 0) return;
@@ -444,27 +829,34 @@ class GsCompute implements GsResidentSink {
       _groupFirst = (_version + 1) & (_versions - 1);
     }
     final at = _groupCount * 512;
-    for (var e = 0; e < 512; e++) {
-      _descriptors[at + e] = _clutStamp[e] == _group ? _clutSource[e] : 0;
-    }
+    _descriptors.setRange(at, at + 512, _curDescriptor);
     _groupCount++;
     _version = (_version + 1) & (_versions - 1);
     _pendingCount = 0;
     _pendingGeneration++;
     _groupReads.addAll(_pendingReads);
     _pendingReads.clear();
+    _lastClutPage = -1;
   }
 
   void _emitGroup() {
     if (_groupCount == 0) return;
     final at = _allocData(_groupCount * 512);
     _data.setRange(at, at + _groupCount * 512, _descriptors);
-    _step(_clut, _groupCount, 1, [_groupFirst, _groupCount, at, _groupBase]);
+    _addPre(_opClut, _groupCount,
+        [_groupFirst, _groupCount, at, _groupBase], reads: _groupReads);
     _groupCount = 0;
     _group++;
+    for (var i = 0; i < _groupEntryCount; i++) {
+      _curDescriptor[_groupEntries[i]] = 0;
+    }
+    _groupEntryCount = 0;
     // loads after the batch stay for the next group
     for (var i = 0; i < _pendingCount; i++) {
-      _clutStamp[_pendingEntries[i]] = _group;
+      final e = _pendingEntries[i];
+      _clutStamp[e] = _group;
+      _curDescriptor[e] = _clutSource[e];
+      _groupEntries[_groupEntryCount++] = e;
     }
     _groupReads.clear();
   }
@@ -472,6 +864,14 @@ class GsCompute implements GsResidentSink {
   // ---- raster batch ----
 
   final _batchWrites = _Pages(), _batchReads = _Pages(), _batchSnap = _Pages();
+
+  /// Changes whenever the page sets of the batch are cleared. A primitive
+  /// that has the same [_key] as the last one of the same epoch, and that
+  /// did not read its own target, adds the same pages and meets the same
+  /// ones, so it joins the batch without the page sets.
+  int _batchEpoch = 0, _fastEpoch = -1;
+  var _key = Int64List(10), _lastKey = Int64List(10);
+  int _lastKeyLength = 0;
   int _batchFirst = 0, _batchCount = 0;
   int _batchFrame = -1, _batchZ = -1;
   bool _batchUsesZ = false;
@@ -479,11 +879,13 @@ class GsCompute implements GsResidentSink {
 
   void _emitBatch() {
     if (_batchCount == 0) return;
+    _batchEpoch++;
     if (_batchSnap.any) {
       final pages = _batchSnap.pages.toList();
       final at = _allocData(pages.length);
       _data.setAll(at, pages);
-      _step(_snapshot, pages.length, 1, [at, pages.length]);
+      _addPre(_opSnapshot, pages.length, [at, pages.length],
+          reads: _batchSnap);
     }
     final frame = _batchFrame, zbuf = _batchZ;
     final fbp = (frame & 0x1ff) * 32, fbw = frame >> 16 & 0x3f;
@@ -494,18 +896,43 @@ class GsCompute implements GsResidentSink {
     // The bins list the primitives of each tile; a batch too large for them
     // makes each tile test all primitives.
     final words = (_batchCount + 31) >> 5;
-    final binned =
-        tilesX * tilesY * (((words + 31) >> 5) + words) <= _binWords;
+    final size = tilesX * tilesY * (((words + 31) >> 5) + words);
+    final binned = size <= _binWords;
+    var binsAt = 0;
     if (binned) {
-      _linearStep(_bin, _batchCount, [
-        _batchFirst, _batchCount, x0, y0, tilesX, tilesY, words, //
-      ]);
+      // the bin step and the raster of the batch stay in one submit
+      // and the table of the group fits in the data with some room left
+      if (_stepCount + 6 > _maxSteps ||
+          _dataLength + (_groupBatches + 1) * 8 + _preCount * _opWords >
+              _dataWords - 4096) {
+        _submit();
+      }
+      if (_binUsed + size > _binWords) _closeBinGroup();
+      if (_binSlot < 0) {
+        // the operations before the batch come first, so the slot is known
+        _flushPre();
+        _binSlot = _stepCount;
+        _rawStep(_bin, 0, 1, [0]);
+      }
+      final e = _groupBatches++ * 8;
+      _binTable
+        ..[e] = _groupPrims
+        ..[e + 1] = _batchFirst
+        ..[e + 2] = _batchCount
+        ..[e + 3] = x0
+        ..[e + 4] = y0
+        ..[e + 5] = tilesX | tilesY << 16
+        ..[e + 6] = words
+        ..[e + 7] = _binUsed;
+      binsAt = _binUsed;
+      _binUsed += size;
+      _groupPrims += _batchCount;
     }
     _step(_raster, tilesX, tilesY, [
       _batchFirst, _batchCount, x0, y0, //
       fbp, gs.mem.layout(fpsm).pagesInRow(fbw), fpsm, _batchUsesZ ? 1 : 0,
       zbp, gs.mem.layout(zpsm).pagesInRow(fbw), zpsm, 0,
-      binned ? 1 : 0, words,
+      binned ? 1 : 0, words, binsAt,
     ]);
     _batchCount = 0;
     _batchWrites.clear();
@@ -527,9 +954,22 @@ class GsCompute implements GsResidentSink {
   final _lastRegs = Int64List(20)..fillRange(0, 20, -1);
   int _stateAt = -1;
 
+  /// the generation, context and attributes of the state at [_stateAt]
+  int _lastGeneration = -1, _lastContext = -1;
+
   int _state(int attrs) {
     final gs = this.gs, last = _lastRegs;
-    final c = gs.contexts[attrs >> 9 & 1];
+    final ci = attrs >> 9 & 1;
+    if (_stateAt >= 0 &&
+        _stateAt + stateWords <= _dataLength &&
+        gs.stateGeneration == _lastGeneration &&
+        ci == _lastContext &&
+        attrs & 0x3f8 == last[18]) {
+      return _stateAt;
+    }
+    final c = gs.contexts[ci];
+    _lastGeneration = gs.stateGeneration;
+    _lastContext = ci;
     if (_stateAt >= 0 &&
         _stateAt + stateWords <= _dataLength &&
         last[0] == c.frame &&
@@ -767,14 +1207,94 @@ class GsCompute implements GsResidentSink {
     final zwrite = c.zbuf >> 32 & 1 == 0;
     final usesZ = zread || zwrite;
     final fbw = frame >> 16 & 0x3f, fpsm = frame >> 24 & 0x3f;
+
+    // the inputs of the page sets
+    final key = _key;
+    key[0] = frame;
+    key[1] = usesZ ? zbuf : -1;
+    key[2] = x0 | y0 << 16 | x1 << 32 | y1 << 48;
+    var keyLength = 3;
+    if (attrs & 0x10 != 0) {
+      key[3] = c.tex0 & 0x3ffffffff;
+      key[4] = c.tex1;
+      key[5] = c.clamp;
+      key[6] = c.miptbp1;
+      key[7] = c.miptbp2;
+      key[8] = attrs & 0x100;
+      // the texel ranges that the footprint takes of the vertices
+      _textureRanges(c, attrs, v);
+      key[9] = _fu0 | _fu1 << 16 | _fw0 << 32 | _fw1 << 48;
+      keyLength = 10;
+    }
+    var fast = _batchCount > 0 &&
+        _fastEpoch == _batchEpoch &&
+        keyLength == _lastKeyLength;
+    if (fast) {
+      final last = _lastKey;
+      for (var k = 0; k < keyLength; k++) {
+        if (key[k] != last[k]) {
+          fast = false;
+          break;
+        }
+      }
+    }
+    if (fast) {
+      _batchCount++;
+      _record(kind, attrs, v, false);
+      return;
+    }
+    // A primitive whose pages the batch holds already adds nothing to the
+    // page sets. Without a snapshot, the batch reads and writes no page
+    // together, so such a primitive meets none of them either.
+    if (_batchCount > 0 &&
+        !_batchSnap.any &&
+        frame == _batchFrame &&
+        !(usesZ && _batchUsesZ && zbuf != _batchZ) &&
+        _rectCovered(
+            _batchWrites, fpsm, (frame & 0x1ff) * 32, fbw, x0, y0, x1, y1) &&
+        (!usesZ ||
+            _rectCovered(_batchWrites, 0x30 | (zbuf >> 24 & 0xf),
+                (zbuf & 0x1ff) * 32, fbw, x0, y0, x1, y1)) &&
+        (attrs & 0x10 == 0 ||
+            _texCovered(key) ||
+            _textureFootprint(c, check: true) && _noteTexCovered(key))) {
+      if (x0 < _bx0) _bx0 = x0;
+      if (y0 < _by0) _by0 = y0;
+      if (x1 > _bx1) _bx1 = x1;
+      if (y1 > _by1) _by1 = y1;
+      if (usesZ) {
+        _batchUsesZ = true;
+        _batchZ = zbuf;
+      }
+      _batchCount++;
+      _fastEpoch = _batchEpoch;
+      _lastKeyLength = keyLength;
+      final swap = _lastKey;
+      _lastKey = key;
+      _key = swap;
+      _record(kind, attrs, v, false);
+      return;
+    }
     _target.clear();
-    _markRect(_target, fpsm, (frame & 0x1ff) * 32, fbw, x0, y0, x1, y1);
+    _nextWrite();
+    _markRect(_target, fpsm, (frame & 0x1ff) * 32, fbw, x0, y0, x1, y1,
+        stamp: true);
     if (usesZ) {
       _markRect(_target, 0x30 | (zbuf >> 24 & 0xf), (zbuf & 0x1ff) * 32, fbw,
-          x0, y0, x1, y1);
+          x0, y0, x1, y1,
+          stamp: true);
     }
     _tex.clear();
-    if (attrs & 0x10 != 0) _textureFootprint(c, attrs, v);
+    if (attrs & 0x10 != 0) {
+      _textureFootprint(c);
+      if (_wholeUsed && _tex.meets(_target)) {
+        // the whole texture meets the target where the texels read may not
+        _textureRanges(c, attrs, v, exact: true);
+        key[9] = _fu0 | _fu1 << 16 | _fw0 << 32 | _fw1 << 48;
+        _tex.clear();
+        _textureFootprint(c);
+      }
+    }
 
     if (_batchCount > 0 &&
         (frame != _batchFrame ||
@@ -808,10 +1328,25 @@ class GsCompute implements GsResidentSink {
       _batchZ = zbuf;
     }
     _batchWrites.addAll(_target);
+    _drawn.addAll(_target);
     _dirty.addAll(_target);
     _batchReads.addAll(_tex);
+    if (attrs & 0x10 != 0) _noteTexCovered(key);
     _batchCount++;
+    if (snap) {
+      _fastEpoch = -1;
+    } else {
+      _fastEpoch = _batchEpoch;
+      _lastKeyLength = keyLength;
+      final swap = _lastKey;
+      _lastKey = key;
+      _key = swap;
+    }
+    _record(kind, attrs, v, snap);
+  }
 
+  /// Adds the primitive to the open batch.
+  void _record(int kind, int attrs, List<GsVertex> v, bool snap) {
     if (_primCount >= _maxPrims) throw StateError('too many primitives');
     final o = _primCount++ * primWords;
     final p = _prims;
@@ -834,9 +1369,110 @@ class GsCompute implements GsResidentSink {
     }
   }
 
-  void _textureFootprint(GsContext c, int attrs, List<GsVertex> v) {
+  /// the texel ranges of level 0 that the primitive reads, from
+  /// [_textureRanges]
+  int _fu0 = 0, _fu1 = 0, _fw0 = 0, _fw1 = 0;
+
+  /// whether [_textureRanges] took the whole texture
+  bool _wholeUsed = false;
+
+  // The pages of the whole texture of the texture states seen lately, with
+  // the texel ranges that take all of it. A state is the words that the
+  // footprint depends on; a texture of more than [_wholeLimit] pages is not
+  // taken whole.
+  static const _wholeEntries = 32, _wholeLimit = 64;
+  final _wholeKeys = Int64List(_wholeEntries * 5);
+  final _wholeRect = Int32List(_wholeEntries * 4);
+  final _wholeValid = List<bool>.filled(_wholeEntries, false);
+  final _wholeSmall = List<bool>.filled(_wholeEntries, false);
+  final _wholePages = List<_Pages>.generate(_wholeEntries, (_) => _Pages());
+
+  int _wholeEntry(GsContext c, int t0, int t1, int cl, int tw, int th, int wms,
+      int wmt, int minu, int maxu, int minv, int maxv) {
+    final k0 = t0 & 0x3ffffffff, k1 = t1 & 0x3fc, k2 = cl & 0xfffffffffff;
+    final k3 = c.miptbp1, k4 = c.miptbp2;
+    var h = k0 ^ k1 * 7 ^ k2 * 31 ^ k3 * 17 ^ k4 * 13;
+    h ^= h >>> 15 ^ h >>> 31;
+    final e = h & (_wholeEntries - 1), at = e * 5;
+    final keys = _wholeKeys;
+    if (_wholeValid[e] &&
+        keys[at] == k0 &&
+        keys[at + 1] == k1 &&
+        keys[at + 2] == k2 &&
+        keys[at + 3] == k3 &&
+        keys[at + 4] == k4) {
+      return e;
+    }
+    keys[at] = k0;
+    keys[at + 1] = k1;
+    keys[at + 2] = k2;
+    keys[at + 3] = k3;
+    keys[at + 4] = k4;
+    _wholeValid[e] = true;
+    final (u0, u1) = _range(-1, 1 << 20, wms, tw, minu, maxu);
+    final (w0, w1) = _range(-1, 1 << 20, wmt, th, minv, maxv);
+    _wholeRect[e * 4] = u0;
+    _wholeRect[e * 4 + 1] = u1;
+    _wholeRect[e * 4 + 2] = w0;
+    _wholeRect[e * 4 + 3] = w1;
+    final saved0 = _fu0, saved1 = _fu1, saved2 = _fw0, saved3 = _fw1;
+    _fu0 = u0;
+    _fu1 = u1;
+    _fw0 = w0;
+    _fw1 = w1;
+    _tex.clear();
+    _textureFootprint(c);
+    final pages = _wholePages[e];
+    pages.clear();
+    pages.addAll(_tex);
+    _tex.clear();
+    var count = 0;
+    for (var i = 0; i < 16; i++) {
+      var w = pages.bits[i];
+      while (w != 0) {
+        w &= w - 1;
+        count++;
+      }
+    }
+    _wholeSmall[e] = count <= _wholeLimit;
+    _fu0 = saved0;
+    _fu1 = saved1;
+    _fw0 = saved2;
+    _fw1 = saved3;
+    return e;
+  }
+
+  // the texture words of the last footprint that [_batchReads] holds, and
+  // the batch it was found in
+  int _covEpoch = -1;
+  final _covKey = Int64List(7);
+
+  bool _texCovered(List<int> key) {
+    if (_covEpoch != _batchEpoch) return false;
+    for (var k = 0; k < 7; k++) {
+      if (_covKey[k] != key[3 + k]) return false;
+    }
+    return true;
+  }
+
+  bool _noteTexCovered(List<int> key) {
+    _covEpoch = _batchEpoch;
+    for (var k = 0; k < 7; k++) {
+      _covKey[k] = key[3 + k];
+    }
+    return true;
+  }
+
+  /// Sets the texel ranges of level 0 that a textured primitive reads, from
+  /// its texel coordinates. A texture with mipmaps, or ST coordinates that
+  /// are not all positive in Q, takes the whole texture. Without a
+  /// mipmap, the texel of a pixel lies between those of the vertices (the
+  /// ratio S / Q of a linear S and a positive linear Q does too), and two
+  /// texels more cover the taps of the bilinear filter and the rounding of
+  /// the GPU.
+  void _textureRanges(GsContext c, int attrs, List<GsVertex> v,
+      {bool exact = false}) {
     final t0 = c.tex0, t1 = c.tex1;
-    final tbp = t0 & 0x3fff, tbw = t0 >> 14 & 0x3f, tpsm = t0 >> 20 & 0x3f;
     final tw = (t0 >> 26 & 15) < 10 ? t0 >> 26 & 15 : 10;
     final th = (t0 >> 30 & 15) < 10 ? t0 >> 30 & 15 : 10;
     final cl = c.clamp;
@@ -847,24 +1483,94 @@ class GsCompute implements GsResidentSink {
     final mmin = t1 >> 6 & 7;
     final mipmap =
         (mmin == 1 || mmin >= 4) != (t1 >> 5 & 1 != 0) || mxl > 0 && mmin >= 2;
-    // texel ranges of level 0
-    var u0 = 0, u1 = (1 << tw) - 1, w0 = 0, w1 = (1 << th) - 1;
-    if (attrs & 0x100 != 0 && !mipmap) {
-      var lo = v[0].u, hi = lo, vlo = v[0].v, vhi = vlo;
-      for (final w in v) {
-        if (w.u < lo) lo = w.u;
-        if (w.u > hi) hi = w.u;
-        if (w.v < vlo) vlo = w.v;
-        if (w.v > vhi) vhi = w.v;
+    if (!exact) {
+      // A texture that no draw wrote is taken whole: its pages are the same
+      // for every primitive, which skips the texel ranges of the vertices.
+      final e = _wholeEntry(c, t0, t1, cl, tw, th, wms, wmt, minu, maxu, minv,
+          maxv);
+      if (_wholeSmall[e] && !_wholePages[e].meets(_drawn)) {
+        _fu0 = _wholeRect[e * 4];
+        _fu1 = _wholeRect[e * 4 + 1];
+        _fw0 = _wholeRect[e * 4 + 2];
+        _fw1 = _wholeRect[e * 4 + 3];
+        _wholeUsed = true;
+        return;
       }
-      (u0, u1) = _range((lo >> 4) - 1, (hi >> 4) + 1, wms, tw, minu, maxu);
-      (w0, w1) = _range((vlo >> 4) - 1, (vhi >> 4) + 1, wmt, th, minv, maxv);
-    } else {
-      (u0, u1) = _range(-1, 1 << 20, wms, tw, minu, maxu);
-      (w0, w1) = _range(-1, 1 << 20, wmt, th, minv, maxv);
     }
-    _markRect(_tex, tpsm, tbp, tbw, u0, w0, u1, w1);
-    if (!mipmap || mxl == 0) return;
+    _wholeUsed = false;
+    var ulo = -1, uhi = 1 << 20, vlo = -1, vhi = 1 << 20;
+    if (!mipmap) {
+      if (attrs & 0x100 != 0) {
+        ulo = uhi = v[0].u;
+        vlo = vhi = v[0].v;
+        for (var k = 1; k < v.length; k++) {
+          final w = v[k];
+          if (w.u < ulo) ulo = w.u;
+          if (w.u > uhi) uhi = w.u;
+          if (w.v < vlo) vlo = w.v;
+          if (w.v > vhi) vhi = w.v;
+        }
+        ulo = (ulo >> 4) - 1;
+        uhi = (uhi >> 4) + 1;
+        vlo = (vlo >> 4) - 1;
+        vhi = (vhi >> 4) + 1;
+      } else {
+        // a line or a sprite may take the Q of another vertex than its S
+        final pairs = v.length > 1;
+        final su = (1 << tw).toDouble(), sv = (1 << th).toDouble();
+        var umin = double.infinity, umax = -double.infinity;
+        var tmin = double.infinity, tmax = -double.infinity;
+        var ok = true;
+        for (var k = 0; k < v.length && ok; k++) {
+          for (var j = pairs ? 0 : k; j < (pairs ? v.length : k + 1); j++) {
+            final q = v[j].q;
+            final u = v[k].s / q * su, t = v[k].t / q * sv;
+            if (!(q > 0 && u < 1e8 && u > -1e8 && t < 1e8 && t > -1e8)) {
+              ok = false;
+              break;
+            }
+            if (u < umin) umin = u;
+            if (u > umax) umax = u;
+            if (t < tmin) tmin = t;
+            if (t > tmax) tmax = t;
+          }
+        }
+        if (ok) {
+          ulo = umin.floor() - 2;
+          uhi = umax.floor() + 2;
+          vlo = tmin.floor() - 2;
+          vhi = tmax.floor() + 2;
+        }
+      }
+    }
+    final (u0, u1) = _range(ulo, uhi, wms, tw, minu, maxu);
+    final (w0, w1) = _range(vlo, vhi, wmt, th, minv, maxv);
+    _fu0 = u0;
+    _fu1 = u1;
+    _fw0 = w0;
+    _fw1 = w1;
+  }
+
+  /// Adds the pages that the texture of the primitive takes to [_tex], or
+  /// with [check] only tells whether [_batchReads] holds all of them.
+  bool _textureFootprint(GsContext c, {bool check = false}) {
+    final t0 = c.tex0, t1 = c.tex1;
+    final tbp = t0 & 0x3fff, tbw = t0 >> 14 & 0x3f, tpsm = t0 >> 20 & 0x3f;
+    final tw = (t0 >> 26 & 15) < 10 ? t0 >> 26 & 15 : 10;
+    final th = (t0 >> 30 & 15) < 10 ? t0 >> 30 & 15 : 10;
+    final mxl = (t1 >> 2 & 7) < 6 ? t1 >> 2 & 7 : 6;
+    final mmin = t1 >> 6 & 7;
+    final mipmap =
+        (mmin == 1 || mmin >= 4) != (t1 >> 5 & 1 != 0) || mxl > 0 && mmin >= 2;
+    // the texel ranges of level 0 from [_textureRanges]
+    if (check) {
+      if (!_rectCovered(_batchReads, tpsm, tbp, tbw, _fu0, _fw0, _fu1, _fw1)) {
+        return false;
+      }
+    } else {
+      _markRect(_tex, tpsm, tbp, tbw, _fu0, _fw0, _fu1, _fw1);
+    }
+    if (!mipmap || mxl == 0) return true;
     final auto = t1 >> 9 & 1 != 0;
     var bp = tbp, w = tbw, lw = tw, lh = th;
     for (var n = 1; n <= mxl; n++) {
@@ -880,8 +1586,16 @@ class GsCompute implements GsResidentSink {
         bp = f & 0x3fff;
         w = f >> 14 & 0x3f;
       }
-      _markRect(_tex, tpsm, bp, w, 0, 0, (1 << lw) - 1, (1 << lh) - 1);
+      if (check) {
+        if (!_rectCovered(
+            _batchReads, tpsm, bp, w, 0, 0, (1 << lw) - 1, (1 << lh) - 1)) {
+          return false;
+        }
+      } else {
+        _markRect(_tex, tpsm, bp, w, 0, 0, (1 << lw) - 1, (1 << lh) - 1);
+      }
     }
+    return true;
   }
 
   /// the texels a range [lo, hi] reads with wrap [mode]
@@ -943,6 +1657,24 @@ class GsCompute implements GsResidentSink {
     return true;
   }
 
+  @override
+  bool uploadWords(Uint32List src, int start, int words) {
+    if (!_uploading) {
+      _count(unsupported, 'upload word without a transfer');
+      return true;
+    }
+    final left = _uploadWords - _uploadReceived;
+    final n = words < left ? words : left;
+    _data.setRange(_uploadAt + _uploadReceived,
+        _uploadAt + _uploadReceived + n, src, start);
+    _uploadReceived += n;
+    if (_uploadReceived < _uploadWords) return false;
+    _endUpload();
+    return true;
+  }
+
+  final _uploadBlocks = _Blocks();
+
   void _endUpload() {
     _uploading = false;
     final pixels = (_uploadReceived * 32) ~/ _uploadBits;
@@ -954,10 +1686,13 @@ class GsCompute implements GsResidentSink {
     _markWrapped(writes, _uploadPsm, _uploadBp, _uploadBw, _uploadX, _uploadY,
         _uploadW, rows);
     _beforeWrite(writes, null);
-    _linearStep(_upload, n, [
+    final blocks = _uploadBlocks..clear();
+    _markBlocks(blocks, _uploadPsm, _uploadBp, _uploadBw, _uploadX, _uploadY,
+        _uploadW, rows);
+    _addPre(_opUpload, (n + 255) >> 8, [
       _uploadPsm, _uploadBp, _uploadBw, _uploadX | _uploadY << 16, //
       _uploadW, n, _uploadAt, _uploadBits,
-    ]);
+    ], writes: writes, blocks: blocks);
     if (n < total) _count(unsupported, 'partial upload');
   }
 
@@ -972,6 +1707,10 @@ class GsCompute implements GsResidentSink {
   /// that touches those pages.
   void _beforeWrite(_Pages writes, _Pages? reads) {
     _dirty.addAll(writes);
+    _nextWrite();
+    for (final page in writes.pages) {
+      _pageWrite[page] = _memoryWrites;
+    }
     if (writes.meets(_batchReads) ||
         writes.meets(_batchWrites) ||
         writes.meets(_groupReads) ||
@@ -998,7 +1737,7 @@ class GsCompute implements GsResidentSink {
     final pages = reads.pages.toList();
     final at = _allocData(pages.length);
     _data.setAll(at, pages);
-    _step(_snapshot, pages.length, 1, [at, pages.length]);
+    _addPre(_opSnapshot, pages.length, [at, pages.length], reads: reads);
     _linearStep(_copy, w * h, [
       spsm, sbp, sbw, sx | sy << 16, //
       dpsm, dbp, dbw, dx | dy << 16,
@@ -1033,8 +1772,29 @@ class GsCompute implements GsResidentSink {
   @override
   void vblank(int field) {
     _close(materialize: true);
+    _drawn.clear();
+    final scan = this.scan;
+    this.scan = null;
+    final scanned = gpuDisplay && scan != null && _scannable(scan);
+    if (scanned) {
+      final flags = (scan.interlaced && !scan.consecutive ? 1 : 0) |
+          (scan.interlaced ? 2 : 0);
+      final pages = gs.mem.layout(scan.psm).pagesInRow(scan.bw);
+      _linearStep(_display, scan.width * scan.height, [
+        scan.psm, scan.bp, pages, scan.x | scan.y << 16, //
+        scan.width, scan.height, flags, field,
+        scan.magv + 1,
+      ]);
+    }
     _submit(wait: false);
     _dropPrefetch();
+    if (scanned) {
+      // the frame buffer pages stay dirty for the next copy of the memory
+      _fetchLast = -1;
+      _scanLength = scan.width * scan.height;
+      _program.prefetch(_snapBinding, 0, _scanLength * 4);
+      return;
+    }
     final area = gs.displayArea;
     final shown = _Pages();
     if (area != null) {

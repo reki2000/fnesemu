@@ -74,6 +74,9 @@ class R5900 {
   int get fcr31 => _fpuControl[1];
   set fcr31(int value) => _fpuControl[1] = value;
 
+  /// Byte view of [gpr] for lane-wise MMI accesses without per-call allocation.
+  late final ByteData gprBytes = ByteData.sublistView(gpr);
+
   /// elapsed clocks
   int clocks = 0;
 

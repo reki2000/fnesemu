@@ -1,8 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:fnesemu_core/src/components/sh2/jit/jit.dart';
-import 'package:fnesemu_core/src/components/sh2/jit/translator.dart';
-import 'package:fnesemu_core/src/core.dart';
 import 'package:fnesemu_core/src/core/md/md.dart';
 import 'package:fnesemu_core/src/core/n64/n64.dart';
 import 'package:fnesemu_core/src/core/ps/ps.dart';
@@ -16,7 +13,7 @@ import '../tool/headless/jit_metrics.dart';
 void main() {
 
   test('each core supplies runtime metadata in CPU order', () {
-    final ps = Ps(), n64 = N64(), ss = Ss(jit: true);
+    final ps = Ps(jit: true), n64 = N64(jit: true), ss = Ss(jit: true);
     final md = Md(expansionBoot: true, sh2Jit: true);
     for (final core in [ps, n64, ss, md]) {
       addTearDown(core.dispose);
@@ -32,7 +29,4 @@ void main() {
     expect(ss.jitDiagnostics.first.instructionBytes, 2);
     expect(md.jitDiagnostics.first.instructionBytes, 2);
   }, skip: JitRuntime.nativeSupported ? false : 'No compiled backend');
-
-  for (final enabled in [false, true]) {
-  }
 }

@@ -1,6 +1,4 @@
 import 'package:fnesemu_core/src/core/pce/component/bus.dart';
-import 'package:fnesemu_core/src/core/pce/component/cpu.dart';
-import 'package:fnesemu_core/src/core/pce/component/pic.dart';
 import 'package:fnesemu_core/src/core/pce/component/timer.dart';
 import 'package:test/test.dart';
 

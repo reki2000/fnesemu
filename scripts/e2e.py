@@ -39,7 +39,7 @@ Layout of a root:
 A case with slow = true (minutes long) runs only with --slow.
 
 input gives the button presses as one line, read by the headless runner with a cursor at frame 0
-(packages/fnesemu_core/tool/input_sequence.dart):
+(packages/fnesemu_core/lib/src/input_sequence.dart):
   @F          moves the cursor to frame F (not before the cursor)
   _N          moves the cursor N frames on
   B / B:N     holds button B for the default length / N frames and moves the cursor by it
@@ -567,7 +567,7 @@ def buttons(a):
 
 
 def quote_button(name: str) -> str:
-    """The name as written in a sequence (the rule of quoteButton in tool/input_sequence.dart)."""
+    """The name as written in a sequence (the rule of quoteButton in lib/src/input_sequence.dart)."""
     return f'"{name}"' if any(c in '@_:+[]*()|" \t\n\r' for c in name) else name
 
 
@@ -580,6 +580,8 @@ def session_start(a):
     cmd = case.base_command(compile_headless(), "serve") + ["--port", "0"]
     if a.load_state:
         cmd += ["--load-state", str(Path(a.load_state).resolve())]
+    if a.gpu:
+        cmd += ["--gpu"]
     subprocess.Popen(cmd, cwd=CORE_PKG, stdout=open(log, "w"), stderr=subprocess.STDOUT,
                      start_new_session=True)
     text = ""
@@ -788,6 +790,7 @@ def main(argv=None):
     p = session.add_parser("start", help="start the session of a case", parents=[common])
     p.add_argument("case")
     p.add_argument("--load-state", help="start from a state saved by session save or run --save-state")
+    p.add_argument("--gpu", action="store_true", help="run the video chips on the compute GPU, as the app does")
     p.set_defaults(func=session_start)
     p = session.add_parser("step", help="advance the session by FRAMES frames from the current frame", parents=[common])
     p.add_argument("frames", type=int, metavar="FRAMES", help="the number of frames to run, not a target frame")

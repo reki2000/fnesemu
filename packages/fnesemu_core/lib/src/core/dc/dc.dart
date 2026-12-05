@@ -12,6 +12,7 @@ import '../../state.dart';
 import '../../types.dart';
 import '../../util/disasm.dart';
 import '../../util/int.dart';
+import '../../util/jit_adapter.dart';
 import '../../util/register_dump.dart';
 import '../../video_debug.dart';
 import 'aica.dart';
@@ -34,7 +35,8 @@ class Dc extends Core {
   /// [jit] compiles SH-4 code when the host supports it.
   Dc(
       {this.bootBringUp = const bool.fromEnvironment('DC_BOOT_BRINGUP'),
-      bool jit = const bool.fromEnvironment('DC_JIT', defaultValue: true)})
+      bool jit = const bool.fromEnvironment('DC_JIT',
+          defaultValue: defaultCoreJit)})
       : _jits = _createJits(jit) {
     try {
       bus.onDeviceAccess = _syncDevices;
@@ -98,8 +100,6 @@ class Dc extends Core {
   static const programAddress = 0x8c010000;
   static const programOffset = 0x10000;
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => 200000000;
@@ -340,6 +340,9 @@ class Dc extends Core {
   }
 
   @override
+  int get stateMedia => _stateMedia;
+
+  @override
   Uint8List saveState() {
     if (_systemResetRequested) {
       throw const StateMismatch('DC system reset awaits execution boundary');
@@ -349,7 +352,8 @@ class Dc extends Core {
           'DC state requires a BIOS or diagnostic program');
     }
     final processor = cpu;
-    final writer = StateWriter('dc', _stateVersion, _stateMedia);
+    final writer = StateWriter('dc', _stateVersion, _stateMedia,
+        frame: elapsedFrames);
     writer.section('dc.core');
     writer.ints([_clocks, _pendingClocks]);
     writer.boolean(stopReason != null);

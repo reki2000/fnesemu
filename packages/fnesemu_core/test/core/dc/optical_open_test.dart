@@ -1,5 +1,4 @@
 import 'package:fnesemu_core/src/cdrom_drive.dart';
-import 'package:fnesemu_core/src/core/dc/bus.dart';
 import 'package:fnesemu_core/src/core/dc/optical_drive.dart';
 import 'package:test/test.dart';
 

@@ -22,7 +22,7 @@ class Vdc {
         "i:${enableRasterCompareIrq ? 's' : '-'}${enableVBlank ? 'v' : '-'}${enalbeSpriteCollision ? 'c' : '-'}${enableSpriteOverflow ? 'o' : '-'}";
     final bg =
         "bg:${hSize}x$vSize ${bgWidthMask + 1}x${bgHeightMask + 1} ${enableBg ? 'b' : '-'}${enableSprite ? 's' : '-'}";
-    final line = "l:$scanLine,${bgRenderLine} f:${VdcRenderer.frames}";
+    final line = "l:$scanLine,$bgRenderLine f:${VdcRenderer.frames}";
     return "vdc: $regs $bg $scr $flags $line";
   }
 

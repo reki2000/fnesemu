@@ -14,7 +14,7 @@ final _log = DebugLog('pce.cpu');
 typedef Flags = Cpu6502Flags;
 
 class Regs extends Cpu6502Regs {
-  List<int> mpr = List<int>.filled(8, 0);
+  final mpr = Int32List(8);
   final mprAddress = Int32List(8); // mpr << 13
 }
 

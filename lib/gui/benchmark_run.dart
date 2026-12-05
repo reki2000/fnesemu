@@ -49,34 +49,35 @@ class _BenchmarkRun {
   Future<BenchResult> _scene(BenchScene scene, String label) async {
     final system = CoreFactory.systemOrNull(scene.core);
     if (system == null) return BenchResult(scene, error: 'unknown core');
-    final state = await archive.read(scene.state);
-    final media = StateHeader.of(state).media;
-    final bios = [for (final b in scene.bios) await archive.read(b)];
+    final media = await BenchSceneMedia.read(scene, archive);
+    final bios = media.bios;
     await _registerBios(system, scene, bios);
     final drive = page._drive;
-    if (scene.disc case final disc?) {
-      if (archive.names.contains(disc)) {
-        final benchDrive = BenchDisc.decode(await archive.read(disc)).openDrive();
-        await drive.insert();
-        await _controller.init(system.id, bios: bios, drive: benchDrive);
-      } else if (!await _loadDisc(system, bios, disc, media)) {
+    if (media.drive case final benchDrive?) {
+      await drive.insert();
+      await _controller.init(system.id, bios: bios, drive: benchDrive);
+    } else if (media.missingDisc case final disc?) {
+      if (!await _loadDisc(system, bios, disc, media.media)) {
         return BenchResult(scene, error: 'disc not found');
       }
     } else {
       Uint8List? rom;
-      if (scene.rom case final name?) {
-        (rom, _) = unpackRom(await archive.read(name), name);
+      if ((scene.rom, media.rom) case (final name?, final bytes?)) {
+        (rom, _) = isZip(name)
+            ? await compute(_unpackRomTask, (bytes, name))
+            : unpackRom(bytes, name);
       }
       await drive.insert();
       await _controller.init(system.id, rom: rom, bios: bios, drive: drive);
     }
     drive.clearPendingWait();
-    await _controller.loadState(state);
+    await _controller.loadState(media.state);
     if (_cancelled) return BenchResult(scene, error: 'cancelled');
     onStatus('$label: warmup');
     final timing = await _controller.benchmark(
         warmup: scene.warmup,
         measure: scene.measure,
+        input: scene.input,
         onProgress: (frames) {
           if (frames % 10 == 0) onStatus('$label: $frames/${scene.measure}');
         });
@@ -179,3 +180,6 @@ class _BenchmarkRun {
     ];
   }
 }
+
+(Uint8List, String) _unpackRomTask((Uint8List, String) args) =>
+    unpackRom(args.$1, args.$2);

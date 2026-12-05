@@ -41,8 +41,6 @@ class Gb extends Core {
 
   static const clockHz = 4194304;
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => clockHz;
@@ -140,9 +138,13 @@ class Gb extends Core {
   }
 
   @override
+  int get stateMedia => _stateMedia;
+
+  @override
   Uint8List saveState() {
     _requireRom();
-    final w = StateWriter('gb', _stateVersion, _stateMedia);
+    final w = StateWriter('gb', _stateVersion, _stateMedia,
+        frame: elapsedFrames);
     w.section('gb');
     w.int32(_nextScanlineClocks);
     bus.saveState(w);

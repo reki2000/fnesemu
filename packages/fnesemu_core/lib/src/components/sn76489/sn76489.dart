@@ -16,12 +16,6 @@ class Tone {
   bool _high = false;
   double _vol = 0;
 
-  Float32List render(int samples) {
-    final buf = Float32List(samples);
-    renderTo(buf, samples);
-    return buf;
-  }
-
   /// renders [samples] samples into the head of [buf]
   void renderTo(Float32List buf, int samples) {
     if (freq == 0 || freq == 1) {
@@ -74,12 +68,6 @@ class Noise {
   int _freq = 0;
   double _vol = 0;
 
-  Float32List render(int samples) {
-    final buf = Float32List(samples);
-    renderTo(buf, samples);
-    return buf;
-  }
-
   /// renders [samples] samples into the head of [buf]
   void renderTo(Float32List buf, int samples) {
     for (int i = 0; i < samples; i++) {
@@ -123,8 +111,6 @@ class Sn76489 {
   Sn76489({bool lfsr15 = false}) {
     noise.lfsr15 = lfsr15;
   }
-
-  Float32List get audioBuffer => Float32List(1000);
 
   int read8() {
     return 0;
@@ -222,22 +208,30 @@ class Sn76489 {
       _wave2 = Float32List(samples);
       _wave3 = Float32List(samples);
     }
-    final waves = [_wave0, _wave1, _wave2, _wave3];
+    final wave0 = _wave0, wave1 = _wave1, wave2 = _wave2, wave3 = _wave3;
 
-    tones[0].renderTo(waves[0], samples);
-    tones[1].renderTo(waves[1], samples);
-    tones[2].renderTo(waves[2], samples);
-    noise.renderTo(waves[3], samples);
+    tones[0].renderTo(wave0, samples);
+    tones[1].renderTo(wave1, samples);
+    tones[2].renderTo(wave2, samples);
+    noise.renderTo(wave3, samples);
 
-    final right = [for (var ch = 0; ch < 4; ch++) stereo >> ch & 1];
-    final left = [for (var ch = 0; ch < 4; ch++) stereo >> (ch + 4) & 1];
+    final st = stereo;
+    final r0 = st & 0x01 != 0, r1 = st & 0x02 != 0;
+    final r2 = st & 0x04 != 0, r3 = st & 0x08 != 0;
+    final l0 = st & 0x10 != 0, l1 = st & 0x20 != 0;
+    final l2 = st & 0x40 != 0, l3 = st & 0x80 != 0;
     for (int i = 0; i < samples; i++) {
+      // sum in channel order, so the result is the same as a loop over them
+      final v0 = wave0[i], v1 = wave1[i], v2 = wave2[i], v3 = wave3[i];
       var l = 0.0, r = 0.0;
-      for (var ch = 0; ch < 4; ch++) {
-        final v = waves[ch][i];
-        if (left[ch] != 0) l += v;
-        if (right[ch] != 0) r += v;
-      }
+      if (l0) l += v0;
+      if (r0) r += v0;
+      if (l1) l += v1;
+      if (r1) r += v1;
+      if (l2) l += v2;
+      if (r2) r += v2;
+      if (l3) l += v3;
+      if (r3) r += v3;
       out[offset + i * 2] = l / 4;
       out[offset + i * 2 + 1] = r / 4;
     }

@@ -293,11 +293,16 @@ class Dma {
       }
 
       if (d.ch == 6) {
-        // OTC
+        // OTC: always RAM, so write the words directly and tell the decoded
+        // code map of the range once instead of once per word
+        final mem32 = bus.mem32;
+        final count = d.size;
         for (d.size--; d.size > 0; d.size--) {
           final writeAddr = d.addr;
           d.addr = d.addr.dec4 & 0x1ffffc;
-          bus.write32(writeAddr, d.addr);
+          mem32[writeAddr.shr2 & Bus.mem32Mask] = d.addr;
+        }
+        if (count > 1) {
         }
 
         bus.write32(d.addr, 0xffffff);

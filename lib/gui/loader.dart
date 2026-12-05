@@ -22,10 +22,13 @@ Future<List<(Uint8List, String)>?> _pickFiles(
   return [for (final file in files) await _readPicked(file)];
 }
 
+/// the start of a local file path: '/...' or 'C:\\...'
+final _localPathPattern = RegExp(r'/|[A-Za-z]:\\');
+
 /// the directory of a local file path ('/...' or 'C:\\...'), or null for
 /// other restore keys (content uris, bookmarks) and the web
 String? _localDirectoryOf(String? path) {
-  if (path == null || !path.startsWith(RegExp(r'/|[A-Za-z]:\\'))) {
+  if (path == null || !path.startsWith(_localPathPattern)) {
     return null;
   }
   final i = path.lastIndexOf(RegExp(r'[/\\]'));
@@ -34,7 +37,7 @@ String? _localDirectoryOf(String? path) {
 
 /// a local directory path, or null (content uris, bookmarks, the web)
 String? _localPath(String? path) =>
-    path != null && path.startsWith(RegExp(r'/|[A-Za-z]:\\')) ? path : null;
+    path != null && path.startsWith(_localPathPattern) ? path : null;
 
 Future<(Uint8List, String)> _readPicked(RandomReadFile file) async {
   try {

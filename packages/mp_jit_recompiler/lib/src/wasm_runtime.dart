@@ -194,15 +194,15 @@ final class _WasmRuntime extends JitRuntime
     }
   });
   final _hostOffsets = Map<Uint8List, int>.identity();
-  final _keys = <(int, int), int>{};
+  final _keys = <int, int>{};
 
   /// the function and the code guards of each installed block that has some
-  final _guarded = <(int, int), (JSFunction, List<IrGuard>)>{};
+  final _guarded = <int, (JSFunction, List<IrGuard>)>{};
 
   /// older versions of blocks by key, newest last
-  final _retired = <(int, int), List<(JSFunction, List<IrGuard>)>>{};
+  final _retired = <int, List<(JSFunction, List<IrGuard>)>>{};
   static const _retiredVersions = 4;
-  final _blocks = <(int, int), int>{};
+  final _blocks = <int, int>{};
   final _helpers = <JSFunction>[];
   late final JSObject _env, _imports;
   late final JSFunction _readFn, _writeFn;
@@ -361,8 +361,31 @@ final class _WasmRuntime extends JitRuntime
     return _helpers.length - 1;
   }
 
+  (int, int)? get _localAddress {
+    final bytes = localMemory;
+    return bytes == null ? null : (_hostOffsets[bytes]!, bytes.length - 1);
+  }
+
   @override
-  int slotFor(int pc, int tag) => _keys.putIfAbsent((pc, tag), () {
+  int addFunction(IrBlock function, JitHelper fallback) {
+    _checkAlive();
+    checkBlock(function);
+    final bytes =
+        WasmBackend.compile(optimizeIrBlock(function), this,
+            function: true, localMemory: _localAddress);
+    // Another Wasm function as an import is called directly, without
+    // leaving Wasm as a host helper does.
+    final fn = _instantiate(bytes);
+    _helpers.add(fn);
+    _env['f${_helpers.length + 1}'] = fn;
+    if (_profileFn case final profile?) {
+      _env['f${_helpers.length + 2}'] = profile;
+    }
+    return _helpers.length - 1;
+  }
+
+  @override
+  int slotFor(int pc, int tag) => _keys.putIfAbsent(jitKey(pc, tag), () {
         if (_slotCount >= _maxSlots) {
           throw StateError('Wasm JIT link slots exhausted');
         }
@@ -372,7 +395,7 @@ final class _WasmRuntime extends JitRuntime
       });
 
   @override
-  bool contains(int pc, int tag) => _blocks.containsKey((pc, tag));
+  bool contains(int pc, int tag) => _blocks.containsKey(jitKey(pc, tag));
 
   @override
   int installBlock(IrBlock block) {
@@ -381,9 +404,9 @@ final class _WasmRuntime extends JitRuntime
     block = optimizeIrBlock(block);
     if (_blocks.length >= _maxBlocks || _slotCount >= _maxSlots - 3) clear();
     final slot = slotFor(block.pc, block.tag);
-    final bytes = WasmBackend.compile(block, this);
+    final bytes = WasmBackend.compile(block, this, localMemory: _localAddress);
     final function = _instantiate(bytes);
-    final key = (block.pc, block.tag);
+    final key = jitKey(block.pc, block.tag);
     if (block.guards.isEmpty) {
       _guarded.remove(key);
     } else {
@@ -393,20 +416,32 @@ final class _WasmRuntime extends JitRuntime
     return bytes.length;
   }
 
+  void _writeDyn(int pc, int tag, int slot) {
+    final d = WasmBackend.dynIndex(pc, tag) * 3;
+    if (_dynWords[d] != pc || _dynWords[d + 1] != tag) {
+      final prevSlot = _dynWords[d + 2];
+      if (prevSlot != 0) {
+        _dynWords[d + 3] = _dynWords[d];
+        _dynWords[d + 4] = _dynWords[d + 1];
+        _dynWords[d + 5] = prevSlot;
+      }
+      _dynWords[d] = pc;
+      _dynWords[d + 1] = tag;
+    }
+    _dynWords[d + 2] = slot;
+  }
+
   void _publish(int pc, int tag, int slot, JSFunction function) {
     _table.set(slot, function);
     _slotWords[slot] = slot;
-    _blocks[(pc, tag)] = slot;
-    final d = WasmBackend.dynIndex(pc, tag) * 3;
-    _dynWords[d] = pc;
-    _dynWords[d + 1] = tag;
-    _dynWords[d + 2] = slot;
+    _blocks[jitKey(pc, tag)] = slot;
+    _writeDyn(pc, tag, slot);
   }
 
   @override
   bool restore(int pc, int tag) {
     if (_retired.isEmpty) return false;
-    final key = (pc, tag);
+    final key = jitKey(pc, tag);
     final versions = _retired[key];
     if (versions == null || _blocks.containsKey(key)) return false;
     for (var i = versions.length - 1; i >= 0; i--) {
@@ -430,11 +465,11 @@ final class _WasmRuntime extends JitRuntime
   @override
   void invalidate(int pc, int tag, {bool retain = false}) {
     _checkAlive();
-    final slot = _blocks.remove((pc, tag));
+    final slot = _blocks.remove(jitKey(pc, tag));
     if (slot == null) return;
-    final version = _guarded.remove((pc, tag));
+    final version = _guarded.remove(jitKey(pc, tag));
     if (retain && version != null) {
-      final versions = _retired[(pc, tag)] ??= [];
+      final versions = _retired[jitKey(pc, tag)] ??= [];
       if (versions.length == _retiredVersions) versions.removeAt(0);
       versions.add(version);
     }
@@ -443,18 +478,41 @@ final class _WasmRuntime extends JitRuntime
     _table.set(slot, null);
     final d = WasmBackend.dynIndex(pc, tag) * 3;
     if (_dynWords[d] == pc && _dynWords[d + 1] == tag) _dynWords[d + 2] = 0;
+    if (_dynWords[d + 3] == pc && _dynWords[d + 4] == tag) {
+      _dynWords[d + 5] = 0;
+    }
   }
 
   @override
   int run(int pc, int tag) {
     _checkAlive();
-    final slot = _blocks[(pc, tag)];
+    final slot = _blocks[jitKey(pc, tag)];
     if (slot == null) {
       _ctx[JitCtx.exitPc] = pc;
       _ctx[JitCtx.exitTag] = tag;
       return _ctx[JitCtx.exitReason] = JitReason.miss;
     }
     nativeEntries++;
+    if (_profileFn == null && onNativeExit == null) {
+      var target = slot;
+      var retries = 0;
+      while (true) {
+        final before = _ctx[JitCtx.budget].toSigned(32);
+        final reason = _dispatcher.run(target);
+        if (reason != JitReason.miss) return reason;
+        final next = _refreshExitTarget();
+        final after = _ctx[JitCtx.budget].toSigned(32);
+        if (next == null ||
+            ++retries >= 8 ||
+            after <= 0 ||
+            after >= before ||
+            _ctx[JitCtx.stop] != 0) {
+          return reason;
+        }
+        target = next;
+        nativeEntries++;
+      }
+    }
     return enterCompiled(
         pc,
         () => _dispatcher.run(slot),
@@ -462,17 +520,15 @@ final class _WasmRuntime extends JitRuntime
         profiled: _profileFn != null);
   }
 
-  // A cold installation may evict a hot indirect target from the direct-mapped table.
+  // A cold installation may evict a hot indirect target from its 2-way set.
   // A miss to an installed block refreshes it without compilation.
-  void _refreshExitTarget() => refreshExitTarget(
-        (pc, tag) => _blocks[(pc, tag)],
-        (pc, tag, target) {
-          final d = WasmBackend.dynIndex(pc, tag) * 3;
-          _dynWords[d] = pc;
-          _dynWords[d + 1] = tag;
-          _dynWords[d + 2] = target;
-        },
-      );
+  int? _refreshExitTarget() {
+    final pc = exitPc, tag = exitTag;
+    final target = _blocks[jitKey(pc, tag)];
+    if (target == null) return null;
+    _writeDyn(pc, tag, target);
+    return target;
+  }
 
   @override
   void clear() {

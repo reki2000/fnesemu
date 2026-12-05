@@ -23,7 +23,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/app_api.dart';
-import 'package:gs_compute_check/sink.dart';
+import '../../../packages/fnesemu_core/tool/headless/gpu_sink.dart';
 
 import '../../../packages/fnesemu_core/tool/headless/options.dart';
 import '../../../packages/fnesemu_core/tool/headless/session.dart';

@@ -96,6 +96,7 @@ void main() {
       original.timer.timers[2].target = 0x777;
       original.mdec.decoder.qtY[5] = 99;
       final state = original.saveState();
+      expect(original.stateMedia, StateHeader.of(state).media);
       _frames(original, 3);
 
       final restoredCard2 = Uint8List.fromList(MemoryCard.blankImage);

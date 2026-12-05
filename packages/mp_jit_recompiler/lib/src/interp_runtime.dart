@@ -42,6 +42,25 @@ final class IrInterpreterRuntime extends JitRuntime {
     return _helpers.length - 1;
   }
 
+  /// Interprets [function] itself, so that tests check it against
+  /// [fallback].
+  @override
+  int addFunction(IrBlock function, JitHelper fallback) {
+    checkBlock(function);
+    if (function.exits.isNotEmpty || function.term is! IrExitTerm) {
+      throw ArgumentError('A function leaves only through its exit term');
+    }
+    final term = (function.term as IrExitTerm).exit;
+    // A linked exit makes its stores without writing the exit words.
+    final run = IrBlock(function.pc, function.tag, 0, function.insts,
+        IrExitTerm(IrExit(term.reason, term.pc, stores: term.stores, link: true)),
+        function.guards, function.exits);
+    return addHelper((_, __, ___) {
+      _execute(run);
+      return 0;
+    });
+  }
+
   @override
   bool contains(int pc, int tag) => _blocks.containsKey((pc, tag));
 
@@ -275,8 +294,32 @@ final class IrInterpreterRuntime extends JitRuntime {
     final insts = block.insts;
     final wide = block.usesI64;
     final values = List<Object>.filled(insts.length, 0);
+    final local = localMemory;
+    final localData = local == null ? null : ByteData.sublistView(local);
     for (int i = 0; i < insts.length; i++) {
       final inst = insts[i];
+      if (inst.local) {
+        final data = localData!;
+        final offset = (values[inst.a] as int) & (data.lengthInBytes - inst.imm);
+        if (inst.type == IrType.v128) {
+          if (inst.op == IrOp.load) {
+            values[i] = Uint32List.fromList([
+              for (var lane = 0; lane < 4; lane++)
+                data.getUint32(offset + 4 * lane, Endian.little),
+            ]);
+          } else {
+            final vector = values[inst.b] as Uint32List;
+            for (var lane = 0; lane < 4; lane++) {
+              data.setUint32(offset + 4 * lane, vector[lane], Endian.little);
+            }
+          }
+        } else if (inst.op == IrOp.load) {
+          values[i] = data.getUint32(offset, Endian.little);
+        } else {
+          data.setUint32(offset, values[inst.b] as int, Endian.little);
+        }
+        continue;
+      }
       // addresses are i32 at every value width
       var address = -1;
       if (inst.translation >= 0) {

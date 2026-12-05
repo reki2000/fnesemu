@@ -120,14 +120,7 @@ class EeIo implements IoPort {
   /// the tag with EOP set.
   void _xgkick(int quad) {
     final path = gif.path1..reset();
-    var q = quad;
-    for (var n = 0; n < vu1.dataQuads; n++) {
-      final w = q * 4;
-      path.put(vu1.data[w] | (vu1.data[w + 1] << 32),
-          vu1.data[w + 2] | (vu1.data[w + 3] << 32));
-      q = (q + 1) & (vu1.dataQuads - 1);
-      if (!path.busy && path.lastEop) break;
-    }
+    path.kick(vu1.data, quad, vu1.dataQuads);
   }
 
   /// system registers (SIO, memory controller, ...): read back as written
@@ -269,18 +262,42 @@ class EeIo implements IoPort {
     return _readRegister(address, size);
   }
 
+  /// Called before a timing-sensitive register access so deferred device
+  /// clocks are flushed before the register is read or written.
+  void Function()? onBeforeTimingAccess;
+
+  /// Called after a timing-sensitive register write so a deferred device
+  /// schedule can shorten when a timer or transfer starts.
+  void Function()? onAfterTimingWrite;
+
+  /// Called after the EE writes to IOP RAM so a cached IOP idle state can be
+  /// invalidated and the device schedule shortened.
+  void Function()? onAfterIopRamWrite;
+
   int _readRegister(int address, [int size = 4]) {
-    if (EeTimers.handles(address)) return timers.read(address);
+    if (EeTimers.handles(address)) {
+      onBeforeTimingAccess?.call();
+      return timers.read(address);
+    }
     if (address == Intc.statAddress || address == Intc.maskAddress) {
       return intc.read(address);
     }
-    if (Dmac.handles(address)) return dmac.read(address);
+    if (Dmac.handles(address)) {
+      onBeforeTimingAccess?.call();
+      return dmac.read(address);
+    }
     if (_isGs(address)) return gs.readPrivileged(address);
-    if (Gif.handles(address)) return gif.read(address);
+    if (Gif.handles(address)) {
+      onBeforeTimingAccess?.call();
+      return gif.read(address);
+    }
     if (_isVif(address)) {
       return (address < 0x10003c00 ? vif0 : vif1).read(address & 0x3ff);
     }
-    if (_isSif(address)) return sif.eeRead(address & 0xff);
+    if (_isSif(address)) {
+      onBeforeTimingAccess?.call();
+      return sif.eeRead(address & 0xff);
+    }
     if (Ipu.handlesRegister(address)) return ipu.read(address, size);
     if (Ipu.handlesFifo(address)) return ipu.readFifo(address, size);
     if (_isVuMemory(address)) {
@@ -328,26 +345,42 @@ class EeIo implements IoPort {
 
   bool _writeRegister(int address, int size, int value) {
     if (EeTimers.handles(address)) {
+      onBeforeTimingAccess?.call();
       timers.write(address, value);
+      onAfterTimingWrite?.call();
     } else if (address == Intc.statAddress || address == Intc.maskAddress) {
       intc.write(address, value);
     } else if (Dmac.handles(address)) {
+      onBeforeTimingAccess?.call();
       dmac.write(address, value);
+      onAfterTimingWrite?.call();
     } else if (_isGs(address)) {
       gs.writePrivileged(address, value);
     } else if (Gif.handles(address)) {
+      onBeforeTimingAccess?.call();
       gif.write(address, size, value);
+      onAfterTimingWrite?.call();
     } else if (_isSif(address)) {
+      onBeforeTimingAccess?.call();
       sif.eeWrite(address & 0xff, value);
+      onAfterTimingWrite?.call();
     } else if (Ipu.handlesRegister(address)) {
+      onBeforeTimingAccess?.call();
       ipu.write(address, size, value);
+      onAfterTimingWrite?.call();
     } else if (Ipu.handlesFifo(address)) {
+      onBeforeTimingAccess?.call();
       ipu.writeFifo(address, size, value);
+      onAfterTimingWrite?.call();
     } else if (_isVif(address)) {
+      onBeforeTimingAccess?.call();
       (address < 0x10003c00 ? vif0 : vif1).write(address & 0x3ff, value);
+      onAfterTimingWrite?.call();
     } else if (_isVifFifo(address)) {
       if (_vifFifo.write(address, size, value)) {
+        onBeforeTimingAccess?.call();
         (address < 0x10005000 ? vif0 : vif1).put(_vifFifo.low, _vifFifo.high);
+        onAfterTimingWrite?.call();
       }
     } else if (_isVuMemory(address)) {
       final code = _vuMicro(address);
@@ -366,9 +399,13 @@ class EeIo implements IoPort {
       words[i] = value;
       if (size == 8) words[i + 1] = value >>> 32;
     } else if (_isIopRam(address)) {
+      onBeforeTimingAccess?.call();
       _iopRamWrite(address, size, value);
+      onAfterIopRamWrite?.call();
     } else if (_isCdvd(address)) {
+      onBeforeTimingAccess?.call();
       cdvd!.write(address, value);
+      onAfterTimingWrite?.call();
     } else if (_isSys(address)) {
       _sysWrite(address, value);
     } else {

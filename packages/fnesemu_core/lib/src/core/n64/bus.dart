@@ -26,15 +26,23 @@ class N64AddressFault implements Exception {
 class N64Bus {
   final Uint8List ram;
 
-  N64Bus({Uint8List? ram}) : ram = ram ?? Uint8List(0x800000);
+  N64Bus({Uint8List? ram}) : this._(ram ?? Uint8List(0x800000));
+
+  N64Bus._(this.ram) : ramData = ByteData.sublistView(ram);
   final sp = Uint8List(0x2000);
-  late final ramData = ByteData.sublistView(ram);
+  final ByteData ramData;
 
   int _watchedStart = 0, _watchedEnd = 0;
   void Function()? _settleRdram;
   void Function(int, int)? _settleRdramRange;
   void Function(int, int)? onRdramWatch;
   void Function()? onRdramUnwatch;
+
+  bool get hasRdramWatch => _watchedStart < _watchedEnd;
+
+  @pragma('vm:prefer-inline')
+  bool isWatched(int start, int size) =>
+      start < _watchedEnd && start + size > _watchedStart;
 
   void watchRdram(int start, int end, void Function() settle,
       {void Function(int, int)? settleRange}) {
@@ -157,10 +165,17 @@ class N64Bus {
   // SP DMA addresses written last
   final _spNext = Uint32List(2);
   int audioCycles = 0;
+  bool taskPending = false;
   void Function()? onTask;
   void Function(int, int)? onDp;
   void Function(AudioBuffer)? onAudio;
   bool get interruptPending => (mi[2] & mi[3]) != 0;
+
+  void completeTask() {
+    taskPending = false;
+    spRegs[4] |= 0x203; // HALT, BROKE, SIG2: task complete.
+    if (spRegs[4].bit6) interrupt(1);
+  }
 
   List<List<int>> get _registerFiles =>
       [vi, pi, ai, ri, rdram, si, spRegs, dp, mi, _spNext];
@@ -223,6 +238,7 @@ class N64Bus {
     scanline = s.int64();
     spPc = s.int64();
     audioCycles = s.int64();
+    taskPending = false;
   }
 
   void interrupt(int mask) => mi[2] |= mask;
@@ -530,9 +546,9 @@ class N64Bus {
           }
           spRegs[4] = status;
           if (!status.bit0 && onTask != null) {
+            taskPending = false;
             onTask!();
-            spRegs[4] |= 0x203; // HALT, BROKE, SIG2: task complete.
-            if (spRegs[4].bit6) interrupt(1);
+            if (!taskPending) completeTask();
           }
           return;
         }
@@ -570,7 +586,7 @@ class N64Bus {
           if (dram + 64 > ram.length) throw StateError('SI DMA outside RDRAM');
           touchRdram(dram, 64);
           if (index == 4) {
-            pif.setRange(0, 64, ram, dram);
+            pif.setBytes(0, ram, dram, 64);
             _pifCommands();
           } else {
             _pifCommands(); // A repeated SI read polls the cached controller command again.
@@ -694,6 +710,8 @@ class N64Bus {
       odd = block.isOdd;
     }
 
+    // the copies may run a few bytes past the length after a misaligned
+    // start or an odd block
     pi[0] = to & 0xfffffe;
     pi[1] = (0x10000000 + rom0 + (odd ? 1 : 0)) & 0xfffffffe;
     pi[4] = 0;
@@ -816,6 +834,7 @@ class N64Bus {
   ];
 
   void reset() {
+    taskPending = false;
     _flashActive = false;
     _flashMode = _flashPage = 0;
     _flashStatusHigh = _flashStatusLow = 0;
@@ -858,6 +877,37 @@ class N64Bus {
     }
   }
 
+  /// Returns the RDRAM byte range (start, size) currently scanned out by VI,
+  /// or null when video output is inactive.
+  (int, int)? videoOutputRange() {
+    final interlaced = vi[0] & 0x40 != 0;
+    final mode = vi[0].mask2;
+    final stride = vi[2].mask12;
+    final hStart = vi[9].shr16.mask10;
+    final hEnd = vi[9].mask10;
+    final vStart = vi[10].shr16.mask10;
+    final vEnd = vi[10].mask10;
+    final width = (hEnd - hStart) * vi[12].mask12 ~/ 1024;
+    final height = interlaced
+        ? (vEnd - vStart) ~/ 2
+        : (vEnd - vStart) * vi[13].mask12 ~/ 2048;
+    if (mode < 2 ||
+        stride == 0 ||
+        width <= 0 ||
+        height <= 0 ||
+        width > 640 ||
+        height > 576) {
+      return null;
+    }
+    final origin = vi[1].mask24;
+    final size = mode == 2 ? 2 : 4;
+    final lastSourceY = interlaced
+        ? ((height - 1) * vi[13].mask12 + (vi[13] >> 16 & 0xfff)) ~/ 1024
+        : height - 1;
+    final sourceWidth = width < stride ? width : stride;
+    return (origin, (lastSourceY * stride + sourceWidth) * size);
+  }
+
   /// VI raw scanout, with alternating fields but without video filtering.
   ImageBuffer image() => vi[0] & 0x40 != 0 && _fields.image != null
       ? _fields.image!
@@ -887,7 +937,9 @@ class N64Bus {
     final output = Uint32List(width * height);
     final origin = vi[1].mask24;
     final size = mode == 2 ? 2 : 4;
-    final ram = this.ram, expand = _expand5, limit = ram.length - size;
+    // ByteData reads are faster than byte reads, above all on the RDRAM of
+    // the Web JIT
+    final data = ramData, expand = _expand5, limit = ram.length - size;
     final lastSourceY = interlaced
         ? ((height - 1) * vi[13].mask12 + (vi[13] >> 16 & 0xfff)) ~/ 1024
         : height - 1;
@@ -908,7 +960,7 @@ class N64Bus {
       }
       if (size == 2) {
         for (var x = 0, source = row; x < end; x++, source += 2) {
-          final color = ram[source] << 8 | ram[source + 1];
+          final color = data.getUint16(source);
           output[out + x] = 0xff000000 |
               expand[color >> 11 & 31] |
               expand[color >> 6 & 31] << 8 |
@@ -916,10 +968,8 @@ class N64Bus {
         }
       } else {
         for (var x = 0, source = row; x < end; x++, source += 4) {
-          output[out + x] = 0xff000000 |
-              ram[source] |
-              ram[source + 1] << 8 |
-              ram[source + 2] << 16;
+          output[out + x] =
+              0xff000000 | data.getUint32(source, Endian.little) & 0xffffff;
         }
       }
     }

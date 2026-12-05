@@ -26,6 +26,8 @@ final class N64Jit extends JitAdapter {
           rt.ctx.buffer,
           rt.ctx.offsetInBytes + Vr4300Translator.ctxRegs * 4,
           N64Registers.storage));
+  late final cop0 = Int64List.view(rt.ctx.buffer,
+      rt.ctx.offsetInBytes + Vr4300Translator.ctxCop0 * 4, 32);
   late final fpu = N64Fpu(
       data: ByteData.view(rt.ctx.buffer,
           rt.ctx.offsetInBytes + Vr4300Translator.ctxFpu * 4, 256));
@@ -112,12 +114,12 @@ final class N64Jit extends JitAdapter {
         throw StateError('Unmapped compiled write');
     final runtime = native
         ? JitRuntime.native(
-            ctxWords: Vr4300Translator.ctxFpuControl + 1,
+            ctxWords: Vr4300Translator.ctxWords,
             addrMask: 0x1fffffff,
             read: read,
             write: write)
         : JitRuntime.interpreter(
-            ctxWords: Vr4300Translator.ctxFpuControl + 1,
+            ctxWords: Vr4300Translator.ctxWords,
             addrMask: 0x1fffffff,
             read: read,
             write: write);

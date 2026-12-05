@@ -18,6 +18,31 @@ This project is experimental.
 - Set the BIOS of each system from the 'Core setup' menu (the gear icon).
 - The files are saved on your browser's IndexDB and used each time the system starts
 
+## JIT and GPU
+
+The emulator supports JIT CPU recompilation (`packages/mp_jit_recompiler`) and GPU compute rendering (`packages/mp_compute`) for heavier cores.
+
+### Supported cores
+
+| Feature | Cores | Default |
+|---|---|---|
+| JIT | PS1 (R3000), N64 (VR4300), 32X (SH-2), GBA (ARM7TDMI), PS2 (R5900, IOP, VU0/VU1), DC (SH-4, ARM7DI), PSP (Allegrex) | Enabled on supported native hosts and on the Web; build with `--dart-define=USE_JIT=false` to use the interpreters |
+| JIT (optional) | SS (SH-2) | Disabled (`--dart-define=JIT=true`) |
+| GPU compute | N64 (RDP), PS2 (GS), DC (GPU), PSP (GE) | Software (switchable in UI) |
+
+### How to try on each platform
+
+| Platform | JIT backend | GPU compute backend | How to try |
+|---|---|---|---|
+| Linux (x64, arm64) | x86-64, ARM64 | Vulkan | JIT runs by default; open 'Core setup' -> 'GPU' -> 'Compute' (or pick an adapter) for GPU compute. |
+| Windows (x64, arm64) | x86-64, ARM64 | Direct3D 12, Vulkan | JIT runs by default; open 'Core setup' -> 'GPU' -> 'Compute' (or pick an adapter) for GPU compute. |
+| macOS (arm64, x64) | ARM64 (x64 uses interpreter) | Metal | JIT runs by default on arm64; open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
+| Android (arm64, x64) | ARM64, x86-64 | Vulkan | JIT runs by default; open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
+| iOS | Interpreter only | Metal | Open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
+| Web | WebAssembly | WebGPU | Uses the Wasm JIT by default (pass `--dart-define=USE_JIT=false` when building to use the interpreters); open 'Core setup' -> 'GPU' -> 'Compute' in a WebGPU-capable browser for GPU compute. |
+
+To compare against the interpreter when building or running from source, pass `--dart-define=JIT=false` for PS1, N64, PS2 and PSP, or the per-core flags `SH2_JIT_32X=false` (32X), `GBA_JIT=false` (GBA) and `DC_JIT=false` (DC). `VU_JIT=false` keeps the PS2 VU0/VU1 micro programs on the interpreter while the EE and IOP stay compiled.
+
 ## Benchmark
 
 - 'Benchmark...' in the 'Core setup' menu runs the saved states of a benchmark archive, a `.7z` or `.zip` file, one after another at full speed, and shows the frame rate of each.
@@ -77,7 +102,7 @@ dependency rules.
 
 ### Recompiler
 
-Some CPUs use `packages/mp_jit_recompiler` by default, translating the CPU's code to x86-64 on Linux, Android and Windows x64 hosts, or to WebAssembly on the Web. For example, `flutter build web --wasm` includes the Web backend. WebAssembly is also used when the app itself is compiled to JavaScript. Build or run with `--dart-define=JIT=false` to use the interpreter explicitly. Other hosts, browser policies that prohibit compiling Wasm, and `PS_TRACE=true` builds keep the interpreter automatically. Linux and Windows x64 CI exercise the native backend, and browser tests exercise Wasm. `packages/fnesemu_core/tool/ps_jit_bench.dart` compares the interpreter with the recompiler.
+On native hosts, some CPUs use `packages/mp_jit_recompiler` by default, translating guest code to x86-64 on Linux, Android and Windows x64 hosts, or to ARM64 on macOS, Linux, Windows and Android ARM64 hosts. On the Web, the same cores translate guest code to WebAssembly by default, both with `flutter build web --wasm` and when the app is compiled to JavaScript (`defaultCoreJit` in `packages/fnesemu_core/lib/src/util/jit_adapter.dart`). Build or run with `--dart-define=USE_JIT=false` to use the interpreters of every core. Build or run with `--dart-define=JIT=false` (or `SH2_JIT_32X=false`, `GBA_JIT=false`, `DC_JIT=false`, `VU_JIT=false`) to use the interpreter explicitly, or `--dart-define=JIT=true` to enable SS recompilation. Unsupported hosts, browser policies that prohibit compiling Wasm, and `PS_TRACE=true` builds keep the interpreter automatically. See `packages/mp_jit_recompiler/README.md` and `packages/mp_compute/README.md` for backend and build details.
 
 Device accesses and writes to translated RAM pages return to the interpreter before the instruction executes, preserving device clocks, interrupts and self-modifying code. Ordinary RAM accesses remain native. A debugger step that stops at a branch delay slot completes that slot before entering compiled code.
 
@@ -91,7 +116,7 @@ cd packages/fnesemu_core && dart run tool/generate_core_registry.dart
 
 ## Binary builds and releases
 
-The **Build binaries** GitHub Actions workflow tests PRs and builds Web; merges to `main` and manual runs build all supported platforms. Download its artifacts for internal verification, then tag that exact successful full-build commit to publish the same binaries to GitHub Releases without rebuilding. See [BINARY-DISTRIBUTION.md](BINARY-DISTRIBUTION.md) for the release process and optional signing secrets.
+The **Build binaries** GitHub Actions workflow (`.github/workflows/build-binaries.yaml`) builds pull requests, pushes to `develop` and `main`, and manual runs through the shared workflow of [mp-build-tools](https://github.com/reki2000/mp-build-tools). Download its artifacts for internal verification. A release tag on `main` starts `.github/workflows/release.yaml`, which publishes the binaries of the successful build of the tagged commit to GitHub Releases without rebuilding. The release steps are in [AGENTS.md](AGENTS.md#release). [BINARY-DISTRIBUTION.md](BINARY-DISTRIBUTION.md) links to mp-build-tools, which describes CI, verification, releases, signing secrets and installation.
 
 # Tests
 
@@ -102,7 +127,7 @@ The **Build binaries** GitHub Actions workflow tests PRs and builds Web; merges 
 | End-to-end tests | `make test-e2e-setup` | `make test-e2e` | Python 3.11+, Git, Pillow, numpy (Docker for media built from source) |
 | Quick regression | | `make regress` | Dart and Flutter |
 
-Install the Python packages of the end-to-end tests with `pip install -r scripts/requirements.txt`, preferably in a virtual environment.
+Install the Python packages of the end-to-end tests with `pip install -r scripts/requirements.txt`, preferably in a virtual environment, and pass its interpreter to the make targets, as in `make test-e2e PYTHON=.venv/bin/python`.
 
 The setup targets fetch (or build) public test data into `.build/` directories, which Git ignores. Run them once, and again after the pinned data changes. The tests do not run the setup, and skip a test whose data is missing.
 

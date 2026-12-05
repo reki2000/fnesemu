@@ -85,6 +85,7 @@ void main() {
     original.bus.psg.write8(0x12);
     original.bus.psg.write8(0x91);
     final state = original.saveState();
+    expect(original.stateMedia, StateHeader.of(state).media);
 
     final restored = Sms(SmsModel.standard)..setRom(_mode4Rom());
     final ram = restored.bus.ram, vram = restored.vdp.vram;

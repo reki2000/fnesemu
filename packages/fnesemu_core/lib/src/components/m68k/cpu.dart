@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../../util/int.dart';
 import '../../util/state.dart';
 
@@ -28,7 +30,7 @@ class BusError implements Exception {
 }
 
 class _AddressReg {
-  final a = List<int>.filled(7, 0); // a0 - a6
+  final a = Int64List(7); // a0 - a6
   int ssp = 0;
   int usp = 0;
   bool sf = false;
@@ -51,7 +53,7 @@ class M68 {
 
   // registers
   final a = _AddressReg();
-  final d = List<int>.filled(8, 0);
+  final d = Int64List(8);
   int _pc = 0;
 
   int pc0 = 0; // pc at every instruction

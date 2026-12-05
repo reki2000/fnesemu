@@ -15,6 +15,7 @@ const gsComputeShader = r'''
 //   upload    host to local transfer words into pixels
 //   copy      local to local transfer from the snapshot
 //   snapshot  pages of vram into snap
+//   display   the pixels of the displayed frame buffer into snap
 //
 // The constants below match gs_compute.dart.
 
@@ -1115,8 +1116,10 @@ fn line_pixels(i: u32, x: u32, y: u32, fval: ptr<function, u32>,
   }
 }
 
-// P.a: first primitive, count, tile x, tile y
-// P.b: tiles in a row, rows, words of a bit set
+// P.a: offset of the batch table in data, batches, primitives of all batches
+// An entry of the table is 8 words: the number of primitives before the
+// batch, its first primitive, its primitive count, tile x, tile y, tiles in a
+// row | rows << 16, words of a bit set and the offset of its bins.
 // Sets the bit of each primitive in the bit set of each tile it meets, and
 // the bit of its word in the summary words before the bit set. The raster of
 // the batch clears them after it reads them.
@@ -1144,14 +1147,26 @@ fn narrow_edge(span: vec2u, x0: u32, minx: u32, maxx: u32, px: i32, py: i32,
 
 @compute @workgroup_size(256)
 fn bin(@builtin(global_invocation_id) g: vec3u) {
-  let k = g.x + g.y * 65535u * 256u;
-  if (k >= P.a.y) { return; }
-  let prim = P.a.x + k;
+  let global = g.x + g.y * 65535u * 256u;
+  if (global >= P.a.z) { return; }
+  // the batch of the thread: the last table entry that starts at or before it
+  var lo = 0u;
+  var hi = P.a.y;
+  while (hi - lo > 1u) {
+    let mid = (lo + hi) >> 1u;
+    if (data[P.a.x + mid * 8u] <= global) { lo = mid; } else { hi = mid; }
+  }
+  let e = P.a.x + lo * 8u;
+  let k = global - data[e];
+  let prim = data[e + 1u] + k;
+  let tiles = data[e + 5u];
+  let tilesX = tiles & 0xffffu;
+  let tilesY = tiles >> 16u;
   let o = prim * SETUP_WORDS;
   let mn = setups[o];
   let mx = setups[o + 1u];
-  let x0 = P.a.z;
-  let y0 = P.a.w;
+  let x0 = data[e + 3u];
+  let y0 = data[e + 4u];
   let minx = mn & 0xffffu;
   let miny = mn >> 16u;
   let maxx = mx & 0xffffu;
@@ -1159,9 +1174,10 @@ fn bin(@builtin(global_invocation_id) g: vec3u) {
   if (minx > maxx || maxx < x0 || maxy < y0) { return; }
   let i0 = select(0u, (minx - x0) >> 3u, minx > x0);
   let j0 = select(0u, (miny - y0) >> 3u, miny > y0);
-  let i1 = min((maxx - x0) >> 3u, P.b.x - 1u);
-  let j1 = min((maxy - y0) >> 3u, P.b.y - 1u);
-  let words = P.b.z;
+  let i1 = min((maxx - x0) >> 3u, tilesX - 1u);
+  let j1 = min((maxy - y0) >> 3u, tilesY - 1u);
+  let words = data[e + 6u];
+  let base = data[e + 7u];
   let summary = (words + 31u) >> 5u;
   let word = k >> 5u;
   let bit = 1u << (k & 31u);
@@ -1194,9 +1210,9 @@ fn bin(@builtin(global_invocation_id) g: vec3u) {
       span = narrow_edge(span, x0, minx, maxx, ax, ay, dx0, dy0, m0, ty0, ty1);
       span = narrow_edge(span, x0, minx, maxx, bx, by, dx1, dy1, m1, ty0, ty1);
       span = narrow_edge(span, x0, minx, maxx, cx, cy, dx2, dy2, m2, ty0, ty1);
-      let row = j * P.b.x;
+      let row = j * tilesX;
       for (var i = span.x; i <= span.y; i++) {
-        let at = (row + i) * stride;
+        let at = base + (row + i) * stride;
         atomicOr(&bins[at + sw], sbit);
         atomicOr(&bins[at + summary + word], bit);
       }
@@ -1204,9 +1220,9 @@ fn bin(@builtin(global_invocation_id) g: vec3u) {
     return;
   }
   for (var j = j0; j <= j1; j++) {
-    let row = j * P.b.x;
+    let row = j * tilesX;
     for (var i = i0; i <= i1; i++) {
-      let at = (row + i) * stride;
+      let at = base + (row + i) * stride;
       atomicOr(&bins[at + sw], sbit);
       atomicOr(&bins[at + summary + word], bit);
     }
@@ -1234,7 +1250,7 @@ fn raster_prim(prim: u32, x: u32, y: u32, fval: ptr<function, u32>,
 // P.a: first primitive, count, tile x, tile y
 // P.b: frame bp, pages, psm, uses depth
 // P.c: depth bp, pages, psm
-// P.d: whether the bins list the primitives, words of a bit set
+// P.d: whether the bins list the primitives, words of a bit set, bins offset
 @compute @workgroup_size(8, 8)
 fn raster(@builtin(workgroup_id) wg: vec3u,
     @builtin(num_workgroups) ng: vec3u,
@@ -1264,7 +1280,7 @@ fn raster(@builtin(workgroup_id) wg: vec3u,
     // the words that the summary marks
     let words = P.d.y;
     let summary = (words + 31u) >> 5u;
-    let at = (wg.y * ng.x + wg.x) * (summary + words);
+    let at = P.d.z + (wg.y * ng.x + wg.x) * (summary + words);
     for (var s = 0u; s < summary; s++) {
       var marked = atomicLoad(&bins[at + s]);
       while (marked != 0u) {
@@ -1313,50 +1329,79 @@ fn raster(@builtin(workgroup_id) wg: vec3u,
   if (zdirty) { write_unit(zpsm, zi, zval); }
 }
 
-// ---- CLUT ----
+// ---- the steps before a batch ----
 
-// P.a: first version, versions, descriptor offset, base version
+// P.a: offset of the table of operations in data, operations, workgroups
+// An operation is 10 words: the first workgroup, the kind (0 upload, 1 CLUT
+// versions, 2 snapshot) and 8 words of parameters. Each operation has its
+// own workgroups of 256 invocations, so that one step does the operations
+// that do not depend on each other.
+@compute @workgroup_size(256)
+fn pre(@builtin(workgroup_id) wg: vec3u,
+    @builtin(local_invocation_index) li: u32) {
+  let id = wg.x + wg.y * 65535u;
+  if (id >= P.a.z) { return; }
+  var lo = 0u;
+  var hi = P.a.y;
+  while (hi - lo > 1u) {
+    let mid = (lo + hi) >> 1u;
+    if (data[P.a.x + mid * 10u] <= id) { lo = mid; } else { hi = mid; }
+  }
+  let e = P.a.x + lo * 10u;
+  let local = id - data[e];
+  let kind = data[e + 1u];
+  let q = e + 2u;
+  if (kind == 0u) {
+    upload_pixel(q, local * 256u + li);
+  } else if (kind == 1u) {
+    clut_version(q, local, li);
+  } else {
+    // one workgroup per page
+    let page = data[data[q] + local] & 511u;
+    for (var k = 0u; k < 8u; k++) {
+      let w = page * 2048u + k * 256u + li;
+      snap[w] = atomicLoad(&vram[w]);
+    }
+  }
+}
+
+// q: first version, versions, descriptor offset, base version
 // A descriptor is 1 << 31 | psm << 24 | unit index to read the local memory,
 // or 0 to copy the entry of the base version.
-@compute @workgroup_size(256)
-fn clut(@builtin(workgroup_id) wg: vec3u,
-    @builtin(local_invocation_index) li: u32) {
-  let n = wg.x;
+fn clut_version(q: u32, n: u32, li: u32) {
   for (var half = 0u; half < 2u; half++) {
     let e = li + half * 256u;
-    let d = data[P.a.z + n * 512u + e];
+    let d = data[data[q + 2u] + n * 512u + e];
     var value: u32;
     if ((d >> 31u) != 0u) {
       value = read_unit((d >> 24u) & 0x3fu, d & 0xffffffu, false);
     } else {
-      value = cluts[P.a.w * 512u + e];
+      value = cluts[data[q + 3u] * 512u + e];
     }
-    cluts[((P.a.x + n) & 2047u) * 512u + e] = value;
+    cluts[((data[q] + n) & 2047u) * 512u + e] = value;
   }
 }
 
-// ---- transfers ----
-
-// P.a: psm, bp, bw, x | y << 16
-// P.b: width, pixels, data offset, bits per pixel
-@compute @workgroup_size(256)
-fn upload(@builtin(global_invocation_id) g: vec3u) {
-  let w = P.b.x;
-  let n = g.x + g.y * 65535u * 256u;
-  if (n >= P.b.y) { return; }
-  let bits = P.b.w;
+// q: psm, bp, bw, x | y << 16, width, pixels, data offset, bits per pixel
+fn upload_pixel(q: u32, n: u32) {
+  let w = data[q + 4u];
+  if (n >= data[q + 5u]) { return; }
+  let at = data[q + 6u];
+  let bits = data[q + 7u];
   let bit = n * bits;
-  let lo = data[P.b.z + (bit >> 5u)];
+  let lo = data[at + (bit >> 5u)];
   var value = lo >> (bit & 31u);
   if ((bit & 31u) + bits > 32u) {
-    value |= data[P.b.z + (bit >> 5u) + 1u] << (32u - (bit & 31u));
+    value |= data[at + (bit >> 5u) + 1u] << (32u - (bit & 31u));
   }
   if (bits < 32u) { value &= (1u << bits) - 1u; }
-  let psm = P.a.x;
-  let pages = select(P.a.z, (P.a.z + 1u) >> 1u, x_bits(psm) == 7u);
-  let x = ((P.a.w & 0xffffu) + n % w) & 0x7ffu;
-  let y = ((P.a.w >> 16u) + n / w) & 0x7ffu;
-  write_unit(psm, unit_index(psm, P.a.y, pages, x, y), value);
+  let psm = data[q];
+  let bw = data[q + 2u];
+  let pages = select(bw, (bw + 1u) >> 1u, x_bits(psm) == 7u);
+  let xy = data[q + 3u];
+  let x = ((xy & 0xffffu) + n % w) & 0x7ffu;
+  let y = ((xy >> 16u) + n / w) & 0x7ffu;
+  write_unit(psm, unit_index(psm, data[q + 1u], pages, x, y), value);
 }
 
 fn read_snap(psm: u32, i: u32) -> u32 { return read_unit(psm, i, true); }
@@ -1383,14 +1428,29 @@ fn copy(@builtin(global_invocation_id) g: vec3u) {
   write_unit(dpsm, unit_index(dpsm, P.b.y, dpages, dx, dy), value);
 }
 
-// P.a: page list offset, pages; one workgroup per page
+// The pixels of the displayed frame buffer, as Gs makes them for the
+// picture, in snap (which no step reads after the step that took it).
+// P.a: psm, bp, pages in a row, x | y << 16 of the origin
+// P.b: width, height, flags (1: the rows of the field are every second one
+//      from the parity, 2: interlaced), parity
+// P.c: vertical magnification
 @compute @workgroup_size(256)
-fn snapshot(@builtin(workgroup_id) wg: vec3u,
-    @builtin(local_invocation_index) li: u32) {
-  let page = data[P.a.x + wg.x] & 511u;
-  for (var k = 0u; k < 8u; k++) {
-    let w = page * 2048u + k * 256u + li;
-    snap[w] = atomicLoad(&vram[w]);
+fn display(@builtin(global_invocation_id) g: vec3u) {
+  let w = P.b.x;
+  let n = g.x + g.y * 65535u * 256u;
+  if (n >= w * P.b.y) { return; }
+  let x = n % w;
+  let y = n / w;
+  let source_y = select(y, y * 2u + P.b.w, (P.b.z & 1u) != 0u);
+  let sy = (P.a.w >> 16u) + select(source_y, source_y / P.c.x, (P.b.z & 2u) != 0u);
+  let psm = P.a.x;
+  let raw = read_unit(psm, unit_index(psm, P.a.y, P.a.z,
+      (P.a.w & 0xffffu) + x, sy), false);
+  var pixel = 0xff000000u | (raw & 0xffffffu);
+  if (psm == CT16 || psm == CT16S) {
+    pixel = 0xff000000u | (((raw >> 10u) & 31u) << 19u) |
+        (((raw >> 5u) & 31u) << 11u) | ((raw & 31u) << 3u);
   }
+  snap[n] = pixel;
 }
 ''';

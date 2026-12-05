@@ -61,6 +61,7 @@ void main() {
       original.io.vu1.data[7] = 9;
       original.iopIo.spu2.ram[300] = 0x1234;
       final state = original.saveState();
+      expect(original.stateMedia, StateHeader.of(state).media);
       _frames(original, 2);
 
       final restored = _ps2(jit)..loadState(state);

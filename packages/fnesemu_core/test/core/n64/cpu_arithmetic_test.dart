@@ -2,9 +2,7 @@ import 'dart:math' as math;
 
 import 'package:fnesemu_core/src/core/n64/bus.dart';
 import 'package:fnesemu_core/src/core/n64/cpu.dart';
-import 'package:fnesemu_core/src/core/n64/graphics.dart';
 import 'package:fnesemu_core/src/core/n64/registers.dart';
-import 'package:fnesemu_core/src/util/int.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -132,6 +130,25 @@ void main() {
       expect(cpu.r[16], s64(ux.remainder(uy)), reason: reason);
       expect(cpu.r[17], s64(ux ~/ uy), reason: reason);
     }
+  });
+
+  test('sdc1 stores the 64-bit register big-endian and requires alignment', () {
+    final cpu = Vr4300(N64Bus());
+    // sdc1 f2, 0(t0) and sdc1 f2, 4(t0)
+    cpu.bus.ramWrite(0x1000, 0x3d << 26 | 8 << 21 | 2 << 16, 4);
+    cpu.bus.ramWrite(0x1004, 0x3d << 26 | 8 << 21 | 2 << 16 | 4, 4);
+    cpu.reset(0x80001000);
+    cpu.r[8] = 0x80002000.toSigned(32);
+    cpu.fpu.setLong(2, 0x0123456789abcdef);
+    cpu.step();
+    expect(cpu.bus.ram.sublist(0x2000, 0x2008),
+        [0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]);
+    expect(cpu.stopReason, isNull);
+
+    cpu.step();
+    expect(cpu.stopReason, isNotNull);
+    expect(cpu.pc, 0x80001004);
+    expect(cpu.bus.ram.sublist(0x2008, 0x200c), [0, 0, 0, 0]);
   });
 
 

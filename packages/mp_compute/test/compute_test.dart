@@ -70,6 +70,230 @@ void main() {
     program.dispose();
   }, skip: device == null ? 'no compute device: $reason' : false);
 
+  ComputeProgram addProgram() => device!.program(
+        _wgsl,
+        ['add', 'twice'],
+        const [
+          ComputeBinding(ComputeBindingKind.storage, 1024),
+          ComputeBinding(ComputeBindingKind.readOnlyStorage, 1024),
+          ComputeBinding(ComputeBindingKind.params, 16),
+        ],
+        maxDispatches: 4,
+      );
+
+  final skip = device == null ? 'no compute device: $reason' : false;
+
+  test('runs submitted without waiting keep the order of the calls', () {
+    final program = addProgram();
+    final source = Uint32List(256);
+    final params = Uint32List(4 * 64);
+    final steps = Uint32List.fromList([0, 4, 1, 1]);
+    program.write(0, 0, Uint32List(256));
+    // each round writes the source, runs and changes the buffers that the
+    // call took, as the caller of a queue may
+    var expected = 0;
+    for (var round = 1; round <= 50; round++) {
+      source.fillRange(0, 256, round);
+      params[0] = round;
+      program.write(1, 0, source);
+      program.run(steps, 1, params, wait: false);
+      source.fillRange(0, 256, 0xdead);
+      params[0] = 0xbeef;
+      expected += round + round;
+    }
+    final out = Uint32List(256);
+    program.read(0, 0, out);
+    expect(out.every((v) => v == expected), isTrue, reason: '${out[0]}');
+    program.dispose();
+  }, skip: skip);
+
+  test('a write after a run that did not wait takes effect after it', () {
+    final program = addProgram();
+    final steps = Uint32List.fromList([1, 4, 1, 1]);
+    program.write(0, 0, Uint32List.fromList(List.filled(256, 3)));
+    program.run(steps, 1, Uint32List(4 * 64), wait: false);
+    program.write(0, 0, Uint32List.fromList([5]));
+    program.run(steps, 1, Uint32List(4 * 64), wait: false);
+    final out = Uint32List(2);
+    program.read(0, 0, out);
+    expect(out, [10, 12]);
+    program.dispose();
+  }, skip: skip);
+
+  test('a prefetch holds the work before it, and a read takes it', () {
+    final program = addProgram();
+    final steps = Uint32List.fromList([1, 4, 1, 1]);
+    program.write(0, 0, Uint32List.fromList(List.filled(256, 1)));
+    for (var i = 0; i < 5; i++) {
+      program.run(steps, 1, Uint32List(4 * 64), wait: false);
+    }
+    program.prefetch(0, 0, 64);
+    // work after the prefetch is not in it
+    program.run(steps, 1, Uint32List(4 * 64), wait: false);
+    final early = Uint32List(16);
+    program.read(0, 0, early);
+    expect(early.every((v) => v == 32), isTrue);
+    final late = Uint32List(16);
+    program.read(0, 0, late);
+    expect(late.every((v) => v == 64), isTrue);
+    // a prefetch that a read of another range passes
+    program.prefetch(0, 0, 64);
+    final other = Uint32List(8);
+    program.read(0, 64, other);
+    expect(other.every((v) => v == 64), isTrue);
+    program.dispose();
+  }, skip: skip);
+
+  test('many submits in a row and a dispose with work queued', () {
+    final program = addProgram();
+    final steps = Uint32List.fromList([0, 4, 1, 1, 1, 4, 1, 1]);
+    program.write(0, 0, Uint32List(256));
+    program.write(1, 0, Uint32List(256));
+    for (var i = 0; i < 500; i++) {
+      program.run(steps, 2, Uint32List(4 * 64), wait: false);
+      if (i % 100 == 0) program.prefetch(0, 0, 1024);
+    }
+    program.dispose();
+    // another program on the device works after that
+    final next = addProgram();
+    next.write(0, 0, Uint32List.fromList([4]));
+    final out = Uint32List(1);
+    next.read(0, 0, out);
+    expect(out[0], 4);
+    next.dispose();
+  }, skip: skip);
+
+  test('an error of a queued call comes with a later call', () {
+    // a device of its own, which the error ends
+    final own = ComputeDevice.open();
+    final program = own!.program(
+      _wgsl,
+      ['add', 'twice'],
+      const [
+        ComputeBinding(ComputeBindingKind.storage, 1024),
+        ComputeBinding(ComputeBindingKind.readOnlyStorage, 1024),
+        ComputeBinding(ComputeBindingKind.params, 16),
+      ],
+      maxDispatches: 4,
+    );
+    program.write(0, 0, Uint32List(256));
+    expect(() => program.write(0, 1024, Uint32List(4)),
+        throwsA(isA<ComputeException>()));
+    // the error stays: the device does not take more calls
+    expect(() => program.read(0, 0, Uint32List(1)),
+        throwsA(isA<ComputeException>()));
+    program.dispose();
+    own.close();
+  }, skip: skip);
+
+  test('two devices poll and map at once', () {
+    final other = ComputeDevice.open();
+    final programs = [addProgram(), other!.program(
+      _wgsl,
+      ['add', 'twice'],
+      const [
+        ComputeBinding(ComputeBindingKind.storage, 1024),
+        ComputeBinding(ComputeBindingKind.readOnlyStorage, 1024),
+        ComputeBinding(ComputeBindingKind.params, 16),
+      ],
+      maxDispatches: 4,
+    )];
+    final steps = Uint32List.fromList([1, 4, 1, 1]);
+    for (final p in programs) {
+      p.write(0, 0, Uint32List.fromList(List.filled(256, 1)));
+    }
+    // the workers of both devices run and map prefetches while the caller
+    // goes on
+    for (var i = 0; i < 200; i++) {
+      for (final p in programs) {
+        p.run(steps, 1, Uint32List(4 * 64), wait: false);
+        p.prefetch(0, 0, 1024);
+        if (i % 7 == 0) p.read(0, 0, Uint32List(16));
+      }
+    }
+    for (final p in programs) {
+      p.read(0, 0, Uint32List(256));
+      p.dispose();
+    }
+    other.close();
+  }, skip: skip);
+
+  test('queued prefetches stay bounded and a failed device makes no program',
+      () {
+    final own = ComputeDevice.open()!;
+    final program = own.program(
+      _wgsl,
+      ['add', 'twice'],
+      const [
+        ComputeBinding(ComputeBindingKind.storage, 1024),
+        ComputeBinding(ComputeBindingKind.readOnlyStorage, 1024),
+        ComputeBinding(ComputeBindingKind.params, 16),
+      ],
+      maxDispatches: 4,
+    );
+    program.write(0, 0, Uint32List(256));
+    for (var i = 0; i < 3000; i++) {
+      program.prefetch(0, 0, 64);
+    }
+    program.read(0, 0, Uint32List(16));
+    expect(() => program.write(0, 1024, Uint32List(4)),
+        throwsA(isA<ComputeException>()));
+    expect(
+        () => own.program(_wgsl, ['add'], const [
+              ComputeBinding(ComputeBindingKind.storage, 1024),
+              ComputeBinding(ComputeBindingKind.readOnlyStorage, 1024),
+              ComputeBinding(ComputeBindingKind.params, 16),
+            ]),
+        throwsA(isA<ComputeException>()));
+    program.dispose();
+    own.close();
+  }, skip: skip);
+
+  test('a read of a prefetch does not take the work queued after it', () {
+    final program = addProgram();
+    final steps = Uint32List.fromList([1, 4, 1, 1]);
+    program.write(0, 0, Uint32List.fromList(List.filled(256, 1)));
+    for (var i = 0; i < 3; i++) {
+      program.run(steps, 1, Uint32List(4 * 64), wait: false);
+    }
+    program.prefetch(0, 0, 1024);
+    // a long queue after the prefetch, and a write that follows it
+    for (var round = 0; round < 40; round++) {
+      program.run(steps, 1, Uint32List(4 * 64), wait: false);
+    }
+    program.write(0, 0, Uint32List.fromList([9]));
+    final early = Uint32List(256);
+    program.read(0, 0, early);
+    expect(early.every((v) => v == 8), isTrue, reason: '${early.first}');
+    // the later work still runs, in order
+    final late = Uint32List(2);
+    program.read(0, 0, late);
+    // 40 doublings of the 8 that each of the words held wrap to zero, and
+    // the write came after them
+    expect(late, [9, 0]);
+    program.dispose();
+  }, skip: skip);
+
+  test('prefetches and reads of two programs keep their own ranges', () {
+    final a = addProgram(), b = addProgram();
+    final steps = Uint32List.fromList([1, 4, 1, 1]);
+    a.write(0, 0, Uint32List.fromList(List.filled(256, 1)));
+    b.write(0, 0, Uint32List.fromList(List.filled(256, 3)));
+    for (var i = 0; i < 20; i++) {
+      a.run(steps, 1, Uint32List(4 * 64), wait: false);
+      a.prefetch(0, 0, 64);
+      b.run(steps, 1, Uint32List(4 * 64), wait: false);
+      b.prefetch(0, 64, 64);
+      final x = Uint32List(16), y = Uint32List(16);
+      a.read(0, 0, x);
+      b.read(0, 64, y);
+      expect(x.every((v) => v == 2 << i), isTrue, reason: 'a $i');
+      expect(y.every((v) => v == 6 << i), isTrue, reason: 'b $i');
+    }
+    a.dispose();
+    b.dispose();
+  }, skip: skip);
+
   test('lists the adapters that a device chooses from', () {
     final listed = ComputeDevice.adapterList();
     expect(listed, [

@@ -16,6 +16,9 @@
 ///                                 // a disc file name to find in ROM folders
 ///       "warmup": 60,             // frames run before the measurement
 ///       "measure": 600,           // frames measured
+///       "input": "@0 right:660",  // optional: the button presses from the
+///                                 // first frame after the state, in the
+///                                 // syntax of the headless runner
 ///       "target": 60              // optional: the frame rate of the hardware
 ///     }]}
 library;
@@ -34,9 +37,7 @@ import 'rom_archive.dart';
 import 'seven_zip.dart';
 
 /// the files of a benchmark archive
-abstract class BenchArchive {
-  List<String> get names;
-  Future<Uint8List> read(String name);
+abstract class BenchArchive implements BenchFiles {
   Future<void> close();
 
   /// opens [file], a zip or a 7z archive
@@ -49,7 +50,7 @@ abstract class BenchArchive {
     if (isZip(file.name)) {
       final bytes = await file.read(0, length);
       await file.close();
-      return _ZipArchive(ZipDecoder().decodeBytes(bytes, verify: true));
+      return _ZipArchive(await compute(_decodeZipArchive, bytes));
     }
     await file.close();
     throw FormatException('not a zip or 7z archive: ${file.name}');
@@ -81,23 +82,28 @@ class _SevenZipArchive implements BenchArchive {
   Future<void> close() => _file.close();
 }
 
+Map<String, Uint8List> _decodeZipArchive(Uint8List bytes) {
+  final archive = ZipDecoder().decodeBytes(bytes, verify: true);
+  return {
+    for (final f in archive)
+      if (f.isFile) f.name: Uint8List.fromList(f.content as List<int>),
+  };
+}
+
 class _ZipArchive implements BenchArchive {
-  final Archive _archive;
-  _ZipArchive(this._archive);
+  final Map<String, Uint8List> _files;
+  _ZipArchive(this._files);
 
   @override
-  List<String> get names => [
-        for (final f in _archive)
-          if (f.isFile) f.name
-      ];
+  List<String> get names => _files.keys.toList();
 
   @override
   Future<Uint8List> read(String name) async {
-    final file = _archive.findFile(name);
-    if (file == null || !file.isFile) {
+    final content = _files[name];
+    if (content == null) {
       throw FormatException('$name is not in the archive');
     }
-    return Uint8List.fromList(file.content as List<int>);
+    return content;
   }
 
   @override
@@ -126,63 +132,6 @@ class AppBuild {
         if (commit.isNotEmpty) 'gitCommit': commit,
         if (time.isNotEmpty) 'buildTime': time,
       };
-}
-
-/// one scene of `bench.json`
-class BenchScene {
-  final String name, core, state;
-  final String? rom, disc;
-  final List<String> bios;
-  final int warmup, measure, target;
-
-  const BenchScene(
-      {required this.name,
-      required this.core,
-      required this.state,
-      this.rom,
-      this.disc,
-      this.bios = const [],
-      this.warmup = 60,
-      this.measure = 600,
-      this.target = 60});
-
-  factory BenchScene.fromJson(Map<String, dynamic> json) => BenchScene(
-      name: json['name'] as String? ?? json['state'] as String,
-      core: json['core'] as String,
-      state: json['state'] as String,
-      rom: json['rom'] as String?,
-      disc: json['disc'] as String?,
-      bios: [for (final b in json['bios'] as List? ?? const []) b as String],
-      warmup: json['warmup'] as int? ?? 60,
-      measure: json['measure'] as int? ?? 600,
-      target: json['target'] as int? ?? 60);
-
-  /// The names under which the app keeps the [bios] files of the scene.
-  /// The app passes the BIOS files to a core in the order of their names,
-  /// so the base names get a number in front when that order differs from
-  /// the order of the scene.
-  List<String> get biosNames {
-    final names = [for (final path in bios) path.split('/').last];
-    final sorted = [...names]..sort();
-    var same = names.toSet().length == names.length;
-    for (var i = 0; same && i < names.length; i++) {
-      same = names[i] == sorted[i];
-    }
-    if (same) return names;
-    return [
-      for (final (i, name) in names.indexed)
-        '${(i + 1).toString().padLeft(2, '0')}-$name'
-    ];
-  }
-
-  /// the scenes of the text of `bench.json`
-  static List<BenchScene> parse(String text) {
-    final json = jsonDecode(text) as Map<String, dynamic>;
-    return [
-      for (final s in json['scenes'] as List)
-        BenchScene.fromJson(s as Map<String, dynamic>)
-    ];
-  }
 }
 
 /// the result of one scene: its timing, or why it did not run

@@ -6,6 +6,7 @@ import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import '../../../components/sh2/bus.dart';
 import '../../../components/sh2/jit/jit.dart';
 import '../../../util/int.dart';
+import '../../../util/jit_adapter.dart';
 import '../../../util/state.dart';
 import 'pwm.dart';
 import 'sh2/sh2.dart';
@@ -42,7 +43,8 @@ class Md32x {
   static const _jitAddrMask = 0x9fffffff;
 
   Md32x(
-      {bool jit = const bool.fromEnvironment('SH2_JIT_32X', defaultValue: true),
+      {bool jit = const bool.fromEnvironment('SH2_JIT_32X',
+          defaultValue: defaultCoreJit),
       this.sliceClocks = 64,
       bool jitRegisterReads = true}) {
     if (sliceClocks <= 0) throw RangeError.value(sliceClocks, 'sliceClocks');

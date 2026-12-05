@@ -120,6 +120,7 @@ extension on DcGpuRender {
 
   /// [_triangle] while recording: the triangle after its cull test and
   /// winding, with the vertices of its shading plane.
+  @pragma('vm:unsafe:no-bounds-checks')
   void _recordTriangle(
       DcComputeFrame frame,
       _Vertex a,
@@ -139,10 +140,10 @@ extension on DcGpuRender {
       int originX,
       int originY) {
     final offset = read(0x80) & 1 != 0 ? 0.5 : 0.0;
-    final minX = math.min(math.min(a.x, b.x), c.x),
-        maxX = math.max(math.max(a.x, b.x), c.x),
-        minY = math.min(math.min(a.y, b.y), c.y),
-        maxY = math.max(math.max(a.y, b.y), c.y);
+    final minX = a.x < b.x ? (a.x < c.x ? a.x : c.x) : (b.x < c.x ? b.x : c.x);
+    final maxX = a.x > b.x ? (a.x > c.x ? a.x : c.x) : (b.x > c.x ? b.x : c.x);
+    final minY = a.y < b.y ? (a.y < c.y ? a.y : c.y) : (b.y < c.y ? b.y : c.y);
+    final maxY = a.y > b.y ? (a.y > c.y ? a.y : c.y) : (b.y > c.y ? b.y : c.y);
     final left = DcGpuRender._tileFloor(minX - originX - offset);
     final right = DcGpuRender._tileCeiling(maxX - originX - offset);
     final top = DcGpuRender._tileFloor(minY - originY - offset);
@@ -167,31 +168,51 @@ extension on DcGpuRender {
     frame.edge(r + 9, c.x, c.y, a.x, a.y, originX, originY);
     frame.edge(r + 12, a.x, a.y, b.x, b.y, originX, originY);
     // The weights of the shading plane as linear functions of the position.
+    final ox = originX.toDouble(), oy = originY.toDouble();
     final inverse = 1 / shadeArea;
     final ax = (sb.y - sc.y) * inverse,
         ay = (sc.x - sb.x) * inverse,
-        a0 = ((sc.y - sb.y) * sb.x - (sc.x - sb.x) * sb.y) * inverse;
+        a0o = ((sc.y - sb.y) * sb.x - (sc.x - sb.x) * sb.y) * inverse +
+            ax * ox +
+            ay * oy;
     final bx = (sc.y - sa.y) * inverse,
         by = (sa.x - sc.x) * inverse,
-        b0 = ((sa.y - sc.y) * sc.x - (sa.x - sc.x) * sc.y) * inverse;
+        b0o = ((sa.y - sc.y) * sc.x - (sa.x - sc.x) * sc.y) * inverse +
+            bx * ox +
+            by * oy;
     final cx = (sa.y - sb.y) * inverse,
         cy = (sb.x - sa.x) * inverse,
-        c0 = ((sb.y - sa.y) * sa.x - (sb.x - sa.x) * sa.y) * inverse;
-    void planeOf(int at, double pa, double pb, double pc) {
-      floats[at] = pa * ax + pb * bx + pc * cx;
-      floats[at + 1] = pa * ay + pb * by + pc * cy;
-      floats[at + 2] = pa * (a0 + ax * originX + ay * originY) +
-          pb * (b0 + bx * originX + by * originY) +
-          pc * (c0 + cx * originX + cy * originY);
-    }
-
+        c0o = ((sb.y - sa.y) * sa.x - (sb.x - sa.x) * sa.y) * inverse +
+            cx * ox +
+            cy * oy;
     final za = sa.z, zb = sb.z, zc = sc.z;
-    planeOf(r + 15, za, zb, zc);
-    planeOf(r + 18, sa.u * za, sb.u * zb, sc.u * zc);
-    planeOf(r + 21, sa.v * za, sb.v * zb, sc.v * zc);
-    planeOf(r + 24, za, 0, 0);
-    planeOf(r + 27, 0, zb, 0);
-    planeOf(r + 30, 0, 0, zc);
+    final zax = za * ax, zay = za * ay, za0 = za * a0o;
+    final zbx = zb * bx, zby = zb * by, zb0 = zb * b0o;
+    final zcx = zc * cx, zcy = zc * cy, zc0 = zc * c0o;
+    floats[r + 15] = zax + zbx + zcx;
+    floats[r + 16] = zay + zby + zcy;
+    floats[r + 17] = za0 + zb0 + zc0;
+    if (texture != null) {
+      final uza = sa.u * za, uzb = sb.u * zb, uzc = sc.u * zc;
+      floats[r + 18] = uza * ax + uzb * bx + uzc * cx;
+      floats[r + 19] = uza * ay + uzb * by + uzc * cy;
+      floats[r + 20] = uza * a0o + uzb * b0o + uzc * c0o;
+      final vza = sa.v * za, vzb = sb.v * zb, vzc = sc.v * zc;
+      floats[r + 21] = vza * ax + vzb * bx + vzc * cx;
+      floats[r + 22] = vza * ay + vzb * by + vzc * cy;
+      floats[r + 23] = vza * a0o + vzb * b0o + vzc * c0o;
+    }
+    if (isp & 0x00800000 != 0) {
+      floats[r + 24] = zax;
+      floats[r + 25] = zay;
+      floats[r + 26] = za0;
+      floats[r + 27] = zbx;
+      floats[r + 28] = zby;
+      floats[r + 29] = zb0;
+      floats[r + 30] = zcx;
+      floats[r + 31] = zcy;
+      floats[r + 32] = zc0;
+    }
     words[r + 33] = sa.color;
     words[r + 34] = sb.color;
     words[r + 35] = sc.color;
@@ -199,9 +220,15 @@ extension on DcGpuRender {
     words[r + 37] = sb.offsetColor;
     words[r + 38] = sc.offsetColor;
     if (mipNumerators != null) {
-      for (var i = 0; i < 4; i++) {
-        floats[r + 39 + i] = mipNumerators[i];
-      }
+      floats[r + 39] = mipNumerators[0];
+      floats[r + 40] = mipNumerators[1];
+      floats[r + 41] = mipNumerators[2];
+      floats[r + 42] = mipNumerators[3];
+    } else {
+      words[r + 39] = 0;
+      words[r + 40] = 0;
+      words[r + 41] = 0;
+      words[r + 42] = 0;
     }
     floats[r + 43] = backgroundDepth ?? 0;
   }

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:archive/archive.dart' show getCrc32;
 import 'package:cdrom_image/cdrom_image.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:fnesemu_core/app_api.dart';
@@ -62,18 +63,6 @@ class AppSnackBar {
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
         SnackBar(content: Text(message), duration: const Duration(seconds: 2)));
-  }
-
-  /// shows [message] until [done] completes
-  static void showUntil(String message, Future<void> done) {
-    final messenger = messengerKey.currentState;
-    if (messenger == null) {
-      return;
-    }
-    messenger.hideCurrentSnackBar();
-    final bar = messenger.showSnackBar(SnackBar(
-        content: Text(message), duration: const Duration(minutes: 1)));
-    unawaited(done.whenComplete(bar.close));
   }
 }
 
@@ -308,7 +297,11 @@ class MainPageState extends State<MainPage> {
     } else if (!_stateOp) {
       // Pausing/stepping in the inspector keeps its controls accessible.
       // Explicit menu opening has already set _menuOpen before stopping.
-      if (!_controller.debugger.state.showDebugView) _menuOpen = true;
+      // A benchmark run keeps the menu closed until it completes.
+      if (!_controller.debugger.state.showDebugView &&
+          _benchmarkStatus.value == null) {
+        _menuOpen = true;
+      }
       _mPlayer.pause();
       _disableKeyHandler();
     }

@@ -13,6 +13,7 @@ import '../../types.dart';
 import '../../util/debug.dart';
 import '../../util/disasm.dart';
 import '../../util/int.dart';
+import '../../util/jit_adapter.dart';
 import '../../util/register_dump.dart';
 import '../../video_debug.dart';
 import 'audio.dart';
@@ -80,7 +81,8 @@ class N64 extends Core {
   late final graphics = N64Graphics(bus);
   late final audio = N64Audio(bus);
   N64(
-      {bool jit = const bool.fromEnvironment('JIT', defaultValue: true),
+      {bool jit = const bool.fromEnvironment('JIT',
+          defaultValue: defaultCoreJit),
       bool jitStatistics = const bool.fromEnvironment('N64_JIT_STATS'),
       int? compileThreshold,
       int? maxBlockInstructions,
@@ -101,7 +103,7 @@ class N64 extends Core {
 
   N64._(this.jit) : bus = N64Bus(ram: jit?.ram) {
     bus.pad = padPort;
-    cpu = Vr4300(bus, registers: jit?.regs, fpu: jit?.fpu);
+    cpu = Vr4300(bus, registers: jit?.regs, fpu: jit?.fpu, cop0: jit?.cop0);
     jit?.attach(cpu, bus);
     bus.onRdramWatch = jit?.watchRdram;
     bus.onRdramUnwatch = jit?.unwatchRdram;
@@ -141,7 +143,7 @@ class N64 extends Core {
       if (bus.ramRead(code + i * 4, 4) != instructions[i]) return false;
     }
     bus.touchRdram(data, 8);
-    bus.sp.setRange(0, 8, bus.ram, data);
+    bus.sp.setBytes(0, bus.ram, data, 8);
     bus.sp.fillRange(8, 16, 0);
     return true;
   }
@@ -150,8 +152,6 @@ class N64 extends Core {
   int _nextLine = 0, _frame = 0;
   final _result = ExecResult(0, false, false);
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => 93750000;
@@ -224,13 +224,46 @@ class N64 extends Core {
   @override
   ExecResult runFrame(int scanlines) {
     var line = false;
+    graphics.settleIfReady();
+    if (graphics.hasPendingStream) {
+      if (graphics.waitsForCompute) {
+        _updateResult(false);
+        return _result..linesLeft = scanlines;
+      }
+      graphics.resumeStream();
+      if (graphics.waitsForCompute && graphics.hasPendingStream) {
+        _updateResult(false);
+        return _result..linesLeft = scanlines;
+      }
+    }
     while (scanlines > 0) {
+      if (graphics.waitsForCompute &&
+          (graphics.hasPendingStream ||
+              graphics.waitRequested ||
+              (bus.scanline == scanlinesInFrame - 1 &&
+                  graphics.overlapsVideoOutput))) {
+        _updateResult(line);
+        return _result..linesLeft = scanlines;
+      }
       line = _advance(false, compiled: true);
       if (cpu.stopReason != null) break;
       if (line) scanlines--;
+      if (graphics.waitsForCompute &&
+          (graphics.hasPendingStream || graphics.waitRequested)) {
+        _updateResult(line);
+        return _result..linesLeft = scanlines > 0 ? scanlines : 1;
+      }
     }
     _updateResult(line);
-    return _result;
+    return _result..linesLeft = 0;
+  }
+
+  /// the clocks a compiled or decoded batch may run before the next
+  /// scanline, COMPARE match or audio event
+  int get _batchBudget {
+    var budget = math.min(_nextLine - cpu.clocks, cpu.clocksUntilCompare);
+    if (bus.audioCycles > 0) budget = math.min(budget, bus.audioCycles);
+    return budget;
   }
 
   @pragma('vm:prefer-inline')
@@ -239,18 +272,21 @@ class N64 extends Core {
     if (!step && cpu.idleLoop) {
       cpu.idle(_nextLine - cpu.clocks);
       jit?.recordIdle(cpu.clocks - before);
-    } else if (step || !compiled || jit == null || jit!.suspended) {
-      cpu.step();
-    } else {
-      var budget = math.min(_nextLine - cpu.clocks, cpu.clocksUntilCompare);
-      if (bus.audioCycles > 0) budget = math.min(budget, bus.audioCycles);
-      if (!jit!.run(budget)) {
+    } else if (!step && compiled && jit != null && !jit!.suspended) {
+      if (!jit!.run(_batchBudget)) {
         jit!.recordCpuFallback();
         cpu.step();
       }
+    } else {
+      cpu.step();
     }
     bus.tick(cpu.clocks - before);
     var line = false;
+    if (bus.scanline == scanlinesInFrame - 1 &&
+        graphics.waitsForCompute &&
+        graphics.overlapsVideoOutput) {
+      return false;
+    }
     if (cpu.clocks >= _nextLine) {
       _nextLine += clocksInScanline;
       bus.scanline++;
@@ -284,6 +320,9 @@ class N64 extends Core {
   @override
   set computeSink(ComputeSink? sink) => graphics.computeSink = sink;
 
+  @override
+  Future<void>? computeWait() => graphics.computeWait;
+
   static const _stateVersion = 4;
   int? _mediaHash;
   int get _media {
@@ -293,9 +332,13 @@ class N64 extends Core {
   }
 
   @override
+  int get stateMedia => _media;
+
+  @override
   Uint8List saveState() {
     graphics.syncCompute(depth: true);
-    final w = StateWriter('n64', _stateVersion, _media);
+    final w = StateWriter('n64', _stateVersion, _media,
+        frame: elapsedFrames);
     w.section('n64');
     w.int64(_nextLine);
     w.int64(_frame);

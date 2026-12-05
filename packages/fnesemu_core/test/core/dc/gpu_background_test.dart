@@ -73,42 +73,6 @@ void main() {
 
   int pixel(int x, int y) =>
       bus.gpu.vram.getUint32LE(0x400000 + (y * 32 + x) * 4);
-  void foreground(double depth, {int tsp = copy}) {
-    void packet(List<int> words) {
-      final bytes = Uint8List(32);
-      for (final (i, word) in words.indexed) {
-        bytes.setUint32LE(i * 4, word);
-      }
-      bus.gpu.writePolygon(bytes);
-    }
-
-    for (final (offset, value) in [
-      (0x124, 0x100000),
-      (0x128, 0x20000),
-      (0x20, 0x20000),
-      (0x12c, 0x10ffe0),
-      (0x130, 0x2fffc),
-      (0x140, 1),
-      (0x164, 0x101000),
-      (0x144, 0x80000000)
-    ]) {
-      bus.write32(reg + offset, value);
-    }
-    packet([0x80800000, 0xc0000000, tsp, 0]);
-    for (final (i, xy) in [(0.0, 0.0), (32.0, 0.0), (0.0, 32.0)].indexed) {
-      packet([
-        i == 2 ? 0xf0000000 : 0xe0000000,
-        bits(xy.$1),
-        bits(xy.$2),
-        bits(depth),
-        0,
-        0,
-        0xffabcdef,
-        0
-      ]);
-    }
-    packet([0]);
-  }
 
   setUp(() {
     bus = DcBus();

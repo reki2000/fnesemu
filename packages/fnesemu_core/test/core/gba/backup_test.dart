@@ -20,21 +20,6 @@ void main() {
   group('SRAM', () {
   });
 
-  group('Flash', () {
-    Bus makeFlash() {
-      final bus = Bus();
-      bus.cart.backup.init(BackupType.flash512, Sram(), "T");
-      return bus;
-    }
-
-    void cmd(Bus bus, int value) {
-      bus.write8(0x0e005555, 0xaa);
-      bus.write8(0x0e002aaa, 0x55);
-      bus.write8(0x0e005555, value);
-    }
-
-  });
-
   group('EEPROM', () {
     test('write then read 8 bytes round-trips', () {
       final bus = Bus();

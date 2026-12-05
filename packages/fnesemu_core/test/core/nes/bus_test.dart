@@ -1,6 +1,4 @@
-import 'dart:typed_data';
 
-import 'package:fnesemu_core/src/core/nes/mapper/namco163.dart';
 import 'package:test/test.dart';
 
 import 'test_system.dart';

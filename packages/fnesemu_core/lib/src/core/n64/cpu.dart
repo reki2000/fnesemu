@@ -37,7 +37,7 @@ class Vr4300 {
   int _lastCount = 0;
   bool _timerIrq = false;
   final N64Registers r;
-  final cop0 = List<int>.filled(32, 0);
+  final Int64List cop0;
   int pc = 0, nextPc = 4, clocks = 0;
   int get hi => _values[32];
   set hi(int value) => _values[32] = value;
@@ -45,9 +45,11 @@ class Vr4300 {
   set lo(int value) => _values[33] = value;
   String? stopReason;
 
-  Vr4300(this.bus, {N64Registers? registers, N64Fpu? fpu})
-      : r = registers ?? N64Registers(),
-        fpu = fpu ?? N64Fpu();
+  Vr4300(N64Bus bus, {N64Registers? registers, N64Fpu? fpu, Int64List? cop0})
+      : this._(bus, registers ?? N64Registers(), fpu ?? N64Fpu(),
+            cop0 ?? Int64List(32));
+
+  Vr4300._(this.bus, this.r, this.fpu, this.cop0) : _values = r.values;
 
   void reset(int entry) {
     r.fillRange(0, 32, 0);
@@ -77,7 +79,7 @@ class Vr4300 {
 
   /// the register storage behind [r]; the interpreter's hot path works on
   /// it directly and keeps the r0 rule by hand
-  late final Int64List _values = r.values;
+  final Int64List _values;
 
   void put(int index, int value) {
     if (index != 0) _values[index] = value;
@@ -203,6 +205,10 @@ class Vr4300 {
     if (stopReason != null || _delay || nextPc != (pc + 4).mask32) return false;
     _pollInterrupts();
     return !(cop0[12].mask3 == 1 && cop0[12] & cop0[13] & 0xff00 != 0);
+  }
+
+  void setDelaySlot() {
+    _delay = true;
   }
 
   void _pollInterrupts() {
@@ -597,20 +603,12 @@ class Vr4300 {
           final offset = a % size;
           final left = code == 26 || code == 34;
           final base = a - offset;
-          final bytes = List<int>.generate(
-              size, (i) => (r[t] >>> (size - 1 - i) * 8).mask8);
-          if (left) {
-            for (var i = offset; i < size; i++) {
-              bytes[i - offset] = _read8(base + i);
-            }
-          } else {
-            for (var i = 0; i <= offset; i++) {
-              bytes[size - 1 - offset + i] = _read8(base + i);
-            }
-          }
-          var value = 0;
-          for (final b in bytes) {
-            value = value.shl8 | b;
+          // replaces the register bytes in big-endian order: the left forms
+          // from the most significant byte, the right forms up to the least
+          var value = size == 8 ? r[t] : r[t].mask32;
+          for (var i = left ? offset : 0; i < (left ? size : offset + 1); i++) {
+            final shift = (left ? offset + size - 1 - i : offset - i) * 8;
+            value = value & ~(0xff << shift) | _read8(base + i) << shift;
           }
           if (size == 4) {
             putWord(t, value);
@@ -677,9 +675,7 @@ class Vr4300 {
           _write(a, fpu.word(t), 4);
         case 61:
           aligned(a, 8);
-          for (var i = 0; i < 8; i++) {
-            _write8(a + i, (fpu.long(t) >>> (7 - i) * 8).mask8);
-          }
+          _write64(a, fpu.long(t));
         case 40:
           _store(a, t, 1);
         case 41:

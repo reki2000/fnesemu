@@ -36,6 +36,8 @@ IrBlock optimizeIrBlock(IrBlock block) {
         return 0xff;
       case IrOp.zext16:
         return 0xffff;
+      case IrOp.vuMac:
+        return 0xffff;
       case IrOp.add when ma & mb == 0:
         return ma | mb;
       default:
@@ -130,6 +132,13 @@ IrBlock optimizeIrBlock(IrBlock block) {
               : demand >>> shift;
           final inner = extract(inst.a, wanted);
           if (inner != inst.a) result = emitShift(inst.op, inner, shift);
+        }
+      case IrOp.select:
+        final p = extract(inst.b, demand), q = extract(inst.c, demand);
+        if (p == q) {
+          result = p;
+        } else if (p != inst.b || q != inst.c) {
+          result = addValue(IrInst(IrOp.select, a: inst.a, b: p, c: q));
         }
       default:
         break;
@@ -257,6 +266,7 @@ IrBlock optimizeIrBlock(IrBlock block) {
     tag: e.tag,
     spent: e.spent,
     link: e.link,
+    deferStores: e.deferStores,
     stores: [for (final (word, v) in e.stores) (word, IrValue(map(v.index)))],
   );
   IrTerm mapTerm(IrTerm term, int Function(int) map) => switch (term) {
@@ -338,7 +348,8 @@ IrInst _copy(IrInst i, int a, int b, int c) => i.a == a && i.b == b && i.c == c
         type: i.type,
         endian: i.endian,
         immHi: i.immHi,
-        translation: i.translation);
+        translation: i.translation,
+        local: i.local);
 
 int? _fold(IrInst i, int? a, int? b, int? c) {
   if (i.op == IrOp.constant) return i.imm;

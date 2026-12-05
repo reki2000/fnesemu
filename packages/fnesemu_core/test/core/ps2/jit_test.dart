@@ -4,6 +4,7 @@ import 'package:fnesemu_core/src/core/ps2/jit/ps2_jit.dart';
 import 'package:fnesemu_core/src/core/ps2/jit/r5900_translator.dart';
 import 'package:fnesemu_core/src/core/ps2/r5900/r5900.dart';
 import 'package:fnesemu_core/src/core/ps2/vu.dart';
+import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 
 int _r(int fn, {int rs = 0, int rt = 0, int rd = 0, int sa = 0}) =>
@@ -464,6 +465,138 @@ void main() {
     _compare(jit, 'reference cop1', _cop1Program, _cop1Data);
   });
 
+  aggCase('EE translation preserves the tag at each continuation', () {
+    const tag = 7; // COP1, COP2 and UCAB
+    IrBlock translate(int instruction, {int limit = 2}) =>
+        R5900Translator(
+          fetch: (pc) => pc == _base ? instruction : 0,
+          protect: (_) {},
+          vectors: true,
+          maxInstructions: limit,
+        ).translate(_base, tag: tag)!;
+
+    for (final instruction in [_i(5, 1, 0, 2), _bc1(1, 2), _bc1(3, 2)]) {
+      final block = translate(instruction);
+      final branch = block.term as IrBranch;
+      expect((branch.tagTrue, branch.tagFalse), (tag, tag));
+      if (instruction == _bc1(3, 2)) {
+        final exit = block.exits.single;
+        expect((exit.link, exit.pc, exit.tag), (true, _base + 8, tag));
+      }
+    }
+
+    final direct = translate(2 << 26 | (_base >> 2)).term as IrJump;
+    final indirect = translate(_r(8, rs: 31)).term as IrJumpDyn;
+    final limit = translate(0, limit: 1).term as IrJump;
+    expect((direct.tag, indirect.tag, limit.tag), (tag, tag, tag));
+  });
+
+  aggCase('EE links warm COP1 blocks through an annulled delay slot', () {
+    final jit = Ps2Jit.create(compileThreshold: 1);
+    if (jit == null) return;
+    addTearDown(jit.dispose);
+    final (cpu, _) = _load(jit, [
+      _bc1(3, 4), // BC1TL with the condition clear
+      _i(9, 0, 2, 1), // annulled
+      _s(6, fs: 1, fd: 2), // MOV.S
+      2 << 26 | (_base >> 2), // J to the branch
+      0,
+    ]);
+    cpu.fpr[1] = 0x3f800000;
+    expect(jit.run(1), isTrue);
+    cpu.jumpTo(_base + 8);
+    expect(jit.run(1), isTrue);
+
+    cpu.jumpTo(_base);
+    cpu.fpr[2] = 0;
+    final exits = <int>[];
+    jit.rt.onNativeExit = (entry, exit, reason, budget, spent, stop, fault) =>
+        exits.add(reason);
+    expect(jit.run(8), isTrue);
+    expect(exits, [JitReason.budget]);
+    expect(cpu.fpr[2], 0x3f800000);
+    expect(cpu.reg(2), 0);
+    expect(cpu.pc, _base);
+
+    cpu.cop0[R5900.cop0Status] &= ~(1 << 29);
+    expect(jit.run(8), isFalse);
+    expect(cpu.pc, _base);
+  });
+
+  aggCase('EE releases a hot code-and-data page after repeated store exits and guards SMC', () {
+    final jit = Ps2Jit.create(compileThreshold: 1);
+    if (jit == null) return;
+    addTearDown(jit.dispose);
+    // Code at _base writes data at _base + 0x100 (same 4KiB page) in a loop,
+    // then patches the instruction at _base + 24 before executing it.
+    final (cpu, bus) = _load(jit, [
+      _i(9, 1, 1, 1), // ADDIU r1, r1, 1
+      _i(43, 4, 1, 0x100), // SW r1, 0x100(r4) -- same page as code
+      _i(5, 1, 5, -3), // BNE r1, r5, loop
+      0, // NOP
+      _i(43, 4, 6, 24), // SW r6, 24(r4) -- self-modifies the next instruction
+      0, // NOP
+      _i(9, 2, 2, 1), // ADDIU r2, r2, 1 (patched to +7)
+      _i(9, 0, 3, 1), // ADDIU r3, r0, 1 (done marker)
+    ]);
+    cpu.setReg(4, _base);
+    cpu.setReg(5, JitCodeMemory.storeExitLimit + 10);
+    cpu.setReg(6, _i(9, 2, 2, 7)); // ADDIU r2, r2, 7
+
+    var storeExits = 0;
+    jit.rt.onNativeExit = (entry, exit, reason, budget, spent, stop, fault) {
+      if (reason == R5900Translator.storeExit) storeExits++;
+    };
+    while (cpu.reg(3) == 0) {
+      if (!jit.run(64)) cpu.step();
+    }
+    expect(storeExits, JitCodeMemory.storeExitLimit);
+    expect(bus.read32(_base + 0x100), JitCodeMemory.storeExitLimit + 10);
+    expect(cpu.reg(2), 7);
+  });
+
+  aggCase('EE splits before a released page after a store in a protected page', () {
+    final jit = Ps2Jit.create(compileThreshold: 1);
+    if (jit == null) return;
+    addTearDown(jit.dispose);
+    // Page B starts at _base + 0x1000. First release page B by repeated stores,
+    // then run code at the end of protected page A (_base + 0xff8) whose store
+    // patches the first instruction of page B (_base + 0x1000).
+    const pageB = _base + 0x1000;
+    final (cpu, bus) = _load(jit, [
+      _i(9, 1, 1, 1), // ADDIU r1, r1, 1
+      _i(43, 4, 1, 0x100), // SW r1, 0x100(r4) -- writes page B
+      _i(5, 1, 5, -3), // BNE r1, r5, loop
+      0, // NOP
+      2 << 26 | ((_base + 0xff8) >> 2), // J pageA_tail
+      0, // NOP
+    ]);
+    // Put a warm block in page B so page B starts protected, then gets released.
+    bus.write32(pageB, _i(9, 2, 2, 1)); // ADDIU r2, r2, 1 (to be patched to +9)
+    bus.write32(pageB + 4, _i(9, 0, 3, 1)); // ADDIU r3, r0, 1 (done)
+    // Put the cross-page store at the end of protected page A.
+    bus.write32(_base + 0xff8, _i(43, 4, 6, 0)); // SW r6, 0(r4) -> patches pageB
+    bus.write32(_base + 0xffc, 0); // NOP (still in page A)
+
+    // Warm page B first so it is protected.
+    cpu.jumpTo(pageB);
+    expect(jit.run(4), isTrue);
+    expect(cpu.reg(2), 1);
+
+    // Now run from _base: release page B, jump to page A tail, patch page B, execute it.
+    cpu.jumpTo(_base);
+    cpu.setReg(1, 0);
+    cpu.setReg(2, 0);
+    cpu.setReg(3, 0);
+    cpu.setReg(4, pageB);
+    cpu.setReg(5, JitCodeMemory.storeExitLimit + 2);
+    cpu.setReg(6, _i(9, 2, 2, 9)); // ADDIU r2, r2, 9
+    while (cpu.reg(3) == 0) {
+      if (!jit.run(64)) cpu.step();
+    }
+    expect(cpu.reg(2), 9);
+  });
+
   for (final native in [false, true]) {
     aggCase('compiled BC1 matches the interpreter (native: $native)', () {
       final jit = Ps2Jit.create(native: native, compileThreshold: 1);
@@ -836,6 +969,211 @@ void main() {
     expect(bus.read32(Ps2Bus.scratchBase + 0x10), 0x1234);
     cpu.step();
     expect(cpu.reg(5), 0);
+  });
+
+  aggCase('cached base checks still reject RAM and scratchpad boundary crossings',
+      () {
+    for (final native in [false, true]) {
+      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      if (jit == null) continue;
+      addTearDown(jit.dispose);
+      final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
+      final cpu = R5900(bus,
+          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+      jit.attach(cpu);
+
+      // RAM end to scratchAlias: lw at 0x01fffffc succeeds, lw at +4 must exit.
+      bus.write32(Ps2Bus.ramSize - 4, 0x11223344);
+      bus.write32(Ps2Bus.scratchBase, 0xdeadbeef);
+      final ramEdge = [
+        _i(35, 1, 2, 0), // lw r2, 0(r1) -> 0x01fffffc
+        _i(35, 1, 3, 4), // lw r3, 4(r1) -> 0x02000000 (scratchAlias: must exit)
+      ];
+      for (var i = 0; i < ramEdge.length; i++) {
+        bus.write32(_base + i * 4, ramEdge[i]);
+      }
+      cpu.setReg(1, Ps2Bus.ramSize - 4);
+      cpu.jumpTo(_base);
+      expect(jit.run(100), isTrue);
+      expect(cpu.pc, _base + 4);
+      expect(cpu.reg(2), 0x11223344);
+      cpu.step();
+      expect(cpu.reg(3), 0);
+
+      // Scratchpad base to -4: lw at 0x70000000 succeeds, lw at -4 must exit.
+      final scratchLow = [
+        _i(35, 1, 4, 0), // lw r4, 0(r1) -> 0x70000000
+        _i(35, 1, 5, -4), // lw r5, -4(r1) -> 0x6ffffffc (outside scratch: must exit)
+      ];
+      for (var i = 0; i < scratchLow.length; i++) {
+        bus.write32(_base + 0x40 + i * 4, scratchLow[i]);
+      }
+      cpu.setReg(1, Ps2Bus.scratchBase);
+      cpu.jumpTo(_base + 0x40);
+      expect(jit.run(100), isTrue);
+      expect(cpu.pc, _base + 0x44);
+      expect(cpu.reg(4), 0xdeadbeef.toSigned(32));
+
+      // Scratchpad end to +4: lw at 0x70003ffc succeeds, lw at +4 must exit.
+      bus.write32(Ps2Bus.scratchBase + Ps2Bus.scratchSize - 4, 0x55667788);
+      final scratchHigh = [
+        _i(35, 1, 6, 0), // lw r6, 0(r1) -> 0x70003ffc
+        _i(35, 1, 7, 4), // lw r7, 4(r1) -> 0x70004000 (outside scratch: must exit)
+      ];
+      for (var i = 0; i < scratchHigh.length; i++) {
+        bus.write32(_base + 0x80 + i * 4, scratchHigh[i]);
+      }
+      cpu.setReg(1, Ps2Bus.scratchBase + Ps2Bus.scratchSize - 4);
+      cpu.jumpTo(_base + 0x80);
+      expect(jit.run(100), isTrue);
+      expect(cpu.pc, _base + 0x84);
+      expect(cpu.reg(6), 0x55667788);
+
+      // Constant-folded base at RAM end: lw at +0 succeeds, lw at +4 exits.
+      final constEdge = [
+        _i(15, 0, 8, (Ps2Bus.ramSize - 4) >>> 16), // lui r8, 0x01ff
+        _i(13, 8, 8, (Ps2Bus.ramSize - 4) & 0xffff), // ori r8, r8, 0xfffc
+        _i(35, 8, 9, 0), // lw r9, 0(r8) -> 0x01fffffc (folded const)
+        _i(35, 8, 10, 4), // lw r10, 4(r8) -> 0x02000000 (scratchAlias: must exit)
+      ];
+      for (var i = 0; i < constEdge.length; i++) {
+        bus.write32(_base + 0xc0 + i * 4, constEdge[i]);
+      }
+      cpu.jumpTo(_base + 0xc0);
+      expect(jit.run(100), isTrue);
+      expect(cpu.pc, _base + 0xcc);
+      expect(cpu.reg(9), 0x11223344);
+      cpu.step();
+      expect(cpu.reg(10), 0);
+    }
+  });
+
+  aggCase('128-bit LQ and SQ fast paths preserve all four words', () {
+    for (final native in [false, true]) {
+      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      if (jit == null) continue;
+      addTearDown(jit.dispose);
+      final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
+      final cpu = R5900(bus,
+          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+      jit.attach(cpu);
+      // Pre-load clean 128-bit register r2 and dirty register r3.
+      bus.write32(_data + 0x00, 0x01020304);
+      bus.write32(_data + 0x04, 0x05060708);
+      bus.write32(_data + 0x08, 0x090a0b0c);
+      bus.write32(_data + 0x0c, 0x0d0e0f10);
+      bus.write32(_data + 0x10, 0xa1a2a3a4);
+      bus.write32(_data + 0x14, 0xb1b2b3b4);
+      bus.write32(_data + 0x18, 0xc1c2c3c4);
+      bus.write32(_data + 0x1c, 0xd1d2d3d4);
+      final program = [
+        _i(30, 1, 2, 0x00), // lq r2, 0(r1)
+        _i(30, 1, 3, 0x10), // lq r3, 16(r1)
+        _i(31, 1, 2, 0x20), // sq r2, 32(r1) (clean)
+        _i(9, 3, 3, 1), // addiu r3, r3, 1 (marks r3 dirty)
+        _i(31, 1, 3, 0x30), // sq r3, 48(r1) (dirty)
+        _i(31, 1, 0, 0x40), // sq zero, 64(r1)
+        _i(30, 1, 4, 0x20), // lq r4, 32(r1)
+        _i(30, 1, 5, 0x30), // lq r5, 48(r1)
+      ];
+      for (var i = 0; i < program.length; i++) {
+        bus.write32(_base + i * 4, program[i]);
+      }
+      bus.write32(_data + 0x40, 0xffffffff);
+      bus.write32(_data + 0x4c, 0xffffffff);
+      cpu.setReg(1, _data);
+      cpu.jumpTo(_base);
+      expect(jit.run(100), isTrue);
+      for (var i = 0; i < 4; i++) {
+        expect(bus.read32(_data + 0x20 + i * 4), bus.read32(_data + i * 4));
+        expect(bus.read32(_data + 0x40 + i * 4), 0);
+      }
+      expect(bus.read32(_data + 0x30), (0xa1a2a3a4 + 1) & 0xffffffff);
+      expect(bus.read32(_data + 0x34), 0xffffffff); // sign-extended addiu
+      expect(bus.read32(_data + 0x38), 0xc1c2c3c4);
+      expect(bus.read32(_data + 0x3c), 0xd1d2d3d4);
+      expect(cpu.reg(4), bus.read64(_data));
+      expect(cpu.reg(5), bus.read64(_data + 0x30));
+    }
+  });
+
+  aggCase('compiled 128-bit MMI bitwise, copy and HI/LO transfers match interpreter',
+      () {
+    int mmi(int fn, {int rs = 0, int rt = 0, int rd = 0, int sa = 0}) =>
+        (28 << 26) | (rs << 21) | (rt << 16) | (rd << 11) | (sa << 6) | fn;
+
+    final program = [
+      _i(30, 1, 2, 0x00), // lq r2, 0(r1)
+      _i(30, 1, 3, 0x10), // lq r3, 16(r1)
+      mmi(0x09, rs: 2, rt: 3, rd: 4, sa: 0x0e), // pcpyld r4, r2, r3
+      mmi(0x29, rs: 2, rt: 3, rd: 5, sa: 0x0e), // pcpyud r5, r2, r3
+      mmi(0x09, rs: 2, rt: 3, rd: 6, sa: 0x12), // pand r6, r2, r3
+      mmi(0x09, rs: 2, rt: 3, rd: 7, sa: 0x13), // pxor r7, r2, r3
+      mmi(0x29, rs: 2, rt: 3, rd: 8, sa: 0x12), // por r8, r2, r3
+      mmi(0x29, rs: 2, rt: 0, rd: 9, sa: 0x12), // por r9, r2, zero (clean v128)
+      mmi(0x29, rs: 2, rt: 3, rd: 10, sa: 0x13), // pnor r10, r2, r3
+      mmi(0x29, rs: 4, rd: 0, sa: 0x08), // pmthi r4
+      mmi(0x29, rs: 5, rd: 0, sa: 0x09), // pmtlo r5
+      mmi(0x09, rd: 11, sa: 0x08), // pmfhi r11
+      mmi(0x09, rd: 12, sa: 0x09), // pmflo r12
+      mmi(0x20, rs: 2, rt: 3, rd: 13), // madd1 r13, r2, r3
+      mmi(0x21, rs: 2, rt: 3, rd: 14), // maddu1 r14, r2, r3
+      mmi(0x08, rs: 2, rt: 3, rd: 18, sa: 0x12), // pextlw r18, r2, r3
+      mmi(0x28, rs: 2, rt: 3, rd: 19, sa: 0x12), // pextuw r19, r2, r3
+      mmi(0x08, rs: 2, rt: 3, rd: 20, sa: 0x13), // ppacw r20, r2, r3
+      _i(15, 0, 21, 0x7000), // lui r21, 0x7000 (const scratchpad base)
+      _i(43, 21, 2, 0x20), // sw r2, 0x20(r21)
+      _i(35, 21, 22, 0x20), // lw r22, 0x20(r21)
+      _i(35, 1, 15, 0), // lw r15, 0(r1) (populates normal base cache)
+      _i(9, 1, 1, 16), // addiu r1, r1, 16 (shifts both base caches)
+      _i(35, 1, 16, 0), // lw r16, 0(r1) (reuses normal base cache)
+      _i(30, 1, 17, 0), // lq r17, 0(r1) (reuses quad base cache)
+    ];
+
+    void init(Ps2Bus bus, R5900 cpu) {
+      for (var i = 0; i < program.length; i++) {
+        bus.write32(_base + i * 4, program[i]);
+      }
+      bus.write32(_base + program.length * 4, 0x0000000c); // syscall stops block
+      bus.write32(_data + 0x00, 0x12345678);
+      bus.write32(_data + 0x04, 0x9abcdef0);
+      bus.write32(_data + 0x08, 0x0f1e2d3c);
+      bus.write32(_data + 0x0c, 0x4b5a6978);
+      bus.write32(_data + 0x10, 0xfedcba98);
+      bus.write32(_data + 0x14, 0x76543210);
+      bus.write32(_data + 0x18, 0x8796a5b4);
+      bus.write32(_data + 0x1c, 0xc3d2e1f0);
+      cpu.setReg(1, _data);
+      cpu.jumpTo(_base);
+    }
+
+    final refBus = Ps2Bus();
+    final refCpu = R5900(refBus);
+    init(refBus, refCpu);
+    for (var i = 0; i < program.length; i++) {
+      refCpu.step();
+    }
+
+    for (final native in [false, true]) {
+      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      if (jit == null) continue;
+      addTearDown(jit.dispose);
+      final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
+      final cpu = R5900(bus,
+          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+      jit.attach(cpu);
+      init(bus, cpu);
+      expect(jit.run(100), isTrue);
+      expect(cpu.pc, refCpu.pc);
+      for (var r = 0; r < 32; r++) {
+        expect(cpu.gpr[r * 2], refCpu.gpr[r * 2], reason: 'low r$r');
+        expect(cpu.gpr[r * 2 + 1], refCpu.gpr[r * 2 + 1], reason: 'high r$r');
+      }
+      expect(cpu.hi, refCpu.hi);
+      expect(cpu.lo, refCpu.lo);
+      expect(cpu.hi1, refCpu.hi1);
+      expect(cpu.lo1, refCpu.lo1);
+    }
   });
 
   const chunkCount = 2;

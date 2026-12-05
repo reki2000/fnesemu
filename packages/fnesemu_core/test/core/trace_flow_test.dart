@@ -1,6 +1,4 @@
-import 'dart:async';
 
-import 'package:fnesemu_core/src/internal/tracer.dart';
 import 'package:fnesemu_core/src/trace_flow.dart';
 import 'package:fnesemu_core/src/types.dart';
 import 'package:test/test.dart';

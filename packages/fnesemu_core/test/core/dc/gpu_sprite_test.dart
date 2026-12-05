@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/dc/bus.dart';
-import 'package:fnesemu_core/src/core/dc/fault.dart';
 import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
 
@@ -122,11 +121,6 @@ void main() {
       bus.write32(reg + item.$1, item.$2);
     }
     bus.tickMasterClocks(2);
-  }
-
-  void objectSet(int pointer) {
-    packet([0x40000000, pointer, 0, 0, 0, 0, 0, 0]);
-    packet([0]);
   }
 
   test('TA sprite input spans two bursts and emits a flat Quad Array record',

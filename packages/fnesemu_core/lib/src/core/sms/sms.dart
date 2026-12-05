@@ -36,8 +36,6 @@ class Sms extends Core {
   static const _decimation = 5;
   static const sampleRate = clockHz ~/ (_psgClocks * _decimation);
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => clockHz;
@@ -186,7 +184,7 @@ class Sms extends Core {
     _sram = sram;
   }
 
-  static const _stateVersion = 1;
+  static const _stateVersion = 2;
 
   int get _stateMedia {
     final w = StateWriter('sms-media', 1, stateMediaHash(bus.rom));
@@ -199,9 +197,13 @@ class Sms extends Core {
   }
 
   @override
+  int get stateMedia => _stateMedia;
+
+  @override
   Uint8List saveState() {
     _requireRom();
-    final w = StateWriter('sms', _stateVersion, _stateMedia);
+    final w = StateWriter('sms', _stateVersion, _stateMedia,
+        frame: elapsedFrames);
     w.section('sms');
     w.ints([_nextLineCycles, _frames, _psgFrames, _audioFrames]);
     w.boolean(_pausePressed);

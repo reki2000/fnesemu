@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../../../util/int.dart';
 import '../../../util/state.dart';
 
@@ -20,7 +22,7 @@ class Voice {
   int nibbleIndex = 16; // 0-15; 16 means "need to decode next block"
   int pitchCounter = 0; // 15-bit fractional sample position
   int hist1 = 0, hist2 = 0; // BRR decode history (t-1, t-2)
-  List<int> decoded = List.filled(16, 0); // current block's decoded samples
+  final decoded = Int16List(16); // current block's decoded samples
   bool blockEnd = false; // current block has BRR "end" flag set
   bool blockLoop = false; // current block has BRR "loop" flag set
 
@@ -454,12 +456,11 @@ class Dsp {
     final loop = header.bit1;
     final end = header.bit0;
 
-    final samples = List<int>.filled(16, 0);
+    final samples = v.decoded;
     for (int i = 0; i < 8; i++) {
       final byte = _ram(v.brrAddr + 1 + i);
-      final nibbles = [byte.shr4.mask4, byte.mask4];
       for (int j = 0; j < 2; j++) {
-        var n = nibbles[j];
+        var n = j == 0 ? byte.shr4.mask4 : byte.mask4;
         if (n >= 8) n -= 16; // sign-extend 4-bit
         int raw = shift <= 12 ? n.shl(shift).shr1 : (n < 0 ? -2048 : 0);
 
@@ -487,7 +488,6 @@ class Dsp {
         samples[i * 2 + j] = s;
       }
     }
-    v.decoded = samples;
     v.nibbleIndex = 0;
 
     v.blockEnd = end;

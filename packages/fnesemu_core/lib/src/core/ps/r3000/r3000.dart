@@ -97,7 +97,6 @@ class R3000 extends R3000Core {
       case 8:
         badvaddr = value;
       case 12:
-        // _log.debugc(() => "sr <- ${value.x8}");
         sr = value;
       case 13:
         cause = cause.masked(0x300, value);
@@ -128,9 +127,6 @@ class R3000 extends R3000Core {
 
     pc = sr.bit22 ? 0xbfc00180 : 0x80000080; // bit22: BEV
     nextPc = pc.inc4;
-
-    // _log.debugc(() =>
-    //     "exception  excode:${excode.x2} sr:${sr.x8} cause:${cause.x8} epc:${epc.x8}");
   }
 
   void reset() {

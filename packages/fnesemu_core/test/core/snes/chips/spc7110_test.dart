@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/snes/component/spc7110.dart';
 import 'package:test/test.dart';
@@ -39,14 +38,4 @@ void main() {
       expect(ascii.decode(out, allowInvalid: true), _plain);
     });
   }
-
-  // a 1MB program rom and a data rom whose directory entry 0 points to the
-  // mode 0 example at 0x100
-  Spc7110 chip() {
-    final rom = Uint8List(0x100000 + 0x200)
-      ..setAll(0x100000, [0, 0, 0x01, 0x00])
-      ..setAll(0x100100, _compressed[0]!);
-    return Spc7110(rom, (a) => 0, (a, v) {})..reset();
-  }
-
 }

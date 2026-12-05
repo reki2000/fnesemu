@@ -1,25 +1,16 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/ss/sh2/sh2.dart';
 import 'package:fnesemu_core/src/core/ss/ss.dart';
 import 'package:fnesemu_core/src/sram.dart';
 
+import 'headless/benchmark_lock.dart';
 import 'headless/jit_metrics.dart';
 
 Future<void> main(List<String> args) async {
   final slices = args.contains('--slices');
-  final lock = await Process.start('flock', [
-    '/tmp/claude-1000/fnesemu-bench.lock',
-    'sh',
-    '-c',
-    'echo locked; read release'
-  ]);
-  await lock.stdout
-      .transform(utf8.decoder)
-      .transform(const LineSplitter())
-      .first;
+  final lock = await acquireBenchmarkLock(defaultBenchmarkLock);
   try {
     final bios = Uint8List(0x80000);
     final data = ByteData.sublistView(bios);
@@ -83,7 +74,6 @@ Future<void> main(List<String> args) async {
       v.dispose();
     }
   } finally {
-    await lock.stdin.close();
-    await lock.exitCode;
+    await releaseBenchmarkLock(lock);
   }
 }

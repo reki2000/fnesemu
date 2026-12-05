@@ -11,6 +11,10 @@ dependencies:
   meta: ^1.16.0
   mp_jit_recompiler:
     path: ../mp_jit_recompiler
+  # tool/ only: the compute GPU of --gpu; a dev dependency would leave its
+  # native library out of the runner that dart build cli bundles
+  mp_compute:
+    path: ../mp_compute
 
 dev_dependencies:
   archive: ^4.4.0

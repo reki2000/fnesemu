@@ -320,6 +320,9 @@ final class IrInst {
 
   /// the translation of a load or store as `table << 16 | key`, or -1
   final int translation;
+
+  /// A naturally aligned, wrapping access to the runtime local buffer.
+  final bool local;
   int get translationTable => translation >> 16;
   int get translationKey => translation & 0xffff;
 
@@ -335,12 +338,13 @@ final class IrInst {
     this.endian = IrEndian.little,
     this.immHi = 0,
     this.translation = -1,
+    this.local = false,
   });
 
   @override
   String toString() {
     final ops = [a, b, c].where((v) => v >= 0).map((v) => 'v$v').join(', ');
-    return '${op.name}.${type.name}.${endian.name}($ops${ops.isEmpty ? '' : ', '}imm: $imm, immHi: $immHi, aux: $aux${exit < 0 ? '' : ', exit: $exit'}${translation < 0 ? '' : ', translation: $translationTable/$translationKey'})';
+    return '${op.name}.${type.name}.${endian.name}($ops${ops.isEmpty ? '' : ', '}imm: $imm, immHi: $immHi, aux: $aux${exit < 0 ? '' : ', exit: $exit'}${local ? ', local' : ''}${translation < 0 ? '' : ', translation: $translationTable/$translationKey'})';
   }
 }
 
@@ -382,6 +386,10 @@ final class IrExit {
   /// such as guest registers kept in values; an i64 value writes two words
   final List<(int, IrValue)> stores;
 
+  /// Allows the backend to defer pure calculations before a conditional
+  /// exit when their results are used only on that exit.
+  final bool deferStores;
+
   const IrExit(
     this.reason,
     this.pc, {
@@ -389,6 +397,7 @@ final class IrExit {
     this.spent,
     this.stores = const [],
     this.link = false,
+    this.deferStores = false,
   });
 
   int refund(int cost) => spent == null ? 0 : cost - spent!;
@@ -599,6 +608,9 @@ final class IrBlock {
               inst.translationKey == 0)) {
         fail('v$i has an invalid translation');
       }
+      if (inst.local && inst.op != IrOp.load && inst.op != IrOp.store) {
+        fail('v$i has an invalid local memory operation');
+      }
       switch (inst.op) {
         case IrOp.constant:
           if (!(inst.type == IrType.i64 || inst.immHi == 0)) {
@@ -614,6 +626,15 @@ final class IrBlock {
           }
           if (inst.op == IrOp.ctxStore) width(type(inst.a) == inst.type);
         case IrOp.load || IrOp.store:
+          if (inst.local &&
+              !(inst.exit == -1 &&
+                  inst.translation == -1 &&
+                  inst.endian == IrEndian.little &&
+                  inst.aux == 0 &&
+                  ((inst.type == IrType.i32 && inst.imm == 4) ||
+                      (inst.type == IrType.v128 && inst.imm == 16)))) {
+            fail('v$i has an invalid local memory access');
+          }
           if (inst.type == IrType.v128) {
             // a whole aligned vector, which stays in one page
             if (!(inst.imm == 16 &&
@@ -860,6 +881,9 @@ final class IrBuilder {
 
   /// [unmapped] exits the block before an access to an unmapped page,
   /// instead of calling the host; the address is left in [JitCtx.faultAddr]
+  ///
+  /// [local] uses the runtime local buffer, wrapping and aligning the byte
+  /// offset to the access size. It supports little-endian words and vectors.
   IrValue load(
     int size,
     IrValue addr, {
@@ -868,6 +892,7 @@ final class IrBuilder {
     IrEndian endian = IrEndian.little,
     IrExit? unmapped,
     IrTranslation? translation,
+    bool local = false,
   }) => _emit(
     IrInst(
       IrOp.load,
@@ -878,6 +903,7 @@ final class IrBuilder {
       type: type,
       endian: endian,
       translation: _translation(translation),
+      local: local,
     ),
   );
   void store(
@@ -887,6 +913,7 @@ final class IrBuilder {
     IrEndian endian = IrEndian.little,
     IrExit? unmapped,
     IrTranslation? translation,
+    bool local = false,
   }) => _emit(
     IrInst(
       IrOp.store,
@@ -897,6 +924,7 @@ final class IrBuilder {
       type: typeOf(v),
       endian: endian,
       translation: _translation(translation),
+      local: local,
     ),
   );
 

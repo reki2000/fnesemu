@@ -78,9 +78,22 @@ abstract final class Arm64Backend {
     return (a.bytes, exit);
   }
 
-  static List<int> compile(IrBlock block, int base, NativeEnv env) {
+  /// the registers that a function saves: the values that a block keeps
+  /// across a call, and the link register of the function's own calls
+  static const _functionSaved = [(24, 25), (26, 27), (28, 30)];
+
+  /// Compiles [block] to be placed at the native address [base]. A
+  /// [function] is a helper instead, see [JitRuntime.addFunction]: it is
+  /// called from a block with the pinned registers set, keeps its own frame
+  /// and returns after the stores of its exit term.
+  static List<int> compile(IrBlock block, int base, NativeEnv env,
+      {bool function = false, (int, int)? localMemory}) {
     if (block.insts.length > maxValues) throw StateError('block too long');
-    final a = Arm64Assembler()..emit(0xd503249f);
+    if (function && (block.exits.isNotEmpty || block.term is! IrExitTerm)) {
+      throw ArgumentError('A function leaves only through its exit term');
+    }
+    // BTI c for a function, which a block calls, and BTI j for a block
+    final a = Arm64Assembler()..emit(function ? 0xd503245f : 0xd503249f);
     final stubs = <void Function()>[];
     final fused = irFusedCompareConsumers(block, selects: true);
     final registers = Arm64Allocation(block, fused).registers;
@@ -576,13 +589,29 @@ abstract final class Arm64Backend {
       a.emit(0xd61f0000);
     };
 
-    final entryExit = stub(() => leave(JitReason.budget, block.pc, block.tag));
-    a.memory(true, 0, 19, JitCtx.stop * 4, size: 4);
-    a.cbnz(0, entryExit);
-    a.memory(true, 0, 19, JitCtx.budget * 4, size: 4);
-    a.cmp(0, 31);
-    a.branch(entryExit, 13); // LE
-    if (block.guards.isNotEmpty) {
+    if (function) {
+      // The calling block keeps its values in its frame, so the function
+      // takes a frame below it.
+      for (final (x, y) in _functionSaved) {
+        a.pushPair(x, y);
+      }
+      for (var remaining = frame; remaining > 0;) {
+        final count = remaining >= 4096 ? 4096 : remaining;
+        a.immediate(31, 31, count == 4096 ? 1 : count,
+            sub: true, shifted: count == 4096);
+        a.memory(false, 31, 31, 0);
+        remaining -= count;
+      }
+    } else {
+      final entryExit =
+          stub(() => leave(JitReason.budget, block.pc, block.tag));
+      a.memory(true, 0, 19, JitCtx.stop * 4, size: 4);
+      a.cbnz(0, entryExit);
+      a.memory(true, 0, 19, JitCtx.budget * 4, size: 4);
+      a.cmp(0, 31);
+      a.branch(entryExit, 13); // LE
+    }
+    if (!function && block.guards.isNotEmpty) {
       final invalid = stub(() => leave(JitReason.invalid, block.pc, block.tag));
       // Guarded words sorted by host address; adjacent 4-word runs compare in
       // 128-bit SIMD lanes and combine into V1, 2-word runs compare in 64 bits.
@@ -655,11 +684,13 @@ abstract final class Arm64Backend {
         a.cbnz(1, invalid);
       }
     }
-    if (env.blockEntryFn != 0) {
-      a.constant(16, env.blockEntryFn, wide: true);
-      a.emit(0xd63f0200); // BLR x16
+    if (!function) {
+      if (env.blockEntryFn != 0) {
+        a.constant(16, env.blockEntryFn, wide: true);
+        a.emit(0xd63f0200); // BLR x16
+      }
+      budget(-block.cost);
     }
-    budget(-block.cost);
 
     final pageMask = (1 << env.pageShift) - 1;
     final addrMask = env.addrMask & 0xffffffff;
@@ -697,6 +728,21 @@ abstract final class Arm64Backend {
             a.constant(3, 0);
           }
         }
+      }
+    }
+
+    // X5 holds the buffer base and W3 the aligned offset.
+    void localAccess(IrInst i) {
+      final (base, mask) = localMemory!;
+      final alignedMask = mask & ~(i.imm - 1);
+      if (isConst(i.a) || alignedMask == 0) {
+        final offset = alignedMask == 0 ? 0 : insts[i.a].imm & alignedMask;
+        a.constant(5, base + offset, wide: true);
+        a.constant(3, 0);
+      } else {
+        final enc = Arm64Assembler.encodeLogicalImm(alignedMask)!;
+        a.logicalImmediate(0x12000000, 3, source(i.a, 0), enc);
+        a.constant(5, base, wide: true);
       }
     }
 
@@ -959,6 +1005,24 @@ abstract final class Arm64Backend {
           putBits(v, d);
         case IrOp.ctxStore when vector(i.a):
           a.vmemory(false, bits(i.a), 19, i.imm * 4);
+        case IrOp.load when i.local:
+          localAccess(i);
+          if (vector(v)) {
+            final d = claim(4 * v);
+            a.vmemoryIndexed(true, d, 5, 3);
+            putBits(v, d);
+          } else {
+            final d = target(v, 0);
+            a.memoryIndexed(true, d, 5, 3, size: 4);
+            save(d, v);
+          }
+        case IrOp.store when i.local:
+          localAccess(i);
+          if (vector(i.b)) {
+            a.vmemoryIndexed(false, bits(i.b), 5, 3);
+          } else {
+            a.memoryIndexed(false, source(i.b, 0), 5, 3, size: 4);
+          }
         case IrOp.load when vector(v):
           // the callbacks read the words into the slot
           final done = Arm64Label();
@@ -1379,33 +1443,56 @@ abstract final class Arm64Backend {
           a.constant(0, JitReason.miss);
           a.jump(env.exitStub);
         });
+        final way1 = Arm64Label();
         load(0, t.pc.index);
         a.lsrImm(1, 0, DynTable.pcShift);
         if (t.tag != 0) {
           a.constant(2, t.tag);
           a.alu(0x4a000000, 1, 1, 2);
         }
-        a.ubfx(1, 1, 0, (DynTable.entries - 1).bitLength);
-        a.lslImm(1, 1, DynTable.entryBits);
+        a.ubfx(1, 1, 0, (DynTable.sets - 1).bitLength);
+        a.lslImm(1, 1, DynTable.setBits);
         a.alu(0x0b000000, 1, 23, 1, wide: true);
-        a.memory(true, 2, 1, 0, size: 4);
-        a.cmp(0, 2);
-        a.branch(miss, 1);
-        a.memory(true, 2, 1, 4, size: 4);
-        final tag = t.tag & 0xffffffff;
-        if (tag == 0) {
-          a.cbnz(2, miss);
-        } else if (tag <= 4095) {
-          a.cmpImmediate(2, tag);
-          a.branch(miss, 1);
-        } else {
-          a.constant(3, t.tag);
-          a.cmp(2, 3);
-          a.branch(miss, 1);
+        void checkWay(int disp, Arm64Label fail) {
+          a.memory(true, 2, 1, disp, size: 4);
+          a.cmp(0, 2);
+          a.branch(fail, 1);
+          a.memory(true, 2, 1, disp + 4, size: 4);
+          final tag = t.tag & 0xffffffff;
+          if (tag == 0) {
+            a.cbnz(2, fail);
+          } else if (tag <= 4095) {
+            a.cmpImmediate(2, tag);
+            a.branch(fail, 1);
+          } else {
+            a.constant(3, t.tag);
+            a.cmp(2, 3);
+            a.branch(fail, 1);
+          }
+          a.memory(true, 2, 1, disp + 8);
+          a.cbz(2, fail, wide: true);
+          a.emit(0xd61f0040);
         }
-        a.memory(true, 2, 1, 8);
-        a.cbz(2, miss, wide: true);
-        a.emit(0xd61f0040);
+        checkWay(0, way1);
+        a.bind(way1);
+        checkWay(16, miss);
+      case IrExitTerm(:final exit) when function:
+        for (final (word, v) in exit.stores) {
+          if (vector(v.index)) {
+            a.vmemory(true, 0, 31, vectorSlot(v.index));
+            a.vmemory(false, 0, 19, word * 4);
+            continue;
+          }
+          a.memory(false, source(v.index, 0), 19, word * 4,
+              size: wide(v.index) ? 8 : 4);
+        }
+        a.immediate(31, 31, frame >>> 12, shifted: true);
+        a.immediate(31, 31, frame & 4095);
+        for (final (x, y) in _functionSaved.reversed) {
+          a.popPair(x, y);
+        }
+        a.constant(0, 0);
+        a.emit(0xd65f03c0); // RET
       case IrExitTerm(:final exit):
         leave(
           exit.reason,

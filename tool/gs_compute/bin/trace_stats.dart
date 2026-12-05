@@ -3,6 +3,7 @@
 // dart run bin/trace_stats.dart TRACE_DIR
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
 import 'package:gs_compute_check/trace.dart';
@@ -28,7 +29,12 @@ class _CountingSink implements GsResidentSink {
   @override
   bool uploadWord(int word) => false;
   @override
+  bool uploadWords(Uint32List src, int start, int words) => false;
+  @override
   void loadClut(int entry, int psm, int index) => count('clut entries');
+  @override
+  void loadClutBlock(int start, int n, int psm, GsClutTable table) =>
+      count('clut entries', n);
   @override
   void copyLocal(int bitbltbuf, int trxpos, int trxreg) {
     count('copy psm ${(bitbltbuf >> 24 & 0x3f).toRadixString(16)}->'

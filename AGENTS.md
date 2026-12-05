@@ -15,6 +15,7 @@ python3 -m venv .venv
 ```
 
 `.venv/` must stay out of Git.
+`docs/local-e2e` is a local case tree that is not in Git (`docs/` is ignored); when it does not exist, omit `--root` to use the cases of the repository under `packages/fnesemu_core/test/e2e`.
 
 When you try inputs by trial and error, do not rerun the case from frame 1 each time.
 Use the session mode of `scripts/e2e.py`, which keeps the emulator running between steps:
@@ -46,6 +47,14 @@ Follow `ARCHITECTURE.md` for component responsibilities, dependency directions, 
 # Performance
 
 Before changing Dart code for speed, read `packages/fnesemu_core/tool/dart_aot_tips.md`. It covers profiling, the compiler behavior seen in the x64 output, the measurement rules and the guidelines.
+
+Measure with the one harness, `packages/fnesemu_core/tool/core_headless.dart` (see `packages/fnesemu_core/tool/README.md`), built AOT with `dart build cli`:
+
+- `scene DIR [NAME...]` times the scenes of an unpacked benchmark archive with the code of the Benchmark of the app, on the compute GPU. This is the default measurement.
+- `ab A B -- scene|bench ...` compares two builds in ABBA order under the benchmark lock.
+- `bench` times an e2e case with `--gpu`, `--motion`, `--checksum` and the profiling options; `run` and `serve` (the session mode of `scripts/e2e.py`) run a case or a state.
+
+Do not write another benchmark harness, runner or comparison script, not even a temporary one. When a measurement needs something these commands lack, add an option to `core_headless` (or to `scripts/e2e.py`) instead.
 
 # Reference policy
 

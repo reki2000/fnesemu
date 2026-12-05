@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'dart:typed_data';
 
+import '../../cdrom.dart' show Msf;
 import '../../cdrom_drive.dart';
 import '../../state.dart';
 import 'disc.dart';
@@ -1316,16 +1317,16 @@ class DcOpticalDrive {
       if (t.startLba <= lba) track = t;
     }
     if (track == null || lba >= toc.totalSectors) return null;
-    int bcd(int value) => (value ~/ 10) << 4 | value % 10;
     final q = Uint8List(12);
+    // the frame counts are encoded unchecked: Msf.ofFrames rejects negatives
     void time(int offset, int frames) {
-      q[offset] = bcd(frames ~/ 4500);
-      q[offset + 1] = bcd(frames ~/ 75 % 60);
-      q[offset + 2] = bcd(frames % 75);
+      q[offset] = Msf.encodeBcd(frames ~/ 4500);
+      q[offset + 1] = Msf.encodeBcd(frames ~/ 75 % 60);
+      q[offset + 2] = Msf.encodeBcd(frames % 75);
     }
 
     q[0] = (track.isAudio ? 0 : 0x40) | 1;
-    q[1] = bcd(track.number);
+    q[1] = Msf.encodeBcd(track.number);
     q[2] = 1;
     time(3, lba - track.startLba);
     time(7, lba + 150);

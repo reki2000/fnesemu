@@ -112,7 +112,12 @@ class CdPcm {
     _right = s.float64();
   }
 
-  (double, double) sample(int outputHz) {
+  /// the output of the last [sample] call
+  double get left => _left;
+  double get right => _right;
+
+  /// advances to the next output sample, read by [left] and [right]
+  void sample(int outputHz) {
     _phase += clockHz;
     while (_phase >= outputHz * 384) {
       _phase -= outputHz * 384;
@@ -133,7 +138,6 @@ class CdPcm {
         c.position = (c.position + c.step) & 0x7ffffff;
       }
     }
-    return (_left, _right);
   }
 }
 

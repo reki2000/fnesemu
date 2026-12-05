@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:fnesemu_core/src/cdrom_drive.dart';
 import 'package:fnesemu_core/src/core/pce/component/cdrom.dart';
 import 'package:fnesemu_core/src/core/pce/pce.dart';
 import 'package:fnesemu_core/src/sram.dart';

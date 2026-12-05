@@ -62,6 +62,7 @@ void main() {
       _frames(original, 2);
       expect(original.bus.ram[0], isNonZero);
       final state = original.saveState();
+      expect(original.stateMedia, StateHeader.of(state).media);
 
       final restored = _system(rom);
       final ram = restored.bus.ram, vram = restored.bus.vram;
@@ -104,6 +105,19 @@ void main() {
     final otherRom = _nrom();
     otherRom[16 + 0x100] ^= 0xff;
     final other = _system(otherRom);
+    _frames(other, 1);
+    final before = other.saveState();
+    expect(() => other.loadState(state), throwsA(isA<StateMismatch>()));
+    expect(other.saveState(), before);
+  });
+
+  test('a state with a different iNES mapper header fails before mutation', () {
+    final original = _system(_nrom());
+    _frames(original, 1);
+    final state = original.saveState();
+    final cnrom = _nrom();
+    cnrom[6] = 0x30; // iNES mapper 3 (CNROM) with identical PRG/CHR data
+    final other = _system(cnrom);
     _frames(other, 1);
     final before = other.saveState();
     expect(() => other.loadState(state), throwsA(isA<StateMismatch>()));

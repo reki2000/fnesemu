@@ -1,17 +1,13 @@
-import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/dc/aica.dart';
 import 'package:fnesemu_core/src/core/dc/bus.dart';
 import 'package:fnesemu_core/src/core/dc/dc.dart';
 import 'package:fnesemu_core/src/core/dc/fault.dart';
 import 'package:fnesemu_core/src/core/dc/sh4.dart';
-import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
 
 void main() {
   const registers = 0xa0700000, wave = 0xa0800000, rtc = 0xa0710000;
-  int sampleClocks(int samples) =>
-      (samples * DcAica.masterHz + DcAica.sampleHz - 1) ~/ DcAica.sampleHz;
 
   test('retail wave RAM has direct aliases, boundaries and longword cycles',
       () {
@@ -47,6 +43,14 @@ void main() {
 
 
 
+
+  test('ARM accesses above the register block read 0 and drop writes', () {
+    final aica = DcBus().aica;
+    aica.memory[0] = 0x5a;
+    expect(aica.peekArmByte(0x7bea0000), 0);
+    expect(aica.peekArmByte(0x00808000), 0);
+    expect(aica.peekArmByte(0), 0x5a);
+  });
 
   test('batched timer progression agrees with individual clocks', () {
     final batch = DcBus(), single = DcBus();

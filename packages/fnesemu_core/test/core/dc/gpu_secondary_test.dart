@@ -1,16 +1,12 @@
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/dc/bus.dart';
-import 'package:fnesemu_core/src/core/dc/fault.dart';
 import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
 
 void main() {
   const secondaryDestination = 0x01000000, secondarySource = 0x02000000;
-  const reg = 0xa05f8000,
-      object = 0x100000,
-      copy = 0x20800000,
-      alpha = 0x94900000;
+  const reg = 0xa05f8000, object = 0x100000, copy = 0x20800000;
   late DcBus bus;
   final lists = <int>{};
   setUp(() {

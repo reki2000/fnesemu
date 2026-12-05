@@ -590,8 +590,9 @@ class Scsp {
 
     final mvol = _regs[0x400 >> 1].mask4;
     final master = mvol == 0 ? 0.0 : _panTable[(15 - mvol)] * 0.5;
-    _outL = (left * master).clamp(-1.0, 1.0);
-    _outR = (right * master).clamp(-1.0, 1.0);
+    final outL = left * master, outR = right * master;
+    _outL = outL < -1.0 ? -1.0 : (outL > 1.0 ? 1.0 : outL);
+    _outR = outR < -1.0 ? -1.0 : (outR > 1.0 ? 1.0 : outR);
   }
 
   String dump() {

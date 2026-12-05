@@ -23,7 +23,11 @@ final class _Os {
     Abi.windowsArm64 => _Os(arm64: true),
     _ => null,
   };
+  static const featureAvx2 = 1, featureFma = 2;
   int get pageSize => nativePageSize();
+  late final int cpuFeatures = arm64 ? 0 : nativeCpuFeatures();
+  bool get avx2 => (cpuFeatures & featureAvx2) != 0;
+  bool get fma => (cpuFeatures & featureFma) != 0;
   int alloc(int size, {bool code = false}) =>
       nativeAlloc(size, code ? 1 : 0).address;
   void free(int address, int size) =>
@@ -37,12 +41,15 @@ JitRuntime? create(
   int addrMask,
   JitRead read,
   JitWrite write,
-  int pageShift,
-) {
+  int pageShift, {
+  bool avx2 = true,
+  bool fma = true,
+}) {
   final os = _Os.current;
   return os == null
       ? null
-      : _NativeRuntime(os, ctxWords, addrMask, read, write, pageShift);
+      : _NativeRuntime(os, ctxWords, addrMask, read, write, pageShift,
+          avx2: avx2 && os.avx2, fma: fma && os.fma);
 }
 
 /// Native runtimes own their memory; there is no shared pool to reset.
@@ -56,6 +63,7 @@ final class _NativeRuntime extends JitRuntime
     with CompiledRuntimeHelpers
     implements NativeEnv {
   final _Os _os;
+  final bool _avx2, _fma;
   final _allocs = <(int, int)>[];
   final _hostAddr = Map<Uint8List, int>.identity();
 
@@ -112,8 +120,11 @@ final class _NativeRuntime extends JitRuntime
     super.addrMask,
     super.read,
     super.write,
-    super.pageShift,
-  ) {
+    super.pageShift, {
+    required bool avx2,
+    required bool fma,
+  })  : _avx2 = avx2,
+        _fma = fma {
     try {
       final pages = (addrMask >>> pageShift) + 1;
       _ctxAddr = _alloc(ctxWords * 4);
@@ -140,18 +151,14 @@ final class _NativeRuntime extends JitRuntime
         return 0;
       });
 
-      final trampoline = _os.arm64
-          ? Arm64Backend.trampoline
-          : X64Backend.trampoline;
-      final (bytes, exitOffset) = trampoline(
-        win64: _os.win64,
-        ctx: _ctxAddr,
-        readTable: _readTable,
-        writeTable: _writeTable,
-        slots: _slots,
-        dyn: _dyn,
-      );
-      _write(0, bytes);
+      final (bytes, exitOffset) = _os.arm64
+          ? Arm64Backend.trampoline(
+              win64: _os.win64, ctx: _ctxAddr, readTable: _readTable,
+              writeTable: _writeTable, slots: _slots, dyn: _dyn)
+          : X64Backend.trampoline(
+              win64: _os.win64, ctx: _ctxAddr, readTable: _readTable,
+              writeTable: _writeTable, slots: _slots, dyn: _dyn, avx2: _avx2);
+      _write(_code, bytes);
       exitStub = _code + exitOffset;
       _codeStart = (bytes.length + 63) & ~63;
       _codeEnd = _codeStart;
@@ -184,7 +191,8 @@ final class _NativeRuntime extends JitRuntime
   static const _stagingSize = 64 << 10;
   int _staging = 0;
 
-  void _write(int offset, List<int> bytes) {
+  /// publishes [bytes] as code at the native address [target]
+  void _write(int target, List<int> bytes) {
     final shared = bytes.length <= _stagingSize;
     if (shared && _staging == 0) _staging = _alloc(_stagingSize);
     final buffer = shared ? _staging : _os.alloc(bytes.length);
@@ -194,7 +202,7 @@ final class _NativeRuntime extends JitRuntime
         buffer,
       ).asTypedList(bytes.length).setAll(0, bytes);
       if (nativeWrite(
-            Pointer<Uint8>.fromAddress(_code + offset),
+            Pointer<Uint8>.fromAddress(target),
             Pointer<Uint8>.fromAddress(buffer),
             bytes.length,
           ) ==
@@ -215,6 +223,9 @@ final class _NativeRuntime extends JitRuntime
 
   @override
   bool get vectors => true;
+
+  @override
+  bool get supportsDeferredExitStores => !_os.arm64;
 
   @override
   Uint8List alloc(int size) {
@@ -242,6 +253,8 @@ final class _NativeRuntime extends JitRuntime
 
   final _translationAddrs = <int>[];
   final _translationViews = <Uint64List>[];
+  Uint8List? _lastHostBuf;
+  int _lastHostAddr = 0;
 
   @override
   void createTranslationTable(int table) {
@@ -263,7 +276,16 @@ final class _NativeRuntime extends JitRuntime
   ) {
     final view = _translationViews[table];
     view[slot * 2] = key;
-    view[slot * 2 + 1] = host == null ? 0 : _hostAddr[host.$1]! + host.$2;
+    if (host == null) {
+      view[slot * 2 + 1] = 0;
+      return;
+    }
+    final buf = host.$1;
+    if (!identical(buf, _lastHostBuf)) {
+      _lastHostBuf = buf;
+      _lastHostAddr = _hostAddr[buf]!;
+    }
+    view[slot * 2 + 1] = _lastHostAddr + host.$2;
   }
 
   @override
@@ -275,6 +297,47 @@ final class _NativeRuntime extends JitRuntime
   @override
   int addHelper(JitHelper f) {
     _helperAddrs.add(_callable(f));
+    return _helperAddrs.length - 1;
+  }
+
+  /// the code of the functions, apart from the blocks, which [clear] drops
+  static const _functionCodeSize = 1 << 20;
+  int _functionCode = 0, _functionCodeEnd = 0;
+
+  (int, int)? get _localAddress {
+    final bytes = localMemory;
+    return bytes == null ? null : (_hostAddr[bytes]!, bytes.length - 1);
+  }
+
+  List<int> _compileX64(IrBlock block, int at, {bool function = false}) =>
+      X64Backend.compile(block, at, this, function: function,
+          localMemory: _localAddress, avx2: _avx2, fma: _fma);
+
+  @override
+  int addFunction(IrBlock function, JitHelper fallback) {
+    _checkAlive();
+    checkBlock(function);
+    function = optimizeIrBlock(function);
+    if (_functionCode == 0) {
+      _functionCode = _alloc(_functionCodeSize, code: true);
+    }
+    final at = _functionCode + _functionCodeEnd;
+    final bytes = _os.arm64
+        ? Arm64Backend.compile(function, at, this,
+            function: true, localMemory: _localAddress)
+        : _compileX64(function, at, function: true);
+    // a full area leaves the further functions to their fallbacks
+    if (_functionCodeEnd + bytes.length > _functionCodeSize) {
+      return addHelper(fallback);
+    }
+    try {
+      _write(at, bytes);
+    } catch (_) {
+      _failed = true;
+      rethrow;
+    }
+    _functionCodeEnd = (_functionCodeEnd + bytes.length + 15) & ~15;
+    _helperAddrs.add(at);
     return _helperAddrs.length - 1;
   }
 
@@ -315,15 +378,36 @@ final class _NativeRuntime extends JitRuntime
   @override
   bool contains(int pc, int tag) => _entryOf(pc, tag) != IntMap.absent;
 
-  /// The entry of the installed block, or [IntMap.absent]. The direct-mapped
-  /// table that the native code searches answers first.
+  /// The entry of the installed block, or [IntMap.absent]. The 2-way table
+  /// that the native code searches answers first.
   int _entryOf(int pc, int tag) {
+    final key = pc | tag << 32;
     final d = X64Backend.dynIndex(pc, tag) * 2;
-    if (_dynView[d] == (pc | tag << 32)) {
+    if (_dynView[d] == key) {
       final entry = _dynView[d + 1];
       if (entry != 0) return entry;
     }
+    if (_dynView[d + 2] == key) {
+      final entry = _dynView[d + 3];
+      if (entry != 0) return entry;
+    }
     return _blocks.get(jitKey(pc, tag));
+  }
+
+  /// Writes (pc, tag) -> [entry] into way 0 of its 2-way set, demoting the
+  /// previous way 0 into way 1 unless way 0 already holds this key.
+  void _writeDyn(int pc, int tag, int key, int entry) {
+    final d = X64Backend.dynIndex(pc, tag) * 2;
+    if (_dynView[d] != key) {
+      final prevKey = _dynView[d];
+      final prevEntry = _dynView[d + 1];
+      if (prevEntry != 0) {
+        _dynView[d + 2] = prevKey;
+        _dynView[d + 3] = prevEntry;
+      }
+      _dynView[d] = key;
+    }
+    _dynView[d + 1] = entry;
   }
 
   @override
@@ -336,18 +420,20 @@ final class _NativeRuntime extends JitRuntime
     try {
       at = _codeEnd;
       bytes = _os.arm64
-          ? Arm64Backend.compile(block, _code + at, this)
-          : X64Backend.compile(block, _code + at, this);
+          ? Arm64Backend.compile(block, _code + at, this,
+              localMemory: _localAddress)
+          : _compileX64(block, _code + at);
       if (at + bytes.length > _codeSize) throw _Full();
     } on _Full {
       clear();
       at = _codeEnd;
       bytes = _os.arm64
-          ? Arm64Backend.compile(block, _code + at, this)
-          : X64Backend.compile(block, _code + at, this);
+          ? Arm64Backend.compile(block, _code + at, this,
+              localMemory: _localAddress)
+          : _compileX64(block, _code + at);
     }
     try {
-      _write(at, bytes);
+      _write(_code + at, bytes);
     } catch (_) {
       // A failed protection change may leave existing code non-executable.
       // Keep shared guest buffers alive until their owner disposes the core.
@@ -371,9 +457,7 @@ final class _NativeRuntime extends JitRuntime
     for (final s in _slotsOf[key] ?? const <int>[]) {
       _slotView[s] = entry;
     }
-    final d = X64Backend.dynIndex(pc, tag) * 2;
-    _dynView[d] = pc | tag << 32;
-    _dynView[d + 1] = entry;
+    _writeDyn(pc, tag, pc | tag << 32, entry);
   }
 
   @override
@@ -404,6 +488,7 @@ final class _NativeRuntime extends JitRuntime
   @override
   void invalidate(int pc, int tag, {bool retain = false}) {
     final key = jitKey(pc, tag);
+    if (!retain) _retired.remove(key);
     final entry = _blocks.get(key);
     if (entry == IntMap.absent) return;
     _blocks.remove(key);
@@ -417,8 +502,10 @@ final class _NativeRuntime extends JitRuntime
     for (final s in _slotsOf[key] ?? const <int>[]) {
       _slotView[s] = 0;
     }
+    final packed = pc | tag << 32;
     final d = X64Backend.dynIndex(pc, tag) * 2;
-    if (_dynView[d] == (pc | tag << 32)) _dynView[d + 1] = 0;
+    if (_dynView[d] == packed) _dynView[d + 1] = 0;
+    if (_dynView[d + 2] == packed) _dynView[d + 3] = 0;
   }
 
   @override
@@ -444,30 +531,55 @@ final class _NativeRuntime extends JitRuntime
       _ctx[JitCtx.exitTag] = tag;
       return JitReason.miss;
     }
+    return _runEntry(pc, entry);
+  }
+
+  @override
+  int tryRun(int pc, int tag) {
+    _checkAlive();
+    final entry = _entryOf(pc, tag);
+    if (entry == IntMap.absent) return -1;
+    return _runEntry(pc, entry);
+  }
+
+  @pragma('vm:prefer-inline')
+  int _runEntry(int pc, int entry) {
     nativeEntries++;
     final observe = onNativeExit;
     if (blockEntryFn == 0 && observe == null) {
-      final reason = _enter(entry);
-      if (reason == JitReason.miss) _refreshExitTarget();
-      return reason;
+      var target = entry;
+      var retries = 0;
+      while (true) {
+        final before = _ctx[JitCtx.budget].toSigned(32);
+        final reason = _enter(target);
+        if (reason != JitReason.miss) return reason;
+        final next = _refreshExitTarget();
+        final after = _ctx[JitCtx.budget].toSigned(32);
+        if (next == IntMap.absent ||
+            ++retries >= 8 ||
+            after <= 0 ||
+            after >= before ||
+            _ctx[JitCtx.stop] != 0) {
+          return reason;
+        }
+        target = next;
+        nativeEntries++;
+      }
     }
     return enterCompiled(pc, () => _enter(entry), _refreshExitTarget,
         profiled: blockEntryFn != 0);
   }
 
-  // A cold installation may evict a hot indirect target from the direct-mapped table.
+  // A cold installation may evict a hot indirect target from its 2-way set.
   // A native miss to an installed block refreshes it without compilation.
-  void _refreshExitTarget() => refreshExitTarget(
-        (pc, tag) {
-          final entry = _blocks.get(jitKey(pc, tag));
-          return entry == IntMap.absent ? null : entry;
-        },
-        (pc, tag, entry) {
-          final d = X64Backend.dynIndex(pc, tag) * 2;
-          _dynView[d] = pc | tag << 32;
-          _dynView[d + 1] = entry;
-        },
-      );
+  int _refreshExitTarget() {
+    final pc = exitPc, tag = exitTag;
+    final key = jitKey(pc, tag);
+    final entry = _blocks.get(key);
+    if (entry == IntMap.absent) return IntMap.absent;
+    _writeDyn(pc, tag, key, entry);
+    return entry;
+  }
 
   void _checkAlive() {
     if (_disposed) throw StateError('JIT runtime is disposed');

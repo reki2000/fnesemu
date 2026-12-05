@@ -1,14 +1,11 @@
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/dc/bus.dart';
-import 'package:fnesemu_core/src/core/dc/fault.dart';
-import 'package:fnesemu_core/src/core/dc/gpu_palette.dart';
 import 'package:fnesemu_core/src/core/dc/gpu_texture.dart';
-import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
 
 void main() {
-  const reg = 0xa05f8000, object = 0x100000, parameter = 0x200000;
+  const reg = 0xa05f8000;
   const copy = 0x20800000;
   late DcBus bus;
   setUp(() {
@@ -20,81 +17,6 @@ void main() {
   DcGpuTexture texture(
           {int tcw = 0x0800c000, int tsp = copy, int control = 0}) =>
       DcGpuTexture(bus.gpu.vram, tcw: tcw, tsp: tsp, control: control);
-  int bits(double value) {
-    final data = ByteData(4)..setFloat32(0, value, Endian.little);
-    return data.getUint32(0, Endian.little);
-  }
-
-  void packet(List<int> words) {
-    final bytes = Uint8List(32);
-    for (final (i, word) in words.indexed) {
-      bytes.setUint32LE(i * 4, word);
-    }
-    bus.gpu.writePolygon(bytes);
-  }
-
-  void init() {
-    for (final entry in [
-      (0x124, object),
-      (0x128, parameter),
-      (0x20, parameter),
-      (0x12c, object + 0xffe0),
-      (0x130, parameter + 0xfffc),
-      (0x140, 1),
-      (0x164, object + 0x1000),
-      (0x144, 0x80000000)
-    ]) {
-      bus.write32(reg + entry.$1, entry.$2);
-    }
-  }
-
-  void put(int address, List<int> words) {
-    for (final (i, word) in words.indexed) {
-      bus.gpu.vram.setUint32LE(address + i * 4, word);
-    }
-  }
-
-  void render({bool twice = false}) {
-    put(parameter + 0x8000, [
-      0xe0000000,
-      copy,
-      0,
-      0,
-      0,
-      0,
-      0xff000000,
-      0,
-      0,
-      0,
-      0xff000000,
-      0,
-      0,
-      0,
-      0xff000000
-    ]);
-    put(0x9000, [
-      // A repeated tile renders without the first tile's visibility pass.
-      if (twice) ...[0, object, 0x80000000, 0x80000000, 0x80000000],
-      0x80000000, object, 0x80000000, 0x80000000, 0x80000000
-    ]);
-    for (final entry in [
-      (0x2c, 0x9000),
-      (0x48, 6),
-      (0x4c, 16),
-      (0x60, 0x400000),
-      (0x68, 31 << 16),
-      (0x6c, 31 << 16),
-      (0x8c, 0x1000000 | (0x8000 * 2)),
-      (0x14, 1)
-    ]) {
-      bus.write32(reg + entry.$1, entry.$2);
-    }
-    bus.tickMasterClocks(2);
-    if (twice) bus.tickMasterClocks(2);
-  }
-
-  int pixel(int x, int y) =>
-      bus.gpu.vram.getUint32LE(0x400000 + (y * 32 + x) * 4);
 
   test('twiddled texels follow V0 U0 V1 U1 ordering in the hardware table', () {
     texel(0, 0xf800);

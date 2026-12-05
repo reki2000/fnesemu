@@ -47,6 +47,10 @@ final class R3000Translator {
   /// the addresses the embedding runs through its hooks instead of the blocks, or null when it hooks none
   final bool Function(int pc)? isHook;
 
+  /// the helper id of a function that runs the COP2 command word, or null
+  /// when [cop2] runs it
+  final int? Function(int inst)? cop2Command;
+
   /// the most instructions a block holds
   final int maxInstructions;
 
@@ -59,6 +63,7 @@ final class R3000Translator {
       required this.mfc0,
       this.cop2,
       this.cop2Registers,
+      this.cop2Command,
       this.div,
       this.ramSize,
       this.isHook,
@@ -459,7 +464,8 @@ final class _Block {
       case 0x12:
         final c2 = t.cop2!;
         if (rs >= 0x10) {
-          b.call(c2.cmd, b.c32(inst));
+          final function = t.cop2Command?.call(inst);
+          function != null ? b.call(function) : b.call(c2.cmd, b.c32(inst));
           _commit();
         } else {
           switch (rs) {

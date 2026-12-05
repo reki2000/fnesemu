@@ -30,7 +30,7 @@ class Core extends CoreDebug {
   int get clocksInScanline => throw UnimplementedError('Core.clocksInScanline');
 
   /// System clocks per frame in the current execution model and video mode.
-  int get clocksPerFrame => throw UnimplementedError('Core.clocksPerFrame');
+  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   /// exec 1 cpu instruction and render image/audio if it passed enough cycles
   /// returns current elapsed system clocks and bool - false when unimplemented instruction is found
@@ -88,6 +88,12 @@ class Core extends CoreDebug {
   /// releases what the core holds outside the Dart heap; the core is not
   /// used afterwards
   void dispose() {}
+
+  /// The frames the core has run since it started, counted by its runner
+  /// ([CoreController] or a headless session). A state keeps it in its
+  /// header ([StateHeader.frame]) and the runner restores it with the state,
+  /// so that frame numbers, such as those of an input sequence, go on.
+  int elapsedFrames = 0;
 
   /// Saves the logical emulation state at a frame boundary, for restoring
   /// into a new instance of the same core with the same media. Cores

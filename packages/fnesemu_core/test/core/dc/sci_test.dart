@@ -2,9 +2,7 @@ import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/dc/bus.dart';
 import 'package:fnesemu_core/src/core/dc/dc.dart';
-import 'package:fnesemu_core/src/core/dc/fault.dart';
 import 'package:fnesemu_core/src/core/dc/sci.dart';
-import 'package:fnesemu_core/src/core/dc/sh4.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -74,14 +72,6 @@ void main() {
     expect(bus.read8(base + 20), 0);
   });
 
-
-  void dma(int channel, int source, int target, int count, int control) {
-    final registers = 0xffa00000 + channel * 16;
-    bus.write32(registers, source);
-    bus.write32(registers + 4, target);
-    bus.write32(registers + 8, count);
-    bus.write32(registers + 12, control);
-  }
 
 
 

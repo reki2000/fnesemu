@@ -7,13 +7,16 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fnesemu_core/src/input_sequence.dart';
+
+import 'headless/ab.dart';
 import 'headless/bench.dart';
 import 'headless/options.dart';
 import 'headless/run.dart';
+import 'headless/scene.dart';
 import 'headless/serve.dart';
 import 'headless/session.dart';
 import 'headless/trace.dart';
-import 'input_sequence.dart';
 import 'logging.dart';
 
 const _usage = """
@@ -27,6 +30,10 @@ $runUsage
 $serveUsage
 
 $benchUsage
+
+$abUsage
+
+$sceneUsage
 
 $traceUsage
 
@@ -49,6 +56,10 @@ Future<void> main(List<String> args) async {
         await serve(rest);
       case "bench":
         await bench(rest);
+      case "ab":
+        await ab(rest);
+      case "scene":
+        await scene(rest);
       case "trace":
         await trace(rest);
       case "buttons":

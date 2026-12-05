@@ -1,8 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:fnesemu_core/src/core/gba/bus.dart';
 import 'package:fnesemu_core/src/core/gba/gba.dart';
-import 'package:fnesemu_core/src/core/gba/irq.dart';
 import 'package:fnesemu_core/src/util/int.dart';
 import 'package:test/test.dart';
 

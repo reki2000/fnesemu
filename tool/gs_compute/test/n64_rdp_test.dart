@@ -4,8 +4,9 @@ import 'package:fnesemu_core/app_api.dart';
 import 'package:fnesemu_core/src/core/n64/graphics.dart';
 import 'package:fnesemu_core/src/core/n64/n64.dart';
 import 'package:fnesemu_core/src/core/n64/rdp_compute_shader.dart';
-import 'package:gs_compute_check/sink.dart';
 import 'package:test/test.dart';
+
+import '../../../packages/fnesemu_core/tool/headless/gpu_sink.dart';
 
 void main() {
   final gpu = WgpuComputeSink.open();

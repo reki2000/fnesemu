@@ -8,6 +8,7 @@ import '../../trace_flow.dart';
 import '../../types.dart';
 import '../../util/disasm.dart';
 import '../../util/int.dart';
+import '../../util/jit_adapter.dart';
 import '../../util/state.dart';
 import '../../video_debug.dart';
 import 'arm7tdmi/arm7.dart';
@@ -56,7 +57,9 @@ class Gba extends Core {
   static const _hblankStart = 960; // cycles into the line where HBlank begins
   static const _scanlines = 228; // 160 visible + 68 vblank
 
-  Gba({bool jit = const bool.fromEnvironment('GBA_JIT', defaultValue: true)})
+  Gba(
+      {bool jit = const bool.fromEnvironment('GBA_JIT',
+          defaultValue: defaultCoreJit)})
       : _jit = jit ? GbaJit.create() : null {
     bus = Bus(ewram: _jit?.ewram, iwram: _jit?.iwram);
     bus.pad.source = padPort;
@@ -74,8 +77,6 @@ class Gba extends Core {
     }
   }
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => _clockHz;
@@ -309,11 +310,15 @@ class Gba extends Core {
   }
 
   @override
+  int get stateMedia => _media;
+
+  @override
   Uint8List saveState() {
     if (bus.cart.rom.isEmpty) {
       throw const StateMismatch('GBA state requires a cartridge');
     }
-    final w = StateWriter('gba', _stateVersion, _media);
+    final w = StateWriter('gba', _stateVersion, _media,
+        frame: elapsedFrames);
     w.section('gba');
     w.ints([_clocks, _nextEventClock, _scanline, _audioIndex]);
     w.boolean(_inHblank);

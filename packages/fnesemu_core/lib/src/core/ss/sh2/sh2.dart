@@ -403,11 +403,40 @@ class Sh2 extends SsCpu with Sh2Interpreter {
   @override
   bool run(int targetClocks) {
     final before = clocks;
-    final jit = this.jit, status = _jitFtcsr;
+    final jit = this.jit;
     bool ok = true;
+    if (jit == null && executionStats == null) {
+      final mem = _mem, st = state, idle = _idle;
+      final doIdle = idleSkip;
+      while (clocks < targetClocks) {
+        final prev = pc;
+        if (delayTarget < 0 && _interruptRequested && _acceptInterrupt()) {
+          // interrupt accepted
+        } else if (!execInterpreted()) {
+          ok = false;
+          break;
+        }
+        if (doIdle) {
+          if (sleeping) {
+            clocks = targetClocks;
+            break;
+          }
+          final diff = prev - pc;
+          if (diff > 0 &&
+              diff <= Sh2Jit.idleBranchDistance &&
+              idle.check(pc, mem.writes + st[7])) {
+            clocks = targetClocks;
+            break;
+          }
+        }
+      }
+      onchip.tick(clocks - before);
+      return ok;
+    }
+    final status = _jitFtcsr;
     while (clocks < targetClocks) {
       final prev = pc;
-      (int, int)? compiled;
+      int compiledClocks = 0;
       if (jit != null &&
           !jit.suspended &&
           delayTarget < 0 &&
@@ -416,12 +445,12 @@ class Sh2 extends SsCpu with Sh2Interpreter {
         // On-chip time advances at the run boundary.
         // Refresh after CPU instructions too, including FTCSR writes and input capture.
         if (status != null) status[0] = onchip.ftcsr;
-        compiled = jit.run(pc, targetClocks - clocks);
+        compiledClocks = jit.runClocks(pc, targetClocks - clocks);
       }
-      if (compiled != null) {
-        pc = compiled.$1;
-        clocks += compiled.$2;
-        if (idleSkip && jit!.idleDetected) {
+      if (compiledClocks != 0) {
+        pc = jit!.exitPc;
+        clocks += compiledClocks;
+        if (idleSkip && jit.idleDetected) {
           _idle.reset();
           // A compiled block may already have overshot the target.
           if (clocks < targetClocks) {
@@ -434,18 +463,25 @@ class Sh2 extends SsCpu with Sh2Interpreter {
         ok = false;
         break;
       }
-      final idleFrom = compiled == null ? prev : jit!.idleCheckPc;
-      if (idleSkip &&
-          (sleeping ||
-              (idleFrom != null &&
-                  Sh2IdleDetector.isBackEdge(pc, idleFrom,
-                      compiled: compiled != null) &&
-                  _idle.check(pc, _mem.writes + state[7])))) {
-        if (clocks < targetClocks) {
-          executionStats?.recordIdle(targetClocks - clocks);
-          clocks = targetClocks;
+      if (idleSkip) {
+        if (sleeping) {
+          if (clocks < targetClocks) {
+            executionStats?.recordIdle(targetClocks - clocks);
+            clocks = targetClocks;
+          }
+          break;
         }
-        break;
+        final idleFrom = compiledClocks == 0 ? prev : jit!.idleCheckPcRaw;
+        if (idleFrom >= 0 &&
+            Sh2IdleDetector.isBackEdge(pc, idleFrom,
+                compiled: compiledClocks != 0) &&
+            _idle.check(pc, _mem.writes + state[7])) {
+          if (clocks < targetClocks) {
+            executionStats?.recordIdle(targetClocks - clocks);
+            clocks = targetClocks;
+          }
+          break;
+        }
       }
     }
     onchip.tick(clocks - before);
@@ -523,12 +559,16 @@ class Sh2 extends SsCpu with Sh2Interpreter {
     return 'device';
   }
 
+  @override
+  @pragma('vm:prefer-inline')
+  int fetch16(int addr) => _fetch(addr);
+
   @pragma('vm:prefer-inline')
   bool _exec() {
     if (delayTarget < 0 && _interruptRequested && _acceptInterrupt()) {
       return true;
     }
-    return execInterpreted(_fetch);
+    return execInterpreted();
   }
 
   @override

@@ -4,16 +4,9 @@ import 'package:fnesemu_core/src/cdrom_drive.dart';
 import 'package:fnesemu_core/src/core/dc/bus.dart';
 import 'package:fnesemu_core/src/core/dc/dc.dart';
 import 'package:fnesemu_core/src/core/dc/disc.dart';
-import 'package:fnesemu_core/src/core/dc/fault.dart';
-import 'package:fnesemu_core/src/core/dc/optical_drive.dart';
-import 'package:fnesemu_core/src/core/dc/sh4.dart';
-import 'package:fnesemu_core/src/types.dart';
-import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
 
-import '../../support/cdda_fixture.dart';
 import '../../support/fake_cdrom_drive.dart';
-import '../../support/subcode_fixture.dart';
 
 void main() {
   const base = 0xa05f7000;
@@ -330,15 +323,6 @@ void main() {
     });
   });
 
-  group('REQ_SES explicit session metadata', () {
-    void mount(List<CdromSession>? sessions) {
-      core.setCdromDrive(FakeCdromDrive(List.generate(6, (i) => sector(i)),
-          starts: [0, 2, 4], sessions: sessions));
-      clearAttention();
-    }
-
-  });
-
   group('CD_SCAN transport', () {
     setUp(() {
       core.setCdromDrive(FakeCdromDrive(List.generate(4, sector)));
@@ -353,15 +337,7 @@ void main() {
   });
 
   group('automatic standby', () {
-    const second = 200000000;
     late _Drive drive;
-    void timeout(int seconds) {
-      packet([0x12, 0, 4, 0, 2]);
-      bus.write16(base + 0x80, (seconds >> 8) | ((seconds & 255) << 8));
-    }
-
-    int state() => bus.read8(base + 0x8c) & 15;
-    void advance(int clocks) => bus.opticalDrive.tickMasterClocks(clocks);
 
     setUp(() {
       drive = _Drive([sector(1), sector(2), sector(3)]);
@@ -376,10 +352,6 @@ void main() {
 
   group('stop/home and repeat status', () {
     late _Drive drive;
-    List<int> status() {
-      packet([0x10, 0, 0, 0, 10]);
-      return drain();
-    }
 
     setUp(() {
       drive = _Drive([sector(1), sector(2), sector(3)]);
@@ -427,7 +399,7 @@ void main() {
 }
 
 class _Drive extends FakeCdromDrive {
-  _Drive(super.sectors, {super.sessions});
+  _Drive(super.sectors);
   bool pending = false, failReads = false;
   bool seeking = false, seekError = false;
   int unreadableLba = -1;

@@ -53,8 +53,6 @@ class Pce extends Core {
 
   static const systemClockHz_ = hardware.systemClockHz;
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => systemClockHz_;
@@ -235,8 +233,12 @@ class Pce extends Core {
   }
 
   @override
+  int get stateMedia => _stateMedia;
+
+  @override
   Uint8List saveState() {
-    final w = StateWriter('pce', _stateVersion, _stateMedia);
+    final w = StateWriter('pce', _stateVersion, _stateMedia,
+        frame: elapsedFrames);
     w.section('pce');
     w.ints([_nextVdcClocks, _prevPsgClocks]);
     w.boolean(_vdc2Synced);

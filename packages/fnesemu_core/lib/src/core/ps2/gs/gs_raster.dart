@@ -876,18 +876,52 @@ class GsRaster {
     final pages = layout.pagesInRow(csm2 ? gs.texclut & 0x3f : 1);
     final cou = (gs.texclut >> 6 & 0x3f) * 16;
     final cov = gs.texclut >> 12 & 0x3ff;
+    // the units depend only on these, so a table of them is reused
+    final key = cbp |
+        cpsm << 14 |
+        (eight ? 1 << 20 : 0) |
+        (csm2 ? 1 << 21 : 0) |
+        pages << 22 |
+        (csm2 ? (cou >> 4) << 29 : 0) |
+        (csm2 ? cov << 35 : 0);
+    final slot = (key ^ key >> 13 ^ key >> 27) & (_clutTables.length - 1);
+    var table = _clutTables[slot];
+    if (table == null || table.key != key) {
+      table = _clutTables[slot] ??= GsClutTable();
+      _buildClutTable(table, key, layout, cpsm, cbp, pages, csm2, eight, cou,
+          cov);
+    }
+    final index = table.index;
+    if (resident != null) {
+      resident.loadClutBlock(start, count, cpsm, table);
+      return;
+    }
     for (var i = 0; i < count; i++) {
+      _clutBuffer[(start + i) & 511] = mem.readAt(cpsm, index[i]);
+    }
+  }
+
+  final _clutTables = List<GsClutTable?>.filled(64, null);
+
+  static void _buildClutTable(GsClutTable table, int key, GsLayout layout,
+      int cpsm, int cbp, int pages, bool csm2, bool eight, int cou, int cov) {
+    table.key = key;
+    final shift = layout.unitShift + 11;
+    final seen = Uint32List(16);
+    var n = 0;
+    for (var i = 0; i < (eight ? 256 : 16); i++) {
       // CSM1 swaps bits 3 and 4 in the 16x16 image. CSM2 reads a row.
       final x = csm2 ? cou + i : eight ? (i & 7) | (i & 0x10) >> 1 : i & 7;
       final y = csm2 ? cov : eight ? (i & 0xe0) >> 4 | (i & 8) >> 3 : i >> 3;
-      final entry = (start + i) & 511;
       final index = layout.index(cbp, pages, x, y);
-      if (resident == null) {
-        _clutBuffer[entry] = mem.readAt(cpsm, index);
-      } else {
-        resident.loadClut(entry, cpsm, index);
+      table.index[i] = index;
+      final page = (index >> shift) & 511;
+      if (seen[page >> 5] & (1 << (page & 31)) == 0) {
+        seen[page >> 5] |= 1 << (page & 31);
+        table.pages[n++] = page;
       }
     }
+    table.pageCount = n;
   }
 
   int _clut(int index) =>

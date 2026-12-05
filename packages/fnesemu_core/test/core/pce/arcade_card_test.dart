@@ -1,13 +1,5 @@
-import 'dart:typed_data';
-
 import 'package:fnesemu_core/src/core/pce/component/arcade_card.dart';
-import 'package:fnesemu_core/src/core/pce/pce.dart';
 import 'package:test/test.dart';
-
-import '../../support/fake_cdrom_drive.dart';
-
-const _io = 0xff << 13;
-int _bank(int bank, [int offset = 0]) => (bank << 13) | offset;
 
 void main() {
   group('Arcade Card registers', () {
@@ -33,17 +25,5 @@ void main() {
       expect(card.read(0x1a20), 0xb7);
       expect(card.read(0x1a31), 0);
     });
-
-  });
-
-  group('PCE bus integration', () {
-    late Pce pce;
-
-    setUp(() => pce = Pce());
-
-    void mountDisc() {
-      pce.setCdromDrive(FakeCdromDrive([Uint8List(2352)]));
-    }
-
   });
 }

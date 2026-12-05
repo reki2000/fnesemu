@@ -7,15 +7,16 @@ import 'debugger.dart';
 import 'src/cdrom_drive.dart';
 import 'src/compute_sink.dart';
 import 'src/core.dart';
+import 'src/input_sequence.dart';
 import 'src/internal/frame_counter.dart';
 import 'src/internal/frame_pacer.dart';
 import 'src/media_decoder.dart';
 import 'src/pad_button.dart';
 import 'src/pad_source.dart';
 import 'src/sram.dart';
-import 'src/state.dart';
 import 'src/types.dart';
 import 'src/util/debug.dart';
+import 'src/util/state.dart';
 
 class CoreControllerState {
   bool _running = false;
@@ -235,15 +236,24 @@ class CoreController {
   /// are shown and the audio is dropped. The measurement ends early after
   /// [limit] of real time, or when [stop] is called. [onProgress] receives
   /// the frames measured so far. The emulation stays stopped afterwards.
+  /// [input] is a sequence in the syntax of `src/input_sequence.dart`, played
+  /// on controller 0 instead of the source [input] during the run; its frame
+  /// 0 is the first frame of the warmup.
   Future<BenchmarkTiming> benchmark(
       {required int warmup,
       required int measure,
       Duration limit = const Duration(seconds: 20),
+      String? input,
       void Function(int frames)? onProgress}) async {
     if (_system.isEmpty) {
       throw StateError('CoreController.benchmark: no core is loaded');
     }
     await stop();
+    final script = input == null || input.isEmpty
+        ? null
+        : PadScript(input, _core.buttons, _core.axes);
+    final source = _input;
+    if (script != null) _core.input = script;
     final wall = Stopwatch(), inCore = Stopwatch();
     final fpsCounter =
         FrameCounter(duration: const Duration(milliseconds: 500));
@@ -255,6 +265,7 @@ class CoreController {
     try {
       for (var i = 0; i < warmup + measure && !_stopRequested; i++) {
         final measuring = i >= warmup;
+        script?.step(i);
         if (i == warmup) wall.start();
         if (measuring) inCore.start();
         var wait = _runFrame();
@@ -283,6 +294,7 @@ class CoreController {
       }
     } finally {
       wall.stop();
+      _core.input = source;
       _muted = false;
       _stopRequested = false;
       _state.running = false;
@@ -293,7 +305,18 @@ class CoreController {
 
   /// the media identity of the loaded core ([Core.stateMedia]); the
   /// emulation is stopped while it is read, and resumed if it was running
-  Future<int> stateMedia() async => StateHeader.of(await saveState()).media;
+  Future<int> stateMedia() async {
+    if (_system.isEmpty) {
+      throw StateError('CoreController.stateMedia: no core is loaded');
+    }
+    final wasRunning = _state.running;
+    await stop();
+    try {
+      return _core.stateMedia;
+    } finally {
+      if (wasRunning) run();
+    }
+  }
 
   /// stop emulation
   Future<void> stop() {
@@ -344,6 +367,7 @@ class CoreController {
     await stop();
     try {
       _core.loadState(state);
+      _core.elapsedFrames = StateHeader.of(state).frame;
       _currentCpuClocks = _scanline = 0;
       _renderAll();
     } finally {
@@ -391,6 +415,7 @@ class CoreController {
     }
 
     _scanline = 0;
+    core.elapsedFrames++;
 
     if (debugger.stopAfterFrame) {
       _stopRequested = true;

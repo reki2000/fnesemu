@@ -260,8 +260,10 @@ class Gpu {
   bool get isRgb24 => displayMode.bit4;
   bool get isInterlaced => displayMode.bit5;
 
-  final frameBuffer = Uint8List(512 * 2048);
-  late final frameBuffer16 = frameBuffer.buffer.asUint16List();
+  // the 16-bit pixels own the memory: most accesses are 16-bit, and the Web
+  // reads a view more slowly than the list it is a view of
+  final frameBuffer16 = Uint16List(512 * 1024);
+  late final frameBuffer = frameBuffer16.buffer.asUint8List();
 
   int readValue = 0;
 
@@ -305,8 +307,8 @@ class Gpu {
         addr = clutBase + clutIndex.mask4;
 
       case 1:
-        final clutIndex = frameBuffer[
-            ((base + (baseX + uu.shr1).mask10).shl1 | uu.mask1) & 0xfffff];
+        final clutWord = frameBuffer16[(base + (baseX + uu.shr1).mask10) & 0x7ffff];
+        final clutIndex = (clutWord >> uu.mask1.shl3) & 0xff;
         addr = clutBase + clutIndex;
 
       default:

@@ -187,6 +187,159 @@ void main() {
     }
   });
 
+  test('compiled vector results preserve flags and decoded edge lanes', () {
+    final native = _native();
+    if (native == null || !native.vectors) {
+      native?.dispose();
+      markTestSkipped('No compiled vector backend');
+      return;
+    }
+    addTearDown(native.dispose);
+    final reference = _reference();
+    addTearDown(reference.dispose);
+
+    for (final keepImage in [false, true]) {
+      for (final readFlags in [false, true]) {
+        final b = IrBuilder(0x100);
+        final x = b.ctxLoad(16, type: IrType.v128);
+        final y = b.ctxLoad(20, type: IrType.v128);
+        final product = b.vuArithmetic(IrOp.vuMul, x, y);
+        if (readFlags) b.ctxStore(32, b.vuMac(product));
+        if (keepImage) b.ctxStore(24, product);
+        final sum = b.vuArithmetic(IrOp.vuAdd, product, y, bLanes: 0x4e);
+        b.ctxStore(28, sum);
+        final block = b.finish(IrExitTerm(IrExit(JitReason.user, 0)), cost: 1);
+        for (final rt in [reference, native]) {
+          rt.clear();
+          rt.ctx.setAll(16, [
+            0, 0x80800000, 0x7fffffff, 0x40400000,
+            0xbf800000, 0x3effffff, 0x40000000, 0x3f800000,
+          ]);
+          rt.ctx.fillRange(24, 33, 0);
+          rt.ctx[JitCtx.budget] = 10;
+          rt.install(block);
+          expect(rt.run(0x100, 0), JitReason.user);
+        }
+        expect(native.ctx.sublist(24, 33), reference.ctx.sublist(24, 33));
+      }
+    }
+  });
+
+  test('decoded vector halves survive eviction and host callbacks', () {
+    final nativeReads = <String>[], referenceReads = <String>[];
+    final native = _native(nativeReads);
+    if (native == null || !native.vectors) {
+      native?.dispose();
+      markTestSkipped('No compiled vector backend');
+      return;
+    }
+    addTearDown(native.dispose);
+    final reference = _reference(referenceReads);
+    addTearDown(reference.dispose);
+
+    for (final callback in ['helper', 'read', 'none']) {
+      for (final rt in [reference, native]) {
+        rt.clear();
+        var helperCalled = false;
+        final helper = rt.addHelper((_, _, _) {
+          helperCalled = true;
+          return 1;
+        });
+        final b = IrBuilder(0x100);
+        final x = b.ctxLoad(16, type: IrType.v128);
+        final y = b.ctxLoad(20, type: IrType.v128);
+        final product = b.vuArithmetic(IrOp.vuMul, x, y);
+        if (callback == 'helper') {
+          b.ctxStore(88, b.call(helper));
+        } else if (callback == 'read') {
+          b.ctxStore(88, b.load(4, b.c32(0x1000)));
+        }
+        final live = [
+          for (var i = 0; i < 5; i++)
+            b.vuArithmetic(
+              IrOp.vuAdd, b.ctxLoad(24 + i * 4, type: IrType.v128), x,
+            ),
+        ];
+        b.ctxStore(64, b.vuArithmetic(IrOp.vuAdd, product, y));
+        for (var i = 0; i < live.length; i++) {
+          b.ctxStore(68 + i * 4, b.vuArithmetic(IrOp.vuSub, live[i], y));
+        }
+        final block = b.finish(IrExitTerm(IrExit(JitReason.user, 0)), cost: 1);
+        rt.ctx.setAll(16, [
+          0x7fffffff, 0x00800000, 0x40000000, 0xc0400000,
+          0x40000000, 0x3f000000, 0x3f800000, 0x40800000,
+          for (var i = 0; i < 20; i++) 0x3f800000 + (i << 22),
+        ]);
+        rt.ctx.fillRange(64, 89, 0);
+        rt.ctx[JitCtx.budget] = 10;
+        rt.install(block);
+        expect(rt.run(0x100, 0), JitReason.user);
+        expect(helperCalled, callback == 'helper');
+      }
+      expect(native.ctx.sublist(64, 89), reference.ctx.sublist(64, 89));
+    }
+    expect(nativeReads, ['r 4096']);
+    expect(nativeReads, referenceReads);
+  });
+
+  test('raw vectors survive a shared exit, eviction and memory callbacks', () {
+    final nativeLog = <String>[], referenceLog = <String>[];
+    final native = _native(nativeLog);
+    if (native == null || !native.vectors) {
+      native?.dispose();
+      markTestSkipped('No compiled vector backend');
+      return;
+    }
+    addTearDown(native.dispose);
+    final reference = _reference(referenceLog);
+    addTearDown(reference.dispose);
+
+    final b = IrBuilder(0x100);
+    final image = b.ctxLoad(16, type: IrType.v128);
+    final side = IrExit(JitReason.user, 0x104, spent: 1, stores: [(24, image)]);
+    b.exitIf(b.ctxLoad(8), side);
+    final live = [
+      for (var k = 0; k < 16; k++)
+        b.vShuffle(b.ctxLoad(32 + k * 4, type: IrType.v128), 0x39),
+    ];
+    b.exitIf(b.ctxLoad(9), side);
+    // The store's source is dead after the call. Its raw bits must still
+    // reach every word of the slow store before the callback clobbers it.
+    final data = b.vInsert(image, b.ctxLoad(10), 1);
+    final address = b.c32(0x1000);
+    b.store(16, address, data);
+    final loaded = b.load(16, address, type: IrType.v128);
+    for (var k = 0; k < live.length; k++) {
+      b.ctxStore(128 + k * 4, live[k]);
+    }
+    final end = IrExit(JitReason.user, 0x108,
+        stores: [(24, image), (28, loaded)]);
+    final block = b.finish(IrExitTerm(end), cost: 2);
+    expect(block.exits, hasLength(1));
+    const images = [0x00000001, 0x80000000, 0x7f800000, 0x7fffffff];
+    for (final (first, second) in [(1, 0), (0, 1), (0, 0)]) {
+      nativeLog.clear();
+      referenceLog.clear();
+      for (final rt in [reference, native]) {
+        rt.clear();
+        rt.ctx.fillRange(8, rt.ctx.length, 0);
+        rt.ctx[8] = first;
+        rt.ctx[9] = second;
+        rt.ctx[10] = 0xdeadbeef;
+        rt.ctx.setAll(16, images);
+        rt.ctx.setAll(32, List.generate(64, (k) => k * 0x1020304));
+        rt.ctx[JitCtx.budget] = 10;
+        rt.install(block);
+        expect(rt.run(0x100, 0), JitReason.user);
+        expect(rt.exitPc, first != 0 || second != 0 ? 0x104 : 0x108);
+        expect(rt.ctx.sublist(24, 28), images);
+      }
+      expect(native.ctx.sublist(24, 192), reference.ctx.sublist(24, 192));
+      expect(nativeLog, referenceLog);
+      expect(nativeLog, hasLength(first != 0 || second != 0 ? 0 : 8));
+    }
+  });
+
   test('compiled vector operations match the reference', () {
     final referenceLog = <String>[], nativeLog = <String>[];
     final reference = _reference(referenceLog);

@@ -38,7 +38,7 @@ final class EeIdleLoop {
   /// Addresses that are not the load of such a loop, by their low bits.
   /// The interpreter runs the same few instructions again and again, so
   /// this keeps the check of each instruction to one compare.
-  final _rejected = Int32List(256)..fillRange(0, 256, -1);
+  final _rejected = Int32List(2048)..fillRange(0, 2048, -1);
 
   /// whether two passes have left the same registers
   bool _idle = false;
@@ -55,14 +55,14 @@ final class EeIdleLoop {
   int _spinBranchWord = 0;
 
   /// Addresses that do not start such a loop, by their low bits.
-  final _spinRejected = Int32List(256)..fillRange(0, 256, -1);
+  final _spinRejected = Int32List(2048)..fillRange(0, 2048, -1);
 
   void reset() {
     _pc = -1;
-    _rejected.fillRange(0, 256, -1);
+    _rejected.fillRange(0, 2048, -1);
     _idle = false;
     _spinPc = -1;
-    _spinRejected.fillRange(0, 256, -1);
+    _spinRejected.fillRange(0, 2048, -1);
   }
 
   /// Accounts whole passes of a loop that runs only NOPs and branches back
@@ -73,7 +73,7 @@ final class EeIdleLoop {
   bool skipSpin(int limit) {
     final pc = cpu.pc;
     if (pc != _spinPc) {
-      final slot = (pc >> 2) & 255;
+      final slot = (pc >> 2) & 2047;
       if (_spinRejected[slot] == pc.toSigned(32)) return false;
       if (!_watchSpin(pc)) {
         _spinRejected[slot] = pc.toSigned(32);
@@ -136,7 +136,7 @@ final class EeIdleLoop {
   /// Called after the interpreter has run the instruction at [at].
   void observe(int at) {
     if (at != _pc) {
-      final slot = (at >> 2) & 255;
+      final slot = (at >> 2) & 2047;
       if (_rejected[slot] == at.toSigned(32)) return;
       if (!_watch(at)) {
         _rejected[slot] = at;

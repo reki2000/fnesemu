@@ -1,22 +1,21 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/n64/bus.dart';
 import 'package:fnesemu_core/src/core/n64/cpu.dart';
 import 'package:fnesemu_core/src/core/n64/jit/n64_jit.dart';
-import 'package:fnesemu_core/src/core/n64/jit/vr4300_translator.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 
 const _pc = 0x80001000;
 int _i(int op, int s, int t, int immediate) =>
     op << 26 | s << 21 | t << 16 | (immediate & 0xffff);
-int _r(int s, int t, int d, int fn, [int shift = 0]) =>
-    s << 21 | t << 16 | d << 11 | shift << 6 | fn;
 
 final class _Machine {
   final N64Jit? jit;
   late final N64Bus bus = N64Bus(ram: jit?.ram);
-  late final Vr4300 cpu = Vr4300(bus, registers: jit?.regs, fpu: jit?.fpu);
+  late final Vr4300 cpu =
+      Vr4300(bus, registers: jit?.regs, fpu: jit?.fpu, cop0: jit?.cop0);
   _Machine(this.jit) {
     jit?.attach(cpu, bus);
   }
@@ -236,6 +235,117 @@ void main() {
                   }
                 }
               }
+            }
+          }
+        }
+      });
+
+      test('Status moves match the CPU or leave for it', () {
+        // MFC0 r1, Status; MTC0 r2, Status; MFC0 r3, Status; MFC0 r4, EPC
+        const code = [0x40016000, 0x40826000, 0x40036000, 0x40047000];
+        for (final (old, value, cause, compiles) in [
+          (0x20000000, 0x20000001, 0x0000, true), // enable, none pending
+          (0x20000101, 0x20000100, 0x0000, true), // disable
+          (0x20000100, 0x20000101, 0x0100, false), // lets IP0 in
+          (0x20000000, 0x24000000, 0x0000, false), // FR
+          (0x20000000, 0x00000000, 0x0000, false), // CU1
+          (0x20000000, 0x20000002, 0x0000, false), // EXL
+          (0x2000ff00, 0x2000ff00, 0x0000, true),
+        ]) {
+          for (final m in [reference, actual]) {
+            m.load(code);
+            m.cpu.cop0[12] = old;
+            m.cpu.cop0[13] = cause;
+            m.cpu.cop0[14] = 0x80001234;
+            m.cpu.fpu.wide = (old & 0x04000000) != 0;
+            m.cpu.r[2] = value.toSigned(32) ^ 0x123400000000;
+          }
+          final before = actual.jit!.compiledClocks;
+          actual.run(code.length);
+          reference.run(max(code.length, actual.cpu.clocks));
+          actual.matches(reference,
+              reason: '${old.toRadixString(16)} ${value.toRadixString(16)}');
+          final compiled = actual.jit!.compiledClocks - before;
+          if (native && compiles) expect(compiled, code.length);
+        }
+      });
+
+      test('native FP arithmetic and word conversions match the CPU', () {
+        actual.dispose();
+        actual = _Machine(N64Jit.create(
+            native: native,
+            compileThreshold: 1,
+            nativeFpu: true,
+            fpuHelpers: false)!);
+        const values = [
+          0.0,
+          -0.0,
+          1e-40,
+          -1e-310,
+          1.25,
+          -1.25,
+          3.0,
+          -7.5,
+          1e38,
+          1.0000001,
+          double.infinity,
+          double.nan
+        ];
+        void check(int op, void Function(_Machine m) setUp, String reason,
+            bool compiles) {
+          final code = [op, 0x4445f800];
+          for (final m in [reference, actual]) {
+            m.load(code);
+            setUp(m);
+          }
+          actual.run(code.length);
+          reference.run(max(code.length, actual.cpu.clocks));
+          actual.matches(reference, reason: reason);
+          if (native && compiles) {
+            expect(actual.jit!.compiledClocks, code.length, reason: reason);
+          }
+        }
+
+        for (final wide in [false, true]) {
+          for (final fmt in [16, 17]) {
+            for (var fn = 0; fn <= 7; fn++) {
+              for (final x in values) {
+                for (final y in values) {
+                  final op = 17 << 26 | fmt << 21 | 4 << 16 | 2 << 11 | 6 << 6 | fn;
+                  check(op, (m) {
+                    m.cpu.fpu.wide = wide;
+                    m.cpu.fpu.control = 1;
+                    m.cpu.fpu.setValue(2, fmt, x);
+                    m.cpu.fpu.setValue(4, fmt, y);
+                  }, 'FR=$wide fmt=$fmt fn=$fn $x $y', () {
+                    // the operands as stored in the format
+                    double stored(double v) =>
+                        fmt == 16 ? (Float32List(1)..[0] = v)[0] : v;
+                    final a = stored(x), c = stored(y);
+                    return fn == 6 ||
+                        a.isFinite &&
+                            (fn != 4 || a > 0) &&
+                            (fn > 3 || c.isFinite && (fn != 3 || c != 0));
+                  }());
+                }
+              }
+            }
+          }
+          for (final fn in [32, 33]) {
+            for (final w in [
+              0,
+              1,
+              -1,
+              16777217,
+              -16777219,
+              0x7fffffff,
+              -0x80000000,
+              123456789
+            ]) {
+              check(17 << 26 | 20 << 21 | 2 << 11 | 6 << 6 | fn, (m) {
+                m.cpu.fpu.wide = wide;
+                m.cpu.fpu.setWord(2, w);
+              }, 'FR=$wide CVT fn=$fn $w', true);
             }
           }
         }

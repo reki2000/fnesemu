@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../../../util/int.dart';
 import '../../../util/state.dart';
 
@@ -20,9 +22,9 @@ class V30mz {
   V30mz(this.bus, {this.colorSoc = false});
 
   // general registers: ax cx dx bx sp bp si di
-  final r = List<int>.filled(8, 0);
+  final r = Int32List(8);
   // segment registers: es cs ss ds
-  final s = List<int>.filled(4, 0);
+  final s = Int32List(4);
   int ip = 0;
   int flags = _flagsFixed;
 

@@ -12,6 +12,7 @@ import '../../trace_flow.dart';
 import '../../types.dart';
 import '../../util/debug.dart';
 import '../../util/disasm.dart';
+import '../../util/jit_adapter.dart';
 import '../../util/state.dart';
 import 'allegrex.dart';
 import 'disasm.dart';
@@ -68,7 +69,9 @@ class Psp extends Core {
   int _nextLineAt = 0;
   final _pixels = Uint32List(480 * 272);
 
-  Psp({bool jit = const bool.fromEnvironment('JIT', defaultValue: true)})
+  Psp(
+      {bool jit = const bool.fromEnvironment('JIT',
+          defaultValue: defaultCoreJit)})
       : this._(jit ? PspJit.create() : null);
 
   Psp._(this._jit) : mem = _jit?.memory ?? PspMemory();
@@ -104,8 +107,6 @@ class Psp extends Core {
   @override
   int get clocksInScanline =>
       systemClockHz ~/ PspKernel.displayHz ~/ scanlinesInFrame;
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   List<CpuInfo> get cpuInfos => [CpuInfo.ofR3000(0, 'main')];
@@ -356,6 +357,7 @@ class Psp extends Core {
   }
 
   @override
+  @pragma('vm:unsafe:no-bounds-checks')
   ImageBuffer imageBuffer() {
     final kernel = _kernel;
     if (kernel == null) return ImageBuffer.empty();
@@ -365,16 +367,52 @@ class Psp extends Core {
     // the GPU shows the frame buffer at the end of the last frame but one
     if (_gpu?.display case final copy?) {
       final stride = _gpu!.displayStride, format = _gpu!.displayFormat;
-      final bpp = format == 3 ? 4 : 2;
-      for (var y = 0; y < 272; y++) {
-        for (var x = 0; x < 480; x++) {
-          final at = (y * stride + x) * bpp;
-          final word = copy[at >> 2];
-          _pixels[y * 480 + x] = _color(
-              bpp == 4 ? word : (word >> ((at & 2) * 8)) & 0xffff, format);
+      final pixels = _pixels;
+      if (format == 3) {
+        for (var y = 0; y < 272; y++) {
+          final srcRow = y * stride, dstRow = y * 480;
+          for (var x = 0; x < 480; x++) {
+            pixels[dstRow + x] = 0xff000000 | copy[srcRow + x];
+          }
+        }
+      } else if (format == 0) {
+        for (var y = 0; y < 272; y++) {
+          final rowBytes = y * stride * 2, dstRow = y * 480;
+          if (rowBytes & 3 == 0) {
+            final srcWord = rowBytes >> 2;
+            for (var x = 0; x < 480; x += 2) {
+              final w = copy[srcWord + (x >> 1)];
+              final v0 = w & 0xffff, v1 = w >>> 16;
+              final r0 = v0 & 0x1f, g0 = (v0 >> 5) & 0x3f, b0 = (v0 >> 11) & 0x1f;
+              pixels[dstRow + x] = 0xff000000 |
+                  ((r0 << 3) | (r0 >> 2)) |
+                  (((g0 << 2) | (g0 >> 4)) << 8) |
+                  (((b0 << 3) | (b0 >> 2)) << 16);
+              final r1 = v1 & 0x1f, g1 = (v1 >> 5) & 0x3f, b1 = (v1 >> 11) & 0x1f;
+              pixels[dstRow + x + 1] = 0xff000000 |
+                  ((r1 << 3) | (r1 >> 2)) |
+                  (((g1 << 2) | (g1 >> 4)) << 8) |
+                  (((b1 << 3) | (b1 >> 2)) << 16);
+            }
+          } else {
+            for (var x = 0; x < 480; x++) {
+              final at = rowBytes + (x << 1);
+              final v = (copy[at >> 2] >> ((at & 2) * 8)) & 0xffff;
+              pixels[dstRow + x] = _color(v, 0);
+            }
+          }
+        }
+      } else {
+        for (var y = 0; y < 272; y++) {
+          final rowBytes = y * stride * 2, dstRow = y * 480;
+          for (var x = 0; x < 480; x++) {
+            final at = rowBytes + (x << 1);
+            final v = (copy[at >> 2] >> ((at & 2) * 8)) & 0xffff;
+            pixels[dstRow + x] = _color(v, format);
+          }
         }
       }
-      return ImageBuffer(480, 272, _pixels);
+      return ImageBuffer(480, 272, pixels);
     }
     for (var y = 0; y < 272; y++) {
       for (var x = 0; x < 480; x++) {
@@ -416,11 +454,15 @@ class Psp extends Core {
   }
 
   @override
+  int get stateMedia => _mediaId;
+
+  @override
   Uint8List saveState() {
     final kernel = _kernel;
     if (kernel == null) throw StateError('no media loaded');
     _gpu?.sync();
-    final writer = StateWriter('psp', _stateVersion, _mediaId);
+    final writer = StateWriter('psp', _stateVersion, _mediaId,
+        frame: elapsedFrames);
     writer.section('mem');
     writer.bytes(mem.ram);
     writer.bytes(mem.vram);

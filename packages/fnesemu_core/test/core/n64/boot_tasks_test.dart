@@ -3,7 +3,6 @@ import 'dart:typed_data';
 import 'package:fnesemu_core/src/core/n64/bus.dart';
 import 'package:fnesemu_core/src/core/n64/graphics.dart';
 import 'package:fnesemu_core/src/core/n64/n64.dart';
-import 'package:fnesemu_core/src/sram.dart';
 import 'package:test/test.dart';
 
 void _dma(N64Bus bus, int cart, int dram, int length, {bool read = true}) {

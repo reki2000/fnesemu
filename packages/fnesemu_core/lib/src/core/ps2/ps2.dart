@@ -12,6 +12,7 @@ import '../../types.dart';
 import '../../util/debug.dart';
 import '../../util/disasm.dart';
 import '../../util/int.dart';
+import '../../util/jit_adapter.dart';
 import '../../util/register_dump.dart';
 import 'bus.dart';
 import 'disasm.dart';
@@ -77,7 +78,9 @@ class Ps2 extends Core {
   /// a polling loop of the EE that [runFrame] skips
   late final _idle = EeIdleLoop(cpu);
 
-  Ps2({bool jit = const bool.fromEnvironment('JIT', defaultValue: true)})
+  Ps2(
+      {bool jit = const bool.fromEnvironment('JIT',
+          defaultValue: defaultCoreJit)})
       : this._(jit ? Ps2Jit.create() : null, jit ? IopJit.create() : null,
             jit && _vuJit ? VuJit.create() : null,
             jit && _vuJit ? VuJit.create(index: 0) : null);
@@ -177,6 +180,7 @@ class Ps2 extends Core {
   int _nextDeviceClock = _deviceQuantum;
   int _busRemainder = 0;
   int _iopFraction = 0;
+  bool _iopIdle = false;
   int _line = 0;
   final _result = ExecResult(0, false, false);
 
@@ -204,11 +208,12 @@ class Ps2 extends Core {
     io.intc.upcoming = _upcomingIntc;
     io.gs.vblankUpcoming = () => _upcomingIntc() == 1 << Intc.vblankStart;
     io.gs.computeSink = _computeSink;
+    io.onBeforeTimingAccess = _syncDevicesIfDeferred;
+    io.onAfterTimingWrite = _shortenDeviceQuantum;
+    io.onAfterIopRamWrite = _onIopRamWrite;
     return io;
   }
 
-  @override
-  int get clocksPerFrame => clocksInScanline * scanlinesInFrame;
 
   @override
   int get systemClockHz => _systemClockHz;
@@ -329,6 +334,7 @@ class Ps2 extends Core {
     iopMemory.ram.fillRange(0, iopMemory.ram.length, 0);
     iopIo = _newIopIo();
     _iopFraction = 0;
+    _iopIdle = false;
     final start = entry;
     if (start != null) cpu.jumpTo(start);
     _nextScanlineClock = clocksInScanline;
@@ -358,8 +364,12 @@ class Ps2 extends Core {
   /// saved, so a restored run may wait for sectors that the original run
   /// had cached.
   @override
+  int get stateMedia => _media;
+
+  @override
   Uint8List saveState() {
-    final w = StateWriter('ps2', _stateVersion, _media);
+    final w = StateWriter('ps2', _stateVersion, _media,
+        frame: elapsedFrames);
     w.section('ps2');
     w.ints([
       _nextScanlineClock, _lastDeviceClock, _nextDeviceClock, _busRemainder, //
@@ -390,6 +400,7 @@ class Ps2 extends Core {
     _nextDeviceClock = v[2];
     _busRemainder = v[3];
     _iopFraction = v[4];
+    _iopIdle = false;
     _line = v[5];
     entry = v[6] < 0 ? null : v[6];
     biosLoaded = s.boolean();
@@ -412,6 +423,49 @@ class Ps2 extends Core {
     iop.setInterrupt(iopIo.asserted);
   }
 
+  static const _maxDeviceQuantum = 2048;
+
+  bool get _devicesBusy =>
+      io.dmac.hasRunnableTransfer ||
+      io.ipu.busy ||
+      (biosLoaded &&
+          (!_iopIdle ||
+              iopIo.dirty ||
+              iopIo.hasRunnableDma ||
+              iopIo.sifActive ||
+              iopIo.cdvd.busy));
+
+  int _nextDeviceQuantum() {
+    if (_devicesBusy) return _deviceQuantum;
+    var q = _maxDeviceQuantum;
+    final eeTimer = io.timers.nextEventBusClocks * 2;
+    if (eeTimer < q) q = eeTimer;
+    if (biosLoaded) {
+      final iopEvent = iopIo.nextEventClocks * 8;
+      if (iopEvent < q) q = iopEvent;
+    }
+    return q < _deviceQuantum ? _deviceQuantum : q;
+  }
+
+  void _syncDevicesIfDeferred() {
+    if (cpu.clocks > _lastDeviceClock &&
+        _nextDeviceClock - _lastDeviceClock > _deviceQuantum) {
+      _advanceDevices();
+    }
+  }
+
+  void _shortenDeviceQuantum() {
+    if (_nextDeviceClock > cpu.clocks + _deviceQuantum) {
+      final wanted = cpu.clocks + _nextDeviceQuantum();
+      if (wanted < _nextDeviceClock) _nextDeviceClock = wanted;
+    }
+  }
+
+  void _onIopRamWrite() {
+    _iopIdle = false;
+    _shortenDeviceQuantum();
+  }
+
   /// advances the timers by the CPU clocks since the last call; the bus runs
   /// at half the CPU clock
   void _advanceDevices() {
@@ -424,30 +478,48 @@ class Ps2 extends Core {
     io.ipu.service();
     if (biosLoaded) _advanceIop(cpu.clocks - _lastDeviceClock);
     _lastDeviceClock = cpu.clocks;
-    _nextDeviceClock = cpu.clocks + _deviceQuantum;
+    _nextDeviceClock = cpu.clocks + _nextDeviceQuantum();
   }
 
   /// the IOP runs at 1/8 of the EE clock
   void _advanceIop(int eeClocks) {
     _iopFraction += eeClocks;
-    final steps = _iopFraction >> 3;
+    var steps = _iopFraction >> 3;
     _iopFraction &= 7;
-    // An interrupt raised below is taken at the next step.
-    var remaining = steps > 0 && iop.idle(steps) ? 0 : steps;
-    while (remaining > 0) {
-      final ran = iopJit?.run(remaining) ?? 0;
-      if (ran > 0) {
-        remaining -= ran;
-      } else {
-        iop.step();
-        remaining--;
+    if (steps <= 0) return;
+    // An idle IOP performs no MMIO, so the whole slice can be skipped at once.
+    if (iop.idle(steps)) {
+      iopIo.advanceTimers(steps);
+      iopIo.service();
+      if (iopIo.dirty) {
+        iopIo.dirty = false;
+        iop.setInterrupt(iopIo.asserted);
       }
+      _iopIdle = !iopIo.asserted;
+      return;
     }
-    iopIo.advanceTimers(steps);
-    iopIo.service();
-    if (iopIo.dirty) {
-      iopIo.dirty = false;
-      iop.setInterrupt(iopIo.asserted);
+    _iopIdle = false;
+    // Keep non-idle IOP timer/service/IRQ cadence at the base quantum.
+    const maxSlice = _deviceQuantum >> 3;
+    while (steps > 0) {
+      final slice = steps > maxSlice ? maxSlice : steps;
+      steps -= slice;
+      var remaining = iop.idle(slice) ? 0 : slice;
+      while (remaining > 0) {
+        final ran = iopJit?.run(remaining) ?? 0;
+        if (ran > 0) {
+          remaining -= ran;
+        } else {
+          iop.step();
+          remaining--;
+        }
+      }
+      iopIo.advanceTimers(slice);
+      iopIo.service();
+      if (iopIo.dirty) {
+        iopIo.dirty = false;
+        iop.setInterrupt(iopIo.asserted);
+      }
     }
   }
 
@@ -462,6 +534,7 @@ class Ps2 extends Core {
   }
 
   void _endOfScanline() {
+    if (cpu.clocks > _lastDeviceClock) _advanceDevices();
     io.timers.hblank();
     if (biosLoaded) iopIo.hblank();
     _line++;
@@ -476,6 +549,8 @@ class Ps2 extends Core {
       io.intc.raise(Intc.vblankEnd);
       iopIo.raise(IopIrq.vblankEnd);
     }
+    if (iopIo.dirty) _iopIdle = false;
+    _shortenDeviceQuantum();
   }
 
   /// The same as calling [exec] until [scanlines] scanlines are rendered,
@@ -524,7 +599,7 @@ class Ps2 extends Core {
         _idle.observe(at);
         _result.elapsedClocks = cpu.clocks - before;
         if (io.intc.dirty || io.dmac.dirty) _updateInterruptLines();
-        if (gs.syncRequested) break;
+        if (_nextDeviceClock < limit || gs.syncRequested) break;
       }
       if (cpu.clocks >= _nextScanlineClock) {
         if (_line + 1 == _vblankLine && gs.vblankWait() != null) {
