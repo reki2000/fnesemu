@@ -436,7 +436,7 @@ class Sh2 extends SsCpu with Sh2Interpreter {
     final status = _jitFtcsr;
     while (clocks < targetClocks) {
       final prev = pc;
-      (int, int)? compiled;
+      int compiledClocks = 0;
       if (jit != null &&
           !jit.suspended &&
           delayTarget < 0 &&
@@ -445,12 +445,12 @@ class Sh2 extends SsCpu with Sh2Interpreter {
         // On-chip time advances at the run boundary.
         // Refresh after CPU instructions too, including FTCSR writes and input capture.
         if (status != null) status[0] = onchip.ftcsr;
-        compiled = jit.run(pc, targetClocks - clocks);
+        compiledClocks = jit.runClocks(pc, targetClocks - clocks);
       }
-      if (compiled != null) {
-        pc = compiled.$1;
-        clocks += compiled.$2;
-        if (idleSkip && jit!.idleDetected) {
+      if (compiledClocks != 0) {
+        pc = jit!.exitPc;
+        clocks += compiledClocks;
+        if (idleSkip && jit.idleDetected) {
           _idle.reset();
           // A compiled block may already have overshot the target.
           if (clocks < targetClocks) {
@@ -463,18 +463,25 @@ class Sh2 extends SsCpu with Sh2Interpreter {
         ok = false;
         break;
       }
-      final idleFrom = compiled == null ? prev : jit!.idleCheckPc;
-      if (idleSkip &&
-          (sleeping ||
-              (idleFrom != null &&
-                  Sh2IdleDetector.isBackEdge(pc, idleFrom,
-                      compiled: compiled != null) &&
-                  _idle.check(pc, _mem.writes + state[7])))) {
-        if (clocks < targetClocks) {
-          executionStats?.recordIdle(targetClocks - clocks);
-          clocks = targetClocks;
+      if (idleSkip) {
+        if (sleeping) {
+          if (clocks < targetClocks) {
+            executionStats?.recordIdle(targetClocks - clocks);
+            clocks = targetClocks;
+          }
+          break;
         }
-        break;
+        final idleFrom = compiledClocks == 0 ? prev : jit!.idleCheckPcRaw;
+        if (idleFrom >= 0 &&
+            Sh2IdleDetector.isBackEdge(pc, idleFrom,
+                compiled: compiledClocks != 0) &&
+            _idle.check(pc, _mem.writes + state[7])) {
+          if (clocks < targetClocks) {
+            executionStats?.recordIdle(targetClocks - clocks);
+            clocks = targetClocks;
+          }
+          break;
+        }
       }
     }
     onchip.tick(clocks - before);
