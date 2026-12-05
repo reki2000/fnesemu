@@ -4,7 +4,11 @@ Command-line tools of the cores. Run them with `dart run tool/<name>.dart` in `p
 
 | Tool | What it does |
 |---|---|
+<<<<<<< HEAD
+| `core_headless.dart` | Runs a core with its media and input: `run` writes the screen and the audio, `serve` gives stepwise control over HTTP, `bench` times frames, `scene` times the scenes of an unpacked benchmark archive as the Benchmark of the app does, `ab` compares two builds of the runner on one scene, `trace` records the instructions through the tracer of the debugger, `buttons` and `check-input` print the button names and the presses of an input |
+=======
 | `core_headless.dart` | Runs a core with its media and input: `run` writes the screen and the audio, `serve` gives stepwise control over HTTP, `bench` times frames, `ab` compares two builds of the runner on one scene, `trace` records the instructions through the tracer of the debugger, `buttons` and `check-input` print the button names and the presses of an input |
+>>>>>>> origin/develop
 | `cpu_test.dart` | Runs the instruction tests of a CPU (`nestest`, `z80`, `v30`, `m68k`, `r3000`, `huc6280`), used by `make test-cpu` |
 | `disasm.dart` | Disassembles one 68000 or Z80 instruction |
 | `microbench.dart` | Synthetic benchmarks that need no ROM (`vr4300`, `video-debug`) |
@@ -56,7 +60,12 @@ dart build cli -t tool/core_headless.dart -o /tmp/core-headless
 - `--frame-runner` (`-r`) runs whole frames inside the core, as the GUI does without the debugger; without it, the core runs by `exec()`.
 - `--gpu` gives the core the compute GPU of `mp_compute`, as the app does, so that the PS2, DC, PSP and N64 video chips run their compute programs; `FNESEMU_GPU_ADAPTER` selects the adapter by a part of its description. It works for `run`, `serve` (and `scripts/e2e.py session start --gpu`) and `bench`. `mp_compute` is a dependency of the package for this option only; the core library does not import it.
 - `--motion` adds `motionPercent`, the mean percentage of pixels that change from frame to frame in the timed block, and `firstLastPercent`, the percentage that differ between its first and last frame. A scene whose picture stands still times little of the video work, so check a new scene with it.
+<<<<<<< HEAD
+- `scene DIR [NAME...]` reads `DIR/bench.json` and the files it names, the benchmark archive of the app unpacked, through `BenchSceneMedia` and times each scene with `CoreController.benchmark`, the code of the Benchmark of the app, on the compute GPU (`--soft` draws in the cores). It takes `--checksum`, `--motion` and `--lock` as `bench` does. Use it to time the scenes that the app times; `bench` remains for the cases of `e2e.toml` and the profiling options.
+- `ab A B [--rounds N] -- scene|bench <arguments>` runs `A scene|bench ...` and `B scene|bench ...` in the order A, B, B, A for each round while it holds the benchmark lock, and prints each result, then a summary line with the mean fps of each build, the change from A to B and, with `--checksum`, whether the image hashes are equal. Build A and B from two worktrees with `dart build cli -t tool/core_headless.dart -o DIR`. Do not hold the lock around it; `--no-lock` is for a caller that holds it.
+=======
 - `ab A B [--rounds N] -- <bench arguments>` runs `A bench ...` and `B bench ...` in the order A, B, B, A for each round while it holds the benchmark lock, and prints each result, then a summary line with the mean fps of each build, the change from A to B and, with `--checksum`, whether the image hashes are equal. Build A and B from two worktrees with `dart build cli -t tool/core_headless.dart -o DIR`. Do not hold the lock around it; `--no-lock` is for a caller that holds it.
+>>>>>>> origin/develop
 - `--media-decoder` gives the core the decoders of `mp_media_decoder`, so that PSP movies show their pictures (GStreamer for H.264 on Linux, and an LGPL libavcodec for ATRAC3plus). The compiled runner does not bundle the libavcodec, because `mp_media_decoder` is a dev dependency here: set `MP_MEDIA_DECODER_LIBAV_DIR` to a directory with a build of `tool/build_libav_atrac.sh` or a downloaded `mmd_libav` of the `libav-atrac` release.
 
 ## JIT configuration

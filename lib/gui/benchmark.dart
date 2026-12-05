@@ -37,9 +37,7 @@ import 'rom_archive.dart';
 import 'seven_zip.dart';
 
 /// the files of a benchmark archive
-abstract class BenchArchive {
-  List<String> get names;
-  Future<Uint8List> read(String name);
+abstract class BenchArchive implements BenchFiles {
   Future<void> close();
 
   /// opens [file], a zip or a 7z archive
@@ -134,69 +132,6 @@ class AppBuild {
         if (commit.isNotEmpty) 'gitCommit': commit,
         if (time.isNotEmpty) 'buildTime': time,
       };
-}
-
-/// one scene of `bench.json`
-class BenchScene {
-  final String name, core, state;
-  final String? rom, disc;
-
-  /// the button presses during the warmup and the measurement, in the syntax
-  /// of the headless runner; frame 0 is the first frame after the state
-  final String? input;
-  final List<String> bios;
-  final int warmup, measure, target;
-
-  const BenchScene(
-      {required this.name,
-      required this.core,
-      required this.state,
-      this.rom,
-      this.disc,
-      this.input,
-      this.bios = const [],
-      this.warmup = 60,
-      this.measure = 600,
-      this.target = 60});
-
-  factory BenchScene.fromJson(Map<String, dynamic> json) => BenchScene(
-      name: json['name'] as String? ?? json['state'] as String,
-      core: json['core'] as String,
-      state: json['state'] as String,
-      rom: json['rom'] as String?,
-      disc: json['disc'] as String?,
-      input: json['input'] as String?,
-      bios: [for (final b in json['bios'] as List? ?? const []) b as String],
-      warmup: json['warmup'] as int? ?? 60,
-      measure: json['measure'] as int? ?? 600,
-      target: json['target'] as int? ?? 60);
-
-  /// The names under which the app keeps the [bios] files of the scene.
-  /// The app passes the BIOS files to a core in the order of their names,
-  /// so the base names get a number in front when that order differs from
-  /// the order of the scene.
-  List<String> get biosNames {
-    final names = [for (final path in bios) path.split('/').last];
-    final sorted = [...names]..sort();
-    var same = names.toSet().length == names.length;
-    for (var i = 0; same && i < names.length; i++) {
-      same = names[i] == sorted[i];
-    }
-    if (same) return names;
-    return [
-      for (final (i, name) in names.indexed)
-        '${(i + 1).toString().padLeft(2, '0')}-$name'
-    ];
-  }
-
-  /// the scenes of the text of `bench.json`
-  static List<BenchScene> parse(String text) {
-    final json = jsonDecode(text) as Map<String, dynamic>;
-    return [
-      for (final s in json['scenes'] as List)
-        BenchScene.fromJson(s as Map<String, dynamic>)
-    ];
-  }
 }
 
 /// the result of one scene: its timing, or why it did not run
