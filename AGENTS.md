@@ -48,6 +48,14 @@ Follow `ARCHITECTURE.md` for component responsibilities, dependency directions, 
 
 Before changing Dart code for speed, read `packages/fnesemu_core/tool/dart_aot_tips.md`. It covers profiling, the compiler behavior seen in the x64 output, the measurement rules and the guidelines.
 
+Measure with the one harness, `packages/fnesemu_core/tool/core_headless.dart` (see `packages/fnesemu_core/tool/README.md`), built AOT with `dart build cli`:
+
+- `scene DIR [NAME...]` times the scenes of an unpacked benchmark archive with the code of the Benchmark of the app, on the compute GPU. This is the default measurement.
+- `ab A B -- scene|bench ...` compares two builds in ABBA order under the benchmark lock.
+- `bench` times an e2e case with `--gpu`, `--motion`, `--checksum` and the profiling options; `run` and `serve` (the session mode of `scripts/e2e.py`) run a case or a state.
+
+Do not write another benchmark harness, runner or comparison script, not even a temporary one. When a measurement needs something these commands lack, add an option to `core_headless` (or to `scripts/e2e.py`) instead.
+
 # Reference policy
 
 - Do not consult, copy, translate, or adapt source code or implementation details from other emulators when implementing or debugging fnesemu.
