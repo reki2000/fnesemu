@@ -14,6 +14,7 @@ import '../../types.dart';
 import '../../util/debug.dart';
 import '../../util/disasm.dart';
 import '../../util/int.dart';
+import '../../util/jit_adapter.dart';
 import '../../video_debug.dart';
 import 'bus.dart';
 import 'cdblock.dart';
@@ -93,7 +94,7 @@ class Ss extends Core {
 
   Ss(
       {SsCpu Function(SsCpuBus bus, bool master)? cpuFactory,
-      bool jit = const bool.fromEnvironment('JIT', defaultValue: false),
+      bool jit = const bool.fromEnvironment('JIT', defaultValue: defaultCoreJit),
       bool jitMacLong = true,
       bool jitMacWord = true,
       bool jitFtcsr = true,

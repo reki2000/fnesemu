@@ -8,7 +8,7 @@ This document records what each core currently does with the recompiler: default
 | --- | --- | --- | --- |
 | PS1 | R3000 (`components/r3000/jit`, adapter `core/ps/jit`) | enabled on supported hosts | Shared CPU state, memory aliases and precise CPU fallback |
 | N64 | VR4300 (`core/n64/jit`) | enabled on supported hosts | Native integer and supported COP1 execution |
-| SS | SH-2 (`components/sh2/jit`) | disabled | Optional JIT, default CPU quantum 64 clocks |
+| SS | SH-2 (`components/sh2/jit`) | enabled on supported hosts | Default CPU quantum 64 clocks |
 | 32X | SH-2 (`components/sh2/jit`) | enabled on supported hosts | Default CPU quantum 64 clocks |
 | GBA | ARM7TDMI (`components/arm7/jit`, adapter `core/gba/arm_jit.dart`) | enabled on supported hosts | Shared work RAM, cartridge ROM and registers; other regions exit to the interpreter |
 | DC | SH-4 (`core/dc/sh4_translator.dart`, adapter `core/dc/sh4_jit.dart`) | enabled on supported hosts | Shared registers and main RAM at each mirror, translation tables that follow the TLB |
@@ -18,7 +18,7 @@ This document records what each core currently does with the recompiler: default
 | PS2 | VU1 and VU0 micro code (`core/ps2/jit`) | enabled with the EE frontend | Whole micro programs with the interpreter's pair timing |
 | PSP | Allegrex (`core/psp/allegrex_translator.dart`, adapter `core/psp/psp_jit.dart`) | enabled on supported hosts | Shared registers and memory |
 
-"Supported hosts" are native hosts with a compiled backend and the Web. The default comes from `defaultCoreJit` in `fnesemu_core/lib/src/util/jit_adapter.dart`: the cores use the JIT on native hosts and the Wasm JIT on the Web unless the build passes `--dart-define=USE_JIT=false`. A host without an available compiled backend uses the interpreter. `JIT=false` selects the interpreter for PS1, N64, PS2 and PSP, `VU_JIT=false` selects the PS2 VU interpreter alone, and `JIT=true` enables SS recompilation. `SH2_JIT_32X=false`, `GBA_JIT=false` and `DC_JIT=false` select the 32X, GBA and DC interpreters. `PS_TRACE=true` disables PS1 recompilation.
+"Supported hosts" are native hosts with a compiled backend and the Web. The default comes from `defaultCoreJit` in `fnesemu_core/lib/src/util/jit_adapter.dart`: the cores use the JIT on native hosts and the Wasm JIT on the Web unless the build passes `--dart-define=USE_JIT=false`. A host without an available compiled backend uses the interpreter. `JIT=false` selects the interpreter for PS1, N64, SS, PS2 and PSP, and `VU_JIT=false` selects the PS2 VU interpreter alone. `SH2_JIT_32X=false`, `GBA_JIT=false` and `DC_JIT=false` select the 32X, GBA and DC interpreters. `PS_TRACE=true` disables PS1 recompilation.
 
 Without a JIT, PS1 and N64 run guest code through the plain interpreter, and so does PS1 tracing (`PS_TRACE=true`).
 
@@ -88,7 +88,7 @@ SS uses a default 64-clock quantum. 32X alternates the CPUs in bounded 64-clock 
 
 ### SS
 
-- Recompilation is opt-in through `--jit on`, `Ss(jit: true)` or `JIT=true`. CPU slices are clipped at scanline boundaries, and the last block may overshoot its deadline. Master and slave ordering and on-chip updates are adapter-owned.
+- Recompilation is enabled by default on supported hosts (`JIT=false` or `--jit off` selects the interpreter). CPU slices are clipped at scanline boundaries, and the last block may overshoot its deadline. Master and slave ordering and on-chip updates are adapter-owned.
 - MAC.L and MAC.W are enabled (`jitMacLong`, `jitMacWord`) using the CPU model's saturation, aliasing and access-order semantics with its one-clock instruction model.
 - `jitFtcsr` allows the FTCSR byte to be read from a context word. Its read has no side effect and its value remains stable until CPU or on-chip processing resumes, so it is refreshed before every native attempt rather than frozen as a compile-time value.
 - `jitIdleGuards` enables the native check of unchanged pure self-loops. The adapter then advances to its deadline, ticks devices normally and excludes the skipped clocks from the native counter. Selected backward-edge yields feed the adapter's idle detector; multi-block waits keep the CPU detector and its wake path. The no-store condition alone is not an idle proof.
