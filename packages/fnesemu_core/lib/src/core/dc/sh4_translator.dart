@@ -115,7 +115,7 @@ final class Sh4Translator {
       this.registerWriteHelper = -1,
       this.loadTlbHelper = -1,
       this.entryValue = _noValue,
-      this.maxInstructions = 32});
+      this.maxInstructions = 64});
 
   static int? _noPage(int _, int __) => null;
   static int? _noValue(int _) => null;
@@ -1212,22 +1212,29 @@ final class Sh4Translator {
     final register = file(load ? n : m);
     if (load) {
       final checked = address(a, size), translation = via(checked);
-      final first = b.load(4, checked,
-          unmapped: _fault(exit, write: false), translation: translation);
       if (pair) {
-        final second = b.load(4, b.add(checked, c(4)),
+        final pairVal = b.load(8, checked,
+            type: IrType.i64,
+            unmapped: _fault(exit, write: false),
+            translation: translation);
+        put(register, b.trunc32(pairVal));
+        put(register + 1, b.trunc32(b.shrU(pairVal, c(32))));
+      } else {
+        final first = b.load(4, checked,
             unmapped: _fault(exit, write: false), translation: translation);
-        put(register + 1, second);
+        put(register, first);
       }
-      put(register, first);
       if (low == 9) setR(m, b.add(a, c(size)));
     } else {
       final checked = storeAddress(a, size),
           translation = via(checked, write: true);
-      b.store(4, checked, get(register),
-          unmapped: _fault(exit, write: true), translation: translation);
       if (pair) {
-        b.store(4, b.add(checked, c(4)), get(register + 1),
+        final pairVal = b.or(b.zext32(get(register)),
+            b.shl(b.zext32(get(register + 1)), c(32)));
+        b.store(8, checked, pairVal,
+            unmapped: _fault(exit, write: true), translation: translation);
+      } else {
+        b.store(4, checked, get(register),
             unmapped: _fault(exit, write: true), translation: translation);
       }
       if (low == 11) setR(n, a);

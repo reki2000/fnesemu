@@ -11,36 +11,106 @@ class DcTranslation {
 }
 
 class _TlbEntry {
+  _TlbEntry(this._highs, this._lows, this._pageMasks, this._index,
+      [this._bucket, this._other])
+      : _word = _index >> 5,
+        _bit = 1 << (_index & 31) {
+    _pageMasks[_index] = 0xfffffc00;
+  }
+
   /// Changes whenever any entry changes, so that lookup memos can be dropped.
   static int version = 0;
-  int _high = 0, _low = 0;
+  final Uint32List _highs, _lows, _pageMasks;
+  final Uint32List? _bucket, _other;
+  final int _index, _word, _bit;
+  int _offsetMask = 0x3ff;
+  int _indexedSlot = -1;
   int assistance = 0;
-  int get high => _high;
-  set high(int value) {
-    _high = value;
-    version++;
-  }
 
-  int get low => _low;
-  set low(int value) {
-    _low = value;
-    version++;
-  }
-
-  bool get valid => low & 0x100 != 0;
   @pragma('vm:prefer-inline')
-  int get offsetMask => switch (((_low >> 6) & 2) | ((_low >> 4) & 1)) {
-        0 => 0x3ff,
-        1 => 0xfff,
-        2 => 0xffff,
-        _ => 0xfffff,
-      };
+  void _reindex() {
+    final bucket = _bucket;
+    if (bucket == null) return;
+    final prev = _indexedSlot;
+    if (prev >= 0) {
+      if (prev == 256) {
+        _other![_word] &= ~_bit;
+      } else {
+        bucket[prev] &= ~_bit;
+      }
+      _indexedSlot = -1;
+    }
+    if (_lows[_index] & 0x100 != 0) {
+      if (_offsetMask == 0xfff) {
+        final slot = (_highs[_index] >>> 12) & 255;
+        bucket[slot] |= _bit;
+        _indexedSlot = slot;
+      } else {
+        _other![_word] |= _bit;
+        _indexedSlot = 256;
+      }
+    }
+  }
+
+  int get high => _highs[_index];
+  set high(int value) {
+    _highs[_index] = value;
+    _reindex();
+    version++;
+  }
+
+  int get low => _lows[_index];
+  set low(int value) {
+    _lows[_index] = value;
+    final mask = switch (((value >> 6) & 2) | ((value >> 4) & 1)) {
+      0 => 0x3ff,
+      1 => 0xfff,
+      2 => 0xffff,
+      _ => 0xfffff,
+    };
+    _offsetMask = mask;
+    _pageMasks[_index] = ~mask & 0xffffffff;
+    _reindex();
+    version++;
+  }
+
+  void setBoth(int highValue, int lowValue) {
+    _highs[_index] = highValue;
+    _lows[_index] = lowValue;
+    final mask = switch (((lowValue >> 6) & 2) | ((lowValue >> 4) & 1)) {
+      0 => 0x3ff,
+      1 => 0xfff,
+      2 => 0xffff,
+      _ => 0xfffff,
+    };
+    _offsetMask = mask;
+    _pageMasks[_index] = ~mask & 0xffffffff;
+    _reindex();
+    version++;
+  }
+
+  bool get valid => _lows[_index] & 0x100 != 0;
+  @pragma('vm:prefer-inline')
+  int get offsetMask => _offsetMask;
 }
 
 /// SH7750 unified/instruction TLBs and software-visible MMU state.
 class DcMmu {
-  final _unified = List.generate(64, (_) => _TlbEntry());
-  final _instruction = List.generate(4, (_) => _TlbEntry());
+  final _uHigh = Uint32List(64);
+  final _uLow = Uint32List(64);
+  final _uPageMask = Uint32List(64);
+  final _uBucketLo = Uint32List(256);
+  final _uBucketHi = Uint32List(256);
+  final _uOther = Uint32List(2);
+  final _iHigh = Uint32List(4);
+  final _iLow = Uint32List(4);
+  final _iPageMask = Uint32List(4);
+  late final _unified = List.generate(
+      64,
+      (i) => _TlbEntry(_uHigh, _uLow, _uPageMask, i,
+          i < 32 ? _uBucketLo : _uBucketHi, _uOther));
+  late final _instruction =
+      List.generate(4, (i) => _TlbEntry(_iHigh, _iLow, _iPageMask, i));
   int pteh = 0, ptel = 0, ptea = 0, ttb = 0;
   int _control = 0;
   int get control => _control;
@@ -149,8 +219,7 @@ class DcMmu {
   void _assign(_TlbEntry entry, int high, int low) {
     final current = _memoVersion == _TlbEntry.version;
     final oldHigh = entry.high, oldMask = entry.offsetMask;
-    entry.high = high;
-    entry.low = low;
+    entry.setBoth(high, low);
     final mask = entry.offsetMask;
     if (!current || oldMask > 0xfff || mask > 0xfff) return;
     _forgetPages(oldHigh, oldMask);
@@ -161,45 +230,75 @@ class DcMmu {
   void _forgetPages(int high, int mask) {
     final first = (high & ~mask & 0xffffffff) >>> 10;
     for (var page = first; page <= first + (mask >> 10); page++) {
-      _memoKeys[page & 63] = 0;
+      _memoKeys[page & 1023] = 0;
     }
   }
 
-  @pragma('vm:prefer-inline')
-  bool _matches(_TlbEntry entry, int address, bool privileged) =>
-      entry.valid &&
-      ((entry.high ^ address) & (~entry.offsetMask & 0xffffffff)) == 0 &&
-      (entry.low & 2 != 0 ||
-          (privileged && _control & 0x100 != 0) ||
-          (entry.high & 255) == (pteh & 255));
-
-  final _memoKeys = Int64List(64), _memoValues = Int32List(64);
-  int _memoVersion = -1;
+  final _memoKeys = Int64List(1024), _memoValues = Int32List(1024);
+  int _memoVersion = -1, _memoEpoch = 1;
 
   int _find(List<_TlbEntry> entries, int address, bool privileged,
       {bool instruction = false}) {
     // Entries match whole 1 KiB pages at least, so the page decides the result.
-    final asid = _control & 0x100 != 0 && privileged ? 256 : pteh & 255;
+    final single = _control & 0x100 != 0 && privileged;
+    final ptehAsid = pteh & 255;
+    final asid = single ? 256 : ptehAsid;
+    if (_memoVersion != _TlbEntry.version) {
+      if (++_memoEpoch >= 0x40000000) {
+        _memoKeys.fillRange(0, _memoKeys.length, 0);
+        _memoEpoch = 1;
+      }
+      _memoVersion = _TlbEntry.version;
+    }
     final key = (address >>> 10) |
         (asid << 22) |
         (instruction ? 1 << 31 : 0) |
-        (1 << 32);
-    if (_memoVersion != _TlbEntry.version) {
-      _memoKeys.fillRange(0, _memoKeys.length, 0);
-      _memoVersion = _TlbEntry.version;
-    }
-    final slot = (address >>> 10) & 63;
+        (_memoEpoch << 32);
+    final slot = (address >>> 10) & 1023;
     if (_memoKeys[slot] == key) return _memoValues[slot];
     var found = -1;
-    final length = entries.length;
-    for (var i = 0; i < length; i++) {
-      final entry = entries[i];
-      if (entry.low & 0x100 == 0) continue;
-      if (!_matches(entry, address, privileged)) continue;
-      if (found >= 0) {
-        throw DcCpuException(0x140, address: address, reset: true);
+    if (instruction) {
+      final highs = _iHigh, lows = _iLow, masks = _iPageMask;
+      for (var i = 0; i < 4; i++) {
+        final low = lows[i];
+        if (low & 0x100 == 0) continue;
+        final high = highs[i];
+        if (((high ^ address) & masks[i]) != 0) continue;
+        if (low & 2 == 0 && !single && (high & 255) != ptehAsid) continue;
+        if (found >= 0) {
+          throw DcCpuException(0x140, address: address, reset: true);
+        }
+        found = i;
       }
-      found = i;
+    } else {
+      final highs = _uHigh, lows = _uLow, masks = _uPageMask;
+      final bucket = (address >>> 12) & 255;
+      var lo = _uBucketLo[bucket] | _uOther[0];
+      var hi = _uBucketHi[bucket] | _uOther[1];
+      while (lo != 0) {
+        final bit = (lo & -lo) & 0xffffffff;
+        lo ^= bit;
+        final i = bit.bitLength - 1;
+        final high = highs[i];
+        if (((high ^ address) & masks[i]) != 0) continue;
+        if (lows[i] & 2 == 0 && !single && (high & 255) != ptehAsid) continue;
+        if (found >= 0) {
+          throw DcCpuException(0x140, address: address, reset: true);
+        }
+        found = i;
+      }
+      while (hi != 0) {
+        final bit = (hi & -hi) & 0xffffffff;
+        hi ^= bit;
+        final i = 31 + bit.bitLength;
+        final high = highs[i];
+        if (((high ^ address) & masks[i]) != 0) continue;
+        if (lows[i] & 2 == 0 && !single && (high & 255) != ptehAsid) continue;
+        if (found >= 0) {
+          throw DcCpuException(0x140, address: address, reset: true);
+        }
+        found = i;
+      }
     }
     _memoKeys[slot] = key;
     _memoValues[slot] = found;
@@ -286,6 +385,27 @@ class DcMmu {
     return DcTranslation(physical, entry.low & 8 != 0, entry.low & 1 != 0);
   }
 
+  /// Translates a store-queue burst address (`0xe0000000..0xe3ffffff`),
+  /// returning the physical address or `-1` when the MMU is disabled.
+  int translateStoreQueue(int address, {required bool privileged}) {
+    if (!privileged && _control & 0x200 != 0) {
+      throw DcCpuException(0xe0, address: address);
+    }
+    if (!enabled) return -1;
+    _advanceCounter();
+    final index = _find(_unified, address, privileged);
+    if (index < 0) {
+      throw DcCpuException(0x40, address: address, vector: 0x400);
+    }
+    final low = _uLow[index];
+    final protection = (low >> 5) & 3;
+    if (!privileged && protection < 2) {
+      throw DcCpuException(0xa0, address: address);
+    }
+    final mask = _unified[index].offsetMask;
+    return (low & (0x1ffffc00 & ~mask)) | (address & mask);
+  }
+
   /// Whether a data access at [address] misses the UTLB, where [translate]
   /// would raise a TLB miss; the miss advances the replacement counter as
   /// [translate] does. A multiple hit is left to [translate].
@@ -297,8 +417,9 @@ class DcMmu {
       return false;
     }
     try {
-      if (_find(_unified, address, privileged) >= 0) {
-        prime(address, privileged: privileged);
+      final index = _find(_unified, address, privileged);
+      if (index >= 0) {
+        _primeEntry(address, index, privileged);
         return false;
       }
     } on DcCpuException {
@@ -351,14 +472,21 @@ class DcMmu {
       return;
     }
     if (index < 0) return;
+    _primeEntry(address, index, privileged);
+  }
+
+  void _primeEntry(int address, int index, bool privileged) {
+    final report = onTranslate;
+    if (report == null) return;
     final entry = _unified[index];
-    final protection = (entry.low >> 5) & 3;
+    final low = _uLow[index];
+    final protection = (low >> 5) & 3;
     if (!privileged && protection < 2) return;
-    final physical = (entry.low & (0x1ffffc00 & ~entry.offsetMask)) |
-        (address & entry.offsetMask);
-    report(address, physical, entry.offsetMask, false, privileged);
-    if (protection & 1 != 0 && entry.low & 4 != 0) {
-      report(address, physical, entry.offsetMask, true, privileged);
+    final mask = entry.offsetMask;
+    final physical = (low & (0x1ffffc00 & ~mask)) | (address & mask);
+    report(address, physical, mask, false, privileged);
+    if (protection & 1 != 0 && low & 4 != 0) {
+      report(address, physical, mask, true, privileged);
     }
   }
 
