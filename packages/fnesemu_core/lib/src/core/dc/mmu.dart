@@ -11,19 +11,25 @@ class DcTranslation {
 }
 
 class _TlbEntry {
+  _TlbEntry(this._highs, this._lows, this._pageMasks, this._index) {
+    _pageMasks[_index] = 0xfffffc00;
+  }
+
   /// Changes whenever any entry changes, so that lookup memos can be dropped.
   static int version = 0;
-  int _high = 0, _low = 0, _offsetMask = 0x3ff, _pageMask = 0xfffffc00;
+  final Uint32List _highs, _lows, _pageMasks;
+  final int _index;
+  int _offsetMask = 0x3ff;
   int assistance = 0;
-  int get high => _high;
+  int get high => _highs[_index];
   set high(int value) {
-    _high = value;
+    _highs[_index] = value;
     version++;
   }
 
-  int get low => _low;
+  int get low => _lows[_index];
   set low(int value) {
-    _low = value;
+    _lows[_index] = value;
     final mask = switch (((value >> 6) & 2) | ((value >> 4) & 1)) {
       0 => 0x3ff,
       1 => 0xfff,
@@ -31,21 +37,27 @@ class _TlbEntry {
       _ => 0xfffff,
     };
     _offsetMask = mask;
-    _pageMask = ~mask & 0xffffffff;
+    _pageMasks[_index] = ~mask & 0xffffffff;
     version++;
   }
 
-  bool get valid => _low & 0x100 != 0;
+  bool get valid => _lows[_index] & 0x100 != 0;
   @pragma('vm:prefer-inline')
   int get offsetMask => _offsetMask;
-  @pragma('vm:prefer-inline')
-  int get pageMask => _pageMask;
 }
 
 /// SH7750 unified/instruction TLBs and software-visible MMU state.
 class DcMmu {
-  final _unified = List.generate(64, (_) => _TlbEntry());
-  final _instruction = List.generate(4, (_) => _TlbEntry());
+  final _uHigh = Uint32List(64);
+  final _uLow = Uint32List(64);
+  final _uPageMask = Uint32List(64);
+  final _iHigh = Uint32List(4);
+  final _iLow = Uint32List(4);
+  final _iPageMask = Uint32List(4);
+  late final _unified =
+      List.generate(64, (i) => _TlbEntry(_uHigh, _uLow, _uPageMask, i));
+  late final _instruction =
+      List.generate(4, (i) => _TlbEntry(_iHigh, _iLow, _iPageMask, i));
   int pteh = 0, ptel = 0, ptea = 0, ttb = 0;
   int _control = 0;
   int get control => _control;
@@ -193,13 +205,15 @@ class DcMmu {
     final slot = (address >>> 10) & 1023;
     if (_memoKeys[slot] == key) return _memoValues[slot];
     var found = -1;
-    final length = entries.length;
+    final highs = instruction ? _iHigh : _uHigh;
+    final lows = instruction ? _iLow : _uLow;
+    final masks = instruction ? _iPageMask : _uPageMask;
+    final length = lows.length;
     for (var i = 0; i < length; i++) {
-      final entry = entries[i];
-      final low = entry._low;
+      final low = lows[i];
       if (low & 0x100 == 0) continue;
-      final high = entry._high;
-      if (((high ^ address) & entry._pageMask) != 0) continue;
+      final high = highs[i];
+      if (((high ^ address) & masks[i]) != 0) continue;
       if (low & 2 == 0 && !single && (high & 255) != ptehAsid) continue;
       if (found >= 0) {
         throw DcCpuException(0x140, address: address, reset: true);
@@ -291,6 +305,27 @@ class DcMmu {
     return DcTranslation(physical, entry.low & 8 != 0, entry.low & 1 != 0);
   }
 
+  /// Translates a store-queue burst address (`0xe0000000..0xe3ffffff`),
+  /// returning the physical address or `-1` when the MMU is disabled.
+  int translateStoreQueue(int address, {required bool privileged}) {
+    if (!privileged && _control & 0x200 != 0) {
+      throw DcCpuException(0xe0, address: address);
+    }
+    if (!enabled) return -1;
+    _advanceCounter();
+    final index = _find(_unified, address, privileged);
+    if (index < 0) {
+      throw DcCpuException(0x40, address: address, vector: 0x400);
+    }
+    final low = _uLow[index];
+    final protection = (low >> 5) & 3;
+    if (!privileged && protection < 2) {
+      throw DcCpuException(0xa0, address: address);
+    }
+    final mask = _unified[index].offsetMask;
+    return (low & (0x1ffffc00 & ~mask)) | (address & mask);
+  }
+
   /// Whether a data access at [address] misses the UTLB, where [translate]
   /// would raise a TLB miss; the miss advances the replacement counter as
   /// [translate] does. A multiple hit is left to [translate].
@@ -302,8 +337,9 @@ class DcMmu {
       return false;
     }
     try {
-      if (_find(_unified, address, privileged) >= 0) {
-        prime(address, privileged: privileged);
+      final index = _find(_unified, address, privileged);
+      if (index >= 0) {
+        _primeEntry(address, index, privileged);
         return false;
       }
     } on DcCpuException {
@@ -356,14 +392,21 @@ class DcMmu {
       return;
     }
     if (index < 0) return;
+    _primeEntry(address, index, privileged);
+  }
+
+  void _primeEntry(int address, int index, bool privileged) {
+    final report = onTranslate;
+    if (report == null) return;
     final entry = _unified[index];
-    final protection = (entry.low >> 5) & 3;
+    final low = _uLow[index];
+    final protection = (low >> 5) & 3;
     if (!privileged && protection < 2) return;
-    final physical = (entry.low & (0x1ffffc00 & ~entry.offsetMask)) |
-        (address & entry.offsetMask);
-    report(address, physical, entry.offsetMask, false, privileged);
-    if (protection & 1 != 0 && entry.low & 4 != 0) {
-      report(address, physical, entry.offsetMask, true, privileged);
+    final mask = entry.offsetMask;
+    final physical = (low & (0x1ffffc00 & ~mask)) | (address & mask);
+    report(address, physical, mask, false, privileged);
+    if (protection & 1 != 0 && low & 4 != 0) {
+      report(address, physical, mask, true, privileged);
     }
   }
 

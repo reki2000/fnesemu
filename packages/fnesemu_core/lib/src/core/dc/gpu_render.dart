@@ -3790,10 +3790,30 @@ extension on DcGpuRender {
     var lanes =
         (((color & 0xff0000) << 4) | ((color & 0xff00) << 2) | (color & 0xff)) +
             add;
-    lanes |= ((lanes >> 8) & 0x100401) * 255;
+    final sat = (lanes >> 8) & 0x100401;
+    lanes |= (sat << 8) - sat;
     return ((lanes >> 12) & 0xf800) |
         ((lanes >> 7) & 0x7e0) |
         ((lanes >> 3) & 0x1f);
+  }
+
+  static const _native64 = !identical(0, 0.0);
+
+  @pragma('vm:prefer-inline')
+  static int _pack565Pair(int c0, int c1, int addPair) {
+    var lanes =
+        ((((c0 & 0xff0000) << 4) | ((c0 & 0xff00) << 2) | (c0 & 0xff)) |
+                ((((c1 & 0xff0000) << 4) | ((c1 & 0xff00) << 2) | (c1 & 0xff)) <<
+                    30)) +
+            addPair;
+    final sat = (lanes >> 8) & 0x4010040100401;
+    lanes |= (sat << 8) - sat;
+    final p0 = ((lanes >> 12) & 0xf800) |
+        ((lanes >> 7) & 0x7e0) |
+        ((lanes >> 3) & 0x1f);
+    final hi = lanes >>> 30;
+    final p1 = ((hi >> 12) & 0xf800) | ((hi >> 7) & 0x7e0) | ((hi >> 3) & 0x1f);
+    return p0 | (p1 << 16);
   }
 
   static final _ranks = Int32List.fromList(
@@ -3846,15 +3866,15 @@ extension on DcGpuRender {
           a1 = d[rankRow + 1],
           a2 = d[rankRow + 2],
           a3 = d[rankRow + 3];
-      if (first & 3 == 0) {
+      if (_native64 && first & 3 == 0) {
         final u32 = _vramU32;
         final at = first >> 2;
+        final pair0 = a0 | (a1 << 30);
+        final pair1 = a2 | (a3 << 30);
         for (var x = 0; x < 16; x += 2) {
           final i = row + (x << 1);
-          u32[at + x] =
-              _pack565(colors[i], a0) | (_pack565(colors[i + 1], a1) << 16);
-          u32[at + x + 1] =
-              _pack565(colors[i + 2], a2) | (_pack565(colors[i + 3], a3) << 16);
+          u32[at + x] = _pack565Pair(colors[i], colors[i + 1], pair0);
+          u32[at + x + 1] = _pack565Pair(colors[i + 2], colors[i + 3], pair1);
         }
         return;
       }

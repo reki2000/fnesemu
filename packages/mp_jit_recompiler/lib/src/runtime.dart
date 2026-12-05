@@ -267,13 +267,16 @@ abstract class JitRuntime {
       _clearSlot(table, slot);
       return;
     }
+    final slotKey = (address & ~(pageBytes - 1) & 0xffffffff) | key;
+    if (t._keys[slot] == slotKey && t._pages[slot] == page) return;
     if (t._keys[slot] == 0) t._live++;
     if (t.keyed) {
-      final page = (address & 0xffffffff) >>> pageShift;
-      final keys = t._pageKeys[page] ??= <int>[];
+      final vpage = (address & 0xffffffff) >>> pageShift;
+      final keys = t._pageKeys[vpage] ??= <int>[];
       if (!keys.contains(key)) keys.add(key);
+      final bitIdx = vpage & 4095;
+      t._pageKeyBits[bitIdx >> 5] |= 1 << (bitIdx & 31);
     }
-    final slotKey = (address & ~(pageBytes - 1) & 0xffffffff) | key;
     t._keys[slot] = slotKey;
     t._pages[slot] = page;
     writeTranslationSlot(table, slot, slotKey, host);
@@ -283,11 +286,15 @@ abstract class JitRuntime {
   /// every key that a [keyed] table has mapped it under.
   void unmapTranslation(int table, int address) {
     final t = translationTables[table];
+    if (t._live == 0) return;
     if (!t.keyed) {
       _unmapSlot(table, t.slotOf(address, pageShift, 0), address);
       return;
     }
-    final keys = t._pageKeys.remove((address & 0xffffffff) >>> pageShift);
+    final vpage = (address & 0xffffffff) >>> pageShift;
+    final bitIdx = vpage & 4095;
+    if (t._pageKeyBits[bitIdx >> 5] & (1 << (bitIdx & 31)) == 0) return;
+    final keys = t._pageKeys.remove(vpage);
     if (keys == null) return;
     for (final key in keys) {
       _unmapSlot(table, t.slotOf(address, pageShift, key), address);
@@ -306,6 +313,7 @@ abstract class JitRuntime {
   void clearTranslations(int table) {
     final t = translationTables[table];
     t._pageKeys.clear();
+    t._pageKeyBits.fillRange(0, t._pageKeyBits.length, 0);
     if (t._live == 0) return;
     for (var slot = 0; slot < t.slots; slot++) {
       if (t._keys[slot] != 0) _clearSlot(table, slot);
@@ -472,6 +480,7 @@ final class JitTranslationTable {
   /// The keys that a [keyed] table has mapped each virtual page under, by
   /// page number, until the page is unmapped.
   final _pageKeys = <int, List<int>>{};
+  final _pageKeyBits = Uint32List(128);
   int _live = 0;
   JitTranslationTable._(
     this.write,
