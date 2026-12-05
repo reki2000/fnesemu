@@ -177,7 +177,7 @@ class Gb extends Core {
   }
 
   @override
-  List<PadButton> get buttons => bus.pad.buttons;
+  List<PadControl> get controls => bus.pad.controls;
 
   /// loads a rom image. throws when the cartridge type is not supported.
   /// GBC-flagged images run in GBC mode, others in DMG mode.

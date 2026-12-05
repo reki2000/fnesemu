@@ -6,40 +6,29 @@ import '../../../util/state.dart';
 class Joypad {
   final PadSource pad;
 
-  // In the unified key order: the X key is B, the C key is A, Enter is
-  // Start and Shift is Select; the other slots are empty.
-  final buttons = [
-    PadButton.left,
-    PadButton.right,
-    PadButton.up,
-    PadButton.down,
-    PadButton.none,
-    PadButton.none,
-    const PadButton("B"),
-    const PadButton("A"),
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    const PadButton("Start"),
-    const PadButton("Select"),
+  static const _a = PadButton("A");
+  static const _b = PadButton("B");
+  static const _select = PadButton("Select");
+  static const _start = PadButton("Start");
+
+  final controls = const [
+    ...PadControl.directions,
+    PadControl(_b, PadSlot.south),
+    PadControl(_a, PadSlot.east),
+    PadControl(_start, PadSlot.start),
+    PadControl(_select, PadSlot.select),
   ];
 
-  final scanOrder = [
-    7, // A
-    6, // B
-    19, // select
-    18, // start
-    2, // up
-    3, // down
-    0, // left
-    1, // right
+  /// the buttons in the order the shift register reads them
+  static const scanOrder = [
+    _a,
+    _b,
+    _select,
+    _start,
+    PadButton.up,
+    PadButton.down,
+    PadButton.left,
+    PadButton.right,
   ];
 
   var counter = 0;
@@ -83,7 +72,7 @@ class Joypad {
   // a standard pad reads 1 after its 8 buttons
   int _read1() {
     if (counter >= 8) return 0x41;
-    final result = pad.isPressed(0, buttons[scanOrder[counter]]) ? 0x41 : 0x40;
+    final result = pad.isPressed(0, scanOrder[counter]) ? 0x41 : 0x40;
     if (!_strobe) counter++;
     return result;
   }
@@ -94,7 +83,7 @@ class Joypad {
 
   String dump() {
     final joys =
-        buttons.map((j) => "${j.name}:${pad.isPressed(0, j) ? "*" : "-"}");
+        scanOrder.map((j) => "${j.name}:${pad.isPressed(0, j) ? "*" : "-"}");
     return "$joys";
   }
 }

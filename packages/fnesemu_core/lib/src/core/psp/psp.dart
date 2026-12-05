@@ -158,31 +158,19 @@ class Psp extends Core {
   /// The import codes the kernel has no handler for, by call count.
   Map<int, int> get unknownCalls => _kernel?.unknownCalls ?? {};
 
-  /// The buttons in the unified key order: S is the triangle, Z the
-  /// square, X the cross, C the circle, Q and E are the shoulder buttons,
-  /// the R slot is the home button, Enter is start and Shift is select.
+  /// The buttons by position; the home button is the core's own.
   @override
-  List<PadButton> get buttons => const [
-        PadButton.up,
-        PadButton.down,
-        PadButton.left,
-        PadButton.right,
-        PadButton('^'),
-        PadButton('#'),
-        PadButton('x'),
-        PadButton('o'),
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton('L'),
-        PadButton('R'),
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton('Home'),
-        PadButton('Start'),
-        PadButton('Select'),
+  List<PadControl> get controls => const [
+        ...PadControl.directions,
+        PadControl(PadButton('^'), PadSlot.north),
+        PadControl(PadButton('#'), PadSlot.west),
+        PadControl(PadButton('x'), PadSlot.south),
+        PadControl(PadButton('o'), PadSlot.east),
+        PadControl(PadButton('L'), PadSlot.l1),
+        PadControl(PadButton('R'), PadSlot.r1),
+        PadControl(PadButton('Home'), PadSlot.func1),
+        PadControl(PadButton('Start'), PadSlot.start),
+        PadControl(PadButton('Select'), PadSlot.select),
       ];
 
   @override

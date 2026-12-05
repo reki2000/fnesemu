@@ -547,7 +547,7 @@ class Ss extends Core {
   ImageBuffer imageBuffer() => vdp2.imageBuffer;
 
   @override
-  List<PadButton> get buttons => pad.buttons;
+  List<PadControl> get controls => pad.controls;
 
   // ---- debug ----
 

@@ -3,8 +3,6 @@ import '../../pad_source.dart';
 import '../../util/int.dart';
 
 /// GBA keypad. Produces the KEYINPUT register value where a 0 bit = pressed.
-/// The button list is in the unified key order: the X key is B, the C key
-/// is A, Q is L, E is R, Enter is Start and Shift is Select.
 class Pad {
   static const _btnA = PadButton("A");
   static const _btnB = PadButton("B");
@@ -13,27 +11,14 @@ class Pad {
   static const _btnL = PadButton("L");
   static const _btnR = PadButton("R");
 
-  static const buttonList = [
-    PadButton.up,
-    PadButton.down,
-    PadButton.left,
-    PadButton.right,
-    PadButton.none, // S
-    PadButton.none, // Z
-    _btnB, // X
-    _btnA, // C
-    PadButton.none, // A
-    PadButton.none, // D
-    PadButton.none, // W
-    _btnL, // Q
-    _btnR, // E
-    PadButton.none, // 1
-    PadButton.none, // 2
-    PadButton.none, // 3
-    PadButton.none, // 4
-    PadButton.none, // R
-    _btnStart, // Enter
-    _btnSelect, // Shift
+  static const controls = [
+    ...PadControl.directions,
+    PadControl(_btnB, PadSlot.south),
+    PadControl(_btnA, PadSlot.east),
+    PadControl(_btnL, PadSlot.l1),
+    PadControl(_btnR, PadSlot.r1),
+    PadControl(_btnStart, PadSlot.start),
+    PadControl(_btnSelect, PadSlot.select),
   ];
 
   // KEYINPUT bit position per button
@@ -62,5 +47,4 @@ class Pad {
     return (~pressed).mask10;
   }
 
-  List<PadButton> get buttons => buttonList;
 }

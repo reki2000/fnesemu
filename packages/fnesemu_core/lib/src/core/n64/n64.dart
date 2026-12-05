@@ -379,31 +379,21 @@ class N64 extends Core {
     bus.sram = sram;
   }
 
-  // The unified key order: the arrows are the D-pad, S Z X C are the C
-  // buttons (up, left, down, right), the A key is A, the D key is B, W is
-  // Z, Q is L, E is R and Enter is Start. The stick is an axis (IJKL).
+  // The buttons by position: the C buttons are the right stick as four
+  // switches, Z is the left trigger, and the stick is an axis.
   @override
-  List<PadButton> get buttons => [
-        PadButton.up,
-        PadButton.down,
-        PadButton.left,
-        PadButton.right,
-        const PadButton('C-up'), // S
-        const PadButton('C-left'), // Z
-        const PadButton('C-down'), // X
-        const PadButton('C-right'), // C
-        const PadButton('A'), // A
-        const PadButton('B'), // D
-        const PadButton('Z'), // W
-        const PadButton('L'), // Q
-        const PadButton('R'), // E
-        PadButton.none, // 1
-        PadButton.none, // 2
-        PadButton.none, // 3
-        PadButton.none, // 4
-        PadButton.none, // R
-        const PadButton('Start'), // Enter
-        PadButton.none, // Shift
+  List<PadControl> get controls => const [
+        ...PadControl.directions,
+        PadControl(PadButton('C-up'), PadSlot.rightStickUp),
+        PadControl(PadButton('C-left'), PadSlot.rightStickLeft),
+        PadControl(PadButton('C-down'), PadSlot.rightStickDown),
+        PadControl(PadButton('C-right'), PadSlot.rightStickRight),
+        PadControl(PadButton('A'), PadSlot.south),
+        PadControl(PadButton('B'), PadSlot.west),
+        PadControl(PadButton('Z'), PadSlot.l2),
+        PadControl(PadButton('L'), PadSlot.l1),
+        PadControl(PadButton('R'), PadSlot.r1),
+        PadControl(PadButton('Start'), PadSlot.start),
       ];
   @override
   // either stick drives the analog stick of the controller

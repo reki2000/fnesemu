@@ -266,30 +266,16 @@ class Sms extends Core {
     _pausePressed = pressed;
   }
 
-  /// The buttons in the unified key order: the X key is button 1, the C
-  /// key is button 2 and Enter is Pause (Start on the handheld model).
+  /// The buttons by position: button 1 is the left one, button 2 the right
+  /// one. Pause is on the console of the home model, the core's own button.
   @override
-  List<PadButton> get buttons => [
-        PadButton.up,
-        PadButton.down,
-        PadButton.left,
-        PadButton.right,
-        PadButton.none,
-        PadButton.none,
-        Pad.button1,
-        Pad.button2,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        model == SmsModel.gg ? Pad.start : Pad.pause,
-        PadButton.none,
+  List<PadControl> get controls => [
+        ...PadControl.directions,
+        const PadControl(Pad.button1, PadSlot.south),
+        const PadControl(Pad.button2, PadSlot.east),
+        model == SmsModel.gg
+            ? const PadControl(Pad.start, PadSlot.start)
+            : const PadControl(Pad.pause, PadSlot.func1),
       ];
 
   @override

@@ -592,7 +592,7 @@ class Md extends Core {
   }
 
   @override
-  List<PadButton> get buttons => busM68.pad.buttons;
+  List<PadControl> get controls => busM68.pad.controls;
 
   // ROM CRC
   String crc = "";

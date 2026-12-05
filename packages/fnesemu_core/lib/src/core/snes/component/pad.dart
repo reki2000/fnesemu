@@ -15,29 +15,16 @@ class SnesPad {
   static const _l = PadButton("L");
   static const _r = PadButton("R");
 
-  static const buttons = [
-    PadButton.up,
-    PadButton.down,
-    PadButton.left,
-    PadButton.right,
-    // in the unified key order: S is X, Z is Y, X is B, C is A, Q is L,
-    // E is R, Enter is Start and Shift is Select
-    _x,
-    _y,
-    _b,
-    _a,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    _l,
-    _r,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    _start,
-    _select,
+  static const controls = [
+    ...PadControl.directions,
+    PadControl(_x, PadSlot.north),
+    PadControl(_y, PadSlot.west),
+    PadControl(_b, PadSlot.south),
+    PadControl(_a, PadSlot.east),
+    PadControl(_l, PadSlot.l1),
+    PadControl(_r, PadSlot.r1),
+    PadControl(_start, PadSlot.start),
+    PadControl(_select, PadSlot.select),
   ];
 
   static const _bit = {
