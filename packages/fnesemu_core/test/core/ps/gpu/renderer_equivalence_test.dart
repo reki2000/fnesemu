@@ -8,6 +8,8 @@ import 'package:fnesemu_core/src/core/ps/gpu/point_color.dart';
 import 'package:fnesemu_core/src/util/int.dart';
 import 'package:test/test.dart';
 
+import '../../../support/rounds.dart';
+
 /// the straightforward polygon renderer (Point/Color per pixel), as the
 /// reference for the optimized one in gpu0_renderer.dart
 extension _Reference on Gpu {
@@ -247,7 +249,7 @@ void main() {
       return x & 0x7ff | (y & 0x7ff).shl16;
     }
 
-    for (int round = 0; round < 3000; round++) {
+    for (int round = 0; round < rounds(3000); round++) {
       if (round % 100 == 0) {
         for (int i = 0; i < a.frameBuffer16.length; i++) {
           a.frameBuffer16[i] = b.frameBuffer16[i] = random.nextInt(0x10000);

@@ -344,72 +344,77 @@ class DcAicaSound {
     for (var frame = 0; frame < samples; frame++) {
       dsp.validateSample(memoryInhibited: dspMemoryInhibited);
       beforeSample?.call();
-      _dspMix.fillRange(0, 16, 0);
+      for (var i = 0; i < 16; i++) {
+        _dspMix[i] = 0.0;
+      }
       var left = 0.0, right = 0.0;
-      for (final voice in _slots) {
-        if (!voice.active) continue;
-        _envelope(voice);
-        if (!voice.active) {
-          _activeCount--;
-          continue;
-        }
-        final regs = voice.regs;
-        voice.feg.advance(regs);
-        final index = voice.phase >> 18;
-        if (index > regs[3]) {
-          throw const DcUnsupported(
-              'AICA live end-address change crossed source position');
-        }
-        final next = index < regs[3]
-            ? index + 1
-            : voice.loop
-                ? regs[2] + 1
-                : index;
-        final a = _source(voice, index);
-        // Continuous inputs advance even when a one-sample loop maps back to the same index.
-        final lookahead = voice.loop || index < regs[3] ? 1 : 0;
-        final b = voice.noise != null
-            ? voice.noise!.sample(voice.streamBase + index + lookahead)
-            : voice.stream != null
-                ? voice.stream!.sample(voice.streamBase + index + lookahead)
-                : _source(voice, next);
-        var amplitudeLfo = 0, pitchLfo = 0;
-        if (regs[7] & 0xe7 != 0) {
-          final values = voice.lfo.sample(_sampleClock, regs[7]);
-          amplitudeLfo = values.$1;
-          pitchLfo = values.$2;
-        }
-        final raw =
-            a + (b - a) * (voice.phase & (fraction - 1)) * inverseFraction;
-        final filtered = diagnosticFilterApproximation
-            ? voice.filter.process(raw, voice.feg.level, regs[10] & 31)
-            : raw;
-        final source = filtered /
-            32768 *
-            envelopeGain(voice.attenuation) *
-            _level(regs[10] >> 8) *
-            DcAicaLfo.amplitudeGain(regs[7] & 7, amplitudeLfo);
-        _dspMix[regs[8] & 15] += source * _send((regs[8] >> 4) & 15);
-        final value = source * _send((regs[9] >> 8) & 15);
-        final pan = control & 0x8000 != 0 ? 0 : regs[9] & 31;
-        left += value * (pan < 16 ? _pan(pan) : 1);
-        right += value * (pan >= 16 ? _pan(pan & 15) : 1);
-        voice.phase +=
-            DcAicaLfo.pitchStep(regs[6], (regs[7] >> 5) & 7, pitchLfo);
-        if (voice.phase >> 18 > regs[3]) {
-          if (voice.loop) {
-            final period = regs[3] - regs[2];
-            voice.streamBase += ((voice.phase - (regs[3] + 1) * fraction) ~/
-                        (period * fraction) +
-                    1) *
-                period;
-            voice.phase = (regs[2] + 1) * fraction +
-                (voice.phase - (regs[3] + 1) * fraction) % (period * fraction);
-            voice.looped = true;
-          } else {
-            voice.phase = regs[3] * fraction;
-            voice.active = false;
+      if (_activeCount > 0) {
+        for (final voice in _slots) {
+          if (!voice.active) continue;
+          _envelope(voice);
+          if (!voice.active) {
             _activeCount--;
+            continue;
+          }
+          final regs = voice.regs;
+          voice.feg.advance(regs);
+          final index = voice.phase >> 18;
+          if (index > regs[3]) {
+            throw const DcUnsupported(
+                'AICA live end-address change crossed source position');
+          }
+          final next = index < regs[3]
+              ? index + 1
+              : voice.loop
+                  ? regs[2] + 1
+                  : index;
+          final a = _source(voice, index);
+          // Continuous inputs advance even when a one-sample loop maps back to the same index.
+          final lookahead = voice.loop || index < regs[3] ? 1 : 0;
+          final b = voice.noise != null
+              ? voice.noise!.sample(voice.streamBase + index + lookahead)
+              : voice.stream != null
+                  ? voice.stream!.sample(voice.streamBase + index + lookahead)
+                  : _source(voice, next);
+          var amplitudeLfo = 0, pitchLfo = 0;
+          if (regs[7] & 0xe7 != 0) {
+            final values = voice.lfo.sample(_sampleClock, regs[7]);
+            amplitudeLfo = values.$1;
+            pitchLfo = values.$2;
+          }
+          final raw =
+              a + (b - a) * (voice.phase & (fraction - 1)) * inverseFraction;
+          final filtered = diagnosticFilterApproximation
+              ? voice.filter.process(raw, voice.feg.level, regs[10] & 31)
+              : raw;
+          final source = filtered *
+              (1.0 / 32768.0) *
+              envelopeGain(voice.attenuation) *
+              _level(regs[10] >> 8) *
+              DcAicaLfo.amplitudeGain(regs[7] & 7, amplitudeLfo);
+          _dspMix[regs[8] & 15] += source * _send((regs[8] >> 4) & 15);
+          final value = source * _send((regs[9] >> 8) & 15);
+          final pan = control & 0x8000 != 0 ? 0 : regs[9] & 31;
+          left += value * (pan < 16 ? _pan(pan) : 1.0);
+          right += value * (pan >= 16 ? _pan(pan & 15) : 1.0);
+          voice.phase +=
+              DcAicaLfo.pitchStep(regs[6], (regs[7] >> 5) & 7, pitchLfo);
+          if (voice.phase >> 18 > regs[3]) {
+            if (voice.loop) {
+              final period = regs[3] - regs[2];
+              voice.streamBase += ((voice.phase - (regs[3] + 1) * fraction) ~/
+                          (period * fraction) +
+                      1) *
+                  period;
+              voice.phase = (regs[2] + 1) * fraction +
+                  (voice.phase - (regs[3] + 1) * fraction) %
+                      (period * fraction);
+              voice.looped = true;
+            } else {
+              voice.phase = regs[3] * fraction;
+              voice.active = false;
+              _activeCount--;
+            }
           }
         }
       }
@@ -418,10 +423,11 @@ class DcAicaSound {
       for (var effect = 0; effect < 18; effect++) {
         final settings = _effectControls[effect];
         if (settings & 0xf00 == 0) continue;
-        final value = dsp.output(effect) / 32768 * _send((settings >> 8) & 15);
+        final value =
+            dsp.output(effect) * (1.0 / 32768.0) * _send((settings >> 8) & 15);
         final pan = control & 0x8000 != 0 ? 0 : settings & 31;
-        left += value * (pan < 16 ? _pan(pan) : 1);
-        right += value * (pan >= 16 ? _pan(pan & 15) : 1);
+        left += value * (pan < 16 ? _pan(pan) : 1.0);
+        right += value * (pan >= 16 ? _pan(pan & 15) : 1.0);
       }
       dsp.advanceSamples(1);
       _sampleClock++;

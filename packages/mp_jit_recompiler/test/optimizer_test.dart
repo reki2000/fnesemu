@@ -229,6 +229,56 @@ void main() {
     }
   });
 
+  test('masked choices discard unobserved MAC flags but retain other uses', () {
+    for (final keepFlags in [false, true]) {
+      final b = IrBuilder(0x100);
+      final x = b.ctxLoad(8, type: IrType.v128);
+      final product = b.vuArithmetic(IrOp.vuMul, x, x);
+      final old = b.vuMac(product);
+      b.ctxStore(32, product);
+      final latest = b.vuMac(b.vuArithmetic(IrOp.vuAdd, x, x));
+      final derived = b.or(b.shl(old, b.c32(16)), latest);
+      final selected = b.select(b.ctxLoad(9), derived, b.c32(0xabcd1234));
+      b.ctxStore(20, b.and(selected, b.c32(0xffff)));
+      if (keepFlags) {
+        b.exitIf(b.ctxLoad(9), IrExit(JitReason.user, 0x108,
+            spent: 1, stores: [(24, old)]));
+      }
+      final block = b.finish(
+          const IrExitTerm(IrExit(JitReason.user, 0x104)), cost: 2);
+      final optimized = optimizeIrBlock(block);
+      expect(optimized.insts.where((i) => i.op == IrOp.vuMac),
+          hasLength(keepFlags ? 2 : 1));
+      expect(optimized.insts.where((i) => irIsVuArithmetic(i.op)), hasLength(2));
+      for (final condition in [0, 1, 0xffffffff]) {
+        for (final image in [0, 0x80000000, 0x00800000, 0x7fffffff]) {
+          expect(execute(optimized, x: image, y: condition),
+              execute(block, x: image, y: condition));
+        }
+      }
+    }
+  });
+
+  test('full MAC masks disappear while partial masks keep their lanes', () {
+    for (final mask in [0xffff, 0x8888, 0x1111, 0]) {
+      final b = IrBuilder(0x100);
+      final x = b.ctxLoad(8, type: IrType.v128);
+      final flags = b.vuMac(b.vuArithmetic(IrOp.vuMul, x, x));
+      b.ctxStore(20, b.and(flags, b.c32(mask)));
+      final block = b.finish(
+          const IrExitTerm(IrExit(JitReason.user, 0x104)), cost: 1);
+      final optimized = optimizeIrBlock(block);
+      expect(optimized.insts.where((i) => i.op == IrOp.and),
+          hasLength(mask == 0xffff || mask == 0 ? 0 : 1));
+      if (mask == 0) {
+        expect(optimized.insts.where((i) => i.op == IrOp.vuMac), isEmpty);
+      }
+      for (final image in [0, 0x80000000, 0x00800000, 0x7fffffff]) {
+        expect(execute(optimized, x: image), execute(block, x: image));
+      }
+    }
+  });
+
   test('an exit on an or of conditions becomes one exit per condition', () {
     final b = IrBuilder(0x100);
     final address = b.ctxLoad(8);

@@ -44,6 +44,14 @@ void main() {
 
 
 
+  test('ARM accesses above the register block read 0 and drop writes', () {
+    final aica = DcBus().aica;
+    aica.memory[0] = 0x5a;
+    expect(aica.peekArmByte(0x7bea0000), 0);
+    expect(aica.peekArmByte(0x00808000), 0);
+    expect(aica.peekArmByte(0), 0x5a);
+  });
+
   test('batched timer progression agrees with individual clocks', () {
     final batch = DcBus(), single = DcBus();
     for (final bus in [batch, single]) {

@@ -62,6 +62,9 @@ void main() {
     expect(emit((a) => a.vinserti128RR(0, 1, 2, 1)), [0xc4, 0xe3, 0x75, 0x38, 0xc2, 0x01]);
     // vpcmpeqq ymm0, ymm1, ymm2 -> C4 E2 75 29 C2
     expect(emit((a) => a.vpcmpeqqRR(0, 1, 2)), [0xc4, 0xe2, 0x75, 0x29, 0xc2]);
+    expect(emit((a) => a.vptestRR(1, 2)), [0xc4, 0xe2, 0x7d, 0x17, 0xca]);
+    expect(emit((a) => a.vptestRR(8, 9, y: false)),
+        [0xc4, 0x42, 0x79, 0x17, 0xc1]);
     // vbroadcastsd ymm4, xmm5 -> C4 E2 7D 19 E5
     expect(emit((a) => a.vbroadcastsdRR(4, 5)), [0xc4, 0xe2, 0x7d, 0x19, 0xe5]);
   });

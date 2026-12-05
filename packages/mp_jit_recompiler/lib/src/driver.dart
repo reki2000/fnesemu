@@ -128,16 +128,26 @@ final class JitDriver {
       dispatch++
     ) {
       final stats = rt.compilationStats;
-      final present = prepareFirst || stats != null
-          ? rt.contains(pc, tag)
-          : false;
-      stats?.recordLookup(present);
-      if (prepareFirst && !present) {
-        rt.ctx[JitCtx.exitPc] = pc;
-        rt.ctx[JitCtx.exitTag] = tag;
-        if (!_hot(pc, tag) || !_compile(pc, tag)) return JitReason.miss;
+      if (prepareFirst && stats == null) {
+        reason = rt.tryRun(pc, tag);
+        if (reason < 0) {
+          rt.ctx[JitCtx.exitPc] = pc;
+          rt.ctx[JitCtx.exitTag] = tag;
+          if (!_hot(pc, tag) || !_compile(pc, tag)) return JitReason.miss;
+          reason = rt.run(pc, tag);
+        }
+      } else {
+        final present = prepareFirst || stats != null
+            ? rt.contains(pc, tag)
+            : false;
+        stats?.recordLookup(present);
+        if (prepareFirst && !present) {
+          rt.ctx[JitCtx.exitPc] = pc;
+          rt.ctx[JitCtx.exitTag] = tag;
+          if (!_hot(pc, tag) || !_compile(pc, tag)) return JitReason.miss;
+        }
+        reason = rt.run(pc, tag);
       }
-      reason = rt.run(pc, tag);
       pc = rt.exitPc;
       tag = rt.exitTag;
       onExit?.call(reason, pc);

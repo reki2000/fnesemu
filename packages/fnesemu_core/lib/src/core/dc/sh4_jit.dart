@@ -30,6 +30,7 @@ final class Sh4Jit extends JitAdapter {
   /// The physical page and the blocks of each P0 page under a key, by
   /// `page | key`.
   final _blockPages = <int, (int, List<(int, int)>)>{};
+  final _blockPageBits = Uint32List(128);
   late final Sh4 _cpu;
   late final _code = JitCodeMemory(rt);
   late final _translator = Sh4Translator(
@@ -106,11 +107,14 @@ final class Sh4Jit extends JitAdapter {
     final key = Sh4Translator.keyBits(Sh4Translator.mmuTag(0, 0,
         user: !privileged, space: _space(mmu.control, mmu.pteh, privileged)));
     if (!write) {
-      final blocks = _blockPages[(address & 0xfffff000) | key];
-      if (blocks != null && blocks.$1 != physical & 0x1ffff000) {
-        _blockPages.remove((address & 0xfffff000) | key);
-        for (final (pc, tag) in blocks.$2) {
-          _driver.invalidate(pc, tag);
+      final pageIdx = (address >>> 12) & 4095;
+      if (_blockPageBits[pageIdx >> 5] & (1 << (pageIdx & 31)) != 0) {
+        final blocks = _blockPages[(address & 0xfffff000) | key];
+        if (blocks != null && blocks.$1 != physical & 0x1ffff000) {
+          _blockPages.remove((address & 0xfffff000) | key);
+          for (final (pc, tag) in blocks.$2) {
+            _driver.invalidate(pc, tag);
+          }
         }
       }
     }
@@ -139,6 +143,8 @@ final class Sh4Jit extends JitAdapter {
     if (block != null && tag & Sh4Translator.tagMmu != 0 && pc < 0x80000000) {
       final page = _codePage(pc, tag)!;
       final key = (pc & 0xfffff000) | Sh4Translator.keyBits(tag);
+      final pageIdx = (pc >>> 12) & 4095;
+      _blockPageBits[pageIdx >> 5] |= 1 << (pageIdx & 31);
       final known = _blockPages[key];
       if (known == null || known.$1 != page) {
         _blockPages[key] = (page, [(pc, tag)]);
