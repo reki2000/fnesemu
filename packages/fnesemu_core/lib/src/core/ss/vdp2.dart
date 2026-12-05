@@ -305,6 +305,7 @@ class Vdp2 {
   }
 
   /// clears the dots of a layer outside of its window area (WCTL byte `ctl`)
+  @pragma('vm:unsafe:no-bounds-checks')
   void _applyWindow(int ctl, int y, int w, Int32List buf) {
     final w0 = ctl.bit1, w1 = ctl.bit3;
     if (!w0 && !w1) {
@@ -319,15 +320,29 @@ class Vdp2 {
     final in1 = w1 && _windowLine(1, y, w);
     final s1 = _winStart, e1 = _winEnd;
 
+    if (w0 != w1) {
+      final inW = w0 ? in0 : in1;
+      final area = w0 ? a0 : a1;
+      if (!inW) {
+        if (area) buf.fillRange(0, w, 0);
+        return;
+      }
+      final s = w0 ? s0 : s1, e = w0 ? e0 : e1;
+      final lo = s < 0 ? 0 : (s > w ? w : s);
+      final hi = e + 1 < 0 ? 0 : (e + 1 > w ? w : e + 1);
+      if (area) {
+        if (lo > 0) buf.fillRange(0, lo, 0);
+        if (hi < w) buf.fillRange(hi, w, 0);
+      } else if (lo < hi) {
+        buf.fillRange(lo, hi, 0);
+      }
+      return;
+    }
+
     for (int x = 0; x < w; x++) {
       final f0 = (in0 && x >= s0 && x <= e0) == a0;
       final f1 = (in1 && x >= s1 && x <= e1) == a1;
-      final bool show;
-      if (w0 && w1) {
-        show = and ? f0 && f1 : f0 || f1;
-      } else {
-        show = w0 ? f0 : f1;
-      }
+      final show = and ? f0 && f1 : f0 || f1;
       if (!show) {
         buf[x] = 0;
       }
@@ -963,10 +978,11 @@ class Vdp2 {
     }
     final sprRatio = _spriteRatio, ratios = _ratios;
 
-    if (n <= 3 && !hasOff) {
+    if (n <= 4 && !hasOff) {
       final b0 = bufs[0], l0 = active[0];
       final b1 = n > 1 ? bufs[1] : null, l1 = n > 1 ? active[1] : -1;
       final b2 = n > 2 ? bufs[2] : null, l2 = n > 2 ? active[2] : -1;
+      final b3 = n > 3 ? bufs[3] : null, l3 = n > 3 ? active[3] : -1;
       for (int x = 0; x < w; x++) {
         int top = -1, topPri = 0, topPixel = 0;
         int second = -1, secondPri = 0, secondPixel = 0;
@@ -1009,6 +1025,24 @@ class Vdp2 {
                 second = l2;
                 secondPri = pri;
                 secondPixel = p2;
+              }
+            }
+            if (b3 != null) {
+              final p3 = b3[x];
+              if (p3 != 0) {
+                final pri = (p3 >> 24) & 7;
+                if (pri > topPri) {
+                  second = top;
+                  secondPri = topPri;
+                  secondPixel = topPixel;
+                  top = l3;
+                  topPri = pri;
+                  topPixel = p3;
+                } else if (pri > secondPri) {
+                  second = l3;
+                  secondPri = pri;
+                  secondPixel = p3;
+                }
               }
             }
           }

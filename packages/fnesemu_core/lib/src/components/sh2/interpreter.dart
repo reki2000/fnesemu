@@ -96,6 +96,8 @@ mixin Sh2Interpreter {
   /// [fetch]; interrupt acceptance and compiled execution are the caller's
   /// job and happen before this call. returns false when the instruction is
   /// unsupported, with the CPU state rolled back to the instruction
+  @pragma('vm:prefer-inline')
+  @pragma('vm:unsafe:no-bounds-checks')
   bool execInterpreted() {
     if (sleeping) {
       clocks++;
@@ -141,6 +143,7 @@ mixin Sh2Interpreter {
     return true;
   }
 
+  @pragma('vm:unsafe:no-bounds-checks')
   bool _execute(int op, int address) {
     final n = op.shr8.mask4, m = op.shr4.mask4, low = op.mask4;
     switch (op.shr12) {

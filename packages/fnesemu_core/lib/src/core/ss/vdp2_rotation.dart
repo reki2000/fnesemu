@@ -222,12 +222,34 @@ extension Vdp2Rotation on Vdp2 {
     _lastCellKey = -1;
     if (mode == 0 || mode == 1) {
       final r = mode == 1 ? pb : pa;
-      if (!r.coefEnabled) {
-        final kx = r.kx, ky = r.ky, xp = r.xp, yp = r.yp;
-        final xsp = r.xsp, ysp = r.ysp, dX = r.dX, dY = r.dY;
-        final cfg = r.cfg;
-        final overMode = r.overMode;
-        if (cfg.bitmap) {
+      double kx = r.kx, ky = r.ky, xp = r.xp;
+      final yp = r.yp, xsp = r.xsp, ysp = r.ysp, dX = r.dX, dY = r.dY;
+      final coefEnabled = r.coefEnabled;
+      final constCoef = coefEnabled && r.dkax == 0.0;
+      if (constCoef) {
+        final coef = _readCoef(r, r.ka);
+        if (coef == _transparentCoef) {
+          buf.fillRange(0, w, 0);
+          return;
+        }
+        final k = coef / 65536.0;
+        switch (r.coefMode) {
+          case 0:
+            kx = k;
+            ky = k;
+          case 1:
+            kx = k;
+          case 2:
+            ky = k;
+          default:
+            xp = k * 1024.0;
+        }
+      }
+      final cfg = r.cfg;
+      final overMode = r.overMode;
+      final bitmap = cfg.bitmap;
+      if (!coefEnabled || constCoef) {
+        if (bitmap) {
           final bw = cfg.bitmapW, bh = cfg.bitmapH;
           final checkOver = overMode >= 2;
           for (int x = 0; x < w; x++) {
@@ -256,6 +278,89 @@ extension Vdp2Rotation on Vdp2 {
         for (int x = 0; x < w; x++) {
           final sx = (kx * (xsp + dX * x) + xp).floor();
           final sy = (ky * (ysp + dY * x) + yp).floor();
+          if ((over2 && (sx < 0 || sy < 0 || sx >= mw || sy >= mh)) ||
+              (over3 && (sx < 0 || sy < 0 || sx >= 512 || sy >= 512))) {
+            buf[x] = 0;
+            continue;
+          }
+          final cx = sx & maskW;
+          final cy = sy & maskH;
+          final key = (cy >> 3) << 16 | (cx >> 3);
+          if (key != lastKey) {
+            lastKey = key;
+            _setupCell(cfg, cx, cy);
+            cellPri = _cellPri;
+            cellAddr = _cellAddr;
+            cellPal = _cellPalette;
+            cellHf = _cellHf;
+            cellVf = _cellVf;
+            priBits = (cellPri << 24) | ccBit;
+            if (colorMode == 0) {
+              palBase = craOffset + (cellPal << 4);
+            } else if (colorMode == 1) {
+              palBase = craOffset + ((cellPal & 0x70) << 4);
+            }
+          }
+          if (cellPri == 0) {
+            buf[x] = 0;
+            continue;
+          }
+          final cellDx = cellHf ? 7 - (cx & 7) : (cx & 7);
+          final cellDy = cellVf ? 7 - (cy & 7) : (cy & 7);
+          if (colorMode == 0) {
+            final b = vr[(cellAddr + ((cellDy << 3) + cellDx >> 1)) & 0x7ffff];
+            final d = cellDx & 1 != 0 ? b & 15 : b >> 4;
+            buf[x] = d == 0 && transparent
+                ? 0
+                : priBits | colors[(palBase + d) & cramMask];
+          } else if (colorMode == 1) {
+            final d = vr[(cellAddr + (cellDy << 3) + cellDx) & 0x7ffff];
+            buf[x] = d == 0 && transparent
+                ? 0
+                : priBits | colors[(palBase + d) & cramMask];
+          } else {
+            buf[x] = _dot(cfg, cellAddr, cellDx, cellDy, 8, cellPal, cellPri);
+          }
+        }
+        _lastCellKey = lastKey;
+        return;
+      }
+      // Per-dot coefficient table (coefEnabled && dkax != 0).
+      if (!bitmap) {
+        final ka = r.ka, dkax = r.dkax;
+        final coefMode = r.coefMode;
+        final mw = cfg.mapDotsW, mh = cfg.mapDotsH;
+        final over2 = overMode == 2, over3 = overMode == 3;
+        final maskW = mw - 1, maskH = mh - 1;
+        final colorMode = cfg.colorMode;
+        final craOffset = cfg.craOffset;
+        final transparent = cfg.transparentEnabled;
+        final ccBit = cfg.ccEnabled ? Vdp2._ccBit : 0;
+        final colors = _colors, cramMask = _cramMask;
+        final vr = vram;
+        int lastKey = -1;
+        int cellPri = 0, cellAddr = 0, cellPal = 0, priBits = 0, palBase = 0;
+        bool cellHf = false, cellVf = false;
+        for (int x = 0; x < w; x++) {
+          final coef = _readCoef(r, ka + dkax * x);
+          if (coef == _transparentCoef) {
+            buf[x] = 0;
+            continue;
+          }
+          final k = coef / 65536.0;
+          double lkx = kx, lky = ky, lxp = xp;
+          if (coefMode == 0) {
+            lkx = k;
+            lky = k;
+          } else if (coefMode == 1) {
+            lkx = k;
+          } else if (coefMode == 2) {
+            lky = k;
+          } else {
+            lxp = k * 1024.0;
+          }
+          final sx = (lkx * (xsp + dX * x) + lxp).floor();
+          final sy = (lky * (ysp + dY * x) + yp).floor();
           if ((over2 && (sx < 0 || sy < 0 || sx >= mw || sy >= mh)) ||
               (over3 && (sx < 0 || sy < 0 || sx >= 512 || sy >= 512))) {
             buf[x] = 0;
