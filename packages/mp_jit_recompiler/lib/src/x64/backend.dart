@@ -564,15 +564,9 @@ abstract final class X64Backend {
       if (flags && !bits) {
         a.movdqaRR(2, 1);
         a.shufps(2, 0, 0x77);
-        a.movdqaRR(3, 1);
-        a.shufps(3, 0, 0x22);
       } else {
         a.movdqaRR(2, 0);
         a.shufps(2, 1, 0xdd);
-        if (flags) {
-          a.movdqaRR(3, 0);
-          a.shufps(3, 1, 0x88);
-        }
       }
       if (bits) {
         a.shiftQI(2, 0, 29);
@@ -587,9 +581,10 @@ abstract final class X64Backend {
       a.movdqaRR(5, 1);
       a.sseRL(0x66, pcmpgtd, 5, lanes32((1152 << 20) - 1));
       if (flags) {
-        // Only the flags distinguish exact zero from underflow.
-        a.sseRR(0x66, por, 3, 1);
-        a.sseRR(0x66, pxor, 1, 1);
+        // A nonzero result cannot be a binary64 subnormal: input images
+        // are multiples of 2^-149, so FMAC results are multiples of
+        // 2^-298. The high magnitude word alone distinguishes zero.
+        a.sseRR(0x66, pxor, 3, 3);
         a.sseRR(0x66, pcmpeqd, 3, 1);
         a.sseRR(0x66, pandn, 3, 4);
       }
@@ -1073,14 +1068,14 @@ abstract final class X64Backend {
       }
       if (decoded) moveVector(h, 0, wide: true);
       gatherWords(2, 0, 1, 0xdd);
-      if (flags) a.vshufpsRR(3, 0, 1, 0x88);
       a.vpandRL(1, 2, lanes32(0x7fffffff), y: false);
       a.vmovdqaRL(4, lanes32(897 << 20), y: false);
       a.vpcmpgtdRR(4, 4, 1, y: false);
       a.vexRL(1, 1, pcmpgtd, 5, 1, lanes32((1152 << 20) - 1), y: false);
       if (flags) {
-        a.vporRR(3, 3, 1, y: false);
-        a.vpxorRR(1, 1, 1, y: false);
+        // As in encodeLanes, nonzero FMAC results have a nonzero binary64
+        // exponent, so the low words do not affect the underflow mask.
+        a.vpxorRR(3, 3, 3, y: false);
         a.vpcmpeqdRR(3, 3, 1, y: false);
         a.vpandnRR(3, 3, 4, y: false);
       }
