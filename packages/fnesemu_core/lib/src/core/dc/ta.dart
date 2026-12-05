@@ -31,6 +31,8 @@ class DcTa {
   bool _hasPending = false;
   List<int> _clip = [0, 0, 39, 14];
   final _vertexBuf = List<Uint32List>.generate(8, (_) => Uint32List(11));
+  final _vx = Float64List(8);
+  final _vy = Float64List(8);
   var _vertexLen = Int32List(8);
   int _vertexCount = 0;
 
@@ -566,7 +568,7 @@ class DcTa {
 
   void _group() {
     if (_pcw & 0x800000 != 0) {
-      _stripLength = [1, 2, 4, 6][(_pcw >> 18) & 3];
+      _stripLength = const [1, 2, 4, 6][(_pcw >> 18) & 3];
       _clipMode = (_pcw >> 16) & 3;
       if (_clipMode == 1) _illegal('reserved user-clip mode');
     }
@@ -796,8 +798,10 @@ class DcTa {
     return _clipMode == 0 || (_clipMode == 2 ? inside : !inside);
   }
 
+  @pragma('vm:unsafe:no-bounds-checks')
   void _emit({bool quad = false, bool modifier = false}) {
-    final triangles = quad || modifier ? 1 : _vertexCount - 2;
+    final vCount = _vertexCount;
+    final triangles = quad || modifier ? 1 : vCount - 2;
     final tileMasks = _tileMasks, tileSeen = _tileSeen;
     final touchedTiles = _touchedTiles;
     for (var i = 0; i < _touchedCount; i++) {
@@ -805,20 +809,26 @@ class DcTa {
       tileSeen[tile] = 0;
       tileMasks[tile] = 0;
     }
+    final vx = _vx, vy = _vy, vBuf = _vertexBuf;
+    for (var j = 0; j < vCount; j++) {
+      final v = vBuf[j];
+      vx[j] = _value(v[0]).truncateToDouble();
+      vy[j] = _value(v[1]).truncateToDouble();
+    }
     var touchedCount = 0;
-    final maxBoundX = 0.0 + (_width * 32 - 1);
-    final maxBoundY = 0.0 + (_height * 32 - 1);
+    final width = _width, height = _height;
+    final maxBoundX = 0.0 + (width * 32 - 1);
+    final maxBoundY = 0.0 + (height * 32 - 1);
+    final clipMode = _clipMode;
+    final clipL = _clip[0], clipT = _clip[1], clipR = _clip[2], clipB = _clip[3];
     for (var i = 0; i < triangles; i++) {
       // The bounds of the triangle's vertices, or of all for a quad, taken
       // in vertex order as a reduce with math.min and math.max does.
-      final first = quad ? 0 : i, end = quad ? _vertexCount : i + 3;
-      final firstVertex = _vertexBuf[first];
-      var minX = _value(firstVertex[0]).truncateToDouble(), maxX = minX;
-      var minY = _value(firstVertex[1]).truncateToDouble(), maxY = minY;
+      final first = quad ? 0 : i, end = quad ? vCount : i + 3;
+      var minX = vx[first], maxX = minX;
+      var minY = vy[first], maxY = minY;
       for (var j = first + 1; j < end; j++) {
-        final v = _vertexBuf[j];
-        final x = _value(v[0]).truncateToDouble(),
-            y = _value(v[1]).truncateToDouble();
+        final x = vx[j], y = vy[j];
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
@@ -830,19 +840,41 @@ class DcTa {
       final bottom = maxY < maxBoundY ? maxY : maxBoundY;
       if (left > right || top > bottom) continue;
       final bit = quad || modifier ? 0 : 1 << (30 - i);
-      final x0 = left.toInt() >> 5, x1 = right.toInt() >> 5;
-      final y0 = top.toInt() >> 5, y1 = bottom.toInt() >> 5;
-      final width = _width;
-      for (var y = y0; y <= y1; y++) {
-        final row = y * width;
-        for (var x = x0; x <= x1; x++) {
-          if (_visible(x, y)) {
+      var x0 = left.toInt() >> 5, x1 = right.toInt() >> 5;
+      var y0 = top.toInt() >> 5, y1 = bottom.toInt() >> 5;
+      if (clipMode == 2) {
+        if (x0 < clipL) x0 = clipL;
+        if (x1 > clipR) x1 = clipR;
+        if (y0 < clipT) y0 = clipT;
+        if (y1 > clipB) y1 = clipB;
+        if (x0 > x1 || y0 > y1) continue;
+      }
+      if (clipMode != 3) {
+        if (x1 >= width) x1 = width - 1;
+        if (y1 >= height) y1 = height - 1;
+        for (var y = y0; y <= y1; y++) {
+          final row = y * width;
+          for (var x = x0; x <= x1; x++) {
             final tile = row + x;
             if (tileSeen[tile] == 0) {
               tileSeen[tile] = 1;
               touchedTiles[touchedCount++] = tile;
             }
             if (bit != 0) tileMasks[tile] |= bit;
+          }
+        }
+      } else {
+        for (var y = y0; y <= y1; y++) {
+          final row = y * width;
+          for (var x = x0; x <= x1; x++) {
+            if (_visible(x, y)) {
+              final tile = row + x;
+              if (tileSeen[tile] == 0) {
+                tileSeen[tile] = 1;
+                touchedTiles[touchedCount++] = tile;
+              }
+              if (bit != 0) tileMasks[tile] |= bit;
+            }
           }
         }
       }

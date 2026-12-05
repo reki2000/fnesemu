@@ -11,19 +11,51 @@ class DcTranslation {
 }
 
 class _TlbEntry {
-  _TlbEntry(this._highs, this._lows, this._pageMasks, this._index) {
+  _TlbEntry(this._highs, this._lows, this._pageMasks, this._index,
+      [this._bucket, this._other])
+      : _word = _index >> 5,
+        _bit = 1 << (_index & 31) {
     _pageMasks[_index] = 0xfffffc00;
   }
 
   /// Changes whenever any entry changes, so that lookup memos can be dropped.
   static int version = 0;
   final Uint32List _highs, _lows, _pageMasks;
-  final int _index;
+  final Uint32List? _bucket, _other;
+  final int _index, _word, _bit;
   int _offsetMask = 0x3ff;
+  int _indexedSlot = -1;
   int assistance = 0;
+
+  @pragma('vm:prefer-inline')
+  void _reindex() {
+    final bucket = _bucket;
+    if (bucket == null) return;
+    final prev = _indexedSlot;
+    if (prev >= 0) {
+      if (prev == 256) {
+        _other![_word] &= ~_bit;
+      } else {
+        bucket[prev] &= ~_bit;
+      }
+      _indexedSlot = -1;
+    }
+    if (_lows[_index] & 0x100 != 0) {
+      if (_offsetMask == 0xfff) {
+        final slot = (_highs[_index] >>> 12) & 255;
+        bucket[slot] |= _bit;
+        _indexedSlot = slot;
+      } else {
+        _other![_word] |= _bit;
+        _indexedSlot = 256;
+      }
+    }
+  }
+
   int get high => _highs[_index];
   set high(int value) {
     _highs[_index] = value;
+    _reindex();
     version++;
   }
 
@@ -38,6 +70,22 @@ class _TlbEntry {
     };
     _offsetMask = mask;
     _pageMasks[_index] = ~mask & 0xffffffff;
+    _reindex();
+    version++;
+  }
+
+  void setBoth(int highValue, int lowValue) {
+    _highs[_index] = highValue;
+    _lows[_index] = lowValue;
+    final mask = switch (((lowValue >> 6) & 2) | ((lowValue >> 4) & 1)) {
+      0 => 0x3ff,
+      1 => 0xfff,
+      2 => 0xffff,
+      _ => 0xfffff,
+    };
+    _offsetMask = mask;
+    _pageMasks[_index] = ~mask & 0xffffffff;
+    _reindex();
     version++;
   }
 
@@ -51,11 +99,16 @@ class DcMmu {
   final _uHigh = Uint32List(64);
   final _uLow = Uint32List(64);
   final _uPageMask = Uint32List(64);
+  final _uBucketLo = Uint32List(256);
+  final _uBucketHi = Uint32List(256);
+  final _uOther = Uint32List(2);
   final _iHigh = Uint32List(4);
   final _iLow = Uint32List(4);
   final _iPageMask = Uint32List(4);
-  late final _unified =
-      List.generate(64, (i) => _TlbEntry(_uHigh, _uLow, _uPageMask, i));
+  late final _unified = List.generate(
+      64,
+      (i) => _TlbEntry(_uHigh, _uLow, _uPageMask, i,
+          i < 32 ? _uBucketLo : _uBucketHi, _uOther));
   late final _instruction =
       List.generate(4, (i) => _TlbEntry(_iHigh, _iLow, _iPageMask, i));
   int pteh = 0, ptel = 0, ptea = 0, ttb = 0;
@@ -166,8 +219,7 @@ class DcMmu {
   void _assign(_TlbEntry entry, int high, int low) {
     final current = _memoVersion == _TlbEntry.version;
     final oldHigh = entry.high, oldMask = entry.offsetMask;
-    entry.high = high;
-    entry.low = low;
+    entry.setBoth(high, low);
     final mask = entry.offsetMask;
     if (!current || oldMask > 0xfff || mask > 0xfff) return;
     _forgetPages(oldHigh, oldMask);
@@ -205,20 +257,48 @@ class DcMmu {
     final slot = (address >>> 10) & 1023;
     if (_memoKeys[slot] == key) return _memoValues[slot];
     var found = -1;
-    final highs = instruction ? _iHigh : _uHigh;
-    final lows = instruction ? _iLow : _uLow;
-    final masks = instruction ? _iPageMask : _uPageMask;
-    final length = lows.length;
-    for (var i = 0; i < length; i++) {
-      final low = lows[i];
-      if (low & 0x100 == 0) continue;
-      final high = highs[i];
-      if (((high ^ address) & masks[i]) != 0) continue;
-      if (low & 2 == 0 && !single && (high & 255) != ptehAsid) continue;
-      if (found >= 0) {
-        throw DcCpuException(0x140, address: address, reset: true);
+    if (instruction) {
+      final highs = _iHigh, lows = _iLow, masks = _iPageMask;
+      for (var i = 0; i < 4; i++) {
+        final low = lows[i];
+        if (low & 0x100 == 0) continue;
+        final high = highs[i];
+        if (((high ^ address) & masks[i]) != 0) continue;
+        if (low & 2 == 0 && !single && (high & 255) != ptehAsid) continue;
+        if (found >= 0) {
+          throw DcCpuException(0x140, address: address, reset: true);
+        }
+        found = i;
       }
-      found = i;
+    } else {
+      final highs = _uHigh, lows = _uLow, masks = _uPageMask;
+      final bucket = (address >>> 12) & 255;
+      var lo = _uBucketLo[bucket] | _uOther[0];
+      var hi = _uBucketHi[bucket] | _uOther[1];
+      while (lo != 0) {
+        final bit = (lo & -lo) & 0xffffffff;
+        lo ^= bit;
+        final i = bit.bitLength - 1;
+        final high = highs[i];
+        if (((high ^ address) & masks[i]) != 0) continue;
+        if (lows[i] & 2 == 0 && !single && (high & 255) != ptehAsid) continue;
+        if (found >= 0) {
+          throw DcCpuException(0x140, address: address, reset: true);
+        }
+        found = i;
+      }
+      while (hi != 0) {
+        final bit = (hi & -hi) & 0xffffffff;
+        hi ^= bit;
+        final i = 31 + bit.bitLength;
+        final high = highs[i];
+        if (((high ^ address) & masks[i]) != 0) continue;
+        if (lows[i] & 2 == 0 && !single && (high & 255) != ptehAsid) continue;
+        if (found >= 0) {
+          throw DcCpuException(0x140, address: address, reset: true);
+        }
+        found = i;
+      }
     }
     _memoKeys[slot] = key;
     _memoValues[slot] = found;

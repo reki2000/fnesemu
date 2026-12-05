@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'compilation_stats.dart';
+import 'int_map.dart';
 import 'interp_runtime.dart';
 import 'ir.dart';
 import 'native_stub.dart'
@@ -272,8 +273,13 @@ abstract class JitRuntime {
     if (t._keys[slot] == 0) t._live++;
     if (t.keyed) {
       final vpage = (address & 0xffffffff) >>> pageShift;
-      final keys = t._pageKeys[vpage] ??= <int>[];
-      if (!keys.contains(key)) keys.add(key);
+      final first = t._pageFirstKey.get(vpage);
+      if (first == IntMap.absent) {
+        t._pageFirstKey.put(vpage, key);
+      } else if (first != key) {
+        final extra = t._pageExtraKeys[vpage] ??= <int>[];
+        if (!extra.contains(key)) extra.add(key);
+      }
       final bitIdx = vpage & 4095;
       t._pageKeyBits[bitIdx >> 5] |= 1 << (bitIdx & 31);
     }
@@ -294,10 +300,16 @@ abstract class JitRuntime {
     final vpage = (address & 0xffffffff) >>> pageShift;
     final bitIdx = vpage & 4095;
     if (t._pageKeyBits[bitIdx >> 5] & (1 << (bitIdx & 31)) == 0) return;
-    final keys = t._pageKeys.remove(vpage);
-    if (keys == null) return;
-    for (final key in keys) {
-      _unmapSlot(table, t.slotOf(address, pageShift, key), address);
+    final first = t._pageFirstKey.take(vpage);
+    if (first == IntMap.absent) return;
+    _unmapSlot(table, t.slotOf(address, pageShift, first), address);
+    if (t._pageExtraKeys.isNotEmpty) {
+      final extra = t._pageExtraKeys.remove(vpage);
+      if (extra != null) {
+        for (final key in extra) {
+          _unmapSlot(table, t.slotOf(address, pageShift, key), address);
+        }
+      }
     }
   }
 
@@ -312,7 +324,8 @@ abstract class JitRuntime {
   /// Empties every slot of a table.
   void clearTranslations(int table) {
     final t = translationTables[table];
-    t._pageKeys.clear();
+    t._pageFirstKey.clear();
+    t._pageExtraKeys.clear();
     t._pageKeyBits.fillRange(0, t._pageKeyBits.length, 0);
     if (t._live == 0) return;
     for (var slot = 0; slot < t.slots; slot++) {
@@ -408,6 +421,10 @@ abstract class JitRuntime {
   /// reason; see [JitReason] and [JitCtx]
   int run(int pc, int tag);
 
+  /// Runs from (pc, tag) when installed; returns -1 without modifying exit
+  /// state when not installed.
+  int tryRun(int pc, int tag) => contains(pc, tag) ? run(pc, tag) : -1;
+
   void dispose();
 }
 
@@ -478,8 +495,10 @@ final class JitTranslationTable {
   final Int32List _pages;
 
   /// The keys that a [keyed] table has mapped each virtual page under, by
-  /// page number, until the page is unmapped.
-  final _pageKeys = <int, List<int>>{};
+  /// page number, until the page is unmapped. Most pages use a single key,
+  /// kept in [_pageFirstKey] without allocating a list.
+  final _pageFirstKey = IntMap();
+  final _pageExtraKeys = <int, List<int>>{};
   final _pageKeyBits = Uint32List(128);
   int _live = 0;
   JitTranslationTable._(

@@ -120,6 +120,7 @@ extension on DcGpuRender {
 
   /// [_triangle] while recording: the triangle after its cull test and
   /// winding, with the vertices of its shading plane.
+  @pragma('vm:unsafe:no-bounds-checks')
   void _recordTriangle(
       DcComputeFrame frame,
       _Vertex a,
@@ -167,22 +168,23 @@ extension on DcGpuRender {
     frame.edge(r + 9, c.x, c.y, a.x, a.y, originX, originY);
     frame.edge(r + 12, a.x, a.y, b.x, b.y, originX, originY);
     // The weights of the shading plane as linear functions of the position.
+    final ox = originX.toDouble(), oy = originY.toDouble();
     final inverse = 1 / shadeArea;
     final ax = (sb.y - sc.y) * inverse,
         ay = (sc.x - sb.x) * inverse,
         a0o = ((sc.y - sb.y) * sb.x - (sc.x - sb.x) * sb.y) * inverse +
-            ax * originX +
-            ay * originY;
+            ax * ox +
+            ay * oy;
     final bx = (sc.y - sa.y) * inverse,
         by = (sa.x - sc.x) * inverse,
         b0o = ((sa.y - sc.y) * sc.x - (sa.x - sc.x) * sc.y) * inverse +
-            bx * originX +
-            by * originY;
+            bx * ox +
+            by * oy;
     final cx = (sa.y - sb.y) * inverse,
         cy = (sb.x - sa.x) * inverse,
         c0o = ((sb.y - sa.y) * sa.x - (sb.x - sa.x) * sa.y) * inverse +
-            cx * originX +
-            cy * originY;
+            cx * ox +
+            cy * oy;
     final za = sa.z, zb = sb.z, zc = sc.z;
     final zax = za * ax, zay = za * ay, za0 = za * a0o;
     final zbx = zb * bx, zby = zb * by, zb0 = zb * b0o;
@@ -190,23 +192,27 @@ extension on DcGpuRender {
     floats[r + 15] = zax + zbx + zcx;
     floats[r + 16] = zay + zby + zcy;
     floats[r + 17] = za0 + zb0 + zc0;
-    final uza = sa.u * za, uzb = sb.u * zb, uzc = sc.u * zc;
-    floats[r + 18] = uza * ax + uzb * bx + uzc * cx;
-    floats[r + 19] = uza * ay + uzb * by + uzc * cy;
-    floats[r + 20] = uza * a0o + uzb * b0o + uzc * c0o;
-    final vza = sa.v * za, vzb = sb.v * zb, vzc = sc.v * zc;
-    floats[r + 21] = vza * ax + vzb * bx + vzc * cx;
-    floats[r + 22] = vza * ay + vzb * by + vzc * cy;
-    floats[r + 23] = vza * a0o + vzb * b0o + vzc * c0o;
-    floats[r + 24] = zax;
-    floats[r + 25] = zay;
-    floats[r + 26] = za0;
-    floats[r + 27] = zbx;
-    floats[r + 28] = zby;
-    floats[r + 29] = zb0;
-    floats[r + 30] = zcx;
-    floats[r + 31] = zcy;
-    floats[r + 32] = zc0;
+    if (texture != null) {
+      final uza = sa.u * za, uzb = sb.u * zb, uzc = sc.u * zc;
+      floats[r + 18] = uza * ax + uzb * bx + uzc * cx;
+      floats[r + 19] = uza * ay + uzb * by + uzc * cy;
+      floats[r + 20] = uza * a0o + uzb * b0o + uzc * c0o;
+      final vza = sa.v * za, vzb = sb.v * zb, vzc = sc.v * zc;
+      floats[r + 21] = vza * ax + vzb * bx + vzc * cx;
+      floats[r + 22] = vza * ay + vzb * by + vzc * cy;
+      floats[r + 23] = vza * a0o + vzb * b0o + vzc * c0o;
+    }
+    if (isp & 0x00800000 != 0) {
+      floats[r + 24] = zax;
+      floats[r + 25] = zay;
+      floats[r + 26] = za0;
+      floats[r + 27] = zbx;
+      floats[r + 28] = zby;
+      floats[r + 29] = zb0;
+      floats[r + 30] = zcx;
+      floats[r + 31] = zcy;
+      floats[r + 32] = zc0;
+    }
     words[r + 33] = sa.color;
     words[r + 34] = sb.color;
     words[r + 35] = sc.color;
