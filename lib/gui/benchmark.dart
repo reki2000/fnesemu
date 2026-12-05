@@ -16,6 +16,9 @@
 ///                                 // a disc file name to find in ROM folders
 ///       "warmup": 60,             // frames run before the measurement
 ///       "measure": 600,           // frames measured
+///       "input": "@0 right:660",  // optional: the button presses from the
+///                                 // first frame after the state, in the
+///                                 // syntax of the headless runner
 ///       "target": 60              // optional: the frame rate of the hardware
 ///     }]}
 library;
@@ -137,6 +140,10 @@ class AppBuild {
 class BenchScene {
   final String name, core, state;
   final String? rom, disc;
+
+  /// the button presses during the warmup and the measurement, in the syntax
+  /// of the headless runner; frame 0 is the first frame after the state
+  final String? input;
   final List<String> bios;
   final int warmup, measure, target;
 
@@ -146,6 +153,7 @@ class BenchScene {
       required this.state,
       this.rom,
       this.disc,
+      this.input,
       this.bios = const [],
       this.warmup = 60,
       this.measure = 600,
@@ -157,6 +165,7 @@ class BenchScene {
       state: json['state'] as String,
       rom: json['rom'] as String?,
       disc: json['disc'] as String?,
+      input: json['input'] as String?,
       bios: [for (final b in json['bios'] as List? ?? const []) b as String],
       warmup: json['warmup'] as int? ?? 60,
       measure: json['measure'] as int? ?? 600,

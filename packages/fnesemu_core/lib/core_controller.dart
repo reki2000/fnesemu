@@ -7,6 +7,7 @@ import 'debugger.dart';
 import 'src/cdrom_drive.dart';
 import 'src/compute_sink.dart';
 import 'src/core.dart';
+import 'src/input_sequence.dart';
 import 'src/internal/frame_counter.dart';
 import 'src/internal/frame_pacer.dart';
 import 'src/media_decoder.dart';
@@ -234,15 +235,24 @@ class CoreController {
   /// are shown and the audio is dropped. The measurement ends early after
   /// [limit] of real time, or when [stop] is called. [onProgress] receives
   /// the frames measured so far. The emulation stays stopped afterwards.
+  /// [input] is a sequence in the syntax of `src/input_sequence.dart`, played
+  /// on controller 0 instead of the source [input] during the run; its frame
+  /// 0 is the first frame of the warmup.
   Future<BenchmarkTiming> benchmark(
       {required int warmup,
       required int measure,
       Duration limit = const Duration(seconds: 20),
+      String? input,
       void Function(int frames)? onProgress}) async {
     if (_system.isEmpty) {
       throw StateError('CoreController.benchmark: no core is loaded');
     }
     await stop();
+    final script = input == null || input.isEmpty
+        ? null
+        : PadScript(input, _core.buttons, _core.axes);
+    final source = _input;
+    if (script != null) _core.input = script;
     final wall = Stopwatch(), inCore = Stopwatch();
     final fpsCounter =
         FrameCounter(duration: const Duration(milliseconds: 500));
@@ -254,6 +264,7 @@ class CoreController {
     try {
       for (var i = 0; i < warmup + measure && !_stopRequested; i++) {
         final measuring = i >= warmup;
+        script?.step(i);
         if (i == warmup) wall.start();
         if (measuring) inCore.start();
         var wait = _runFrame();
@@ -282,6 +293,7 @@ class CoreController {
       }
     } finally {
       wall.stop();
+      _core.input = source;
       _muted = false;
       _stopRequested = false;
       _state.running = false;

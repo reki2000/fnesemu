@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import '../input_sequence.dart';
+import 'package:fnesemu_core/src/input_sequence.dart';
 import 'options.dart';
 import 'session.dart';
 
