@@ -564,15 +564,9 @@ abstract final class X64Backend {
       if (flags && !bits) {
         a.movdqaRR(2, 1);
         a.shufps(2, 0, 0x77);
-        a.movdqaRR(3, 1);
-        a.shufps(3, 0, 0x22);
       } else {
         a.movdqaRR(2, 0);
         a.shufps(2, 1, 0xdd);
-        if (flags) {
-          a.movdqaRR(3, 0);
-          a.shufps(3, 1, 0x88);
-        }
       }
       if (bits) {
         a.shiftQI(2, 0, 29);
@@ -587,9 +581,10 @@ abstract final class X64Backend {
       a.movdqaRR(5, 1);
       a.sseRL(0x66, pcmpgtd, 5, lanes32((1152 << 20) - 1));
       if (flags) {
-        // Only the flags distinguish exact zero from underflow.
-        a.sseRR(0x66, por, 3, 1);
-        a.sseRR(0x66, pxor, 1, 1);
+        // A nonzero result cannot be a binary64 subnormal: input images
+        // are multiples of 2^-149, so FMAC results are multiples of
+        // 2^-298. The high magnitude word alone distinguishes zero.
+        a.sseRR(0x66, pxor, 3, 3);
         a.sseRR(0x66, pcmpeqd, 3, 1);
         a.sseRR(0x66, pandn, 3, 4);
       }
@@ -776,8 +771,8 @@ abstract final class X64Backend {
     if (!function && block.guards.isNotEmpty) {
       final invalid =
           stub(() => exitTo(JitReason.invalid, block.pc, block.tag));
-      // the guarded words by host address; four adjacent words compare
-      // at once, and the results of the groups are combined
+      // Group adjacent host words, combining mismatch bits for AVX2 and
+      // equality masks for SSE. Partial groups read only guarded words.
       final guarded = <(int, int)>[
         for (final g in block.guards)
           if (env.guardAddr(g.addr) case final host?)
@@ -809,12 +804,24 @@ abstract final class X64Backend {
             guarded[k + 2].$1 == host + 8 &&
             guarded[k + 3].$1 == host + 12) {
           final x = groups == 0 ? 1 : 0;
-          loadVector(x, at(host));
-          rawConstant(0x76, x, // PCMPEQD
-              words([for (var j = 0; j < 4; j++) guarded[k + j].$2]));
-          if (groups > 0) rawBinary(0xdb, 1, 0); // PAND
+          final wide = ymm && k + 7 < guarded.length &&
+              guarded[k + 4].$1 == host + 16 &&
+              guarded[k + 5].$1 == host + 20 &&
+              guarded[k + 6].$1 == host + 24 &&
+              guarded[k + 7].$1 == host + 28;
+          final count = wide ? 8 : 4;
+          loadVector(x, at(host), wide: wide);
+          final expected =
+              words([for (var j = 0; j < count; j++) guarded[k + j].$2]);
+          if (ymm) {
+            a.vpxorRL(x, x, expected, y: wide);
+            if (groups > 0) a.vporRR(1, 1, 0);
+          } else {
+            rawConstant(0x76, x, expected); // PCMPEQD
+            if (groups > 0) rawBinary(0xdb, 1, 0); // PAND
+          }
           groups++;
-          k += 4;
+          k += count;
           continue;
         }
         a.aluMI(Alu.cmp, at(host), guarded[k].$2);
@@ -823,11 +830,11 @@ abstract final class X64Backend {
       }
       if (groups > 0) {
         if (ymm) {
-          a.vmovmskps(R.rcx, 1);
+          a.vptestRR(1, 1);
         } else {
           a.movmskps(R.rcx, 1);
+          a.aluRI(Alu.cmp, R.rcx, 15);
         }
-        a.aluRI(Alu.cmp, R.rcx, 15);
         a.jcc(Cc.ne, invalid);
       }
     }
@@ -868,9 +875,15 @@ abstract final class X64Backend {
     void translatedLookup(IrInst inst, int table, Label miss) {
       final id = inst.translationTable;
       final t = env.translationTable(id);
-      final done = label(), direct = label();
+      final done = label();
       final windowed = t.directEnd > t.directStart;
       if (windowed) {
+        final direct = stub(() {
+          lookup(table);
+          a.testRR64(R.rdx, R.rdx);
+          a.jcc(Cc.e, miss);
+          a.jmp(done);
+        });
         a.movRR(R.rcx, R.rax);
         if (t.directStart != 0) a.aluRI(Alu.sub, R.rcx, t.directStart);
         a.aluRI(Alu.cmp, R.rcx, t.directEnd - t.directStart);
@@ -891,14 +904,7 @@ abstract final class X64Backend {
       a.jcc(Cc.ne, miss);
       a.movRM64(R.rdx, Mem(R.rdx, disp: 8));
       a.movRR(R.rcx, R.rax);
-      if (windowed) {
-        a.jmp(done);
-        a.bind(direct);
-        lookup(table);
-        a.testRR64(R.rdx, R.rdx);
-        a.jcc(Cc.e, miss);
-        a.bind(done);
-      }
+      if (windowed) a.bind(done);
     }
 
     Label sideExit(IrExit e, {bool fault = false, void Function()? prepare}) {
@@ -994,17 +1000,17 @@ abstract final class X64Backend {
       final dst = claimDecoded(v, 0);
       // Build the binary64 images directly, including the largest input
       // exponent. The exponent-zero mask flushes both signs to positive zero.
-      a.vpmovzxdqRR(0, x);
+      // Sign extension puts the sign directly in the binary64 sign bit.
+      // The unsigned image magnitude exceeds the fraction mask exactly
+      // when its exponent is nonzero.
+      a.vexRR(1, 2, 0x25, 0, 0, x); // VPMOVSXDQ
       a.vpandRL(1, 0, ymmLanes64(0x7fffffff));
-      a.vpandRL(2, 0, ymmLanes64(0x7f800000));
-      a.vpxorRR(3, 3, 3);
-      a.vpcmpeqqRR(2, 2, 3);
-      a.vshiftQI(6, 0, 0, 32);
+      a.vpcmpgtqRL(2, 1, ymmLanes64(0x007fffff));
       a.vpandRL(0, 0, ymmLanes64(-0x8000000000000000));
       a.vshiftQI(6, 1, 1, 29);
       a.vpaddqRL(1, 1, ymmLanes64(896 << 52));
       a.vporRR(1, 1, 0);
-      a.vpandnRR(dst, 2, 1);
+      a.vpandRR(dst, 2, 1);
     }
 
     // Collect the low or high word of each binary64 lane, in guest order.
@@ -1016,12 +1022,7 @@ abstract final class X64Backend {
 
     // Register 5 contains the overflow mask, in lane order in either form.
     void clampOverflowYmm(int h, {required bool qwordMask}) {
-      if (qwordMask) {
-        a.vmovmskpd(R.rcx, 5);
-      } else {
-        a.vmovmskps(R.rcx, 5);
-      }
-      a.testRR(R.rcx, R.rcx);
+      a.vptestRR(5, 5, y: qwordMask);
       final over = label(), back = label();
       a.jcc(Cc.ne, over);
       a.bind(back);
@@ -1066,14 +1067,14 @@ abstract final class X64Backend {
       }
       if (decoded) moveVector(h, 0, wide: true);
       gatherWords(2, 0, 1, 0xdd);
-      if (flags) a.vshufpsRR(3, 0, 1, 0x88);
       a.vpandRL(1, 2, lanes32(0x7fffffff), y: false);
       a.vmovdqaRL(4, lanes32(897 << 20), y: false);
       a.vpcmpgtdRR(4, 4, 1, y: false);
       a.vexRL(1, 1, pcmpgtd, 5, 1, lanes32((1152 << 20) - 1), y: false);
       if (flags) {
-        a.vporRR(3, 3, 1, y: false);
-        a.vpxorRR(1, 1, 1, y: false);
+        // As in encodeLanes, nonzero FMAC results have a nonzero binary64
+        // exponent, so the low words do not affect the underflow mask.
+        a.vpxorRR(3, 3, 3, y: false);
         a.vpcmpeqdRR(3, 3, 1, y: false);
         a.vpandnRR(3, 3, 4, y: false);
       }
@@ -1395,6 +1396,20 @@ abstract final class X64Backend {
         case IrOp.ctxStore when inst.type == IrType.v128:
           storeVector(_ctx(inst.imm), rawSource(inst.a, 0));
         case IrOp.vSplat:
+          final image = constant(inst.a);
+          if (ymm && image != null) {
+            if (needBits(i)) {
+              a.vmovdquRL(rawTarget(i), lanes32(image), y: false);
+            }
+            if (needDecoded(i)) {
+              final magnitude = image & 0x7fffffff;
+              final decoded = magnitude & 0x7f800000 == 0 ? 0
+                  : ((image & 0x80000000) << 32) |
+                      ((magnitude << 29) + (896 << 52));
+              a.vmovdquRL(claimDecoded(i, 0), ymmLanes64(decoded));
+            }
+            break;
+          }
           final dst = rawTarget(i);
           load(R.rax, inst.a);
           if (ymm) {

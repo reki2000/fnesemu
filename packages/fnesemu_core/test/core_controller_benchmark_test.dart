@@ -15,8 +15,13 @@ void main() {
     }, (_) => audio++, (_) => images++, Sram());
     await controller.init('gb', rom: _rom());
     final progress = <int>[];
+    // In a browser the suites share one thread, so the wall time of the
+    // frames includes the other suites; no limit cuts the frames short.
     final timing = await controller.benchmark(
-        warmup: 3, measure: 10, onProgress: progress.add);
+        warmup: 3,
+        measure: 10,
+        limit: const Duration(days: 1),
+        onProgress: progress.add);
     expect(timing.frames, 10);
     expect(progress, List.generate(10, (i) => i + 1));
     expect(timing.wallUs, greaterThanOrEqualTo(timing.coreUs));

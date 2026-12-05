@@ -74,15 +74,19 @@ final class IntMap {
   }
 
   /// Removes [key]; true when it was present.
-  bool remove(int key) {
+  bool remove(int key) => take(key) != absent;
+
+  /// Removes [key] and returns its previous value, or [absent].
+  int take(int key) {
     final keys = _keys, values = _values, mask = _mask;
     var i = _home(key);
     while (true) {
       final k = keys[i];
-      if (k == -1) return false;
+      if (k == -1) return absent;
       if (k == key) break;
       i = (i + 1) & mask;
     }
+    final old = values[i];
     // shift the following entries of the cluster back over the hole
     var j = i;
     while (true) {
@@ -98,7 +102,7 @@ final class IntMap {
     }
     keys[i] = -1;
     _length--;
-    return true;
+    return old;
   }
 
   void clear() {

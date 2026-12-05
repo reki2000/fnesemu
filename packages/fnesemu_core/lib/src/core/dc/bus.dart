@@ -471,10 +471,10 @@ class DcBus {
   void transferStoreQueue(int address, {bool privileged = true}) {
     address = address.mask32;
     final queue = (address >> 5) & 1;
-    final translated = translateCpu(address, privileged: privileged);
-    final destination = translated == null
+    final physical = mmu.translateStoreQueue(address, privileged: privileged);
+    final destination = physical < 0
         ? (address & 0x03ffffe0) | ((_qacr[queue] & 0x1c) << 24)
-        : translated.physical & ~31;
+        : physical & ~31;
     // Main RAM and the polygon FIFO do not depend on device time, as with
     // compiled RAM stores; leaving the devices behind there keeps bursts
     // from ticking every device.
@@ -485,12 +485,13 @@ class DcBus {
       syncDevices();
     }
     // Validate the whole burst before committing any external bytes.
-    // Every sink copies the burst before it returns, so one buffer serves all.
-    _burst.setRange(0, 32, _storeQueues, queue * 32);
-    _writeExternal(destination, _burst);
+    // Every sink copies the burst before it returns, so views serve all.
+    _writeExternal(destination, queue == 0 ? _sqView0 : _sqView1);
   }
 
   final _burst = Uint8List(32);
+  late final _sqView0 = Uint8List.sublistView(_storeQueues, 0, 32);
+  late final _sqView1 = Uint8List.sublistView(_storeQueues, 32, 64);
 
   void resetCpuRegisters(
       {bool manual = false, bool preserveClockControl = false}) {
@@ -520,8 +521,8 @@ class DcBus {
       final target = systemBus.c2Destination;
       _validateExternalWrite(target, size);
       final (bytes, offset) = _readExternal(source, size, true);
-      _writeExternal(
-          target, Uint8List.fromList(bytes.sublist(offset, offset + size)));
+      _burst.setRange(0, 32, bytes, offset);
+      _writeExternal(target, _burst);
       systemBus.completeC2Burst();
       return true;
     }

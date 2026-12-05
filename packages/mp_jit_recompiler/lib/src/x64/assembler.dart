@@ -672,6 +672,13 @@ final class Assembler {
       vexRR(1, 1, 0xeb, dst, a, b, y: y);
   void vpxorRR(int dst, int a, int b, {bool y = true}) =>
       vexRR(1, 1, 0xef, dst, a, b, y: y);
+  void vpxorRL(int dst, int a, Label l, {bool y = true}) =>
+      vexRL(1, 1, 0xef, dst, a, l, y: y);
+
+  /// Sets ZF when the intersection of [a] and [b] is empty.
+  void vptestRR(int a, int b, {bool y = true}) =>
+      vexRR(1, 2, 0x17, a, 0, b, y: y);
+
   void vpaddqRR(int dst, int a, int b, {bool y = true}) =>
       vexRR(1, 1, 0xd4, dst, a, b, y: y);
   void vpaddqRL(int dst, int a, Label l, {bool y = true}) =>
