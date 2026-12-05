@@ -7,7 +7,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show compute, visibleForTesting;
 
 /// reads [length] bytes of the archive from [offset]
 typedef ReadRange = Future<Uint8List> Function(int offset, int length);
@@ -477,8 +477,7 @@ class SevenZip {
         if (coder.properties.isEmpty) {
           throw const SevenZipException('LZMA2 properties are missing');
         }
-        return compute(
-            _decodeLzma2Task, (packed, coder.properties[0], start, length));
+        return lzma2(packed, coder.properties[0], start, length);
       case '06f10701':
         throw const SevenZipException('encrypted archives are not supported');
       default:
@@ -494,6 +493,72 @@ class SevenZip {
     final lc = value % 9;
     value ~/= 9;
     return (lc, value % 5, value ~/ 5);
+  }
+
+  /// Decodes [start] .. [start] + [length] of an LZMA2 stream. The parts
+  /// of the stream that start with a dictionary reset do not depend on the
+  /// bytes before them, so parts of at least [pieceSize] bytes decode at the
+  /// same time in [parallel] isolates.
+  @visibleForTesting
+  static Future<Uint8List> lzma2(
+      Uint8List packed, int dictionaryProperty, int start, int length,
+      {int pieceSize = 4 << 20, int parallel = 6}) async {
+    // (packed offset, output offset) of each piece, and the ends
+    final pieces = <(int, int)>[];
+    var at = 0, position = 0;
+    while (at < packed.length && position < start + length) {
+      final control = packed[at];
+      if (control == 0) break;
+      if ((control == 1 || control >= 0xe0) &&
+          (pieces.isEmpty || position - pieces.last.$2 >= pieceSize)) {
+        pieces.add((at, position));
+      }
+      if (control < 0x80) {
+        // the decoder reports an invalid or truncated chunk
+        if (control > 2 || at + 3 > packed.length) break;
+        final size = (packed[at + 1] << 8 | packed[at + 2]) + 1;
+        at += 3 + size;
+        position += size;
+      } else {
+        if (at + 5 > packed.length) break;
+        position +=
+            ((control & 0x1f) << 16 | packed[at + 1] << 8 | packed[at + 2]) + 1;
+        at += (control >= 0xc0 ? 6 : 5) +
+            (packed[at + 3] << 8 | packed[at + 4]) +
+            1;
+      }
+    }
+    if (pieces.length < 2 || pieces.first.$1 != 0) {
+      return compute(
+          _decodeLzma2Task, (packed, dictionaryProperty, start, length));
+    }
+    pieces.add((packed.length, position));
+    final out = Uint8List(length);
+    final end = start + length;
+    Future<void> piece(int i) async {
+      final (from, first) = pieces[i];
+      final (to, last) = pieces[i + 1];
+      final a = start > first ? start : first;
+      final b = i + 2 == pieces.length ? end : (end < last ? end : last);
+      if (b <= a) return;
+      final bytes = await compute(_decodeLzma2Task, (
+        Uint8List.fromList(Uint8List.sublistView(packed, from, to)),
+        dictionaryProperty,
+        a - first,
+        b - a
+      ));
+      out.setRange(a - start, b - start, bytes);
+    }
+
+    var next = 0;
+    Future<void> worker() async {
+      while (next < pieces.length - 1) {
+        await piece(next++);
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < parallel; i++) worker()]);
+    return out;
   }
 
   /// decodes the chunks of an LZMA2 stream, keeping the bytes of
