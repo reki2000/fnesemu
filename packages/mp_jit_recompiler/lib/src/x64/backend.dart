@@ -868,9 +868,15 @@ abstract final class X64Backend {
     void translatedLookup(IrInst inst, int table, Label miss) {
       final id = inst.translationTable;
       final t = env.translationTable(id);
-      final done = label(), direct = label();
+      final done = label();
       final windowed = t.directEnd > t.directStart;
       if (windowed) {
+        final direct = stub(() {
+          lookup(table);
+          a.testRR64(R.rdx, R.rdx);
+          a.jcc(Cc.e, miss);
+          a.jmp(done);
+        });
         a.movRR(R.rcx, R.rax);
         if (t.directStart != 0) a.aluRI(Alu.sub, R.rcx, t.directStart);
         a.aluRI(Alu.cmp, R.rcx, t.directEnd - t.directStart);
@@ -891,14 +897,7 @@ abstract final class X64Backend {
       a.jcc(Cc.ne, miss);
       a.movRM64(R.rdx, Mem(R.rdx, disp: 8));
       a.movRR(R.rcx, R.rax);
-      if (windowed) {
-        a.jmp(done);
-        a.bind(direct);
-        lookup(table);
-        a.testRR64(R.rdx, R.rdx);
-        a.jcc(Cc.e, miss);
-        a.bind(done);
-      }
+      if (windowed) a.bind(done);
     }
 
     Label sideExit(IrExit e, {bool fault = false, void Function()? prepare}) {

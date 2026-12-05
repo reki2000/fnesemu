@@ -278,6 +278,7 @@ class DcGpu {
   /// The rows of [_scanning] below [_scanFilled] hold their pixels; the
   /// others still take [_scanBorder], the border when it was created.
   int _scanFilled = 0, _scanBorder = 0;
+  final _scanEdges = Int32List(5);
 
   /// A field buffer that no image refers to any more, for the next field.
   Uint32List? _spareBuffer;
@@ -653,15 +654,24 @@ class DcGpu {
       return x < 0 ? 0 : (x > frame.width ? frame.width : x);
     }
 
-    final edges = [
-      column(blankStart),
-      column(blankEnd),
-      column(pixelsPerLine),
-      sourceWidth < frame.width ? sourceWidth : frame.width,
-      frame.width,
-    ]..sort();
+    final edges = _scanEdges;
+    edges[0] = column(blankStart);
+    edges[1] = column(blankEnd);
+    edges[2] = column(pixelsPerLine);
+    edges[3] = sourceWidth < frame.width ? sourceWidth : frame.width;
+    edges[4] = frame.width;
+    for (var i = 1; i < 5; i++) {
+      final v = edges[i];
+      var j = i - 1;
+      while (j >= 0 && edges[j] > v) {
+        edges[j + 1] = edges[j];
+        j--;
+      }
+      edges[j + 1] = v;
+    }
     var x = 0;
-    for (final edge in edges) {
+    for (var ei = 0; ei < 5; ei++) {
+      final edge = edges[ei];
       if (edge <= x) continue;
       if (!visible(x)) {
         buffer.fill(base + x, base + edge, border);
@@ -674,8 +684,16 @@ class DcGpu {
         if (first & 1 == 0 && first + count * 2 <= vramSize) {
           // Aligned and without wrap: one 16-bit load per pixel.
           final words = _vram16;
-          final from = first >> 1, at = base + x - from;
-          for (var i = from; i < from + count; i++) {
+          final from = first >> 1, end = from + count, at = base + x - from;
+          var i = from;
+          final end4 = end - 3;
+          for (; i < end4; i += 4) {
+            buffer[at + i] = table[words[i]];
+            buffer[at + i + 1] = table[words[i + 1]];
+            buffer[at + i + 2] = table[words[i + 2]];
+            buffer[at + i + 3] = table[words[i + 3]];
+          }
+          for (; i < end; i++) {
             buffer[at + i] = table[words[i]];
           }
           x = edge;

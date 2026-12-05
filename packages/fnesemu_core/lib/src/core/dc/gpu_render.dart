@@ -482,11 +482,14 @@ class DcGpuRender {
     return _registers[offset] ?? 0;
   }
 
+  double _cullThreshold = 0.0;
+
   void _mirrorRegisters() {
     _registerWords.fillRange(0, _registerWords.length, 0);
     for (final MapEntry(:key, :value) in _registers.entries) {
       if (key < 0x800 && key & 3 == 0) _registerWords[key >> 2] = value;
     }
+    _cullThreshold = _value(_registerWords[0x78 >> 2]);
   }
 
   void write(int offset, int value) {
@@ -548,6 +551,7 @@ class DcGpuRender {
     if (DcGpuFog.handles(offset)) return fog.write(offset, value);
     final masked = _registers[offset] = value & _registerMask(offset);
     if (offset < 0x800 && offset & 3 == 0) _registerWords[offset >> 2] = masked;
+    if (offset == 0x78) _cullThreshold = _value(masked);
   }
 
   static int _registerMask(int offset) => switch (offset) {
@@ -1341,7 +1345,7 @@ class DcGpuRender {
   bool _culled(double area, int isp) {
     final cull = (isp >> 27) & 3;
     return area == 0 ||
-        (cull != 0 && area.abs() < _value(read(0x78))) ||
+        (cull != 0 && area.abs() < _cullThreshold) ||
         (cull == 2 && area < 0) ||
         (cull == 3 && area > 0);
   }
