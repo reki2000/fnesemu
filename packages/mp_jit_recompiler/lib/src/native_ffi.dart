@@ -253,6 +253,8 @@ final class _NativeRuntime extends JitRuntime
 
   final _translationAddrs = <int>[];
   final _translationViews = <Uint64List>[];
+  Uint8List? _lastHostBuf;
+  int _lastHostAddr = 0;
 
   @override
   void createTranslationTable(int table) {
@@ -274,7 +276,16 @@ final class _NativeRuntime extends JitRuntime
   ) {
     final view = _translationViews[table];
     view[slot * 2] = key;
-    view[slot * 2 + 1] = host == null ? 0 : _hostAddr[host.$1]! + host.$2;
+    if (host == null) {
+      view[slot * 2 + 1] = 0;
+      return;
+    }
+    final buf = host.$1;
+    if (!identical(buf, _lastHostBuf)) {
+      _lastHostBuf = buf;
+      _lastHostAddr = _hostAddr[buf]!;
+    }
+    view[slot * 2 + 1] = _lastHostAddr + host.$2;
   }
 
   @override
@@ -520,6 +531,19 @@ final class _NativeRuntime extends JitRuntime
       _ctx[JitCtx.exitTag] = tag;
       return JitReason.miss;
     }
+    return _runEntry(pc, entry);
+  }
+
+  @override
+  int tryRun(int pc, int tag) {
+    _checkAlive();
+    final entry = _entryOf(pc, tag);
+    if (entry == IntMap.absent) return -1;
+    return _runEntry(pc, entry);
+  }
+
+  @pragma('vm:prefer-inline')
+  int _runEntry(int pc, int entry) {
     nativeEntries++;
     final observe = onNativeExit;
     if (blockEntryFn == 0 && observe == null) {
