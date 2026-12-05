@@ -738,40 +738,66 @@ class Vdp1 {
   }
 
   // draws a line of a quad, u runs 0 -> texW-1 along the line
+  @pragma('vm:unsafe:no-bounds-checks')
   void _texLine(int x0, int y0, int x1, int y1, int v, bool textured,
       bool gouraud, int glR, int glG, int glB, int grR, int grG, int grB) {
-    final n = _max((x1 - x0).abs(), (y1 - y0).abs());
-    final sx = x1 > x0 ? 1 : -1;
-    final sy = y1 > y0 ? 1 : -1;
     final adx = (x1 - x0).abs();
     final ady = (y1 - y0).abs();
+    final n = adx > ady ? adx : ady;
+    final sx = x1 > x0 ? 1 : -1;
+    final sy = y1 > y0 ? 1 : -1;
 
     _endCodes = 0;
     int px = x0, py = y0;
     int err = 0;
 
+    final texW = _texW;
+    final flipU = _dir.bit0;
+    final colr = _colr;
+    final uDiv = n + 1;
+    final uStep = textured && n > 0 ? texW ~/ uDiv : 0;
+    final uRem = textured && n > 0 ? texW % uDiv : 0;
+    int uCur = 0, uNum = 0;
+
+    final tStep = gouraud && n > 0 ? 65536 ~/ n : 0;
+    final tRem = gouraud && n > 0 ? 65536 % n : 0;
+    final dR = (grR - glR).shr8, dG = (grG - glG).shr8, dB = (grB - glB).shr8;
+    int tCur = 0, tNum = 0;
+
     for (int j = 0; j <= n; j++) {
       int color;
       if (textured) {
-        int u = n == 0 ? 0 : j * _texW ~/ (n + 1);
-        if (_dir.bit0) u = _texW - 1 - u;
+        final u = flipU ? texW - 1 - uCur : uCur;
         color = _texel(u, v);
         if (color == _endCode) {
           if (++_endCodes >= 2) return;
           color = _transparent;
         }
+        uCur += uStep;
+        uNum += uRem;
+        if (uNum >= uDiv) {
+          uNum -= uDiv;
+          uCur++;
+        }
       } else {
-        color = _colr;
+        color = colr;
       }
 
       if (color != _transparent) {
         if (gouraud) {
-          final t = n == 0 ? 0 : j * 65536 ~/ n;
-          _gr = glR + ((grR - glR).shr8 * t).shr8;
-          _gg = glG + ((grG - glG).shr8 * t).shr8;
-          _gb = glB + ((grB - glB).shr8 * t).shr8;
+          _gr = glR + (dR * tCur).shr8;
+          _gg = glG + (dG * tCur).shr8;
+          _gb = glB + (dB * tCur).shr8;
         }
         _plot(px, py, color);
+      }
+      if (gouraud) {
+        tCur += tStep;
+        tNum += tRem;
+        if (tNum >= n) {
+          tNum -= n;
+          tCur++;
+        }
       }
 
       // step along the major axis, with an extra dot on diagonal steps
