@@ -8,6 +8,8 @@ import 'package:fnesemu_core/src/core/ps/r3000/r3000.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 
+import '../../support/rounds.dart';
+
 const _code = 0x80010000;
 const _data = 0x80100000; // 8KiB of data
 const _vector = 0x80000080;
@@ -349,10 +351,10 @@ void main() {
         addTearDown(jit.dispose);
         final a = _Machine.interpreter(), b = _Machine.jit(jit);
         final rnd = Random(7);
-        for (int n = 0; n < 300; n++) {
+        final rom = Uint8List.fromList(
+            List.generate(512 * 1024, (i) => (i * 0x9e3779b1) >> 13));
+        for (int n = 0; n < rounds(300); n++) {
           final program = _Generator(rnd).program(40 + rnd.nextInt(200));
-          final rom = Uint8List.fromList(
-              List.generate(512 * 1024, (i) => (i * 0x9e3779b1) >> 13));
           final data = Uint8List.fromList(
               List.generate(0x2000, (_) => rnd.nextInt(256)));
           final end = _code + 4 * (program.length - 2);

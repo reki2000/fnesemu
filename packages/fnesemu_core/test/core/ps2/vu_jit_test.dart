@@ -8,6 +8,8 @@ import 'package:fnesemu_core/src/core/ps2/vu.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 
+import '../../support/rounds.dart';
+
 const _upperNop = 0x000002ff, _lowerNop = 0x8000033c;
 
 /// Random micro programs: a loop over random pairs that the recompiler
@@ -714,19 +716,19 @@ void main() {
   }
 
   test('compiled micro programs match the interpreter (reference IR)', () {
-    for (var seed = 0; seed < 150; seed++) {
+    for (var seed = 0; seed < rounds(150); seed++) {
       _compare(seed, native: false);
     }
   });
 
   test('compiled micro programs match the interpreter (native)', () {
-    for (var seed = 0; seed < 1000; seed++) {
+    for (var seed = 0; seed < rounds(1000); seed++) {
       _compare(seed, native: true);
     }
   });
 
   test('compiled VU0 micro programs match the interpreter', () {
-    for (var seed = 0; seed < 300; seed++) {
+    for (var seed = 0; seed < rounds(300); seed++) {
       _compare(seed, native: seed.isOdd, index: 0);
     }
   });
