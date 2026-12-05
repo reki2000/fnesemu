@@ -221,7 +221,8 @@ class Snes extends Core {
 
   @override
   Uint8List saveState() {
-    final w = StateWriter('snes', _stateVersion, _stateMedia);
+    final w = StateWriter('snes', _stateVersion, _stateMedia,
+        frame: elapsedFrames);
     w.section('snes');
     w.ints([_scanline, _frames, _nextScanlineCycle, _lastApuCycle, _nextAudioFlushCycle]);
     w.boolean(_timerFiredThisLine);

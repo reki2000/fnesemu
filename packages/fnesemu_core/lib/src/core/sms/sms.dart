@@ -202,7 +202,8 @@ class Sms extends Core {
   @override
   Uint8List saveState() {
     _requireRom();
-    final w = StateWriter('sms', _stateVersion, _stateMedia);
+    final w = StateWriter('sms', _stateVersion, _stateMedia,
+        frame: elapsedFrames);
     w.section('sms');
     w.ints([_nextLineCycles, _frames, _psgFrames, _audioFrames]);
     w.boolean(_pausePressed);

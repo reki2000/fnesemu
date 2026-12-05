@@ -237,7 +237,8 @@ class Pce extends Core {
 
   @override
   Uint8List saveState() {
-    final w = StateWriter('pce', _stateVersion, _stateMedia);
+    final w = StateWriter('pce', _stateVersion, _stateMedia,
+        frame: elapsedFrames);
     w.section('pce');
     w.ints([_nextVdcClocks, _prevPsgClocks]);
     w.boolean(_vdc2Synced);

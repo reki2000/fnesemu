@@ -346,7 +346,8 @@ class Ps extends Core {
 
   @override
   Uint8List saveState() {
-    final w = StateWriter('ps', _stateVersion, _media);
+    final w = StateWriter('ps', _stateVersion, _media,
+        frame: elapsedFrames);
     w.section('ps');
     w.ints([
       nextScanlineClock, nextTimerClock, nextDmaClock, _cpuLimit, //

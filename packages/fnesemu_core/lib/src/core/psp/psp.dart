@@ -461,7 +461,8 @@ class Psp extends Core {
     final kernel = _kernel;
     if (kernel == null) throw StateError('no media loaded');
     _gpu?.sync();
-    final writer = StateWriter('psp', _stateVersion, _mediaId);
+    final writer = StateWriter('psp', _stateVersion, _mediaId,
+        frame: elapsedFrames);
     writer.section('mem');
     writer.bytes(mem.ram);
     writer.bytes(mem.vram);

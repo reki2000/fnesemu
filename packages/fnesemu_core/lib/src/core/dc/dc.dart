@@ -352,7 +352,8 @@ class Dc extends Core {
           'DC state requires a BIOS or diagnostic program');
     }
     final processor = cpu;
-    final writer = StateWriter('dc', _stateVersion, _stateMedia);
+    final writer = StateWriter('dc', _stateVersion, _stateMedia,
+        frame: elapsedFrames);
     writer.section('dc.core');
     writer.ints([_clocks, _pendingClocks]);
     writer.boolean(stopReason != null);
