@@ -72,6 +72,11 @@ class PspGe {
   int _offset = 0;
   final _stack = <int>[];
   final _offsetStack = <int>[];
+  final _vertexPool = <_Vertex>[];
+  final _primVertices = <_Vertex>[];
+  int _clipX0 = 0, _clipY0 = 0, _clipX1 = 0, _clipY1 = 0;
+  double _vpSx = 0, _vpSy = 0, _vpSz = 0, _vpTx = 0, _vpTy = 0, _vpTz = 0;
+  double _vpOffX = 0, _vpOffY = 0, _vpMinZ = 0, _vpMaxZ = 65535;
 
   static const stateDone = 0;
   static const stateQueued = 1;
@@ -191,10 +196,13 @@ class PspGe {
   int _effective(int arg) =>
       _offset + ((_base & 0xff000000) | (arg & 0xffffff));
 
+  static final _argBits = Uint32List(1);
+  static final _argFloat = Float32List.view(_argBits.buffer);
+
+  @pragma('vm:prefer-inline')
   static double _floatArg(int arg) {
-    final view = ByteData(4);
-    view.setUint32(0, (arg << 8) & 0xffffffff);
-    return view.getFloat32(0).toDouble();
+    _argBits[0] = (arg << 8) & 0xffffffff;
+    return _argFloat[0];
   }
 
   /// Executes a list from its saved program counter until it ends, stalls
@@ -540,44 +548,56 @@ extension PspGeDrawing on PspGe {
       _clearPrim(type, vertices);
       return;
     }
+    _updateClipRect();
+    final gpu = compute;
+    final useGpu = gpu != null && _gpuState(gpu);
+    final useGpuDepth = useGpu && _gpuDepth(gpu);
     switch (type) {
       case 0: // points
         for (final v in vertices) {
-          _plot(v, pointSample: true);
+          _plot(v,
+              pointSample: true, useGpu: useGpu, useGpuDepth: useGpuDepth);
         }
         break;
       case 1: // lines
         for (var i = 0; i + 1 < vertices.length; i += 2) {
-          _line(vertices[i], vertices[i + 1]);
+          _line(vertices[i], vertices[i + 1],
+              useGpu: useGpu, useGpuDepth: useGpuDepth);
         }
         break;
       case 2: // line strip
         for (var i = 0; i + 1 < vertices.length; i++) {
-          _line(vertices[i], vertices[i + 1]);
+          _line(vertices[i], vertices[i + 1],
+              useGpu: useGpu, useGpuDepth: useGpuDepth);
         }
         break;
       case 3: // triangles
         for (var i = 0; i + 2 < vertices.length; i += 3) {
-          _triangle(vertices[i], vertices[i + 1], vertices[i + 2]);
+          _triangle(vertices[i], vertices[i + 1], vertices[i + 2],
+              useGpu: useGpu, useGpuDepth: useGpuDepth);
         }
         break;
       case 4: // triangle strip
         for (var i = 0; i + 2 < vertices.length; i++) {
           if (i.isEven) {
-            _triangle(vertices[i], vertices[i + 1], vertices[i + 2]);
+            _triangle(vertices[i], vertices[i + 1], vertices[i + 2],
+                useGpu: useGpu, useGpuDepth: useGpuDepth);
           } else {
-            _triangle(vertices[i + 1], vertices[i], vertices[i + 2]);
+            _triangle(vertices[i + 1], vertices[i], vertices[i + 2],
+                useGpu: useGpu, useGpuDepth: useGpuDepth);
           }
         }
         break;
       case 5: // triangle fan
         for (var i = 1; i + 1 < vertices.length; i++) {
-          _triangle(vertices[0], vertices[i], vertices[i + 1]);
+          _triangle(vertices[0], vertices[i], vertices[i + 1],
+              useGpu: useGpu, useGpuDepth: useGpuDepth);
         }
         break;
       case 6: // sprites: pairs of opposite corners
         for (var i = 0; i + 1 < vertices.length; i += 2) {
-          _sprite(vertices[i], vertices[i + 1]);
+          _sprite(vertices[i], vertices[i + 1],
+              useGpu: useGpu, useGpuDepth: useGpuDepth);
         }
         break;
     }
@@ -652,21 +672,39 @@ extension PspGeDrawing on PspGe {
     }
   }
 
+  /// Updates [_clipX0.._clipY1] from the region and scissor registers,
+  /// intersected with the frame buffer extent.
+  void _updateClipRect() {
+    var x0 = 0, y0 = 0, x1 = _fbWidth, y1 = _maxY();
+    final r1 = regs[0x15], r2 = regs[0x16];
+    if (r2 != 0) {
+      final a = r1 & 0x3ff, b = (r1 >> 10) & 0x3ff;
+      final c = (r2 & 0x3ff) + 1, d = ((r2 >> 10) & 0x3ff) + 1;
+      if (a > x0) x0 = a;
+      if (b > y0) y0 = b;
+      if (c < x1) x1 = c;
+      if (d < y1) y1 = d;
+    }
+    final s1 = regs[0xd4], s2 = regs[0xd5];
+    if (s2 != 0) {
+      final a = s1 & 0x3ff, b = (s1 >> 10) & 0x3ff;
+      final c = (s2 & 0x3ff) + 1, d = ((s2 >> 10) & 0x3ff) + 1;
+      if (a > x0) x0 = a;
+      if (b > y0) y0 = b;
+      if (c < x1) x1 = c;
+      if (d < y1) y1 = d;
+    }
+    _clipX0 = x0;
+    _clipY0 = y0;
+    _clipX1 = x1 > x0 ? x1 : x0;
+    _clipY1 = y1 > y0 ? y1 : y0;
+  }
+
   /// The clip rectangle [x0, y0, x1, y1) from the region and scissor
   /// registers, intersected with the frame buffer extent.
   List<int> _clipRect() {
-    var x0 = 0, y0 = 0, x1 = _fbWidth, y1 = _maxY();
-    void apply(int first, int second) {
-      if (second == 0) return; // unset registers mean the full extent
-      x0 = math.max(x0, first & 0x3ff);
-      y0 = math.max(y0, (first >> 10) & 0x3ff);
-      x1 = math.min(x1, (second & 0x3ff) + 1);
-      y1 = math.min(y1, ((second >> 10) & 0x3ff) + 1);
-    }
-
-    apply(regs[0x15], regs[0x16]); // region
-    apply(regs[0xd4], regs[0xd5]); // scissor
-    return [x0, y0, math.max(x0, x1), math.max(y0, y1)];
+    _updateClipRect();
+    return [_clipX0, _clipY0, _clipX1, _clipY1];
   }
 
   int _maxY() {
@@ -677,6 +715,20 @@ extension PspGeDrawing on PspGe {
         : PspMemory.vramAt + PspMemory.vramSize;
     final lines = (end - _fbAddr) ~/ (_fbWidth * bpp);
     return math.max(0, math.min(lines, 512));
+  }
+
+  static final _u8 =
+      Float64List.fromList([for (var i = 0; i < 256; i++) i / 255]);
+
+  @pragma('vm:prefer-inline')
+  double _component(int addr, int type, bool signed) {
+    if (type == 3) return _bitsToFloat(mem.read32(addr));
+    if (type == 2) {
+      final s = mem.read16(addr);
+      return 0.0 + (signed && s >= 0x8000 ? s - 0x10000 : s);
+    }
+    final b = mem.read8(addr);
+    return 0.0 + (signed && b >= 0x80 ? b - 0x100 : b);
   }
 
   List<_Vertex> _readVertices(int count) {
@@ -695,27 +747,43 @@ extension PspGeDrawing on PspGe {
     // component aligned to its element size, the vertex to the largest.
     var offset = 0;
     var maxAlign = 1;
-    int place(int elements, int size) {
-      if (elements == 0 || size == 0) return -1;
-      offset = (offset + size - 1) & ~(size - 1);
-      final at = offset;
-      offset += elements * size;
-      if (size > maxAlign) maxAlign = size;
-      return at;
+    final weightSize = weightType == 1 ? 1 : (weightType == 2 ? 2 : 4);
+    var weightAt = -1;
+    if (weightType != 0) {
+      offset = (offset + weightSize - 1) & ~(weightSize - 1);
+      weightAt = offset;
+      offset += numWeights * weightSize;
+      if (weightSize > maxAlign) maxAlign = weightSize;
     }
-
-    int sizeOf(int type) => type == 1
-        ? 1
-        : type == 2
-            ? 2
-            : 4;
-    final weightAt =
-        place(weightType == 0 ? 0 : numWeights, sizeOf(weightType));
-    final texAt = place(texType == 0 ? 0 : 2, sizeOf(texType));
+    final texSize = texType == 1 ? 1 : (texType == 2 ? 2 : 4);
+    var texAt = -1;
+    if (texType != 0) {
+      offset = (offset + texSize - 1) & ~(texSize - 1);
+      texAt = offset;
+      offset += 2 * texSize;
+      if (texSize > maxAlign) maxAlign = texSize;
+    }
     final colorSize = colorType == 0 ? 0 : (colorType == 7 ? 4 : 2);
-    final colorAt = place(colorType == 0 ? 0 : 1, colorSize);
-    final normalAt = place(normalType == 0 ? 0 : 3, sizeOf(normalType));
-    final posAt = place(3, sizeOf(posType));
+    var colorAt = -1;
+    if (colorType != 0) {
+      offset = (offset + colorSize - 1) & ~(colorSize - 1);
+      colorAt = offset;
+      offset += colorSize;
+      if (colorSize > maxAlign) maxAlign = colorSize;
+    }
+    final normalSize = normalType == 1 ? 1 : (normalType == 2 ? 2 : 4);
+    var normalAt = -1;
+    if (normalType != 0) {
+      offset = (offset + normalSize - 1) & ~(normalSize - 1);
+      normalAt = offset;
+      offset += 3 * normalSize;
+      if (normalSize > maxAlign) maxAlign = normalSize;
+    }
+    final posSize = posType == 1 ? 1 : (posType == 2 ? 2 : 4);
+    offset = (offset + posSize - 1) & ~(posSize - 1);
+    final posAt = offset;
+    offset += 3 * posSize;
+    if (posSize > maxAlign) maxAlign = posSize;
     final stride = (offset + maxAlign - 1) & ~(maxAlign - 1);
 
     final base = _vertexAt;
@@ -725,7 +793,24 @@ extension PspGeDrawing on PspGe {
     } else {
       _indexAt += count * indexType;
     }
-    final result = <_Vertex>[];
+    if (!through) {
+      _vpSx = PspGe._floatArg(regs[0x42]);
+      _vpSy = PspGe._floatArg(regs[0x43]);
+      _vpSz = PspGe._floatArg(regs[0x44]);
+      _vpTx = PspGe._floatArg(regs[0x45]);
+      _vpTy = PspGe._floatArg(regs[0x46]);
+      _vpTz = PspGe._floatArg(regs[0x47]);
+      _vpOffX = regs[0x4c] * 0.0625;
+      _vpOffY = regs[0x4d] * 0.0625;
+      _vpMinZ = 0.0 + (regs[0xd6] & 0xffff);
+      _vpMaxZ = 0.0 + (regs[0xd7] & 0xffff);
+    }
+    final pool = _vertexPool;
+    while (pool.length < count) {
+      pool.add(_Vertex());
+    }
+    final result = _primVertices..clear();
+    final effWeightAt = through ? -1 : weightAt;
     for (var i = 0; i < count; i++) {
       var index = i;
       if (indexType == 1) {
@@ -734,9 +819,10 @@ extension PspGeDrawing on PspGe {
         index = mem.read16(indexBase + i * 2);
       }
       final at = base + index * stride;
-      final v = _readVertex(
-          at, texAt, texType, colorAt, colorType, posAt, posType, through,
-          weightAt: through ? -1 : weightAt,
+      final v = pool[i];
+      _readVertex(v, at, texAt, texType, colorAt, colorType, posAt, posType,
+          through,
+          weightAt: effWeightAt,
           weightType: weightType,
           numWeights: numWeights,
           normalAt: normalAt,
@@ -746,27 +832,13 @@ extension PspGeDrawing on PspGe {
     return result;
   }
 
-  _Vertex _readVertex(int at, int texAt, int texType, int colorAt,
+  void _readVertex(_Vertex v, int at, int texAt, int texType, int colorAt,
       int colorType, int posAt, int posType, bool through,
       {int weightAt = -1,
       int weightType = 0,
       int numWeights = 0,
       int normalAt = -1,
       int normalType = 0}) {
-    final v = _Vertex();
-    double component(int offset, int type, {bool signed = true}) {
-      switch (type) {
-        case 1:
-          final b = mem.read8(at + offset);
-          return (signed && b >= 0x80 ? b - 0x100 : b).toDouble();
-        case 2:
-          final s = mem.read16(at + offset);
-          return (signed && s >= 0x8000 ? s - 0x10000 : s).toDouble();
-        default:
-          return _bitsToFloat(mem.read32(at + offset));
-      }
-    }
-
     var u = 0.0, w = 0.0;
     if (texAt >= 0) {
       final size = texType == 1
@@ -774,51 +846,46 @@ extension PspGeDrawing on PspGe {
           : texType == 2
               ? 2
               : 4;
-      u = component(texAt, texType, signed: false);
-      w = component(texAt + size, texType, signed: false);
+      u = _component(at + texAt, texType, false);
+      w = _component(at + texAt + size, texType, false);
     }
+    final u8 = _u8;
     if (colorAt < 0) {
       // A vertex without a color takes the material's ambient color and
       // alpha, which the color commands of the libraries set.
       final c = regs[0x55];
-      v.r = (c & 0xff) / 255;
-      v.g = (c >> 8 & 0xff) / 255;
-      v.b = (c >> 16 & 0xff) / 255;
-      v.a = (regs[0x58] & 0xff) / 255;
+      v.r = u8[c & 0xff];
+      v.g = u8[c >> 8 & 0xff];
+      v.b = u8[c >> 16 & 0xff];
+      v.a = u8[regs[0x58] & 0xff];
     } else {
-      if (colorType == 7) {
-        final c = mem.read32(at + colorAt);
-        v.r = (c & 0xff) / 255;
-        v.g = (c >> 8 & 0xff) / 255;
-        v.b = (c >> 16 & 0xff) / 255;
-        v.a = (c >> 24 & 0xff) / 255;
-      } else {
-        final c = PspGe._expand16(mem.read16(at + colorAt), colorType - 4);
-        v.r = (c & 0xff) / 255;
-        v.g = (c >> 8 & 0xff) / 255;
-        v.b = (c >> 16 & 0xff) / 255;
-        v.a = (c >> 24 & 0xff) / 255;
-      }
+      final c = colorType == 7
+          ? mem.read32(at + colorAt)
+          : PspGe._expand16(mem.read16(at + colorAt), colorType - 4);
+      v.r = u8[c & 0xff];
+      v.g = u8[c >> 8 & 0xff];
+      v.b = u8[c >> 16 & 0xff];
+      v.a = u8[c >> 24 & 0xff];
     }
     final posSize = posType == 1
         ? 1
         : posType == 2
             ? 2
             : 4;
-    var px = component(posAt, posType);
-    var py = component(posAt + posSize, posType);
+    var px = _component(at + posAt, posType, true);
+    var py = _component(at + posAt + posSize, posType, true);
     // Through-mode positions are already in screen space: x and y are
     // signed pixel coordinates and z is the unsigned depth value.
-    var pz = through
-        ? component(posAt + posSize * 2, posType, signed: false)
-        : component(posAt + posSize * 2, posType);
+    var pz = _component(at + posAt + posSize * 2, posType, !through);
     if (through) {
       v.x = px;
       v.y = py;
-      v.z = pz.clamp(0, 65535);
+      // as clamp does, a NaN depth takes the upper limit
+      v.z = pz < 0.0 ? 0.0 : (pz <= 65535.0 ? pz : 65535.0);
       v.su = u;
       v.sv = w;
       v.invW = 1;
+      v.behind = false;
     } else {
       // Transformed 8 and 16-bit positions are fixed point with 7 and 15
       // fraction bits. The scale follows the vertex format description in
@@ -845,18 +912,23 @@ extension PspGeDrawing on PspGe {
         var sx = 0.0, sy = 0.0, sz = 0.0;
         for (var i = 0; i < numWeights; i++) {
           final weight =
-              component(weightAt + i * size, weightType, signed: false) *
-                  scale;
+              _component(at + weightAt + i * size, weightType, false) * scale;
           if (weight == 0) continue;
           final m = i * 16;
           sx += weight *
-              (bones[m] * px + bones[m + 4] * py + bones[m + 8] * pz +
+              (bones[m] * px +
+                  bones[m + 4] * py +
+                  bones[m + 8] * pz +
                   bones[m + 12]);
           sy += weight *
-              (bones[m + 1] * px + bones[m + 5] * py + bones[m + 9] * pz +
+              (bones[m + 1] * px +
+                  bones[m + 5] * py +
+                  bones[m + 9] * pz +
                   bones[m + 13]);
           sz += weight *
-              (bones[m + 2] * px + bones[m + 6] * py + bones[m + 10] * pz +
+              (bones[m + 2] * px +
+                  bones[m + 6] * py +
+                  bones[m + 10] * pz +
                   bones[m + 14]);
         }
         px = sx;
@@ -864,21 +936,19 @@ extension PspGeDrawing on PspGe {
         pz = sz;
       }
       // Model -> world -> view -> projection, then the viewport.
-      final p = _transform(px, py, pz);
-      v
-        ..cx = p[0]
-        ..cy = p[1]
-        ..cz = p[2]
-        ..cw = p[3];
+      _transformInto(v, px, py, pz);
       // Texture coordinates of transformed vertices are normalized; the
       // fixed point forms have 7 and 15 fraction bits, like the positions.
       if (texType == 3) {
         v.tu = u;
         v.tv = w;
       } else if (texType != 0) {
-        final full = texType == 1 ? 128.0 : 32768.0;
-        v.tu = u / full;
-        v.tv = w / full;
+        final invFull = texType == 1 ? 1.0 / 128.0 : 1.0 / 32768.0;
+        v.tu = u * invFull;
+        v.tv = w * invFull;
+      } else {
+        v.tu = 0.0;
+        v.tv = 0.0;
       }
       if (regs[0xc0] & 3 == 1) {
         // Texture matrix mapping: the texture matrix maps the model
@@ -903,9 +973,9 @@ extension PspGeDrawing on PspGe {
                 : normalType == 2
                     ? 2
                     : 4;
-            sx = component(normalAt, normalType) * scale;
-            sy = component(normalAt + size, normalType) * scale;
-            sz = component(normalAt + size * 2, normalType) * scale;
+            sx = _component(at + normalAt, normalType, true) * scale;
+            sy = _component(at + normalAt + size, normalType, true) * scale;
+            sz = _component(at + normalAt + size * 2, normalType, true) * scale;
           }
           if (source == 2) {
             final length = math.sqrt(sx * sx + sy * sy + sz * sz);
@@ -926,7 +996,6 @@ extension PspGeDrawing on PspGe {
       }
       _project(v);
     }
-    return v;
   }
 
   /// Divides the clip-space position of [v] by w and maps it through the
@@ -938,15 +1007,11 @@ extension PspGeDrawing on PspGe {
     // The viewport scale and center produce coordinates around the
     // 2048 center; the offset registers (12.4 fixed point) locate the
     // framebuffer's origin inside that space.
-    v.x = nx * PspGe._floatArg(regs[0x42]) +
-        PspGe._floatArg(regs[0x45]) -
-        regs[0x4c] / 16;
-    v.y = ny * PspGe._floatArg(regs[0x43]) +
-        PspGe._floatArg(regs[0x46]) -
-        regs[0x4d] / 16;
-    final sz = nz * PspGe._floatArg(regs[0x44]) + PspGe._floatArg(regs[0x47]);
-    v.z = sz.clamp(
-        (regs[0xd6] & 0xffff).toDouble(), (regs[0xd7] & 0xffff).toDouble());
+    v.x = nx * _vpSx + _vpTx - _vpOffX;
+    v.y = ny * _vpSy + _vpTy - _vpOffY;
+    final sz = nz * _vpSz + _vpTz;
+    // as clamp does, a NaN depth takes the upper limit
+    v.z = sz < _vpMinZ ? _vpMinZ : (sz <= _vpMaxZ ? sz : _vpMaxZ);
     v.su = v.tu * invW;
     v.sv = v.tv * invW;
     v.invW = invW;
@@ -963,18 +1028,17 @@ extension PspGeDrawing on PspGe {
       if (dp >= 0) out.add(p);
       if ((dp >= 0) != (dq >= 0)) {
         final t = dp / (dp - dq);
-        double mix(double x, double y) => x + (y - x) * t;
         final v = _Vertex()
-          ..cx = mix(p.cx, q.cx)
-          ..cy = mix(p.cy, q.cy)
-          ..cz = mix(p.cz, q.cz)
-          ..cw = mix(p.cw, q.cw)
-          ..tu = mix(p.tu, q.tu)
-          ..tv = mix(p.tv, q.tv)
-          ..r = mix(p.r, q.r)
-          ..g = mix(p.g, q.g)
-          ..b = mix(p.b, q.b)
-          ..a = mix(p.a, q.a);
+          ..cx = p.cx + (q.cx - p.cx) * t
+          ..cy = p.cy + (q.cy - p.cy) * t
+          ..cz = p.cz + (q.cz - p.cz) * t
+          ..cw = p.cw + (q.cw - p.cw) * t
+          ..tu = p.tu + (q.tu - p.tu) * t
+          ..tv = p.tv + (q.tv - p.tv) * t
+          ..r = p.r + (q.r - p.r) * t
+          ..g = p.g + (q.g - p.g) * t
+          ..b = p.b + (q.b - p.b) * t
+          ..a = p.a + (q.a - p.a) * t;
         _project(v);
         // a point on the plane counts as in front of it
         v.behind = false;
@@ -984,14 +1048,23 @@ extension PspGeDrawing on PspGe {
     return out;
   }
 
-  List<double> _transform(double x, double y, double z) {
-    List<double> apply(Float32List m, List<double> p) => [
-          m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12] * p[3],
-          m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13] * p[3],
-          m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14] * p[3],
-          m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15] * p[3],
-        ];
-    return apply(proj, apply(view, apply(world, [x, y, z, 1])));
+  @pragma('vm:prefer-inline')
+  void _transformInto(_Vertex v, double x, double y, double z) {
+    final w = world;
+    final wx = w[0] * x + w[4] * y + w[8] * z + w[12];
+    final wy = w[1] * x + w[5] * y + w[9] * z + w[13];
+    final wz = w[2] * x + w[6] * y + w[10] * z + w[14];
+    final ww = w[3] * x + w[7] * y + w[11] * z + w[15];
+    final vw = view;
+    final vx = vw[0] * wx + vw[4] * wy + vw[8] * wz + vw[12] * ww;
+    final vy = vw[1] * wx + vw[5] * wy + vw[9] * wz + vw[13] * ww;
+    final vz = vw[2] * wx + vw[6] * wy + vw[10] * wz + vw[14] * ww;
+    final vww = vw[3] * wx + vw[7] * wy + vw[11] * wz + vw[15] * ww;
+    final p = proj;
+    v.cx = p[0] * vx + p[4] * vy + p[8] * vz + p[12] * vww;
+    v.cy = p[1] * vx + p[5] * vy + p[9] * vz + p[13] * vww;
+    v.cz = p[2] * vx + p[6] * vy + p[10] * vz + p[14] * vww;
+    v.cw = p[3] * vx + p[7] * vy + p[11] * vz + p[15] * vww;
   }
 }
 
@@ -999,17 +1072,20 @@ extension PspGeRaster on PspGe {
   bool get _textured => regs[0x1e] & 1 != 0;
   bool get _smooth => regs[0x50] & 1 != 0;
 
-  void _sprite(_Vertex a, _Vertex b) {
+  void _sprite(_Vertex a, _Vertex b,
+      {bool useGpu = false, bool useGpuDepth = false}) {
     if (a.behind || b.behind) return;
-    final clip = _clipRect();
-    final x0 = math.max(clip[0], math.min(a.x, b.x).floor());
-    final y0 = math.max(clip[1], math.min(a.y, b.y).floor());
-    final x1 = math.min(clip[2], math.max(a.x, b.x).ceil());
-    final y1 = math.min(clip[3], math.max(a.y, b.y).ceil());
+    final ax = a.x < b.x ? a.x : b.x, bx = a.x > b.x ? a.x : b.x;
+    final ay = a.y < b.y ? a.y : b.y, by = a.y > b.y ? a.y : b.y;
+    final fx0 = ax.floor(), fy0 = ay.floor(), fx1 = bx.ceil(), fy1 = by.ceil();
+    final x0 = fx0 > _clipX0 ? fx0 : _clipX0;
+    final y0 = fy0 > _clipY0 ? fy0 : _clipY0;
+    final x1 = fx1 < _clipX1 ? fx1 : _clipX1;
+    final y1 = fy1 < _clipY1 ? fy1 : _clipY1;
     final spanX = (b.x - a.x).abs() < 0.001 ? 1.0 : b.x - a.x;
     final spanY = (b.y - a.y).abs() < 0.001 ? 1.0 : b.y - a.y;
     final gpu = compute;
-    if (gpu != null && _gpuState(gpu)) {
+    if (useGpu && gpu != null && (!gpu.needsReserve || _gpuState(gpu))) {
       gpu
         ..float(0, a.x)
         ..float(1, a.y)
@@ -1018,7 +1094,7 @@ extension PspGeRaster on PspGe {
         ..float(4, spanX)
         ..float(5, spanY)
         ..vertex(1, b.x, b.y, b.z, b.su, b.sv, 1, b.r, b.g, b.b, b.a)
-        ..emit(GeCompute.sprite, x0, y0, x1, y1, _gpuDepth(gpu));
+        ..emit(GeCompute.sprite, x0, y0, x1, y1, useGpuDepth);
       return;
     }
     for (var y = y0; y < y1; y++) {
@@ -1039,7 +1115,8 @@ extension PspGeRaster on PspGe {
     }
   }
 
-  void _triangle(_Vertex a, _Vertex b, _Vertex c) {
+  void _triangle(_Vertex a, _Vertex b, _Vertex c,
+      {bool useGpu = false, bool useGpuDepth = false}) {
     if (a.behind || b.behind || c.behind) {
       final fan = _clipNear(a, b, c);
       for (var i = 1; i + 1 < fan.length; i++) {
@@ -1059,7 +1136,8 @@ extension PspGeRaster on PspGe {
             ..b = c.b
             ..a = c.a;
         }
-        _triangle(fan[0], fan[i], last);
+        _triangle(fan[0], fan[i], last,
+            useGpu: useGpu, useGpuDepth: useGpuDepth);
       }
       return;
     }
@@ -1071,27 +1149,37 @@ extension PspGeRaster on PspGe {
       final front = ccwFront ? area > 0 : area < 0;
       if (!front || area == 0) return;
     }
-    final clip = _clipRect();
-    final minX = math.max(clip[0], math.min(a.x, math.min(b.x, c.x)).floor());
-    final maxX =
-        math.min(clip[2] - 1, math.max(a.x, math.max(b.x, c.x)).ceil());
-    final minY = math.max(clip[1], math.min(a.y, math.min(b.y, c.y)).floor());
-    final maxY =
-        math.min(clip[3] - 1, math.max(a.y, math.max(b.y, c.y)).ceil());
+    final loX = a.x < b.x ? (a.x < c.x ? a.x : c.x) : (b.x < c.x ? b.x : c.x);
+    final hiX = a.x > b.x ? (a.x > c.x ? a.x : c.x) : (b.x > c.x ? b.x : c.x);
+    final loY = a.y < b.y ? (a.y < c.y ? a.y : c.y) : (b.y < c.y ? b.y : c.y);
+    final hiY = a.y > b.y ? (a.y > c.y ? a.y : c.y) : (b.y > c.y ? b.y : c.y);
+    final fMinX = loX.floor(), fMaxX = hiX.ceil();
+    final fMinY = loY.floor(), fMaxY = hiY.ceil();
+    final minX = fMinX > _clipX0 ? fMinX : _clipX0;
+    final maxX = fMaxX < _clipX1 - 1 ? fMaxX : _clipX1 - 1;
+    final minY = fMinY > _clipY0 ? fMinY : _clipY0;
+    final maxY = fMaxY < _clipY1 - 1 ? fMaxY : _clipY1 - 1;
     final denom = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
     if (denom == 0) return;
     final flat = !_smooth;
     final gpu = compute;
-    if (gpu != null && _gpuState(gpu)) {
+    if (useGpu && gpu != null && (!gpu.needsReserve || _gpuState(gpu))) {
       // flat shading takes the last vertex's color everywhere
-      final (r0, g0, b0, a0) = flat ? (c.r, c.g, c.b, c.a) : (a.r, a.g, a.b, a.a);
-      final (r1, g1, b1, a1) = flat ? (c.r, c.g, c.b, c.a) : (b.r, b.g, b.b, b.a);
-      gpu
-        ..vertex(0, a.x, a.y, a.z, a.su, a.sv, a.invW, r0, g0, b0, a0)
-        ..vertex(1, b.x, b.y, b.z, b.su, b.sv, b.invW, r1, g1, b1, a1)
-        ..vertex(2, c.x, c.y, c.z, c.su, c.sv, c.invW, c.r, c.g, c.b, c.a)
-        ..emit(GeCompute.triangle, minX, minY, maxX + 1, maxY + 1,
-            _gpuDepth(gpu));
+      if (flat) {
+        gpu
+          ..vertex(0, a.x, a.y, a.z, a.su, a.sv, a.invW, c.r, c.g, c.b, c.a)
+          ..vertex(1, b.x, b.y, b.z, b.su, b.sv, b.invW, c.r, c.g, c.b, c.a)
+          ..vertex(2, c.x, c.y, c.z, c.su, c.sv, c.invW, c.r, c.g, c.b, c.a)
+          ..emit(GeCompute.triangle, minX, minY, maxX + 1, maxY + 1,
+              useGpuDepth);
+      } else {
+        gpu
+          ..vertex(0, a.x, a.y, a.z, a.su, a.sv, a.invW, a.r, a.g, a.b, a.a)
+          ..vertex(1, b.x, b.y, b.z, b.su, b.sv, b.invW, b.r, b.g, b.b, b.a)
+          ..vertex(2, c.x, c.y, c.z, c.su, c.sv, c.invW, c.r, c.g, c.b, c.a)
+          ..emit(GeCompute.triangle, minX, minY, maxX + 1, maxY + 1,
+              useGpuDepth);
+      }
       return;
     }
     for (var y = minY; y <= maxY; y++) {
@@ -1126,11 +1214,12 @@ extension PspGeRaster on PspGe {
     }
   }
 
-  void _line(_Vertex a, _Vertex b) {
+  void _line(_Vertex a, _Vertex b,
+      {bool useGpu = false, bool useGpuDepth = false}) {
     if (a.behind || b.behind) return;
     final steps = math.max((b.x - a.x).abs(), (b.y - a.y).abs()).ceil();
     if (steps == 0) {
-      _plot(a);
+      _plot(a, useGpu: useGpu, useGpuDepth: useGpuDepth);
       return;
     }
     for (var i = 0; i <= steps; i++) {
@@ -1146,21 +1235,23 @@ extension PspGeRaster on PspGe {
         ..g = a.g + (b.g - a.g) * t
         ..b = a.b + (b.b - a.b) * t
         ..a = a.a + (b.a - a.a) * t;
-      _plot(s);
+      _plot(s, useGpu: useGpu, useGpuDepth: useGpuDepth);
     }
   }
 
-  void _plot(_Vertex v, {bool pointSample = false}) {
+  void _plot(_Vertex v,
+      {bool pointSample = false,
+      bool useGpu = false,
+      bool useGpuDepth = false}) {
     if (v.behind) return;
-    final clip = _clipRect();
     final x = v.x.floor(), y = v.y.floor();
-    if (x < clip[0] || y < clip[1] || x >= clip[2] || y >= clip[3]) return;
+    if (x < _clipX0 || y < _clipY0 || x >= _clipX1 || y >= _clipY1) return;
     final gpu = compute;
-    if (gpu != null && _gpuState(gpu)) {
+    if (useGpu && gpu != null && (!gpu.needsReserve || _gpuState(gpu))) {
       gpu
         ..vertex(0, x.toDouble(), y.toDouble(), v.z, v.su, v.sv, v.invW, v.r,
             v.g, v.b, v.a)
-        ..emit(GeCompute.point, x, y, x + 1, y + 1, _gpuDepth(gpu));
+        ..emit(GeCompute.point, x, y, x + 1, y + 1, useGpuDepth);
       return;
     }
     final s = _Vertex()
