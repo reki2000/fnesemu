@@ -33,11 +33,8 @@ $benchUsage
 
 $abUsage
 
-<<<<<<< HEAD
 $sceneUsage
 
-=======
->>>>>>> origin/develop
 $traceUsage
 
 buttons <core>: prints the button names as JSON
@@ -61,11 +58,8 @@ Future<void> main(List<String> args) async {
         await bench(rest);
       case "ab":
         await ab(rest);
-<<<<<<< HEAD
       case "scene":
         await scene(rest);
-=======
->>>>>>> origin/develop
       case "trace":
         await trace(rest);
       case "buttons":
