@@ -66,7 +66,9 @@ void main() {
     final ok = BenchResult(scene,
         timing: const BenchmarkTiming(120, 1000000, 500000),
         jit: true,
-        cpuMHzEnd: 2400);
+        cpuMHzEnd: 2400,
+        readMs: 1500,
+        loadMs: 2100);
     final record = ok.record(
         machine: 'm',
         build: const AppBuild(
@@ -76,6 +78,7 @@ void main() {
         date: DateTime(2026, 11, 23),
         host: {'cpu': 'c', 'cpuMaxMHz': 4900, 'gpu': 'Software'});
     expect((record['jit'], record['cpuMHzEnd']), (true, 2400));
+    expect((record['readMs'], record['loadMs']), (1500, 2100));
     expect(record['host'], {'cpu': 'c', 'cpuMaxMHz': 4900, 'gpu': 'Software'});
     expect(record['date'], '2026-11-23');
     expect((record['machine'], record['commit'], record['case']),
@@ -91,6 +94,7 @@ void main() {
     expect(failed['error'], 'disc not found');
     expect(failed.containsKey('fps'), isFalse);
     expect(failed.containsKey('host'), isFalse);
+    expect(failed.containsKey('loadMs'), isFalse);
   });
 
   test('the copied lines give the shared fields once', () {

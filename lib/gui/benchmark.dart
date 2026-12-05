@@ -145,8 +145,17 @@ class BenchResult {
   final bool? jit;
   final int? cpuMHzEnd;
 
+  /// milliseconds to read the files of the scene from the archive, and to
+  /// load the scene up to the warmup
+  final int? readMs, loadMs;
+
   const BenchResult(this.scene,
-      {this.timing, this.error, this.jit, this.cpuMHzEnd});
+      {this.timing,
+      this.error,
+      this.jit,
+      this.cpuMHzEnd,
+      this.readMs,
+      this.loadMs});
 
   double get fps => timing?.fps ?? 0;
 
@@ -193,6 +202,8 @@ class BenchResult {
         'target': scene.target,
         if (jit != null) 'jit': jit,
         if (cpuMHzEnd != null) 'cpuMHzEnd': cpuMHzEnd,
+        if (readMs != null) 'readMs': readMs,
+        if (loadMs != null) 'loadMs': loadMs,
       };
 
   /// The results as lines of JSON: the [shared] fields once, then the
