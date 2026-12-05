@@ -53,32 +53,21 @@ class DmaChannel {
   }
 }
 
-/// The EE DMA controller.
+/// EE DMA supports normal transfers, scratchpad interleave transfers and
+/// source chains with tag IDs 0 through 7 and tag transfer enabled. Transfers
+/// run synchronously except when endpoints stall.
 ///
-/// A transfer runs to completion when its channel is started, without bus
-/// timing. Supported: normal mode, interleave mode for the scratchpad
-/// channels, and source chain mode (tag IDs 0..7)
-/// with the tag transfer enable bit.
+/// A stall source selected by D_CTRL copies MADR to D_STADR as data moves. A
+/// REFS drain waits and interrupts when MADR reaches or exceeds D_STADR.
+/// Software can update D_STADR without a source channel. Normal-mode drain
+/// stalling is undocumented and is not modelled.
 ///
-/// Stall control: the stall source channel chosen by D_CTRL writes its MADR
-/// to D_STADR as it moves data, and the stall drain channel waits in a REFS
-/// packet while its MADR is at or after D_STADR, raising the stall interrupt.
-/// A program without a source channel moves D_STADR itself. Whether a drain
-/// in normal mode also waits is not documented, so it does not.
-///
-/// The memory FIFO (MFIFO) is a ring buffer in memory at D_RBOR, of the size
-/// D_RBSR + 16. fromSPR writes into it, wrapping its MADR at the end, and the
-/// drain channel (VIF1 or GIF, chosen by D_CTRL) reads its chain from it.
-/// The drain waits when its TADR reaches the MADR of fromSPR (the ring is
-/// empty), raising the MFIFO empty interrupt, and fromSPR resumes it.
-///
-/// SIF0 also supports destination chain mode, and waits for
-/// its source to supply data (see [service]). The IPU channels wait for the
-/// IPU FIFOs, and a source chain to the IPU resumes in its packet.
-///
-/// The GIF channel moves its data at once but finishes one bus clock per
-/// quadword later, so that PATH3 stays busy while the GS would still take
-/// the data (see [path3Busy]).
+/// MFIFO is a ring at D_RBOR with size D_RBSR + 16. fromSPR wraps its writes;
+/// the VIF1 or GIF drain selected by D_CTRL waits and interrupts when TADR
+/// reaches fromSPR's MADR, then resumes when more data arrives. SIF0
+/// destination chains wait for source data. IPU transfers wait on FIFOs and
+/// source chains resume within their packet. GIF data moves immediately, but
+/// completion is delayed one bus clock per quadword to keep PATH3 busy.
 class Dmac {
   static const channelCount = 10;
   static const vif0 = 0, vif1 = 1, gif = 2, fromIpu = 3, toIpu = 4;

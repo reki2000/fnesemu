@@ -4,17 +4,13 @@ import '../../util/int.dart';
 import '../../util/state.dart';
 import 'irq.dart';
 
-/// GBA timers (4 channels, registers 0x4000100..0x400010F).
+/// The four timers at 0x4000100 through 0x400010F have 16-bit counters. They
+/// count prescaled CPU cycles or the preceding timer's overflows. An overflow
+/// reloads the counter and may raise an interrupt.
 ///
-/// Each channel has a 16-bit counter that increments either every N CPU cycles
-/// (prescaler) or on the previous channel's overflow (count-up cascade). On
-/// overflow the counter reloads from the latched reload value and optionally
-/// raises an interrupt.
-///
-/// [tick] only adds the elapsed cycles until the next overflow of a
-/// prescaled channel is due; register accesses, [cyclesToOverflow] and the
-/// state apply the pending cycles first, so counters, overflows and
-/// interrupts happen at the same calls as when every tick is applied.
+/// [tick] defers elapsed cycles until a prescaled timer can overflow.
+/// Register access, [cyclesToOverflow] and state access apply pending cycles
+/// first, preserving the counter and interrupt timing of eager updates.
 class Timers {
   final Irq irq;
   Timers(this.irq);

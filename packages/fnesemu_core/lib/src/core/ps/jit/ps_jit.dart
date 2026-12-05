@@ -9,15 +9,11 @@ import '../bus.dart';
 import '../r3000/r3000.dart';
 import 'gte_ir.dart';
 
-/// Runs the R3000 with [JitRuntime] blocks and falls back to the
-/// interpreter for what the blocks leave out.
-///
-/// The registers and the memory accessed by the blocks live in the buffers
-/// of the runtime, so the interpreter and the blocks share them. The
-/// interpreter runs the instructions which need its full state: exceptions,
-/// interrupts, COP0, cache isolation and the BIOS hooks. It is entered and
-/// left only at instruction boundaries outside a branch delay slot; a load
-/// still in its delay is carried as the block tag, see [R3000Translator].
+/// R3000 blocks share runtime-backed registers and memory with the
+/// interpreter. Exceptions, interrupts, COP0, cache isolation and BIOS hooks
+/// use the interpreter because they need its full state. Entry and exit occur
+/// at instruction boundaries outside branch delay slots. A pending load delay
+/// travels in the block tag (see [R3000Translator]).
 final class PsJit extends JitAdapter {
   late final diagnostics =
       JitDiagnostics(rt, instructionBytes: 4, byteOrder: Endian.little)

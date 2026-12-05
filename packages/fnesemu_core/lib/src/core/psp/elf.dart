@@ -310,18 +310,12 @@ class PspElf {
   }
 }
 
-/// Pairing state for the high/low half relocations of one module.
-///
-/// A low half's relocated value does not depend on its high half: it is
-/// the low 16 bits of its immediate plus the address it refers to. A
-/// high half needs the immediate of a low half for the carry. As the
-/// MIPS ELF ABI lays out, a run of high halves in a section is followed
-/// by the low half that completes them. That low half may sit at
-/// another instruction, but its immediate gives the same carry, so the
-/// register it uses does not identify the pair. Only a run that ends
-/// its section without a low half falls back to the register: the
-/// nearest low half after it that uses the register of the high half,
-/// or else the nearest one before it.
+/// MIPS ELF low-half relocations use the low 16 bits of their immediate plus
+/// the target address. High halves need a low half's immediate for the carry.
+/// A run of high halves uses the following low half in its section regardless
+/// of register. If the section ends without one, pairing falls back to the
+/// nearest later low half with the same register, or the nearest earlier one
+/// if none follows.
 class _RelocState {
   /// Every half in stream order, as (is high, location, immediate,
   /// register, the value the entry adds). The register is the

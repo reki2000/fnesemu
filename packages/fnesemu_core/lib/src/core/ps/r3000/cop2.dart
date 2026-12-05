@@ -737,16 +737,6 @@ class Cop2 implements R3000Cop2 {
     shift = sf ? 12 : 0;
     flag = 0;
 
-    // _log.debugc(() => "cop2: ${[
-    //   "EX_00", "RTPS", "EX_02", "EX_03", "EX_04", "EX_05", "NCLIP", "EX_07", //
-    //   "EX_08", "EX_09", "EX_0A", "EX_0B", "OP", "EX_0D", "EX_0E", "EX_0F", //
-    //   "DPCS", "INTPL", "MVMVA", "NCDS", "CDP", "EX_15", "NCDT", "EX_17", //
-    //   "EX_18", "EX_19", "EX_1A", "NCCS", "CC", "EX_1D", "NCS", "EX_1F", //
-    //   "NCT", "EX_21", "EX_22", "EX_23", "EX_24", "EX_25", "EX_26", "EX_27", //
-    //   "SQR", "DCPL", "DPCT", "EX_2B", "EX_2C", "AVSZ3", "AVSZ4", "EX_2F", //
-    //   "RTPT", "EX_31", "EX_32", "EX_33", "EX_34", "EX_35", "EX_36", "EX_37", //
-    //   "EX_38", "EX_39", "EX_3A", "EX_3B", "EX_3C", "GPF", "GPL", "NCCT" //
-    // ][inst32 & 0x3f]} ${(inst32 & 0x3f).x2}");
 
     _execCmd(inst32);
     _syncFlag();

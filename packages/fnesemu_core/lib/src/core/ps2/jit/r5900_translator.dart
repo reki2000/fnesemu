@@ -4,31 +4,21 @@ import '../bus.dart';
 import '../vu.dart';
 import 'vu0_macro.dart';
 
-/// Translates R5900 integer code into IR blocks.
+/// R5900 blocks share register images with the interpreter. Each 128-bit GPR
+/// uses four words at [ctxRegs] + 4n, with two 64-bit halves. Word results
+/// are truncated and sign-extended. HI, LO, HI1 and LO1 use four more 64-bit
+/// slots, followed by COP1 registers, the accumulator and FCR31.
 ///
-/// A general register is 128 bits wide and takes four context words: the
-/// low 64 bits at [ctxRegs] + 4n and the high 64 bits after them. Each low
-/// half is one i64 SSA value; word results are truncated and sign extended
-/// explicitly. Only LQ and SQ touch the high halves.
-///
-/// The translated subset is the integer ALU, the shifts, the branches and
-/// jumps, MOVZ/MOVN, the aligned loads and stores up to 128 bits, integer
-/// DIV/DIVU and the MMI DIV1/DIVU1, and COP1: the register moves, LWC1 and
-/// SWC1, the single precision arithmetic, the compares and CVT.W.S. HI/LO
-/// and HI1/LO1 live in four extra 64-bit context slots, and the division
-/// forms preserve the zero-divisor and overflow semantics. The COP1
-/// register images follow the HI/LO slots in the context, and the
-/// accumulator and FCR31 take one word each after them. The interpreter
-/// keeps all of these in the same context words. EE floating point
-/// semantics are rebuilt with integer
-/// operations around the binary64 IR operations: decode and encode are
-/// exact bit constructions (see [_fdecode] and [_fencode]), so compiled
-/// results match the interpreter bit for bit. BC1 branches on the
-/// condition bit of FCR31. COP0 and COP2, CVT.S.W (the IR has no
-/// integer to float conversion), the other multimedia instructions, the
-/// unaligned accesses and the exceptions are left to the interpreter: a
-/// block ends before them, and a load or store, a trapping add or a
-/// misaligned address exits before its effects.
+/// The translator covers integer arithmetic, shifts, branches, jumps, MOVZ,
+/// MOVN, aligned loads and stores through 128 bits, DIV and DIVU, and MMI
+/// division. It also translates supported packed MMI operations and VU0 COP2
+/// register moves and macros. COP1 supports register and memory moves,
+/// arithmetic, comparisons and conversions. BC1 reads the FCR31 condition
+/// bit. [_fdecode] and [_fencode] construct exact images around binary64
+/// arithmetic so results match the interpreter. COP0 and unsupported forms
+/// use the interpreter. Faulting accesses, trapping arithmetic and misaligned
+/// addresses exit before effects, preserving earlier instructions in the
+/// block.
 final class R5900Translator {
   static const defaultMaxInstructions = 32;
   static const ctxRegs = JitCtx.user;

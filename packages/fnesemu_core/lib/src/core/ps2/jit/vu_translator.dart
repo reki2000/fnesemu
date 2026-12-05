@@ -5,40 +5,23 @@ import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import '../vu.dart';
 import 'vu_context.dart';
 
-/// Translates VU micro code into IR blocks, pair by pair, with the timing
-/// of the interpreter ([Vu.step]).
+/// VU blocks preserve [Vu.step] timing and start at a pair boundary. They
+/// follow static branches after delay slots, with a side exit for the other
+/// conditional path. Indirect branches, program ends and unsupported pairs
+/// end blocks. Delayed XGKICK and end bits require the following pair in the
+/// same block.
 ///
-/// A block starts at a pair boundary (see [Vu.atPairBoundary]). It can
-/// follow static branches after their delay slots, with a side exit for
-/// the other path of a conditional branch. It ends at an indirect branch,
-/// at the end of a program, or before a pair it cannot include. A pair
-/// whose XGKICK or end bit takes effect after the next pair is translated
-/// only together with that pair.
+/// Registers, readiness cycles and time stay in IR values until exit. Each
+/// pair waits for the fields it reads and for Q, then takes one cycle. Waits
+/// can be omitted after four pairs or resolved from known cycle offsets. With
+/// [vectors], upper instructions, MOVE and CLIP use whole v128 images. Q
+/// reads select completed division results lazily. Flags stay queued until
+/// read or retired from the pipeline; [VuCtx] defines their slots between
+/// blocks.
 ///
-/// The VF registers, the accumulator, the VI registers and the ready
-/// cycles are kept in values while a block runs and written back at its
-/// end. The cycle counter is a value too: each pair waits for the ready
-/// cycles of the fields it reads and for Q, as [Vu.decodeStall] lists
-/// them, and then takes one cycle. A wait is left out when the value was
-/// written four or more pairs before, as it is ready by then, and decided
-/// while translating when both cycles are the same value plus constants.
-///
-/// With [vectors], the upper instructions, MOVE and CLIP work on whole
-/// registers in v128 values, with the operations of the IR for register
-/// images ([IrOp.vuDecode], [IrOp.vuEncode] and the others).
-///
-/// Q and the flags are applied lazily. A read of Q selects the result of a
-/// pending division when its cycle has come. The flag results stay in a
-/// list until a flag instruction reads them or they leave the pipeline;
-/// see [VuCtx] for their slots between blocks.
-///
-/// Floating point values are kept as register images and evaluated as in
-/// the interpreter: decoded exactly to binary64, computed there and
-/// truncated back ([_decode], [_encode]). MAX, MINI and CLIP compare the
-/// images as integers ordered like their values.
-///
-/// Not translated: EATANxy, EATANxz, ESIN, EATAN and EEXP, and the upper
-/// opcodes 0x30 to 0x3b.
+/// Floating point images decode exactly to binary64 and truncate back. MAX,
+/// MINI and CLIP compare ordered integer images. EATANxy, EATANxz, ESIN,
+/// EATAN, EEXP and upper opcodes 0x30 through 0x3b are not translated.
 final class VuTranslator {
   static const reasonEnd = JitReason.user;
   static const defaultMaxPairs = 64;

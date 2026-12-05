@@ -12,20 +12,12 @@ import 'vdp2.dart';
 
 final _log = DebugLog('ss.bus');
 
-/// SS main bus (SH-2 external area).
-///
-/// 0000000-00FFFFF: boot ROM (512KB)
-/// 0100000-017FFFF: SMPC
-/// 0180000-01FFFFF: backup RAM (32KB, odd bytes)
-/// 0200000-02FFFFF: work RAM low (1MB)
-/// 1000000-17FFFFF: MINIT (slave FRT input capture)
-/// 1800000-1FFFFFF: SINIT (master FRT input capture)
-/// 2000000-58FFFFF: A-bus (cartridge, CD block)
-/// 5A00000-5BFFFFF: SCSP
-/// 5C00000-5DFFFFF: VDP1
-/// 5E00000-5FBFFFF: VDP2
-/// 5FE0000-5FEFFFF: SCU
-/// 6000000-7FFFFFF: work RAM high (1MB)
+/// The SH-2 external bus maps the 512 KiB boot ROM at 0x0000000, SMPC at
+/// 0x0100000 and 32 KiB backup RAM at 0x0180000 on odd addresses. The 1 MiB
+/// work RAM banks start at 0x0200000 and 0x6000000. MINIT at 0x1000000
+/// captures the slave FRT; SINIT at 0x1800000 captures the master. A-bus
+/// spans 0x2000000 through 0x58FFFFF. SCSP, VDP1, VDP2 and SCU start at
+/// 0x5A00000, 0x5C00000, 0x5E00000 and 0x5FE0000, respectively.
 class Bus implements SsCpuBus {
   late final Smpc smpc;
   late final Scu scu;

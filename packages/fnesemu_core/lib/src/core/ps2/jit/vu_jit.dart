@@ -7,24 +7,15 @@ import '../vu.dart';
 import 'vu_context.dart';
 import 'vu_translator.dart';
 
-/// Runs the micro programs of VU1 or VU0 compiled by [VuTranslator].
+/// [VuTranslator] blocks run VU1 or VU0 micro programs at pair boundaries;
+/// unsupported pairs use the interpreter. Data, micro memory at [microBase],
+/// registers and readiness cycles are shared, while pipeline state is copied
+/// around each run.
 ///
-/// The local data buffer, micro memory at [microBase] and the registers and
-/// ready cycles in [VuCtx] are shared with the interpreter.
-/// The pipeline state is copied through the context around each compiled
-/// run. Compiled code starts only at a pair boundary
-/// ([Vu.atPairBoundary]); the interpreter runs the pairs that do not
-/// translate. Micro memory changes only through [Vu.writeMicro], outside
-/// compiled code, so the code guards of the blocks catch new programs.
-///
-/// Blocks are keyed by a tag for the contents of micro memory, so that
-/// programs which replace each other keep their blocks: after a change,
-/// the next run hashes micro memory and takes the tag of that hash.
-///
-/// The registers of VU0 stay in the context of the EE recompiler for the
-/// macro instructions, so a VU0 given to [attach] has its VF, VI and
-/// accumulator registers copied to this context and back around each
-/// compiled run.
+/// [Vu.writeMicro] changes code outside compiled runs, where guards detect
+/// new programs. Hashes of micro memory select tags so replaced programs can
+/// reuse their blocks. VU0 uses the EE context for macros, so its VF, VI and
+/// accumulator registers are copied into this context and back around runs.
 final class VuJit extends JitAdapter implements VuCompiler {
   static const microBase = 0x8000;
   final int _index, _pairs, _dataQuads;

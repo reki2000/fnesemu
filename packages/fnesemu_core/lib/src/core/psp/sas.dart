@@ -84,15 +84,10 @@ class _SasVoice {
       _phaseOff = 4;
 }
 
-/// The sceSasCore software synthesizer: up to 32 voices that play
-/// PS-ADPCM (VAG) data or noise at a pitch, shaped by an ADSR envelope
-/// and mixed into one grain of 16-bit stereo samples per call.
-///
-/// The ADPCM format follows the public description of the PlayStation
-/// sound format: 16-byte blocks of a shift and filter byte, a flag byte
-/// and 28 four-bit samples. The simple ADSR form uses the bit layout of
-/// the PlayStation sound processor's envelope registers. Reverb is not
-/// emulated: its calls are accepted and the effect send is dropped.
+/// sceSasCore mixes up to 32 pitched ADPCM or noise voices with ADSR into
+/// 16-bit stereo grains. VAG blocks have a shift and filter byte, a flag byte
+/// and 28 four-bit samples in 16 bytes. Simple ADSR uses the SPU register
+/// layout. Reverb calls are accepted, but the effect send is discarded.
 class PspSas {
   final PspMemory mem;
 

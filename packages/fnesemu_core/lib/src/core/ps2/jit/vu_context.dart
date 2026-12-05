@@ -1,23 +1,14 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
-/// The context words of the VU recompiler, which the interpreter shares.
+/// VF registers, the accumulator, packed VI registers and 64-bit readiness
+/// cycles are shared views. Other pipeline fields are copied around compiled
+/// runs through [Vu.exportPipeline] and [Vu.importPipeline].
 ///
-/// The VF registers, the accumulator, the VI registers (two halves per
-/// word) and the ready cycles of the VF fields (two words each) are views
-/// that the interpreter uses directly. The other words hold the pipeline
-/// state, which the interpreter keeps in its own fields and copies around
-/// a compiled run ([Vu.exportPipeline], [Vu.importPipeline]).
-///
-/// The status flag is kept lazily: [status] holds the flag as it was
-/// before the MAC results that came out since, and while [statusDirty] is
-/// set the flag is [status] with the bits that [mac] and the OR of those
-/// results ([macOr]) derive.
-///
-/// The flag results still in the FMAC pipeline take one slot per pair by
-/// age: slot k holds the result of the pair k + 1 pairs before the next
-/// one. A slot without a result has the ready cycle [flagNone]. Results of
-/// four pairs ago or older are always visible, so they are applied
-/// instead of kept.
+/// While [statusDirty] is set, [status] still precedes the recent MAC
+/// results; its current value also uses [mac] and their accumulated OR in
+/// [macOr]. Flag slot k holds the result from k + 1 pairs before the next
+/// pair. [flagNone] marks empty slots. Results at least four pairs old are
+/// applied instead of queued.
 abstract final class VuCtx {
   static const vf = JitCtx.user;
   static const acc = vf + 128;

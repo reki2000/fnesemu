@@ -4,15 +4,12 @@ import '../state.dart';
 import 'memory_card.dart';
 import 'pad.dart';
 
-/// The serial controller for pads and memory cards (SIO2), 0x1f808200..
-///
-/// A transfer is described by up to 16 port control words (SEND3). Every
-/// word gives the port in bits 0..1 and the length of the command in bits
-/// 18..26; bits 8..16 hold a length that SIO2 ignores. Port 0 has a pad,
-/// port 2 a memory card, and other ports read as 0xff. RECV1 reports 0x1100
-/// when a device answered a command of the transfer and 0x1d100 otherwise. What RECV1 reports for a
-/// transfer to several ports is unverified; the pad driver polls both pad
-/// ports in one transfer and takes the replies only when it reads 0x1100.
+/// SIO2 transfers use up to 16 SEND3 words. Bits 0 and 1 select the port;
+/// bits 18 through 26 give the command length. The length in bits 8 through
+/// 16 is ignored. Port 0 has a pad, port 2 a card, and others return 0xff.
+/// RECV1 reports 0x1100 if a device answered and 0x1d100 otherwise. Replies
+/// for multiple ports remain unverified; the pad driver polls both pad ports
+/// and accepts replies only when RECV1 is 0x1100.
 class Sio2 {
   static const base = 0x1f808200, end = 0x1f808300;
 

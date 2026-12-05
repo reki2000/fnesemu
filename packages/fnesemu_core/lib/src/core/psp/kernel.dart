@@ -247,18 +247,14 @@ class _AudioChannel {
   int nextAt = 0;
 }
 
-/// A small high-level emulation of the system software: it patches the
-/// module's import stubs with syscall numbers, answers those calls with
-/// Dart implementations and schedules the guest threads cooperatively.
-/// Blocking calls switch threads; when nothing can run, the core fast
-/// forwards time to the next wake-up or display refresh.
-///
-/// Only the services a first core needs are implemented: threads,
-/// semaphores, mutexes, memory blocks, the display frame buffer, the
-/// controller, the graphics engine's display lists, the audio channels,
-/// the sound synthesizer (sceSasCore), file access (in-memory files, the mounted disc and the memory
-/// stick), the real-time clock and a few utility calls. Unknown calls return zero, which most software treats as
-/// success or as an idle dialog state.
+/// The kernel patches module import stubs with syscall numbers and provides
+/// HLE services through Dart. Guest threads are scheduled cooperatively;
+/// blocking calls switch threads, and an idle core advances to the next
+/// wake-up or display refresh. Services cover threads, semaphores, mutexes,
+/// memory, display, controllers, display lists, audio, sceSasCore, files, the
+/// RTC and utilities. Files include memory files, the mounted disc and
+/// writable storage. Unknown calls return zero, often interpreted as success
+/// or an idle dialog state.
 class PspKernel {
   final PspMemory mem;
   final PadPort pad;

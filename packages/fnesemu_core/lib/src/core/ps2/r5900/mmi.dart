@@ -2,15 +2,11 @@ import 'dart:typed_data';
 
 import 'r5900.dart';
 
-/// The multimedia instructions (opcode 28).
-///
-/// Lanes are read straight from the register file, so the host must be
-/// little endian, as `Int64List` word `n` then holds bytes `8n..8n+7`.
-///
-/// HI and LO are 128 bits wide: [R5900.hi] and [R5900.lo] hold words 0-1
-/// and [R5900.hi1] and [R5900.lo1] words 2-3. The halfword multiplies
-/// PHMADH and PHMSBH leave words 1 and 3 of HI and LO unchanged, as does
-/// PMTHL; the manual does not describe them.
+/// Packed multimedia instructions require little-endian register storage. HI
+/// and LO are 128 bits wide: [R5900.hi] and [R5900.lo] hold words 0 and 1,
+/// while [R5900.hi1] and [R5900.lo1] hold words 2 and 3. PHMADH, PHMSBH and
+/// PMTHL preserve words 1 and 3 of HI and LO, whose behavior is unspecified
+/// in the manual.
 extension R5900Mmi on R5900 {
   static final _out = ByteData(16);
 

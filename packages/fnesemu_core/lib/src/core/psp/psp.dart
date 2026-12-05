@@ -26,18 +26,12 @@ import 'psp_jit.dart';
 
 final _log = DebugLog('psp');
 
-/// The handheld core: a MIPS32r2 processor with 32 MiB of memory, a
-/// frame buffer display of 480 by 272 pixels and a high-level kernel that
-/// runs ELF and PBP executables. A disc in the drive is mounted as an
-/// ISO 9660 file system: the kernel serves its files to the guest, and
-/// with no executable set the core boots the disc's boot file instead.
-/// The memory stick is a writable file tree persisted through the
-/// framework's backup storage, so saved data survives restarts.
-/// The graphics processor is emulated in software (see the graphics
-/// engine's own notes for its coverage) or rasterizes on the host GPU
-/// with a compute sink, the audio channels are mixed
-/// to the framework output and the multimedia coprocessor (VFPU) is
-/// emulated with a few documented accuracy limits.
+/// The core runs ELF and PBP executables with a MIPS32r2 processor, 32 MiB of
+/// memory, a 480 by 272 display and an HLE kernel. Mounted discs expose ISO
+/// 9660 files and boot their executable when none is set. The framework
+/// persists writable storage and receives mixed audio. Graphics use software
+/// rendering or a compute sink. VFPU emulation has the accuracy limits
+/// documented in its implementation.
 class Psp extends Core {
   static const _stateVersion = 9;
   static const _visibleLines = 272;

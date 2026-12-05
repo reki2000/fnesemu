@@ -1,14 +1,11 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
-/// Translates the COP2 macro instructions of VU0 for the EE recompiler
-/// with the vector operations of the IR. Macro mode has no pipeline: the
-/// results, the flags and Q take effect at once, as [Vu.macro] applies
-/// them, and no micro program is running between two EE instructions.
-///
-/// In the context, the VF registers and the accumulator (register 32) take
-/// four words each from [vf], VI0 to VI15 a halfword each from [vi], and
-/// I, Q, R, the status, MAC and clip flags one word each from [scalars], in
-/// the order of the scalars of [Vu].
+/// VU0 COP2 macros use vector IR operations without a pipeline. Results,
+/// flags and Q apply immediately, as in [Vu.macro], with no micro program
+/// between EE instructions. VF and accumulator entries use four context words
+/// each from [vf]; VI entries use halfwords from [vi]. I, Q, R and the
+/// status, MAC and clip flags use one word each from [scalars], in [Vu]'s
+/// order.
 final class Vu0Macro {
   final int vf, vi, scalars;
 
