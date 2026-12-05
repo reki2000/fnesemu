@@ -20,6 +20,9 @@ mixin Sh2Interpreter {
   /// the bus seen by the instructions, supplied by the core
   Sh2Bus get execBus;
 
+  /// Instruction fetch at [address], supplied by the core.
+  int fetch16(int address);
+
   /// DIV1 (opcode 3/4): one division step, supplied by the core
   void div1(int n, int rm);
 
@@ -93,7 +96,7 @@ mixin Sh2Interpreter {
   /// [fetch]; interrupt acceptance and compiled execution are the caller's
   /// job and happen before this call. returns false when the instruction is
   /// unsupported, with the CPU state rolled back to the instruction
-  bool execInterpreted(int Function(int address) fetch) {
+  bool execInterpreted() {
     if (sleeping) {
       clocks++;
       return true;
@@ -105,7 +108,7 @@ mixin Sh2Interpreter {
     final target = delayTarget;
     final restore = restoreSr;
     final address = pc;
-    final op = fetch(address);
+    final op = fetch16(address);
     // the lastOpcode slot, also read by the JIT context and saved states
     state[6] = op;
     pc = (pc + 2).mask32;

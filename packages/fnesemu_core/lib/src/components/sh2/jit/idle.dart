@@ -12,6 +12,7 @@ import 'jit.dart';
 final class Sh2IdleDetector {
   /// the registers r0 to r15, then SR, GBR, VBR, PR, MACH and MACL
   static const words = 22;
+  static const _native64 = !identical(0, 0.0);
 
   /// r0 to r15 of the CPU
   final Uint32List _regs;
@@ -21,12 +22,27 @@ final class Sh2IdleDetector {
 
   /// the snapshot at the last branch, in the layout of [words]
   final snapshot = Uint32List(words);
+  late final Uint64List? _snap64 = _regs64 != null
+      ? Uint64List.view(snapshot.buffer, snapshot.offsetInBytes, 11)
+      : null;
+  final Uint64List? _regs64, _state64;
   int pc = -1, writes = -1;
+  int _diff = 0;
 
   /// Whether a hit leaves the snapshot, so that the next run needs one pass.
   final bool keepSnapshot;
 
-  Sh2IdleDetector(this._regs, this._state, {this.keepSnapshot = false});
+  Sh2IdleDetector(this._regs, this._state, {this.keepSnapshot = false})
+      : _regs64 = _native64 &&
+                _regs.offsetInBytes & 7 == 0 &&
+                _state.offsetInBytes & 7 == 0
+            ? Uint64List.view(_regs.buffer, _regs.offsetInBytes, 8)
+            : null,
+        _state64 = _native64 &&
+                _regs.offsetInBytes & 7 == 0 &&
+                _state.offsetInBytes & 7 == 0
+            ? Uint64List.view(_state.buffer, _state.offsetInBytes, 3)
+            : null;
 
   void reset() => pc = writes = -1;
 
@@ -38,23 +54,59 @@ final class Sh2IdleDetector {
 
   /// Whether the CPU is back at [at] with the state of the last call and the
   /// same [writeCount]; otherwise keeps the state for the next call.
+  @pragma('vm:unsafe:no-bounds-checks')
   bool check(int at, int writeCount) {
     final snap = snapshot;
-    var same = at == pc && writeCount == writes;
-    if (same) {
-      for (var i = 0; i < 16 && same; i++) {
-        same = _regs[i] == snap[i];
-      }
-      for (var i = 0; i < 6 && same; i++) {
-        same = _state[i] == snap[16 + i];
+    final regs = _regs, st = _state;
+    if (at == pc && writeCount == writes) {
+      final d = _diff;
+      final firstSame = d < 16 ? regs[d] == snap[d] : st[d - 16] == snap[d];
+      if (firstSame) {
+        var same = true;
+        for (var i = 0; i < 16; i++) {
+          if (regs[i] != snap[i]) {
+            _diff = i;
+            same = false;
+            break;
+          }
+        }
+        if (same) {
+          for (var i = 0; i < 6; i++) {
+            if (st[i] != snap[16 + i]) {
+              _diff = 16 + i;
+              same = false;
+              break;
+            }
+          }
+        }
+        if (same) {
+          if (!keepSnapshot) reset();
+          return true;
+        }
       }
     }
-    if (same) {
-      if (!keepSnapshot) reset();
-      return true;
+    final s64 = _snap64;
+    if (s64 != null) {
+      final r64 = _regs64!, st64 = _state64!;
+      s64[0] = r64[0];
+      s64[1] = r64[1];
+      s64[2] = r64[2];
+      s64[3] = r64[3];
+      s64[4] = r64[4];
+      s64[5] = r64[5];
+      s64[6] = r64[6];
+      s64[7] = r64[7];
+      s64[8] = st64[0];
+      s64[9] = st64[1];
+      s64[10] = st64[2];
+    } else {
+      for (var i = 0; i < 16; i++) {
+        snap[i] = regs[i];
+      }
+      for (var i = 0; i < 6; i++) {
+        snap[16 + i] = st[i];
+      }
     }
-    snap.setRange(0, 16, _regs);
-    snap.setRange(16, 22, _state);
     pc = at;
     writes = writeCount;
     return false;
