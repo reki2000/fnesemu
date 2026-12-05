@@ -4,10 +4,12 @@ import '../state.dart';
 import 'memory_card.dart';
 import 'pad.dart';
 
-/// SIO2 SEND3 has up to 16 words: port bits 0..1, length 18..26; bits 8..16
-/// are ignored. Port 0 is a pad, 2 a card; others return 0xff. RECV1 is
-/// 0x1100 if a device answered, otherwise 0x1d100. Multiport behavior is
-/// unverified; the pad driver accepts only 0x1100.
+/// SIO2 transfers use up to 16 SEND3 words. Bits 0 and 1 select the port;
+/// bits 18 through 26 give the command length. The length in bits 8 through
+/// 16 is ignored. Port 0 has a pad, port 2 a card, and others return 0xff.
+/// RECV1 reports 0x1100 if a device answered and 0x1d100 otherwise. Replies
+/// for multiple ports remain unverified; the pad driver polls both pad ports
+/// and accepts replies only when RECV1 is 0x1100.
 class Sio2 {
   static const base = 0x1f808200, end = 0x1f808300;
 

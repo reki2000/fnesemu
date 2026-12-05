@@ -1,11 +1,16 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
-/// Compiles coherent-cache code; unmapped or unaligned accesses, exceptions
-/// and mode changes exit before effects for the interpreter. MMU P0 blocks
-/// guard physical code within one page; missing translations exit and
-/// remapping retires the block. P1/P2 form the direct window. Read/fetch and
-/// write tables are separate; tags include CPU/FPU modes and address-space
-/// state.
+/// These SH-4 blocks require a coherent cache. Unmapped or unaligned memory
+/// accesses, exceptions and mode changes exit before effects so the CPU can
+/// interpret the instruction.
+///
+/// With the MMU enabled, P0 reads and instruction fetches use one translation
+/// table, and writes use another. Both tables have a direct window for P1 and
+/// P2. The CPU fills them from successful TLB translations into main RAM. P0
+/// blocks stay within one page and guard physical code. Missing entries cause
+/// exits, and remapping retires the block. Tags include FPSCR.SZ, FPSCR.PR,
+/// SR.FD and MMU state, plus user mode and the address space key when the MMU
+/// is enabled.
 final class Sh4Translator {
   static const regs = JitCtx.user;
   static const sr = regs + 16, gbr = sr + 1, pr = sr + 2;

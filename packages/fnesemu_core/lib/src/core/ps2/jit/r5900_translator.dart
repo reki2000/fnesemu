@@ -4,12 +4,21 @@ import '../bus.dart';
 import '../vu.dart';
 import 'vu0_macro.dart';
 
-/// R5900 IR blocks share register images with the interpreter: each GPR uses
-/// four context words at [ctxRegs] + 4n, with i64 low/high halves. Word
-/// results are truncated and sign-extended. COP1 decode/encode wrap binary64
-/// operations with exact image conversions ([_fdecode], [_fencode]).
-/// Unsupported or faulting instructions return to the interpreter before
-/// their effects; earlier instructions in the block remain committed.
+/// R5900 blocks share register images with the interpreter. Each 128-bit GPR
+/// uses four words at [ctxRegs] + 4n, with two 64-bit halves. Word results
+/// are truncated and sign-extended. HI, LO, HI1 and LO1 use four more 64-bit
+/// slots, followed by COP1 registers, the accumulator and FCR31.
+///
+/// The translator covers integer arithmetic, shifts, branches, jumps, MOVZ,
+/// MOVN, aligned loads and stores through 128 bits, DIV and DIVU, and MMI
+/// division. It also translates supported packed MMI operations and VU0 COP2
+/// register moves and macros. COP1 supports register and memory moves,
+/// arithmetic, comparisons and conversions. BC1 reads the FCR31 condition
+/// bit. [_fdecode] and [_fencode] construct exact images around binary64
+/// arithmetic so results match the interpreter. COP0 and unsupported forms
+/// use the interpreter. Faulting accesses, trapping arithmetic and misaligned
+/// addresses exit before effects, preserving earlier instructions in the
+/// block.
 final class R5900Translator {
   static const defaultMaxInstructions = 32;
   static const ctxRegs = JitCtx.user;

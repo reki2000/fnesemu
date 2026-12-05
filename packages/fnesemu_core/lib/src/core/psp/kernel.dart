@@ -247,10 +247,14 @@ class _AudioChannel {
   int nextAt = 0;
 }
 
-/// Patches import stubs to HLE syscalls and schedules threads cooperatively.
-/// Blocking calls switch threads; with none runnable, time advances to the
-/// next wake-up or display refresh. Unknown calls return zero (often
-/// success).
+/// The kernel patches module import stubs with syscall numbers and provides
+/// HLE services through Dart. Guest threads are scheduled cooperatively;
+/// blocking calls switch threads, and an idle core advances to the next
+/// wake-up or display refresh. Services cover threads, semaphores, mutexes,
+/// memory, display, controllers, display lists, audio, sceSasCore, files, the
+/// RTC and utilities. Files include memory files, the mounted disc and
+/// writable storage. Unknown calls return zero, often interpreted as success
+/// or an idle dialog state.
 class PspKernel {
   final PspMemory mem;
   final PadPort pad;

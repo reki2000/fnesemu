@@ -3,11 +3,15 @@ import 'dart:typed_data';
 
 import 'r5900.dart';
 
-/// Single-precision COP1 treats exponent 255 as finite (max 0x7fffffff),
-/// flushes denormals to zero, clamps overflow and rounds toward zero.
-/// Binary64 evaluation then truncation may differ in the last bit for fused
-/// accumulation or sums over 29 binary orders apart. FCR31: C=23,
-/// I/D/O/U=17..14, sticky SI/SD/SO/SU=6..3.
+/// COP1 arithmetic is single precision but differs from IEEE 754. Exponent
+/// 255 is finite, giving a maximum magnitude of 0x7fffffff rather than
+/// infinities or NaNs. Denormal inputs and results become zero, overflow
+/// saturates, and results round toward zero.
+///
+/// Double-precision evaluation followed by truncation can differ from
+/// hardware in the last bit for fused accumulation or sums over 29 binary
+/// orders apart. FCR31 places C at bit 23, causes I, D, O and U at bits 17
+/// through 14, and sticky flags SI, SD, SO and SU at bits 6 through 3.
 extension R5900Fpu on R5900 {
   static const _maxMagnitude = 0x7fffffff;
   static const _flagI = 1 << 17, _flagD = 1 << 16;

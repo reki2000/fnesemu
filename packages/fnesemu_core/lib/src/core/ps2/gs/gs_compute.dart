@@ -1,8 +1,11 @@
-// Resident GS memory with ordered compute draws, transfers and CLUT versions.
-// Batches share frame/depth buffers; each pixel has one owner. Buffer changes
-// or read/write page hazards close the batch. CLUT loads and transfers
-// precede open batches unless dependencies require a flush. Draws reading
-// their own targets use a pre-batch snapshot.
+// The compute GS records primitives, transfers and CLUT loads as ordered
+// shader steps while local memory stays on the GPU. Draws with the same frame
+// and depth buffers form a batch, with one thread owning each pixel. A buffer
+// change or a texture read or write hazard closes the batch. CLUT loads
+// create versions used by draws and run before the open batch unless they
+// read its written pages. Transfers precede the batch and CLUT group unless
+// they touch their pages. Draws reading their own target use a snapshot taken
+// before the batch.
 import 'dart:typed_data';
 
 import '../../../compute_sink.dart';

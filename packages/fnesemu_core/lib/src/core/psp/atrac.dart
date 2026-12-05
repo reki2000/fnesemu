@@ -4,12 +4,21 @@ import '../../media_decoder.dart';
 import '../../util/state.dart';
 import 'memory.dart';
 
-/// RIFF ATRAC playback: 1024 samples/frame for ATRAC3, 2048 for ATRAC3plus.
-/// Decodes 16-bit stereo, duplicating mono; fact/loop metadata trims samples,
-/// and loop count -1 repeats forever. ATRAC3 uses fmt extension codec data.
-/// Streaming parts are copied into a whole-file buffer, freeing guest space
-/// immediately; write positions wrap. Missing frames or codecs yield silence.
-/// SDK error codes remain unverified on hardware.
+/// The ATRAC player accepts RIFF WAVE files. The format chunk identifies the
+/// codec, channels, sample rate and frame size through block alignment. The
+/// fact chunk stores the sample count and leading decoded samples to skip. An
+/// optional `smpl` chunk gives loop bounds; the `data` chunk holds frames.
+/// ATRAC3 frames contain 1024 samples per channel and ATRAC3plus frames 2048.
+///
+/// Each decode returns one frame as 16-bit stereo, duplicating mono channels
+/// and stopping at the loop or file end. A nonzero loop count returns
+/// playback to the loop start; -1 loops forever. ATRAC3 passes the format
+/// chunk extension to [decoder]. Missing codecs produce silence.
+///
+/// Streaming calls copy each received part into a whole-file buffer, freeing
+/// the guest buffer immediately. Refill requests follow the file write
+/// position and wrap in the buffer. Missing frames play as silence. SDK error
+/// codes remain unverified on hardware.
 class PspAtrac {
   PspAtrac(this.mem);
 

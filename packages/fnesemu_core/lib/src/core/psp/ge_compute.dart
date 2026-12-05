@@ -1,10 +1,20 @@
-// GPU-resident video memory; host-binned 16x16 batches preserve draw order
-// and close on buffer changes or texture read/write page hazards. Each 4 KiB
-// page is synced, GPU newer or CPU dirty. CPU accesses to GPU-newer pages
-// read them all back; writes to synced pages submit before dirtying. JIT maps
-// synced pages read-only, dirty pages read/write and newer pages unmapped.
-// Main-RAM textures copy once per submit while unchanged; video textures stay
-// resident. Display copies asynchronously with one-frame lag.
+// The compute GE rasterizes draws after the vertex stage and keeps video
+// memory on the GPU. Draws sharing frame and depth buffers form host-binned
+// 16x16 batches. Each thread processes two pixels in primitive order.
+// Submissions occur at frame end, when buffers fill or when the CPU needs
+// video memory. A texture read or write hazard closes the batch.
+//
+// Each 4 KiB page is synced, GPU newer or CPU dirty. A synced page has
+// identical copies. A recorded draw makes the GPU newer. A CPU write since
+// the last submission makes the page CPU dirty. CPU access to a GPU-newer
+// page first reads all such pages back and waits. A CPU write to a synced
+// page submits recorded work before marking it dirty; the page uploads at the
+// next submission. The JIT maps synced pages for reads, dirty pages for reads
+// and writes, and GPU-newer pages not at all.
+//
+// Main-memory textures are copied once per submission while unchanged;
+// video-memory textures are read on the GPU. Display copies do not wait, and
+// the previous frame's picture is shown one frame late.
 import 'dart:typed_data';
 
 import '../../compute_sink.dart';

@@ -6,10 +6,11 @@ import '../../state.dart';
 import '../../util/int.dart';
 import 'fault.dart';
 
-/// ARM7DI embedding of the shared ARM7 engine (DDI 0027D). Strict mode
-/// rejects Thumb, ARMv4 extensions and reserved encodings. Multiply uses
-/// early termination; S/N/I cycles each cost one clock with no external
-/// waits. Sound RAM, interrupt levels and state are local.
+/// This ARM7DI embedding uses the shared ARM7 engine and DDI 0027D. Strict
+/// mode rejects Thumb, ARMv4 extensions and reserved encodings. The embedding
+/// supplies multiply timing with early termination, other cycle costs, direct
+/// sound RAM access, AICA interrupt levels and state storage. Each S, N or I
+/// cycle costs one clock, without external waits.
 class DcArm7di extends Arm7Core {
   /// [memory] is accessed directly; other addresses go through [read]
   /// and [write].

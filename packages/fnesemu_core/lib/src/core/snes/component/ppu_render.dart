@@ -576,9 +576,11 @@ extension PpuRenderer on Ppu {
     return 0xff000000 | b.shl16 | g.shl8 | r;
   }
 
-  /// Renders scanlines 1..Ppu.height. BG samples line + vofs, OBJ line - 1:
-  /// the first visible line samples BG row vofs+1 and OAM y=0. Modes 5/6
-  /// sample BG at 512px and stretch 256px OBJ 2x; hardware main/sub screen
+  /// Renders visible scanlines numbered from 1, ignoring lines outside the
+  /// display height. BG samples row `line + vofs`, while sprites use the
+  /// preceding line; the first visible line therefore samples BG row vofs+1
+  /// and OAM y=0. Modes 5 and 6 sample BG at 512 pixels and stretch 256-pixel
+  /// sprites by two. The hardware's even and odd main-screen and sub-screen
   /// interleaving for pseudo-hires transparency is not reproduced.
   void renderScanline(int line) {
     if (line < 1 || line > displayLines) return;

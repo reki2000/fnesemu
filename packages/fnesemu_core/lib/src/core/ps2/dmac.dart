@@ -53,13 +53,21 @@ class DmaChannel {
   }
 }
 
-/// EE DMA moves data synchronously, with endpoint stalls; GIF completion is
-/// delayed one bus clock per quadword to keep PATH3 busy. Stall sources copy
-/// MADR to D_STADR; REFS drains wait at/above it and interrupt. Undocumented
-/// normal-mode drain stalling is not modelled. MFIFO wraps fromSPR at D_RBOR
-/// over D_RBSR + 16 bytes; VIF1/GIF drains wait and interrupt when TADR
-/// reaches fromSPR's MADR, then resume on data. SIF0 destination chains wait
-/// for source data; IPU transfers wait on FIFOs.
+/// EE DMA supports normal transfers, scratchpad interleave transfers and
+/// source chains with tag IDs 0 through 7 and tag transfer enabled. Transfers
+/// run synchronously except when endpoints stall.
+///
+/// A stall source selected by D_CTRL copies MADR to D_STADR as data moves. A
+/// REFS drain waits and interrupts when MADR reaches or exceeds D_STADR.
+/// Software can update D_STADR without a source channel. Normal-mode drain
+/// stalling is undocumented and is not modelled.
+///
+/// MFIFO is a ring at D_RBOR with size D_RBSR + 16. fromSPR wraps its writes;
+/// the VIF1 or GIF drain selected by D_CTRL waits and interrupts when TADR
+/// reaches fromSPR's MADR, then resumes when more data arrives. SIF0
+/// destination chains wait for source data. IPU transfers wait on FIFOs and
+/// source chains resume within their packet. GIF data moves immediately, but
+/// completion is delayed one bus clock per quadword to keep PATH3 busy.
 class Dmac {
   static const channelCount = 10;
   static const vif0 = 0, vif1 = 1, gif = 2, fromIpu = 3, toIpu = 4;

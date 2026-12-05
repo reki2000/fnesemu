@@ -2,10 +2,11 @@ import 'dart:typed_data';
 
 import 'r5900.dart';
 
-/// Packed instructions require little-endian register storage. HI/LO words
-/// 0-1 use [R5900.hi]/[R5900.lo], words 2-3 use hi1/lo1. PHMADH, PHMSBH and
-/// PMTHL preserve words 1 and 3 of HI/LO, whose behavior the manual leaves
-/// unspecified.
+/// Packed multimedia instructions require little-endian register storage. HI
+/// and LO are 128 bits wide: [R5900.hi] and [R5900.lo] hold words 0 and 1,
+/// while [R5900.hi1] and [R5900.lo1] hold words 2 and 3. PHMADH, PHMSBH and
+/// PMTHL preserve words 1 and 3 of HI and LO, whose behavior is unspecified
+/// in the manual.
 extension R5900Mmi on R5900 {
   static final _out = ByteData(16);
 

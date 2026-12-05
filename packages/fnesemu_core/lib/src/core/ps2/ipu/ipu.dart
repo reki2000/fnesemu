@@ -12,13 +12,16 @@ class _Underflow implements Exception {
   const _Underflow();
 }
 
-/// MPEG-1/2 IPU decoder (ISO/IEC 11172-2 / 13818-2). Commands wait for
-/// missing input and retry; DMA 4 feeds input, DMA 3 drains output. VDEC
-/// returns length in bits 16.. and value in 0..15; BDEC emits 16x16 luminance
-/// then two 8x8 chrominance blocks as 16-bit values. CSC uses 256 luminance
-/// and 64 bytes per chrominance block. BT.601 range, per-channel alpha
-/// thresholds, RGB16 dithering, zigzag quantiser order and little-endian VQ
-/// halfwords remain unverified.
+/// The IPU decodes MPEG-1 and MPEG-2 using ISO/IEC 11172-2 and 13818-2.
+/// Registers and commands follow ps2tek. VDEC returns code length in bits 16
+/// and above and the value in bits 0 through 15. BDEC outputs a 16x16
+/// luminance raster and two 8x8 chrominance blocks, all with 16-bit values.
+/// CSC takes 256 luminance bytes and 64 bytes for each chrominance block.
+///
+/// Commands wait for missing input and retry when it arrives. DMA channel 4
+/// feeds input and channel 3 drains output. The BT.601 studio range,
+/// per-channel alpha thresholds, RGB16 dither matrix, zigzag quantiser order
+/// and VQ table of little-endian halfwords remain unverified.
 class Ipu {
   static bool handlesRegister(int address) =>
       address >= 0x10002000 && address < 0x10002040;

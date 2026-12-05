@@ -20,10 +20,14 @@ class PspGeList {
         state = PspGe.stateQueued;
 }
 
-/// Executes guest display lists into video memory with a software rasterizer
-/// or compute sink; through-mode bypasses vertex transforms. Patches, fog,
-/// dithering, color tests and logic operations are recorded but not
-/// rasterized.
+/// The software graphics engine keeps command registers, executes guest
+/// display lists and rasterizes into video memory. It supports through-mode
+/// and transformed vertices, including position skinning, but not lighting.
+/// Drawing supports points, lines, triangles, strips, fans and sprites;
+/// direct and palette textures; texture functions; alpha, stencil and depth
+/// tests; blending; pixel masks; clear mode; and block transfers. Compressed
+/// textures are unsupported. Bezier and spline patches, fog, dithering, color
+/// tests and logic operations are accepted but not rasterized.
 class PspGe {
   final PspMemory mem;
 

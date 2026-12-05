@@ -4,11 +4,18 @@ import 'dart:typed_data';
 import '../../../cdrom_drive.dart';
 import '../state.dart';
 
-/// N commands complete asynchronously via I_STAT/IRQ; S commands use a FIFO.
-/// Boot handshakes and non-2048-byte ReadCd layouts remain uncertain. Timing
-/// follows ps2tek rates/seek delays; the read-through gap cutoff is
-/// unverified. Sticky status ORs statuses since S5 copied the current one;
-/// RTC follows the host clock with an S9-set offset.
+/// N commands complete asynchronously through I_STAT and the CDVD interrupt;
+/// S commands return data through a FIFO. The boot handshake is incomplete,
+/// and non-2048-byte ReadCd sector layouts remain guesses.
+///
+/// Timing follows ps2tek. A sector takes IOP_CLOCK * block size / read speed.
+/// The rates are 24 * 153600 bytes per second for CD and 4 * 1382400 for DVD.
+/// A stopped drive spins up in 333 ms. A seek takes 30 ms below 4371 CD
+/// sectors or 14764 DVD sectors, and 100 ms otherwise. Reads continue through
+/// gaps shorter than a fast seek; that cutoff is unverified. Stop takes 166
+/// ms. Sticky status accumulates every drive status since S command 5 copied
+/// the current one. The RTC follows the host clock with an offset set by S
+/// command 9.
 class Cdvd {
   static const base = 0x1f402000, end = 0x1f402040;
 
@@ -327,10 +334,12 @@ class Cdvd {
     _wait = 0;
   }
 
-  /// Synthesizes the undocumented disc key for the BIOS BOOT2 ID check. Four
-  /// 7-bit letters occupy byte 0 bit 7 through byte 4 bit 2. The 17-bit
-  /// number takes bits 0-4 from byte 4[7:3], bits 5-9 from byte 14[7:3], and
-  /// bits 10-16 from byte 0[6:0].
+  /// The real disc key encoding is undocumented. This synthesizes a key from
+  /// [discId] that the BIOS browser decodes and compares with the BOOT2 name.
+  /// Four 7-bit letters run from bit 7 of byte 0 through bit 2 of byte 4. The
+  /// 17-bit number takes its low five bits from byte 4 bits 3 through 7, its
+  /// next five from byte 14 bits 3 through 7, and its high seven from byte 0
+  /// bits 0 through 6.
   void _readKey() {
     _keyBytes.fillRange(0, _keyBytes.length, 0);
     _keyValid = 0;

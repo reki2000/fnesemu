@@ -7,10 +7,11 @@ import '../../../util/jit_adapter.dart';
 import '../iop/iop.dart';
 import '../iop/iop_memory.dart';
 
-/// Compiled IOP blocks share RAM/registers with the interpreter and exit
-/// before unsupported instructions or non-RAM accesses. Entry requires no
-/// branch delay, pending interrupt or cache isolation
-/// ([Iop.prepareCompiled]). HI/LO and pending load state are copied through
+/// [R3000Translator] blocks share runtime RAM and context-backed registers
+/// with the interpreter. RAM is mapped at its physical address. Unsupported
+/// instructions and accesses outside RAM exit before their effects. Entry
+/// requires no branch delay, pending interrupt or cache isolation
+/// ([Iop.prepareCompiled]). HI, LO and pending load state are copied through
 /// the context around each run.
 final class IopJit extends JitAdapter {
   late final diagnostics =

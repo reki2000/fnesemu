@@ -1,9 +1,11 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
-/// VU0 COP2 macro results, flags and Q apply immediately, with no micro
-/// program between EE instructions. Context VF/ACC entries use four words
-/// from [vf], VI entries halfwords from [vi], and scalars follow [Vu]'s order
-/// from [scalars].
+/// VU0 COP2 macros use vector IR operations without a pipeline. Results,
+/// flags and Q apply immediately, as in [Vu.macro], with no micro program
+/// between EE instructions. VF and accumulator entries use four context words
+/// each from [vf]; VI entries use halfwords from [vi]. I, Q, R and the
+/// status, MAC and clip flags use one word each from [scalars], in [Vu]'s
+/// order.
 final class Vu0Macro {
   final int vf, vi, scalars;
 

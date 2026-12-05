@@ -3,11 +3,13 @@ import 'dart:typed_data';
 import '../../../components/spu/adpcm.dart';
 import '../state.dart';
 
-/// Two 24-voice cores share 2 MiB RAM, with 16-byte/28-sample ADPCM, ADSR
-/// envelopes and 4-point Gaussian interpolation. Core 0 always mixes into
-/// core 1; AutoDMA always mixes into its core. Reverb, noise, MMIX switches
-/// and core input volumes are not modelled; volume sweeps jump to their
-/// target. IRQINFO side effects and STATX bit order remain unverified.
+/// SPU2 has two cores of 24 voices sharing 2 MiB of sound RAM. Voices use
+/// 16-byte ADPCM blocks with 28 samples, ADSR envelopes and four-point
+/// Gaussian interpolation. Registers follow the libsd header and ps2tek
+/// AutoDMA page. Reverb, noise, volume sweeps, MMIX switches and core input
+/// volumes are not modelled; a sweep jumps to its end value. Core 0 always
+/// mixes into core 1, and AutoDMA always mixes into its own core. IRQINFO
+/// read effects and the STATX bit order remain unverified.
 class Spu2 {
   static const base = 0x1f900000, end = 0x1f900800;
   static const sampleHz = 48000;

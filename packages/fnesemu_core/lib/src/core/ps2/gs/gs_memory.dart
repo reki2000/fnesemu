@@ -84,9 +84,11 @@ final class GsLayout {
       table[(y & _yMask) << xBits | (x & _xMask)];
 }
 
-/// GS local memory: 4 MiB in 8 KiB pages, each with 32 blocks of 256 bytes
-/// and four 64-byte columns per block. `bp` counts blocks; `bw` counts
-/// 64-pixel units. Pixel formats have distinct swizzled layouts.
+/// GS local memory has 4 MiB in 8 KiB pages. Each page has 32 blocks of 256
+/// bytes, and each block has four 64-byte columns. The block pointer `bp`
+/// uses 256-byte units; buffer width `bw` uses 64-pixel units. Pixel formats
+/// have different swizzled layouts. The 8-bit and 4-bit layouts are checked
+/// by writing through 32-bit uploads and reading as textures.
 class GsMemory {
   static const size = 4 * 1024 * 1024;
   static const _wordMask = size ~/ 4 - 1;

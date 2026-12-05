@@ -84,10 +84,10 @@ class _SasVoice {
       _phaseOff = 4;
 }
 
-/// sceSasCore mixes up to 32 pitched ADPCM/noise voices with ADSR into 16-bit
-/// stereo grains. VAG blocks hold 28 four-bit samples in 16 bytes; simple
-/// ADSR uses the SPU register layout. Reverb calls accept but discard the
-/// effect send.
+/// sceSasCore mixes up to 32 pitched ADPCM or noise voices with ADSR into
+/// 16-bit stereo grains. VAG blocks have a shift and filter byte, a flag byte
+/// and 28 four-bit samples in 16 bytes. Simple ADSR uses the SPU register
+/// layout. Reverb calls are accepted, but the effect send is discarded.
 class PspSas {
   final PspMemory mem;
 

@@ -8,13 +8,19 @@ import 'quad_fifo.dart';
 import 'state.dart';
 import 'vu.dart';
 
-/// VIFcode IRQs fire after execution; the next non-MARK code stalls until
-/// FBRST.STC. ERR.MII masks both. STP stops after the current code; FBK stops
-/// immediately. Undefined codes set ER1 unless ERR.ME1; VIF0 skips VIF1
-/// codes. ER0 and undocumented error IRQs are not modelled. FLUSHA waits for
-/// PATH3; other micro waits are synchronous. DIRECTHL lacks PATH3
-/// arbitration. UNPACK CL < WL fills from masked ROW/COL; unchanged
-/// data-selected fields are unverified.
+/// VIF0 and VIF1 decode commands from DMA or FIFO writes. A command's IRQ
+/// fires after execution; the next non-MARK command stalls until FBRST.STC.
+/// ERR.MII masks both effects. FBRST.STP stops after the current command,
+/// while FBK stops immediately. Undefined commands are skipped and stall with
+/// ER1 unless ERR.ME1 is set. VIF0 ignores VIF1-only commands. Error IRQs are
+/// undocumented and not raised; tag mismatch error ER0 is not detected.
+///
+/// FLUSHA waits for PATH3 transfers. Other FLUSH and MSCAL waits complete
+/// immediately because micro programs run synchronously. DIRECTHL cannot wait
+/// for PATH3 IMAGE transfers because GIF paths are not arbitrated. For UNPACK
+/// with CL < WL, each WL vectors take data for the first CL and fill the rest
+/// from masked ROW or COL values. Data-selected fields in filled vectors
+/// remain unchanged; this is unverified.
 class Vif extends DmaEndpoint {
   static const _mpg = 0x4a, _direct = 0x50, _directHl = 0x51, _mark = 0x07;
 

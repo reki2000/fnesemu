@@ -32,10 +32,12 @@ class PspMsNode {
   }
 }
 
-/// Writable ms0: file tree, persisted as one SRAM image; volatile unattached.
-/// MSFS v1 stores a u32 entry count and path-sorted nodes: u16 UTF-8 path
-/// length, path, type byte (0 directory/1 file), u32 modification time, then
-/// u32 size and bytes for files. Invalid images load as an empty tree.
+/// The writable ms0: file tree persists as one SRAM image under
+/// `psp/sram/memorystick`; it is volatile without attached storage. An MSFS
+/// version 1 image starts with a 32-bit entry count. Nodes follow in path
+/// order, with a 16-bit UTF-8 path length, path bytes, a type byte (0 for
+/// directories, 1 for files) and a 32-bit modification stamp. Files add a
+/// 32-bit size and their bytes. Invalid images load as an empty tree.
 class PspMemStick {
   final PspMsNode root = PspMsNode('', true);
 

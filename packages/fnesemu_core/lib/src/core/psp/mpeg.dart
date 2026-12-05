@@ -4,11 +4,18 @@ import '../../media_decoder.dart';
 import '../../util/state.dart';
 import 'memory.dart';
 
-/// PSMF uses a guest ring of 2048-byte program-stream packets. H.264 access
-/// units span type-9 delimiters: use the first unit's PES timestamp, then
-/// 29.97 Hz increments. ATRAC3plus audio advances by 2048/44100 seconds. A
-/// supporting [decoder] emits pictures/audio; otherwise output is black and
-/// silent. Ring metadata follows the SDK packet/callback layout.
+/// The guest streams PSMF movies through a ring of 2048-byte program-stream
+/// packets. PES packets carry video on stream 0xe0 and ATRAC audio on private
+/// stream 0xbd. Playback follows their timestamps and ends with the data.
+/// Video access units run between H.264 type-9 delimiters. The first in a PES
+/// packet takes its timestamp; later units advance by a frame at 29.97 Hz.
+/// Audio units hold 2048 samples at 44100 Hz and advance the audio clock.
+/// [decoder] supplies pictures and sound when supported; otherwise output is
+/// black and silent.
+///
+/// The guest ring uses the SDK layout: packet count, read and write indexes,
+/// free count, packet size, data address, read callback and callback
+/// argument.
 class PspMpeg {
   final PspMemory mem;
   PspMpeg(this.mem);

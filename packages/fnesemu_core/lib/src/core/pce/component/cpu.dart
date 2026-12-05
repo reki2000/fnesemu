@@ -53,10 +53,10 @@ enum Interrupt {
   nmi,
 }
 
-/// HuC6280 layer over the shared 6502 engine: decimal/T hooks, no page-cross
-/// penalties. Every access, including block transfers, uses MPR paging; zero
-/// page and stack lie in paged work RAM. Opcode extensions live in
-/// cpu_65c02.dart and cpu_6280.dart.
+/// The HuC6280 layer enables decimal mode and T flag hooks in the shared 6502
+/// engine and removes page-crossing penalties. Every access uses MPR paging,
+/// including block transfers; zero page and stack use paged work RAM. The
+/// extensions are in cpu_65c02.dart and cpu_6280.dart.
 class Cpu extends Cpu6502<Regs> {
   final Bus bus;
 

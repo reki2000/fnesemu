@@ -9,9 +9,10 @@ import '../bus.dart';
 import '../r3000/r3000.dart';
 import 'gte_ir.dart';
 
-/// Compiled R3000 blocks share runtime-backed registers and memory with the
+/// R3000 blocks share runtime-backed registers and memory with the
 /// interpreter. Exceptions, interrupts, COP0, cache isolation and BIOS hooks
-/// use the interpreter outside branch delay slots. A pending load delay
+/// use the interpreter because they need its full state. Entry and exit occur
+/// at instruction boundaries outside branch delay slots. A pending load delay
 /// travels in the block tag (see [R3000Translator]).
 final class PsJit extends JitAdapter {
   late final diagnostics =

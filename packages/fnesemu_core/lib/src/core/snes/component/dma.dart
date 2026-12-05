@@ -21,9 +21,10 @@ class DmaChannel {
   final lineBuf = List<int>.filled(4, 0);
 }
 
-/// General DMA is instantaneous, with approximate CPU clock cost and no
-/// CPU/DMA interleaving. HDMA runs at each scanline's end via [hdmaScanline],
-/// so its PPU register writes affect the next line.
+/// General DMA starts at $420B and runs immediately without CPU interleaving.
+/// An approximate cycle cost is added to the CPU clock. HDMA starts at $420C
+/// and runs once per scanline through [hdmaScanline] at the end of hblank.
+/// Its PPU register writes therefore affect the next line.
 class Dma {
   final Bus bus;
   Dma(this.bus);

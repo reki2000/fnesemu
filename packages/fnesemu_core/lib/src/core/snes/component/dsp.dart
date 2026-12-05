@@ -31,10 +31,12 @@ class Voice {
   int envTick = 0; // sub-counter toward the next envelope rate step
 }
 
-/// Eight BRR voices with ADSR/GAIN, stereo mixing, noise and simplified echo.
-/// Pitch uses linear interpolation instead of a 4-tap Gaussian filter. Echo
-/// writes the raw mix without the hardware's 8-tap FIR; FIR coefficients and
-/// pitch modulation (PMON) are unimplemented.
+/// The S-DSP mixes eight BRR voices with ADSR and direct GAIN envelopes,
+/// voice and main stereo volumes, KON, KOFF, ENDX and noise through NON.
+/// Pitch uses linear interpolation rather than the hardware's four-tap
+/// Gaussian filter. Echo uses delay and feedback but writes the raw mix
+/// without the hardware's eight-tap FIR. Pitch modulation and FIR
+/// coefficients are not implemented.
 class Dsp {
   late final Spc700 spc; // set by Spc700's constructor
 

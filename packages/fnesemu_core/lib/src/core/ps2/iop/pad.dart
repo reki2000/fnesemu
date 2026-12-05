@@ -2,10 +2,13 @@ import '../../../pad_button.dart';
 import '../../../pad_source.dart';
 import '../state.dart';
 
-/// Port-1 controller: `01 cmd 00`; reply `ff mode 5a data`, byte for byte.
-/// Modes: digital 0x41, analog 0x73, pressure 0x79, configuration 0xf3.
-/// Outside configuration mode only poll (0x42) and configure (0x43) work.
-/// Replies to 0x40/0x41/0x4f and the 0x4f response mask remain unverified.
+/// The controller on port 1 accepts `01 cmd 00` followed by parameters.
+/// Replies contain 0xff, a mode byte, 0x5a and data, one byte per byte sent.
+/// The modes are 0x41 for digital, 0x73 for analog, 0x79 for pressure polling
+/// and 0xf3 for configuration. Outside configuration mode, only polling
+/// (0x42) and configuration entry (0x43) work. The command replies follow
+/// ps2tek. Replies to 0x40, 0x41 and 0x4f, and the response mask set by 0x4f,
+/// remain unverified.
 class Ps2Pad {
   // (button, bit in the 16-bit status word, index of its pressure byte)
   static const _buttons = [

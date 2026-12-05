@@ -6,15 +6,18 @@ import '../../../util/state.dart';
 import 'vdc.dart';
 import 'vdc_render.dart'; // rgba (512-entry VCE->RGBA table)
 
-/// Converts VDC1 palette indices through VCE; SGX also mixes VDC2 using
-/// priority registers. SGX mode latches on the first VPC ($08-$0E) or VDC2
-/// ($10-$17) register access (see [Bus]).
+/// HuC6202 converts VDC1 palette indices through the shared VCE table. SGX
+/// mode also composes VDC1 in front of VDC2 using the priority registers.
+/// That mode latches on the first VPC access at $08 through $0E or VDC2
+/// access at $10 through $17 (see [Bus]).
 class Vpc {
   bool enabled = false;
 
-  // Region = !inWindow1 | (!inWindow2 << 1): $08 low/high, then $09 low/high.
-  // Each nibble: bit 0 enables VDC1, bit 1 enables VDC2, bits 2-3 select
-  // priority mode (see _mix).
+  // Each priority nibble describes a window region. Regions 0 through 3 use
+  // $08's low and high nibbles, then $09's low and high nibbles. A region
+  // index has bit 0 set outside window 1 and bit 1 set outside window 2.
+  // Nibble bits 0 and 1 enable VDC1 and VDC2; bits 2 and 3 select the
+  // priority mode used by _mix.
   int priority0 = 0x11; // $08
   int priority1 = 0x11; // $09
 

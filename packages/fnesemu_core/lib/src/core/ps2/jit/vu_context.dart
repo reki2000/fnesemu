@@ -1,9 +1,14 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
-/// VF/ACC, packed VI and 64-bit ready cycles are shared views; other pipeline
-/// fields are copied around runs. While [statusDirty], [status] is completed
-/// from [mac] and [macOr]. Flag slot k is k + 1 pairs old; [flagNone] marks
-/// empty slots. Results at least four pairs old are applied, not queued.
+/// VF registers, the accumulator, packed VI registers and 64-bit readiness
+/// cycles are shared views. Other pipeline fields are copied around compiled
+/// runs through [Vu.exportPipeline] and [Vu.importPipeline].
+///
+/// While [statusDirty] is set, [status] still precedes the recent MAC
+/// results; its current value also uses [mac] and their accumulated OR in
+/// [macOr]. Flag slot k holds the result from k + 1 pairs before the next
+/// pair. [flagNone] marks empty slots. Results at least four pairs old are
+/// applied instead of queued.
 abstract final class VuCtx {
   static const vf = JitCtx.user;
   static const acc = vf + 128;

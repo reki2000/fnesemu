@@ -674,9 +674,10 @@ class Gs {
 
   // ---- the stop at SIGNAL ----
 
-  /// A second SIGNAL while CSR.SIGNAL is set stops execution until cleared.
-  /// Queued (kind, register, data) triples from [_heldNext] replay in order.
-  /// Hardware backpressures paths instead, so transfer timing differs.
+  /// A second SIGNAL while CSR.SIGNAL is set stops GS execution until the CPU
+  /// clears it. Writes from [_heldNext] are held as triples containing the
+  /// kind, register and data, then replayed in order. Hardware instead stops
+  /// taking path data, so the transfer timing differs.
   var _held = Int64List(3 * 256);
   int _heldNext = 0, _heldEnd = 0;
   final _resumeWords = Uint32List(1024);

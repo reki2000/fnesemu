@@ -3,10 +3,13 @@
 // copy.
 
 const pspGeComputeShader = r'''
-// Resident 2 MiB video memory; the pixel pipeline follows PspGeRaster. Raster
-// workgroups cover 16x16 tiles in primitive order, two horizontal pixels per
-// thread with color/depth kept in registers. Block transfers use one
-// destination word per thread. Constants match ge_compute.dart.
+// The shader keeps 2 MiB of video memory in a storage buffer and follows the
+// PspGeRaster pixel pipeline. Its constants match ge_compute.dart.
+//
+// The raster entry point processes host-binned primitives in order within
+// 16x16 tiles. Each thread keeps the color and depth of two horizontal pixels
+// in registers. The copy entry point transfers one destination word per
+// thread into video memory.
 
 const PRIM_WORDS = 36u;
 const V0 = 6u;

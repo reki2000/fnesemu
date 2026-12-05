@@ -18,9 +18,12 @@ import 'sdd1.dart';
 import 'spc7110.dart';
 import 'superfx.dart';
 
-/// 24-bit memory/register bus. Programmable I/O is stubbed; manual pad reads
-/// cover only pad 1. PPU, DMA and audio registers are delegated; NMI,
-/// automatic pad reads, timer IRQs and multiply/divide are handled here.
+/// The 24-bit bus maps work RAM, LoROM or HiROM, and SRAM. PPU registers at
+/// $2100 through $213F, DMA registers at $4300 through $437F and triggers
+/// $420B and $420C, and audio registers at $2140 through $2143 are delegated.
+/// The bus handles NMI, automatic joypad reads, manual pad 1 reads at $4016,
+/// horizontal and vertical timer IRQs, and multiplication and division.
+/// Programmable I/O remains a scratch stub.
 class Bus implements CpuBus {
   @override
   late final Cpu cpu;

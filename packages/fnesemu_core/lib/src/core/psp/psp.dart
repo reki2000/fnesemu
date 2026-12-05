@@ -26,11 +26,12 @@ import 'psp_jit.dart';
 
 final _log = DebugLog('psp');
 
-/// MIPS32r2 core with 32 MiB RAM, 480x272 output and an HLE kernel for
-/// ELF/PBP. Mounted discs expose ISO 9660 files and boot the disc executable
-/// when none is set. Backup storage persists the writable file tree; graphics
-/// use software or a compute sink, with mixed audio and approximate VFPU
-/// arithmetic.
+/// The core runs ELF and PBP executables with a MIPS32r2 processor, 32 MiB of
+/// memory, a 480 by 272 display and an HLE kernel. Mounted discs expose ISO
+/// 9660 files and boot their executable when none is set. The framework
+/// persists writable storage and receives mixed audio. Graphics use software
+/// rendering or a compute sink. VFPU emulation has the accuracy limits
+/// documented in its implementation.
 class Psp extends Core {
   static const _stateVersion = 9;
   static const _visibleLines = 272;

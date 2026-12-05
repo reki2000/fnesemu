@@ -4,10 +4,13 @@ import '../../util/int.dart';
 import '../../util/state.dart';
 import 'irq.dart';
 
-/// Four 16-bit timers count prescaled CPU clocks or cascaded overflows,
-/// reloading and optionally interrupting on overflow. Elapsed cycles are
-/// applied lazily at the next overflow, register access, [cyclesToOverflow]
-/// or state access, preserving eager-update timing.
+/// The four timers at 0x4000100 through 0x400010F have 16-bit counters. They
+/// count prescaled CPU cycles or the preceding timer's overflows. An overflow
+/// reloads the counter and may raise an interrupt.
+///
+/// [tick] defers elapsed cycles until a prescaled timer can overflow.
+/// Register access, [cyclesToOverflow] and state access apply pending cycles
+/// first, preserving the counter and interrupt timing of eager updates.
 class Timers {
   final Irq irq;
   Timers(this.irq);

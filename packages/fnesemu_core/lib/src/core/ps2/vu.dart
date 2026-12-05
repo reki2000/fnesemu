@@ -15,13 +15,21 @@ abstract interface class VuCompiler {
   void codeChanged();
 }
 
-/// Pairs run synchronously, one cycle each; VF hazards interlock per lane for
-/// four cycles. Upper reads precede lower writes. Q latency is 7 cycles for
-/// DIV/SQRT, 13 for RSQRT; P uses EFU latency. Q/P reads do not interlock;
-/// WAITQ/P and new operations wait. FMAC/CLIP flags are visible after four
-/// cycles; MAX/MINI/ABS/FTOI/ITOF leave flags alone. Macro results are
-/// immediate. Lower encodings are unverified; binary64 EFU rounding may
-/// differ in the last bit. T/D debug bits are unimplemented.
+/// A VU has 32 four-lane float registers, 16 integer registers, micro memory
+/// of 64-bit instruction pairs and quadword data memory. Micro programs run
+/// synchronously, one cycle per pair. VF hazards interlock each lane for four
+/// cycles, so writes to other lanes do not stall a read. Upper operands are
+/// read before the lower instruction writes.
+///
+/// DIV and SQRT update Q after seven cycles; RSQRT takes thirteen. Q reads
+/// see the old result until then. EFU updates P after each function's
+/// latency. WAITQ, WAITP and new operations of the same unit wait for pending
+/// results. FMAC and CLIP flags become visible after four cycles. MAX, MINI,
+/// ABS, FTOI and ITOF leave flags unchanged. Macro results apply immediately.
+///
+/// Lower special encodings remain unverified. EFU uses double precision and
+/// rounds to the VU format, so its last bit may differ from hardware. The T
+/// and D debug bits are not implemented.
 class Vu {
   final int index;
   final int microWords; // 32-bit words of micro memory

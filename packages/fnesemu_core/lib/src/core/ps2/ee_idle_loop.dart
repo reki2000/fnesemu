@@ -2,10 +2,11 @@ import 'dart:typed_data';
 
 import 'r5900/r5900.dart';
 
-/// Skips device-polling loops after two passes leave identical registers. The
-/// load must be side-effect-free; subsequent passes are equivalent until the
-/// device changes. [skip] stops at the next device clock and rechecks the
-/// register after devices advance.
+/// A watched loop starts with a side-effect-free device load and branches
+/// back to it after register calculations and a delay slot. Once two passes
+/// leave the same registers, later passes are equivalent until the device
+/// changes. [skip] accounts whole passes up to the next device clock, then
+/// rechecks the register after the devices advance.
 final class EeIdleLoop {
   EeIdleLoop(this.cpu)
       : _ram32 =

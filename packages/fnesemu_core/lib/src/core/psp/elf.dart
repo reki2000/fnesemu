@@ -310,10 +310,12 @@ class PspElf {
   }
 }
 
-/// MIPS ELF HI16 relocations take carry from the next LO16 in their section,
-/// independent of its register; LO16 needs no HI16 state. An unterminated
-/// HI16 run falls back to the nearest same-register LO16 after it, or before
-/// it if none follows.
+/// MIPS ELF low-half relocations use the low 16 bits of their immediate plus
+/// the target address. High halves need a low half's immediate for the carry.
+/// A run of high halves uses the following low half in its section regardless
+/// of register. If the section ends without one, pairing falls back to the
+/// nearest later low half with the same register, or the nearest earlier one
+/// if none follows.
 class _RelocState {
   /// Every half in stream order, as (is high, location, immediate,
   /// register, the value the entry adds). The register is the

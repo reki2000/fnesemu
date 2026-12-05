@@ -4,9 +4,10 @@ import '../../../util/int.dart';
 import '../../../util/state.dart';
 import '../rom/snes_file.dart';
 
-/// DSP-1 commands use high-level equations from the development manual (book
-/// II, chapter 5), including its projection geometry. Hardware lookup tables
-/// can give different low bits.
+/// DSP-1 accepts a command byte and 16-bit parameters through its data
+/// register, which also returns results. Commands use high-level equations
+/// from the development manual (book II, chapter 5), including projection
+/// geometry. Hardware lookup tables can produce different low bits.
 class Dsp1 {
   final SnesMapping mapping;
   final int romSize;

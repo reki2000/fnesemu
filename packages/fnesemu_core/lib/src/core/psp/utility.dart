@@ -4,10 +4,11 @@ import 'dart:typed_data';
 import 'memory.dart';
 import 'memstick.dart';
 
-/// Headless sceUtility save dialogs perform I/O immediately, then advance
-/// status on each poll. List selection uses the parameter block's focus;
-/// paths are under ms0:/PSP/SAVEDATA/. Layouts/modes follow SDK headers;
-/// error codes remain unverified on hardware.
+/// sceUtility save dialogs run without a screen. I/O completes when a dialog
+/// starts, and status advances on each poll. List selection follows the
+/// parameter block's focus. Results are written back to that block, and paths
+/// use `ms0:/PSP/SAVEDATA/<game name><save name>/`. Layouts and mode numbers
+/// follow SDK headers. Error codes remain unverified on hardware.
 class PspSavedataDialog {
   PspSavedataDialog(this.mem, this._stick);
 

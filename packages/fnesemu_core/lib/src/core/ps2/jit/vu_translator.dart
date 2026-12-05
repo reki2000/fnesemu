@@ -5,13 +5,23 @@ import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import '../vu.dart';
 import 'vu_context.dart';
 
-/// Pair-boundary blocks follow static branches after delay slots, with
-/// conditional side exits. Indirect branches, program ends and unsupported
-/// pairs end blocks; delayed XGKICK/end effects require the following pair.
-/// SSA holds registers/readiness/time until exit; reads wait on lanes and Q,
-/// with known-ready waits omitted. Q/flags apply lazily (see [VuCtx]). v128
-/// values keep images; binary64 results truncate back. MAX/MINI/CLIP compare
-/// ordered images. EATAN*/ESIN/EEXP and upper 0x30..0x3b fall back.
+/// VU blocks preserve [Vu.step] timing and start at a pair boundary. They
+/// follow static branches after delay slots, with a side exit for the other
+/// conditional path. Indirect branches, program ends and unsupported pairs
+/// end blocks. Delayed XGKICK and end bits require the following pair in the
+/// same block.
+///
+/// Registers, readiness cycles and time stay in IR values until exit. Each
+/// pair waits for the fields it reads and for Q, then takes one cycle. Waits
+/// can be omitted after four pairs or resolved from known cycle offsets. With
+/// [vectors], upper instructions, MOVE and CLIP use whole v128 images. Q
+/// reads select completed division results lazily. Flags stay queued until
+/// read or retired from the pipeline; [VuCtx] defines their slots between
+/// blocks.
+///
+/// Floating point images decode exactly to binary64 and truncate back. MAX,
+/// MINI and CLIP compare ordered integer images. EATANxy, EATANxz, ESIN,
+/// EATAN, EEXP and upper opcodes 0x30 through 0x3b are not translated.
 final class VuTranslator {
   static const reasonEnd = JitReason.user;
   static const defaultMaxPairs = 64;

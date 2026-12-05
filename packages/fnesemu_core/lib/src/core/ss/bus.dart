@@ -12,8 +12,12 @@ import 'vdp2.dart';
 
 final _log = DebugLog('ss.bus');
 
-/// SH-2 external bus. Backup RAM uses odd addresses; MINIT and SINIT capture
-/// the slave and master FRT respectively.
+/// The SH-2 external bus maps the 512 KiB boot ROM at 0x0000000, SMPC at
+/// 0x0100000 and 32 KiB backup RAM at 0x0180000 on odd addresses. The 1 MiB
+/// work RAM banks start at 0x0200000 and 0x6000000. MINIT at 0x1000000
+/// captures the slave FRT; SINIT at 0x1800000 captures the master. A-bus
+/// spans 0x2000000 through 0x58FFFFF. SCSP, VDP1, VDP2 and SCU start at
+/// 0x5A00000, 0x5C00000, 0x5E00000 and 0x5FE0000, respectively.
 class Bus implements SsCpuBus {
   late final Smpc smpc;
   late final Scu scu;
