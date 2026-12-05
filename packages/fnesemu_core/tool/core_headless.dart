@@ -13,6 +13,7 @@ import 'headless/ab.dart';
 import 'headless/bench.dart';
 import 'headless/options.dart';
 import 'headless/run.dart';
+import 'headless/scene.dart';
 import 'headless/serve.dart';
 import 'headless/session.dart';
 import 'headless/trace.dart';
@@ -31,6 +32,8 @@ $serveUsage
 $benchUsage
 
 $abUsage
+
+$sceneUsage
 
 $traceUsage
 
@@ -55,6 +58,8 @@ Future<void> main(List<String> args) async {
         await bench(rest);
       case "ab":
         await ab(rest);
+      case "scene":
+        await scene(rest);
       case "trace":
         await trace(rest);
       case "buttons":

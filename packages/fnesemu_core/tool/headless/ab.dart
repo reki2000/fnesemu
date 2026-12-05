@@ -5,9 +5,9 @@ import 'benchmark_lock.dart';
 import 'options.dart';
 
 const abUsage = """
-ab A B [options] -- <bench arguments>: times two builds of this runner on one
-  scene. It runs `A bench ...` and `B bench ...` in the order A B B A for each
-  round, holding the benchmark lock for the whole comparison, and prints one
+ab A B [options] -- <command>: times two builds of this runner on one scene
+  of `scene` or `bench`. It runs `A <command>` and `B <command>` in the order
+  A B B A for each round, holding the benchmark lock for the whole comparison, and prints one
   JSON line per run and a summary line with the mean fps of each build, the
   change from A to B and whether the image hashes (with --checksum) are equal.
   --rounds N         ABBA rounds (default: 1)
@@ -17,14 +17,17 @@ ab A B [options] -- <bench arguments>: times two builds of this runner on one
 
 Future<void> ab(List<String> args) async {
   final split = args.indexOf("--");
-  if (split < 0) throw UsageError("ab needs -- before the bench arguments");
+  if (split < 0) throw UsageError("ab needs -- before the command");
   final o = Options.parse(args.sublist(0, split),
       valued: {"--rounds", "--lock"}, flags: {"--no-lock"});
   if (o.positional.length != 2) throw UsageError("ab takes two runners");
   final rounds = o.integer("--rounds", 1);
   if (rounds <= 0) throw UsageError("--rounds takes a positive number");
   final runners = {"A": o.positional[0], "B": o.positional[1]};
-  final benchArgs = ["bench", ...args.sublist(split + 1)];
+  final benchArgs = args.sublist(split + 1);
+  if (!const ["scene", "bench"].contains(benchArgs.firstOrNull)) {
+    throw UsageError("ab times scene or bench");
+  }
 
   final lock = o.flag("--no-lock")
       ? null
@@ -45,8 +48,9 @@ Future<void> ab(List<String> args) async {
         }
         final result = jsonDecode(lines.last) as Map<String, dynamic>;
         fps[build]!.add((result["fps"] as num).toDouble());
-        if (result["imageHash"] case final String hash)
+        if (result["imageHash"] case final String hash) {
           hashes[build]!.add(hash);
+        }
         stdout.writeln(jsonEncode({"build": build, "round": r, ...result}));
       }
     }

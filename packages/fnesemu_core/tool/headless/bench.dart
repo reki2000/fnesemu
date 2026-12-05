@@ -85,7 +85,7 @@ Future<void> bench(List<String> args) async {
   final every = o.integer("--every", 300);
   final outDir = o["--out"];
   final checksum = o.flag("--checksum");
-  final motion = o.flag("--motion") ? _Motion() : null;
+  final motion = o.flag("--motion") ? Motion() : null;
   final hashes = o["--hashes"] == null ? null : StringBuffer();
   if (measure <= 0 || repetitions <= 0 || warmup < 0) {
     throw UsageError("--measure and --repetitions take positive numbers");
@@ -130,12 +130,12 @@ Future<void> bench(List<String> args) async {
     throw UsageError('--profile-exits requires native JIT');
   }
   if (outDir != null) Directory(outDir).createSync(recursive: true);
-  var imageHash = _fnvBasis, audioHash = _fnvBasis;
+  var imageHash = fnvBasis, audioHash = fnvBasis;
   if (checksum) {
     core.onAudio((buf) {
       if (outDir != null) s.record(buf);
       for (final v in buf.buffer) {
-        audioHash = _fnv(audioHash, (v.clamp(-1.0, 1.0) * 32767).round());
+        audioHash = fnv(audioHash, (v.clamp(-1.0, 1.0) * 32767).round());
       }
     });
   }
@@ -218,8 +218,8 @@ Future<void> bench(List<String> args) async {
 
       if (timed && image != null) motion?.add(image.buffer);
       if (image != null && (checksum || hashes != null)) {
-        final h = _hashImage(image);
-        imageHash = _fnv(imageHash, h);
+        final h = hashImage(image);
+        imageHash = fnv(imageHash, h);
         hashes?.writeln("${s.frame} ${h.toRadixString(16)}");
       }
       if (image != null && outDir != null && s.frame % every == 0) {
@@ -315,14 +315,15 @@ Future<void> bench(List<String> args) async {
   }
 }
 
-const _fnvBasis = 0x811c9dc5;
+/// fnv-1a of 32-bit words: the image and audio hashes of bench and scene
+const fnvBasis = 0x811c9dc5;
 
-int _fnv(int h, int v) => ((h ^ (v & 0xffffffff)) * 0x01000193) & 0xffffffff;
+int fnv(int h, int v) => ((h ^ (v & 0xffffffff)) * 0x01000193) & 0xffffffff;
 
-int _hashImage(ImageBuffer image) {
-  var h = _fnvBasis;
+int hashImage(ImageBuffer image) {
+  var h = fnvBasis;
   for (final p in image.buffer) {
-    h = _fnv(h, p);
+    h = fnv(h, p);
   }
   return h;
 }
@@ -378,8 +379,8 @@ Map<String, Object?> _blockStats(List<JitRuntime> runtimes, int nativeCycles) {
   };
 }
 
-/// the picture changes of a timed block
-class _Motion {
+/// the picture changes of a timed block, for --motion of bench and scene
+class Motion {
   Uint32List? _first, _last;
   double _sum = 0;
   int _pairs = 0;
