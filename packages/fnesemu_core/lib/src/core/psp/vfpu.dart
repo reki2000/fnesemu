@@ -3,20 +3,10 @@ import 'dart:typed_data';
 
 import 'allegrex.dart';
 
-/// The multimedia coprocessor: 128 single-precision registers arranged
-/// as eight 4x4 matrices, vector operations of one to four lanes with
-/// operand prefixes, matrix operations and a random generator.
-///
-/// A register operand is seven bits: bits 4-2 select the matrix, bits
-/// 1-0 and 6-5 locate the anchor element, and bit 5 also selects the
-/// orientation of a vector: clear enumerates a column (rows increase),
-/// set enumerates a row (columns increase). Pairs start at element 0 or
-/// 2 of their row or column, triples and quads at element 0.
-///
-/// The arithmetic follows the hardware float rules as far as the test
-/// programs pin them down: denormal inputs and results are flushed to
-/// zero, and the transcendental operations use double-precision
-/// approximations whose results are rounded to single precision.
+/// VFPU: 128 registers in eight 4x4 matrices; vectors have one to four lanes.
+/// Operand bits 4..2 select the matrix, bits 1..0 the row/column, bit 5 its
+/// orientation and bit 6 its start (see [_elems]). Denormal inputs/results
+/// flush to zero; transcendental binary64 approximations round to binary32.
 extension PspVfpuExec on Allegrex {
   // A float view of a word list: on the Web this is much faster than a
   // ByteData or a word view of a float list.
@@ -77,14 +67,10 @@ extension PspVfpuExec on Allegrex {
         : base + line * 4 + start + i;
   }
 
-  /// The storage indices of a vector operand's lanes, in lane order.
-  ///
-  /// The operand names an anchor element by its matrix, its row (bits
-  /// 6-5) and its column (bits 1-0); bit 5 also gives the direction,
-  /// down a column when clear and along a row when set. A vector's
-  /// bits 1-0 name the column it runs down, or the row it runs along.
-  /// Bit 6 places its first lane: a pair starts at lane 0 or 2, a
-  /// triple at lane 0 or 1, and a quad at lane 0.
+  /// Vector bits 4..2 select the matrix; bits 1..0 select a column (bit 5
+  /// clear) or row (bit 5 set). Bit 6 chooses start 0/2 for pairs, 0/1 for
+  /// triples; quads start at 0. Scalars use bits 6..5 for the row, 1..0 for
+  /// the column.
   static List<int> _elems(int operand, int count) {
     final matrix = (operand >> 2) & 7;
     final base = matrix * 16;
@@ -136,23 +122,12 @@ extension PspVfpuExec on Allegrex {
       ? 0.0
       : (raw ? _floatOf(v[at]) : _clean(_floatOf(v[at])));
 
-  /// Reads the four lanes of [operand]'s vector through a source
-  /// prefix: swizzle or constant selection, absolute value, negation.
-  /// The view covers the vector's own lanes (per [size]); positions
-  /// past its end read as zero. Unless [raw] is set, denormal values
-  /// are flushed to zero on the way in, as the arithmetic operations
-  /// do.
-  ///
-  /// With [pipes] set (the computational operations), quirks of the
-  /// prefix unit apply. A used lane before the last whose field
-  /// names a register lane past the size makes that result lane come
-  /// out as zero (both modes). With pipes == 2 (the reciprocal and
-  /// transcendental operations and vdiv), the last lane is governed
-  /// by the prefix's first field rather than its own: a constant
-  /// there supplies the value, a swizzle of zero applies the field's
-  /// absolute value and negation to the raw last lane, and any other
-  /// swizzle makes the lane zero (as a value for the second source,
-  /// as a written zero for the first).
+  /// Reads lanes (zero outside [size]) through swizzle/constants, abs and
+  /// negation; denormals flush unless [raw]. With [pipes], out-of-range
+  /// swizzles force used result lanes to zero. For pipes == 2, lanes before
+  /// the last bypass the prefix; the last uses field 0: a constant, the raw
+  /// last lane with abs/negation for swizzle 0, or zero. That zero is a value
+  /// for [second], otherwise a forced output zero.
   List<double> _readSource(int operand, int prefix,
       [int size = 4,
       bool raw = false,

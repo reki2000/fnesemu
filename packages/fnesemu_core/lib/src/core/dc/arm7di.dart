@@ -6,16 +6,10 @@ import '../../state.dart';
 import '../../util/int.dart';
 import 'fault.dart';
 
-/// ARM7DI core (the DC's AICA sound CPU): the ARM7DI embedding of the
-/// shared ARM7 engine, based on ARM7DI Data Sheet DDI 0027D.
-///
-/// The embedding keeps everything ARM7DI-specific: no Thumb and no
-/// ARMv4 extensions (the engine faults those encodings in strict mode),
-/// the strict reserved/prohibited encoding checks, the early
-/// termination multiply timing and the other tuned cycle costs, the
-/// direct sound-RAM fast path, the interrupt levels AICA drives, and
-/// the save-state format. Cycle totals assume one clock for each
-/// S/N/I cycle and no external waits.
+/// ARM7DI embedding of the shared ARM7 engine (DDI 0027D). Strict mode
+/// rejects Thumb, ARMv4 extensions and reserved encodings. Multiply uses
+/// early termination; S/N/I cycles each cost one clock with no external
+/// waits. Sound RAM, interrupt levels and state are local.
 class DcArm7di extends Arm7Core {
   /// [memory] is accessed directly; other addresses go through [read]
   /// and [write].

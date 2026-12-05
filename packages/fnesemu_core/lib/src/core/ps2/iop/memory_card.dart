@@ -2,18 +2,11 @@ import 'dart:typed_data';
 
 import '../state.dart';
 
-/// An 8MB memory card on SIO2.
-///
-/// The card holds 16384 pages of 512 data bytes and 16 spare (ECC) bytes,
-/// erased in blocks of 16 pages. A command is 0x81, the command byte and
-/// its parameters; the reply has one byte for every byte sent. Short
-/// replies end with 0x2b and the terminator byte. The layouts follow the
-/// ps2tek memory card page and the buffer checks of the open PS2 SDK card
-/// drivers.
-///
-/// The MagicGate authentication (command 0xf0 and its subcommands) is
-/// answered with acknowledgements and zero data. The card drivers only
-/// check the replies of the mechacon, which accepts any data here.
+/// SIO2 card: 16384 pages of 512 data + 16 ECC bytes, erased 16 pages at a
+/// time. Commands start with 0x81; replies have one byte per byte sent and
+/// short replies end with 0x2b and the terminator. Authentication command
+/// 0xf0 returns acknowledgements/zeros; the mechacon accepts the data
+/// unchecked.
 class Ps2MemoryCard {
   static const pageSize = 512, spareSize = 16, pagesPerBlock = 16;
   static const pages = 16384;

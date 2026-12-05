@@ -2,18 +2,10 @@ import '../../../pad_button.dart';
 import '../../../pad_source.dart';
 import '../state.dart';
 
-/// A DualShock 2 on port 1.
-///
-/// A command is `01 cmd 00` followed by its parameters. The reply is 0xff,
-/// the mode byte, 0x5a and the data, one byte for every byte sent. The mode
-/// byte is 0x41 in the digital mode, 0x73 in the analog mode, 0x79 when the
-/// poll carries the pressure bytes, and 0xf3 in the configuration mode. Only
-/// 0x42 (poll) and 0x43 (configuration mode) work outside the
-/// configuration mode.
-///
-/// The replies follow the ps2tek pages on the controller commands. The
-/// replies of 0x40, 0x41 and 0x4f, and the response mask that 0x4f sets,
-/// are not described there and are unverified.
+/// Port-1 controller: `01 cmd 00`; reply `ff mode 5a data`, byte for byte.
+/// Modes: digital 0x41, analog 0x73, pressure 0x79, configuration 0xf3.
+/// Outside configuration mode only poll (0x42) and configure (0x43) work.
+/// Replies to 0x40/0x41/0x4f and the 0x4f response mask remain unverified.
 class Ps2Pad {
   // (button, bit in the 16-bit status word, index of its pressure byte)
   static const _buttons = [

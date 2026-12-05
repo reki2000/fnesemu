@@ -1,30 +1,10 @@
-// The compute GE: takes the draws of a PspGe after its vertex stage, and
-// rasterizes them with the program in ge_compute_shader.dart on the GPU of
-// a ComputeSink, where the video memory stays resident.
-//
-// Work: the draws are recorded, not sent one by one. The draws with the
-// same frame and depth buffers form a batch, binned into 16x16 tiles on the
-// host, and a batch is one dispatch in which each thread owns two pixels
-// and runs the draws of its tile in order. A submit sends the recorded
-// batches at once. It happens at the end of a frame, when the buffers are
-// full, and when the CPU needs the video memory.
-//
-// Memory: while attached, the GPU owns the video memory. Each 4 KiB page
-// is in one of three states: synced (both copies equal), GPU newer (a
-// recorded draw writes it) or CPU dirty (the CPU wrote it since the last
-// submit). A CPU access to a GPU newer page reads all such pages back
-// first, which is the only wait. A CPU write to a synced page submits the
-// recorded work first, so that it sees the page as it was, and the page is
-// uploaded at the next submit. The JIT maps the pages to match: synced
-// pages for reads, CPU dirty pages for both, GPU newer pages not at all.
-//
-// Textures in main memory are copied into the submit with the draw, once
-// per submit while their bytes stay the same. Textures in video memory are
-// read on the GPU; a batch closes when a draw reads a page that the batch
-// writes, or writes a page that the batch reads.
-//
-// Display: at the end of each frame the frame buffer is copied without
-// waiting, and the picture of the previous frame is shown, one frame late.
+// GPU-resident video memory; host-binned 16x16 batches preserve draw order
+// and close on buffer changes or texture read/write page hazards. Each 4 KiB
+// page is synced, GPU newer or CPU dirty. CPU accesses to GPU-newer pages
+// read them all back; writes to synced pages submit before dirtying. JIT maps
+// synced pages read-only, dirty pages read/write and newer pages unmapped.
+// Main-RAM textures copy once per submit while unchanged; video textures stay
+// resident. Display copies asynchronously with one-frame lag.
 import 'dart:typed_data';
 
 import '../../compute_sink.dart';

@@ -4,25 +4,11 @@ import '../../media_decoder.dart';
 import '../../util/state.dart';
 import 'memory.dart';
 
-/// The movie player library (sceMpeg) without a picture or sound decoder.
-///
-/// The guest streams a PSMF movie into a ring buffer of 2048-byte packets.
-/// Each packet is an MPEG program stream pack with PES packets: video
-/// (stream 0xe0), ATRAC audio (private stream 0xbd), and others such as a
-/// system header and padding. This class follows the time stamps of the
-/// stream so the movie plays for its own length and ends when the data
-/// ends. A video access unit runs from an access unit delimiter (H.264 NAL
-/// unit type 9) of the video elementary stream to the next one; it takes
-/// the time stamp of its PES packet when it is the first unit there, and
-/// otherwise the previous one plus a frame at 29.97 Hz. An audio access
-/// unit is one ATRAC3plus frame (2048 samples at 44100 Hz) of the audio
-/// stream and advances the audio clock by its length. With a [decoder]
-/// that supports the codecs, decoding writes the pictures and the samples;
-/// otherwise it writes a black picture and silence.
-///
-/// The ring buffer lives in guest memory with the SDK layout: the packet
-/// count, the read and write packet indexes, the free packet count, the
-/// packet size, the data address, the read callback and its argument.
+/// PSMF uses a guest ring of 2048-byte program-stream packets. H.264 access
+/// units span type-9 delimiters: use the first unit's PES timestamp, then
+/// 29.97 Hz increments. ATRAC3plus audio advances by 2048/44100 seconds. A
+/// supporting [decoder] emits pictures/audio; otherwise output is black and
+/// silent. Ring metadata follows the SDK packet/callback layout.
 class PspMpeg {
   final PspMemory mem;
   PspMpeg(this.mem);

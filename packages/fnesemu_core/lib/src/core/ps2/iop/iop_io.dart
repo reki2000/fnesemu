@@ -18,15 +18,11 @@ class IopDmaChannel {
   int madr = 0, bcr = 0, chcr = 0, tadr = 0;
 }
 
-/// The IOP internal registers: interrupt controller, DMA controller, timers
-/// and the SIF mailbox, and the devices on the IOP bus. Other addresses read
-/// back what was written.
-///
-/// DMA interrupts follow ps2tek. A channel flag rises only when its mask bit is set, and DICR.31 is DICR.15 or DICR.23 with any flag of DICR or DICR2. An IRQ tag of the SIF channels sets their DICR2 flag when bit 9 or 10 of DICR2 is set, whatever the mask. DMACEN disables every channel, and DMACINTEN disables the channel interrupts (bit 0 clear) or IRQ 3 (bit 1 set). Their reset values are not documented; they start enabled. DPCR starts at 0x07777777.
-///
-/// Timers follow ps2tek: an interrupt needs mode bit 10, which a non-repeating timer clears when it interrupts and a repeating one in LEVL mode toggles. Bit 8 selects the 13.5 MHz pixel clock for timer 0 and the horizontal blank for timers 1 and 3. Timer 2 divides by 8, and timers 4 and 5 by 8, 16 or 256. The gates (mode bits 0-2) are not implemented.
-///
-/// Uncertain details (to be checked against hardware tests): the SIF packet tags.
+/// IOP register map; unhandled addresses retain writes (see ps2tek). DMA
+/// flags need masks; SIF IRQ tags use DICR2.9/10 regardless of masks.
+/// DMACEN/DMACINTEN reset states are unknown; both start enabled. Timer IRQ
+/// bit 10 clears on one-shot and toggles on repeating LEVL. Timer gates are
+/// absent; SIF packet tags remain unverified.
 class IopIo implements IopPort {
   static const _channelCount = 14;
   static const _start = 1 << 24;

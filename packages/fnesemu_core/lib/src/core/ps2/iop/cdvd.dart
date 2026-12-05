@@ -4,15 +4,11 @@ import 'dart:typed_data';
 import '../../../cdrom_drive.dart';
 import '../state.dart';
 
-/// The CDVD drive controller registers as seen by the IOP (0x1f402000..).
-///
-/// N commands run asynchronously and signal completion through I_STAT and
-/// the CDVD interrupt. S commands answer through a result FIFO. Register
-/// layouts follow public hardware documentation. The BIOS handshake that precedes a disc boot is not fully known. The format of a sector delivered by ReadCd for block sizes other than 2048 is a guess.
-///
-/// Timing follows ps2tek. A sector takes IOP_CLOCK * block size / read speed, with 24 * 153600 bytes per second for a CD and 4 * 1382400 for a DVD. A seek from a stopped drive spins it up in 333 ms. Otherwise a seek shorter than 4371 sectors on a CD or 14764 on a DVD takes 30 ms and a longer one 100 ms. The drive reads through a gap whose sectors pass in less time than a fast seek; ps2tek does not give this bound. Stop takes 166 ms and stops the drive.
-///
-/// The sticky drive status ORs every drive status since S command 5 copied the current one. The battery-backed RTC follows the host clock; S command 9 adjusts its offset.
+/// N commands complete asynchronously via I_STAT/IRQ; S commands use a FIFO.
+/// Boot handshakes and non-2048-byte ReadCd layouts remain uncertain. Timing
+/// follows ps2tek rates/seek delays; the read-through gap cutoff is
+/// unverified. Sticky status ORs statuses since S5 copied the current one;
+/// RTC follows the host clock with an S9-set offset.
 class Cdvd {
   static const base = 0x1f402000, end = 0x1f402040;
 
@@ -331,15 +327,10 @@ class Cdvd {
     _wait = 0;
   }
 
-  /// Fills the disc key from [discId].
-  ///
-  /// The real drive reads the key from the disc. Its encoding is not
-  /// documented, so this produces the bytes that the BIOS browser decodes
-  /// back into the game ID: four 7-bit letters packed from bit 7 of byte 0
-  /// to bit 2 of byte 4, and a 17-bit number made of byte 4 bits 3-7 (bits
-  /// 0-4), byte 14 bits 3-7 (bits 5-9) and byte 0 bits 0-6 (bits 10-16). The
-  /// browser compares the ID with the BOOT2 file name before it starts the
-  /// game.
+  /// Synthesizes the undocumented disc key for the BIOS BOOT2 ID check. Four
+  /// 7-bit letters occupy byte 0 bit 7 through byte 4 bit 2. The 17-bit
+  /// number takes bits 0-4 from byte 4[7:3], bits 5-9 from byte 14[7:3], and
+  /// bits 10-16 from byte 0[6:0].
   void _readKey() {
     _keyBytes.fillRange(0, _keyBytes.length, 0);
     _keyValid = 0;

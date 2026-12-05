@@ -7,17 +7,10 @@ import 'mapper.dart';
 import 'mirror.dart';
 import 'mmc5_apu.dart';
 
-// MMC5 (iNES mapper 5)
-// https://www.nesdev.org/wiki/MMC5
-//
-// implemented: 4 PRG modes with PRG RAM mapping, 4 CHR modes with separate
-// sprite/background sets (8x16 sprites), 4 way nametable mapping (CIRAM,
-// ExRAM, fill mode), ExRAM modes 0-3 including the extended attributes,
-// scanline IRQ, multiplier, vertical split screen and expansion audio.
-//
-// the scanline detection watches the nametable fetches of the ppu (3 reads of
-// the same address in a row), the ppu model adds the 2 dummy reads at dots
-// 337-340 for it.
+// MMC5 (iNES mapper 5): https://www.nesdev.org/wiki/MMC5 Sprite/background
+// CHR sets are separate for 8x16 sprites. Scanline detection needs three
+// identical nametable reads; the PPU adds the two dummy reads at dots 337-340
+// for this.
 class MapperMmc5 extends Mapper {
   // chr 1k banks / prg 8k banks
   @override

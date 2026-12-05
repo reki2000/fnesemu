@@ -14,16 +14,10 @@ class BgRegs {
   int vofs = 0; // 10-bit vertical scroll
 }
 
-/// SNES PPU: VRAM/CGRAM/OAM plus the $2100-$213F register file.
-///
-/// BG modes 0, 1, 2, 3, 4 and 7 render (2bpp/4bpp/8bpp tiles, offset-per-tile
-/// for 2/4, mode7 rotation/scaling for BG1 only - no EXTBG) plus OBJ
-/// (sprites), fed via DMA/HDMA (see dma.dart) at practical speed. Windows,
-/// color math, and horizontal mosaic apply to modes 0-4 (not mode7's
-/// dedicated renderer yet). Modes 5/6 (hi-res, 512px wide) render BG1/BG2
-/// only, at 512px width (see [width]/[widthNormal]); OBJ and mode7 stay
-/// at normal 256px width for all modes, matching real hardware. Vertical
-/// mosaic and direct-color mode are not implemented.
+/// Modes 0-4/7 render low-resolution BG/OBJ; modes 5/6 render BG1/BG2 at
+/// 512px while OBJ and mode7 stay at 256px. Windows, color math and
+/// horizontal mosaic apply to modes 0-4, not mode7. EXTBG, vertical mosaic
+/// and direct color are unimplemented.
 class Ppu {
   static const widthNormal = 256;
   static const widthHires = 512;

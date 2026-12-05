@@ -9,17 +9,10 @@ import '../vu.dart';
 import 'r5900_translator.dart';
 import 'vu_jit.dart';
 
-/// Runs EE code compiled by [R5900Translator].
-///
-/// Compiled blocks share main memory and the general registers with the
-/// interpreter. Main memory is mapped at 0 with the top three address bits
-/// masked off, so the unmapped kernel segments and the user addresses below
-/// 0x20000000 reach it; [R5900Translator] lets only those through. The
-/// adapter runs compiled code only while the TLB maps the user addresses
-/// one to one ([Tlb.userIdentity]). The scratchpad is shared as well and
-/// mapped at [R5900Translator.scratchAlias]. Accesses outside main memory
-/// and the scratchpad, such as the device registers, exit to the
-/// interpreter.
+/// Compiled EE code shares RAM/registers and scratchpad with the interpreter.
+/// RAM masks the top three address bits; scratchpad uses
+/// [R5900Translator.scratchAlias]. Device accesses use the interpreter. Entry
+/// requires identity-mapped user addresses ([Tlb.userIdentity]).
 final class Ps2Jit extends JitAdapter {
   late final diagnostics =
       JitDiagnostics(rt, instructionBytes: 4, byteOrder: Endian.little)

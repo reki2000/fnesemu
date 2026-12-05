@@ -5,40 +5,13 @@ import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import '../vu.dart';
 import 'vu_context.dart';
 
-/// Translates VU micro code into IR blocks, pair by pair, with the timing
-/// of the interpreter ([Vu.step]).
-///
-/// A block starts at a pair boundary (see [Vu.atPairBoundary]). It can
-/// follow static branches after their delay slots, with a side exit for
-/// the other path of a conditional branch. It ends at an indirect branch,
-/// at the end of a program, or before a pair it cannot include. A pair
-/// whose XGKICK or end bit takes effect after the next pair is translated
-/// only together with that pair.
-///
-/// The VF registers, the accumulator, the VI registers and the ready
-/// cycles are kept in values while a block runs and written back at its
-/// end. The cycle counter is a value too: each pair waits for the ready
-/// cycles of the fields it reads and for Q, as [Vu.decodeStall] lists
-/// them, and then takes one cycle. A wait is left out when the value was
-/// written four or more pairs before, as it is ready by then, and decided
-/// while translating when both cycles are the same value plus constants.
-///
-/// With [vectors], the upper instructions, MOVE and CLIP work on whole
-/// registers in v128 values, with the operations of the IR for register
-/// images ([IrOp.vuDecode], [IrOp.vuEncode] and the others).
-///
-/// Q and the flags are applied lazily. A read of Q selects the result of a
-/// pending division when its cycle has come. The flag results stay in a
-/// list until a flag instruction reads them or they leave the pipeline;
-/// see [VuCtx] for their slots between blocks.
-///
-/// Floating point values are kept as register images and evaluated as in
-/// the interpreter: decoded exactly to binary64, computed there and
-/// truncated back ([_decode], [_encode]). MAX, MINI and CLIP compare the
-/// images as integers ordered like their values.
-///
-/// Not translated: EATANxy, EATANxz, ESIN, EATAN and EEXP, and the upper
-/// opcodes 0x30 to 0x3b.
+/// Pair-boundary blocks follow static branches after delay slots, with
+/// conditional side exits. Indirect branches, program ends and unsupported
+/// pairs end blocks; delayed XGKICK/end effects require the following pair.
+/// SSA holds registers/readiness/time until exit; reads wait on lanes and Q,
+/// with known-ready waits omitted. Q/flags apply lazily (see [VuCtx]). v128
+/// values keep images; binary64 results truncate back. MAX/MINI/CLIP compare
+/// ordered images. EATAN*/ESIN/EEXP and upper 0x30..0x3b fall back.
 final class VuTranslator {
   static const reasonEnd = JitReason.user;
   static const defaultMaxPairs = 64;

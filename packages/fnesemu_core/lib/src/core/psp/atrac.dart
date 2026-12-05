@@ -4,32 +4,12 @@ import '../../media_decoder.dart';
 import '../../util/state.dart';
 import 'memory.dart';
 
-/// The ATRAC player of the system software (sceAtrac3plus) for a guest
-/// that hands it a whole RIFF WAVE file in memory.
-///
-/// The file has a format chunk (the codec, the channels, the sample rate
-/// and the frame size as the block alignment), a fact chunk (the number of
-/// samples, then the samples the decoded stream has before the first
-/// one), an optional sample chunk with a loop, and the data chunk of
-/// frames. ATRAC3plus frames hold 2048 samples per channel and ATRAC3
-/// frames 1024. A decode call returns the samples of one frame from the
-/// play position as 16-bit stereo, cut at the loop end or the end of the
-/// file; a mono file is played on both channels. Looping goes back to the
-/// loop start while the loop count is not zero (-1 loops forever).
-///
-/// Frames decode through the [decoder], ATRAC3 with the extension of the
-/// format chunk as its codec data; without a decoder for the codec the
-/// samples are silence.
-///
-/// A streaming setup (the halfway buffer calls) gives only the start of
-/// the file, in a buffer the guest then refills with the rest. The player
-/// copies each part it receives into a whole copy of the file, so the
-/// buffer is free again at once: the stream info asks for the next bytes
-/// of the file at the write position, which moves through the buffer and
-/// wraps at its end. Frames that have not arrived yet play as silence.
-///
-/// The error codes follow the public SDK lists; they are not verified on
-/// hardware.
+/// RIFF ATRAC playback: 1024 samples/frame for ATRAC3, 2048 for ATRAC3plus.
+/// Decodes 16-bit stereo, duplicating mono; fact/loop metadata trims samples,
+/// and loop count -1 repeats forever. ATRAC3 uses fmt extension codec data.
+/// Streaming parts are copied into a whole-file buffer, freeing guest space
+/// immediately; write positions wrap. Missing frames or codecs yield silence.
+/// SDK error codes remain unverified on hardware.
 class PspAtrac {
   PspAtrac(this.mem);
 

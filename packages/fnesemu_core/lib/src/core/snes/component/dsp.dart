@@ -31,16 +31,10 @@ class Voice {
   int envTick = 0; // sub-counter toward the next envelope rate step
 }
 
-/// S-DSP: 8 BRR-sample voices with ADSR/GAIN envelopes, mixed to stereo.
-///
-/// implemented: BRR decode, ADSR envelope (attack/decay/sustain/release)
-/// and direct GAIN, pitch with linear interpolation between samples (real
-/// hardware uses a 4-tap Gaussian filter - documented simplification),
-/// per-voice L/R volume, main volume, KON/KOFF, ENDX, noise generator
-/// (NON), and a simplified echo (delay + feedback, no FIR filter - real
-/// hardware applies an 8-tap FIR to the echo input before writing it to
-/// the buffer; here the raw mix is written directly).
-/// NOT implemented: pitch modulation (PMON), the FIR filter coefficients.
+/// Eight BRR voices with ADSR/GAIN, stereo mixing, noise and simplified echo.
+/// Pitch uses linear interpolation instead of a 4-tap Gaussian filter. Echo
+/// writes the raw mix without the hardware's 8-tap FIR; FIR coefficients and
+/// pitch modulation (PMON) are unimplemented.
 class Dsp {
   late final Spc700 spc; // set by Spc700's constructor
 

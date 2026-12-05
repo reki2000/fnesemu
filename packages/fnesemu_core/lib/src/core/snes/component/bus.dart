@@ -18,14 +18,9 @@ import 'sdd1.dart';
 import 'spc7110.dart';
 import 'superfx.dart';
 
-/// 24-bit address bus for the SNES.
-///
-/// WRAM + ROM (LoROM/HiROM) + SRAM are functional. $2100-$213F routes to the
-/// PPU's register file (see ppu.dart), $4300-$437F + $420B/$420C route to
-/// the DMA/HDMA controller (see dma.dart), and $2140-2143 route to the
-/// audio unit (see apu.dart). $4200-$42FF models NMI, the DMA triggers,
-/// auto-joypad 1, the manual read of pad 1 ($4016), H/V timer IRQ, and the
-/// multiply/divide unit; programmable I/O is still a scratch stub.
+/// 24-bit memory/register bus. Programmable I/O is stubbed; manual pad reads
+/// cover only pad 1. PPU, DMA and audio registers are delegated; NMI,
+/// automatic pad reads, timer IRQs and multiply/divide are handled here.
 class Bus implements CpuBus {
   @override
   late final Cpu cpu;

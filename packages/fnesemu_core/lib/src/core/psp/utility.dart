@@ -4,19 +4,10 @@ import 'dart:typed_data';
 import 'memory.dart';
 import 'memstick.dart';
 
-/// The save data dialog of sceUtility, without a screen of its own.
-///
-/// The game fills a parameter block and starts the dialog; the dialog
-/// reads or writes `ms0:/PSP/SAVEDATA/<game name><save name>/` and reports
-/// its result in the block. The work runs at once when the dialog starts,
-/// and the status then steps through the dialog states on each status
-/// call, the way a dialog the player confirms at once would. Where the
-/// player would pick an entry from a list, the dialog takes the entry the
-/// block's focus names.
-///
-/// The offsets of the parameter block and the mode numbers follow the
-/// public SDK headers. The error codes are as recalled from the public SDK
-/// error list, not checked against hardware.
+/// Headless sceUtility save dialogs perform I/O immediately, then advance
+/// status on each poll. List selection uses the parameter block's focus;
+/// paths are under ms0:/PSP/SAVEDATA/. Layouts/modes follow SDK headers;
+/// error codes remain unverified on hardware.
 class PspSavedataDialog {
   PspSavedataDialog(this.mem, this._stick);
 

@@ -2,22 +2,10 @@
 // local memory in a storage buffer. Edit it here; there is no other copy.
 
 const gsComputeShader = r'''
-// A compute GS: the 4 MiB local memory is a storage buffer, and the steps of
-// gs_compute.dart draw into it in order. The pixel pipeline follows
-// GsRaster of the core (packages/fnesemu_core/lib/src/core/ps2/gs/
-// gs_raster.dart) step by step, so that a frame can be compared with it.
-//
-// Entry points, one per step kind:
-//   setup     per primitive: bounds and edges (or line steps) into setups
-//   raster    one 8x8 tile per workgroup: the primitives of a batch in
-//             order, the frame and depth of the pixel kept in registers
-//   clut      CLUT versions from descriptors
-//   upload    host to local transfer words into pixels
-//   copy      local to local transfer from the snapshot
-//   snapshot  pages of vram into snap
-//   display   the pixels of the displayed frame buffer into snap
-//
-// The constants below match gs_compute.dart.
+// Resident 4 MiB local memory; the pixel pipeline follows GsRaster. Raster
+// workgroups own 8x8 tiles and keep frame/depth values in registers. The host
+// orders setup, raster, transfer, CLUT, snapshot and display work; constants
+// match gs_compute.dart.
 
 const PRIM_WORDS = 28u;
 const SETUP_WORDS = 12u;
@@ -1116,15 +1104,10 @@ fn line_pixels(i: u32, x: u32, y: u32, fval: ptr<function, u32>,
   }
 }
 
-// P.a: offset of the batch table in data, batches, primitives of all batches
-// An entry of the table is 8 words: the number of primitives before the
-// batch, its first primitive, its primitive count, tile x, tile y, tiles in a
-// row | rows << 16, words of a bit set and the offset of its bins.
-// Sets the bit of each primitive in the bit set of each tile it meets, and
-// the bit of its word in the summary words before the bit set. The raster of
-// the batch clears them after it reads them.
-// Narrows the tile-column range [ilo, ihi] for one edge of a triangle over
-// tile row [ty0, ty1].
+// P.a = (batch table offset, batch count, total primitives). Eight-word
+// entry: cumulative primitive count before the batch, first, count, tile x/y,
+// columns | rows << 16, bitset words, bin offset. Per-tile bits and word
+// summaries are raster-cleared. Narrows an edge over row [ty0, ty1].
 fn narrow_edge(span: vec2u, x0: u32, minx: u32, maxx: u32, px: i32, py: i32,
     dx: i32, dy: i32, m: i32, ty0: u32, ty1: u32) -> vec2u {
   let ey = select(ty0, ty1, dx > 0);

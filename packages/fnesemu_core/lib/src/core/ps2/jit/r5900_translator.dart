@@ -4,31 +4,12 @@ import '../bus.dart';
 import '../vu.dart';
 import 'vu0_macro.dart';
 
-/// Translates R5900 integer code into IR blocks.
-///
-/// A general register is 128 bits wide and takes four context words: the
-/// low 64 bits at [ctxRegs] + 4n and the high 64 bits after them. Each low
-/// half is one i64 SSA value; word results are truncated and sign extended
-/// explicitly. Only LQ and SQ touch the high halves.
-///
-/// The translated subset is the integer ALU, the shifts, the branches and
-/// jumps, MOVZ/MOVN, the aligned loads and stores up to 128 bits, integer
-/// DIV/DIVU and the MMI DIV1/DIVU1, and COP1: the register moves, LWC1 and
-/// SWC1, the single precision arithmetic, the compares and CVT.W.S. HI/LO
-/// and HI1/LO1 live in four extra 64-bit context slots, and the division
-/// forms preserve the zero-divisor and overflow semantics. The COP1
-/// register images follow the HI/LO slots in the context, and the
-/// accumulator and FCR31 take one word each after them. The interpreter
-/// keeps all of these in the same context words. EE floating point
-/// semantics are rebuilt with integer
-/// operations around the binary64 IR operations: decode and encode are
-/// exact bit constructions (see [_fdecode] and [_fencode]), so compiled
-/// results match the interpreter bit for bit. BC1 branches on the
-/// condition bit of FCR31. COP0 and COP2, CVT.S.W (the IR has no
-/// integer to float conversion), the other multimedia instructions, the
-/// unaligned accesses and the exceptions are left to the interpreter: a
-/// block ends before them, and a load or store, a trapping add or a
-/// misaligned address exits before its effects.
+/// R5900 IR blocks share register images with the interpreter: each GPR uses
+/// four context words at [ctxRegs] + 4n, with i64 low/high halves. Word
+/// results are truncated and sign-extended. COP1 decode/encode wrap binary64
+/// operations with exact image conversions ([_fdecode], [_fencode]).
+/// Unsupported or faulting instructions return to the interpreter before
+/// their effects; earlier instructions in the block remain committed.
 final class R5900Translator {
   static const defaultMaxInstructions = 32;
   static const ctxRegs = JitCtx.user;

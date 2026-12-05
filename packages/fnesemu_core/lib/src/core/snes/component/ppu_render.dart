@@ -576,19 +576,10 @@ extension PpuRenderer on Ppu {
     return 0xff000000 | b.shl16 | g.shl8 | r;
   }
 
-  /// renders one scanline (1-based, matching the SNES's hidden-first-line
-  /// convention) into `buffer`. lines outside 1..Ppu.height are ignored.
-  ///
-  /// modes 5/6 render at [Ppu.widthHires] (512px): BG1/BG2 pixels are
-  /// sampled directly at the 512-wide column (so a full 512-pixel tilemap's
-  /// worth of content shows), while OBJ stays 256px-wide and is stretched
-  /// 2x. This is a simplification - real hardware interleaves separate
-  /// main/sub-screen content on even/odd columns for a pseudo-hires
-  /// transparency effect, which isn't reproduced here.
-  ///
-  /// BG layers show map row `line + vofs` (so the first visible line shows
-  /// row vofs+1), while OBJ are evaluated against `line - 1`: a sprite at
-  /// OAM y=0 starts on the first visible line, one row below the BG.
+  /// Renders scanlines 1..Ppu.height. BG samples line + vofs, OBJ line - 1:
+  /// the first visible line samples BG row vofs+1 and OAM y=0. Modes 5/6
+  /// sample BG at 512px and stretch 256px OBJ 2x; hardware main/sub screen
+  /// interleaving for pseudo-hires transparency is not reproduced.
   void renderScanline(int line) {
     if (line < 1 || line > displayLines) return;
     windowLineReady = 0;

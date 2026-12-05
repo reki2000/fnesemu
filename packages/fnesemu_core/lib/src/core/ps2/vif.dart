@@ -8,14 +8,13 @@ import 'quad_fifo.dart';
 import 'state.dart';
 import 'vu.dart';
 
-/// A VPU interface (VIF0 for VU0, VIF1 for VU1). It decodes the VIFcode
-/// stream that arrives through DMA or the FIFO window.
-///
-/// A code with the interrupt bit raises the VIF interrupt after it executes, and the VIF stalls on the next code other than MARK until STC is written to FBRST (ps2tek). Bit 0 of ERR (MII) disables both. STP of FBRST stalls the VIF after the current code and FBK stalls it at once. An undefined code is skipped, and it stalls the VIF with ER1 unless bit 2 of ERR (ME1) is set. VIF0 skips the codes of VIF1 without an error. Whether an error raises the interrupt is not documented, so it does not. The DMA tag mismatch error (ER0) is not detected.
-///
-/// VIF1 waits at FLUSHA while PATH3 transfers (see [path3Busy]). The other waits of the FLUSH and MSCAL family are met at once, because a micro program runs to its end when it starts. DIRECTHL does not wait for an IMAGE transfer of PATH3, because the GIF paths are not arbitrated.
-///
-/// UNPACK with CL < WL (filling write) reads data for the first CL vectors of each WL and fills the rest. A filled vector takes the ROW or COL value its mask selects. The fields that would take data are left unchanged, which is unverified.
+/// VIFcode IRQs fire after execution; the next non-MARK code stalls until
+/// FBRST.STC. ERR.MII masks both. STP stops after the current code; FBK stops
+/// immediately. Undefined codes set ER1 unless ERR.ME1; VIF0 skips VIF1
+/// codes. ER0 and undocumented error IRQs are not modelled. FLUSHA waits for
+/// PATH3; other micro waits are synchronous. DIRECTHL lacks PATH3
+/// arbitration. UNPACK CL < WL fills from masked ROW/COL; unchanged
+/// data-selected fields are unverified.
 class Vif extends DmaEndpoint {
   static const _mpg = 0x4a, _direct = 0x50, _directHl = 0x51, _mark = 0x07;
 

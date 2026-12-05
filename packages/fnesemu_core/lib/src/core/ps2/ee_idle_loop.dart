@@ -2,16 +2,10 @@ import 'dart:typed_data';
 
 import 'r5900/r5900.dart';
 
-/// Finds an EE loop that only polls a device register, so that the core
-/// can skip its passes instead of running them.
-///
-/// The loop starts with a load from a register that reads without side
-/// effects. The rest of the loop computes in general registers and ends
-/// with a branch back to the load and its delay slot. When two passes leave
-/// the same registers after the load, each later pass does the same until
-/// the register reads another value. The register changes only when the
-/// devices run, so [skip] accounts whole passes up to the next device
-/// clock and checks the register again after the devices have run.
+/// Skips device-polling loops after two passes leave identical registers. The
+/// load must be side-effect-free; subsequent passes are equivalent until the
+/// device changes. [skip] stops at the next device clock and rechecks the
+/// register after devices advance.
 final class EeIdleLoop {
   EeIdleLoop(this.cpu)
       : _ram32 =
