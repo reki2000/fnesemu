@@ -479,6 +479,14 @@ class GeCompute implements PspVramGuard {
     return true;
   }
 
+  /// Whether the next draw would exceed buffer capacity and trigger a submit.
+  @pragma('vm:prefer-inline')
+  bool get needsReserve =>
+      _primCount >= _maxPrims ||
+      _dispatchCount >= _maxBatches - 2 ||
+      _nodeCount + _tilesX * _tilesY > _maxNodes ||
+      _dataLength + _batchTileWords + _drawMargin > _dataWords;
+
   /// Makes room for the next primitive and [words] of its data, submitting
   /// the recorded work when the buffers are full. A clear calls it instead
   /// of [setState].
