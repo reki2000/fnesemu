@@ -685,6 +685,7 @@ class Gs {
   /// the timing of the transfers.
   var _held = Int64List(3 * 256);
   int _heldNext = 0, _heldEnd = 0;
+  final _resumeWords = Uint32List(1024);
 
   bool get _stopped => _heldNext < _heldEnd;
 
@@ -708,9 +709,37 @@ class Gs {
   void _resume() {
     final held = _held, end = _heldEnd;
     var k = _heldNext;
-    for (; k < end; k += 3) {
+    while (k < end) {
       final kind = held[k], a = held[k + 1], b = held[k + 2];
       if (kind == _heldRegister && a == 0x60 && csr & csrSignal != 0) break;
+      final resident = residentSink;
+      if (resident != null && gsCommandRecorder == null &&
+          trxdir == 0 && _trxLeft > 0 &&
+          (kind == _heldHostQuad || kind == _heldRegister && a == 0x54)) {
+        // Registers between transfers remain barriers. Only consecutive
+        // image data is staged, in the same word order as the scalar path.
+        final words = _resumeWords;
+        var n = 0;
+        do {
+          final kind = held[k], a = held[k + 1], b = held[k + 2];
+          if (kind == _heldHostQuad) {
+            words[n] = a;
+            words[n + 1] = a >>> 32;
+            words[n + 2] = b;
+            words[n + 3] = b >>> 32;
+            n += 4;
+          } else if (kind == _heldRegister && a == 0x54) {
+            words[n] = b;
+            words[n + 1] = b >>> 32;
+            n += 2;
+          } else {
+            break;
+          }
+          k += 3;
+        } while (k < end && n + 4 <= words.length);
+        if (resident.uploadWords(words, 0, n)) _trxLeft = 0;
+        continue;
+      }
       switch (kind) {
         case _heldRegister:
           _writeRegister(a, b);
@@ -719,6 +748,7 @@ class Gs {
         default:
           _hostQuad(a, b);
       }
+      k += 3;
     }
     _heldNext = k;
     if (k == _heldEnd) _heldNext = _heldEnd = 0;
@@ -1035,7 +1065,27 @@ class Gs {
   /// once from [src] (32-bit words) at word [start]. Returns false, taking
   /// nothing, when the words must go through [hostQuad] one by one.
   bool hostQuads(Uint32List src, int start, int quads) {
-    if (_stopped || trxdir != 0 || _trxLeft <= 0 || gsCommandRecorder != null) {
+    if (_stopped) {
+      if (quads <= 0) return true;
+      var held = _held;
+      final end = _heldEnd + quads * 3;
+      if (end > held.length) {
+        var length = held.length;
+        while (length < end) { length *= 2; }
+        _held = held = Int64List(length)..setAll(0, held);
+      }
+      var k = _heldEnd;
+      for (var q = 0; q < quads; q++) {
+        final w = start + q * 4;
+        held[k] = _heldHostQuad;
+        held[k + 1] = src[w] | src[w + 1] << 32;
+        held[k + 2] = src[w + 2] | src[w + 3] << 32;
+        k += 3;
+      }
+      _heldEnd = end;
+      return true;
+    }
+    if (trxdir != 0 || _trxLeft <= 0 || gsCommandRecorder != null) {
       return false;
     }
     final resident = residentSink;
