@@ -8,8 +8,13 @@ import 'vram_pages.dart';
 /// Functional HOLLY2 parameter conversion and object lists, System Architecture §3.7.
 /// Input and VRAM writes complete synchronously; FIFO and cache timing are pending.
 class DcTa {
-  DcTa(this.memory, {required this.onNormal, required this.onError});
+  DcTa(this.memory, {required this.onNormal, required this.onError})
+      : _memU32 = memory.offsetInBytes & 3 == 0
+            ? Uint32List.view(
+                memory.buffer, memory.offsetInBytes, memory.length >> 2)
+            : null;
   final Uint8List memory;
+  final Uint32List? _memU32;
   late final _pages = DcVramPages.of(memory);
   final void Function(int) onNormal, onError;
   int objectBase = 0, parameterBase = 0, objectLimit = 0, parameterLimit = 0;
@@ -22,7 +27,8 @@ class DcTa {
   bool _sprite = false, _modifier = false;
   int _spriteColor = 0, _spriteOffset = 0;
   List<double>? _face, _faceOffset, _face1;
-  List<int>? _pendingPacket;
+  final _packet = Uint32List(16);
+  bool _hasPending = false;
   List<int> _clip = [0, 0, 39, 14];
   final _vertexBuf = List<Uint32List>.generate(8, (_) => Uint32List(11));
   var _vertexLen = Int32List(8);
@@ -39,7 +45,6 @@ class DcTa {
   final _volumeTileList = Int32List(1024);
   int _volumeTileCount = 0;
   bool _initialized = false, _header = false;
-  final _float = ByteData(4);
 
   void _clearVolumeTiles() {
     for (var i = 0; i < _volumeTileCount; i++) {
@@ -85,8 +90,8 @@ class DcTa {
       writer.boolean(face != null);
       if (face != null) writer.floats(face);
     }
-    writer.boolean(_pendingPacket != null);
-    if (_pendingPacket != null) writer.ints(_pendingPacket!);
+    writer.boolean(_hasPending);
+    if (_hasPending) writer.ints(_packet.sublist(0, 8));
     writer.ints(_clip);
     writer.int32(_vertexCount);
     for (var i = 0; i < _vertexCount; i++) {
@@ -222,7 +227,12 @@ class DcTa {
     _face = faces[0];
     _faceOffset = faces[1];
     _face1 = faces[2];
-    _pendingPacket = packet;
+    _hasPending = packet != null;
+    if (packet != null) {
+      for (var i = 0; i < 8; i++) {
+        _packet[i] = packet[i];
+      }
+    }
     _clip = clip;
     if (vertices.length > _vertexBuf.length) {
       while (_vertexBuf.length < vertices.length) {
@@ -250,9 +260,29 @@ class DcTa {
     }
   }
 
+  static final _fBits = Uint32List(1);
+  static final _fVal = Float32List.view(_fBits.buffer);
+
+  @pragma('vm:prefer-inline')
   double _value(int bits) {
-    _float.setUint32(0, bits, Endian.little);
-    return _float.getFloat32(0, Endian.little);
+    _fBits[0] = bits;
+    return _fVal[0];
+  }
+
+  @pragma('vm:prefer-inline')
+  void _writeU32(int addr, int word) {
+    final u32 = _memU32;
+    if (u32 != null) {
+      u32[addr >> 2] = word;
+    } else {
+      memory.setUint32LE(addr, word);
+    }
+  }
+
+  @pragma('vm:prefer-inline')
+  int _readU32(int addr) {
+    final u32 = _memU32;
+    return u32 != null ? u32[addr >> 2] : memory.getUint32LE(addr);
   }
 
   Never _illegal(String reason) {
@@ -274,7 +304,7 @@ class DcTa {
     _tsp1 = _texture1 = 0;
     _stripLength = 1;
     _face = _faceOffset = _face1 = null;
-    _pendingPacket = null;
+    _hasPending = false;
     _vertexCount = 0;
     _blocks.clear();
     _clearVolumeTiles();
@@ -332,7 +362,7 @@ class DcTa {
     if (continuation && !_initialized) {
       _illegal('continuation before initialization');
     }
-    if (_vertexCount != 0 || _pendingPacket != null) {
+    if (_vertexCount != 0 || _hasPending) {
       _illegal('initialization interrupts an unfinished strip or packet');
     }
     _width = (globalClip & 63) + 1;
@@ -343,7 +373,7 @@ class DcTa {
       nextObject = nextObjectInitial;
       currentParameter = parameterBase;
       _face = _faceOffset = _face1 = null;
-      _pendingPacket = null;
+      _hasPending = false;
       _stripLength = 1;
       _clipMode = 0;
     }
@@ -402,23 +432,29 @@ class DcTa {
       throw const DcUnsupported('TA input requires a 32-byte burst');
     }
     if (!_initialized) _illegal('parameter before list initialization');
-    var words = List<int>.filled(8, 0);
-    for (var i = 0; i < 8; i++) {
-      words[i] = bytes.getUint32LE(i * 4);
-    }
-    if (_pendingPacket case final first?) {
-      words = List<int>.filled(16, 0)
-        ..setRange(0, 8, first)
-        ..setRange(8, 16, words);
-      _pendingPacket = null;
+    final words = _packet;
+    final base = _hasPending ? 8 : 0;
+    if (bytes.offsetInBytes & 3 == 0) {
+      final src = Uint32List.view(bytes.buffer, bytes.offsetInBytes, 8);
+      for (var i = 0; i < 8; i++) {
+        words[base + i] = src[i];
+      }
     } else {
-      final type = words[0] >> 29;
-      final list = _list >= 0 ? _list : (words[0] >> 24) & 7;
+      for (var i = 0; i < 8; i++) {
+        words[base + i] = bytes.getUint32LE(i * 4);
+      }
+    }
+    if (_hasPending) {
+      _hasPending = false;
+    } else {
+      final w0 = words[0];
+      final type = w0 >> 29;
+      final list = _list >= 0 ? _list : (w0 >> 24) & 7;
       final longGlobal = type == 4 &&
           list != 1 &&
           list != 3 &&
-          ((words[0] >> 4) & 3) == 2 &&
-          words[0] & 0x44 != 0;
+          ((w0 >> 4) & 3) == 2 &&
+          w0 & 0x44 != 0;
       final longVertex = type == 7 &&
           _header &&
           _list >= 0 &&
@@ -426,7 +462,7 @@ class DcTa {
               _modifier ||
               (_pcw & 8 != 0 && (_pcw & 0x40 != 0 || ((_pcw >> 4) & 3) == 1)));
       if (longGlobal || longVertex) {
-        _pendingPacket = words;
+        _hasPending = true;
         return;
       }
     }
@@ -854,16 +890,16 @@ class DcTa {
       }
       _pages.markRange(currentParameter, size);
       var cursor = currentParameter;
-      memory.setUint32LE(cursor, _isp);
+      _writeU32(cursor, _isp);
       cursor += 4;
-      memory.setUint32LE(cursor, _tsp);
+      _writeU32(cursor, _tsp);
       cursor += 4;
-      memory.setUint32LE(cursor, _texture);
+      _writeU32(cursor, _texture);
       cursor += 4;
       if (twoVolumes) {
-        memory.setUint32LE(cursor, _tsp1);
+        _writeU32(cursor, _tsp1);
         cursor += 4;
-        memory.setUint32LE(cursor, _texture1);
+        _writeU32(cursor, _texture1);
         cursor += 4;
       }
       // One-triangle partitions retain the original strip's alternating winding.
@@ -873,7 +909,7 @@ class DcTa {
         final vertex = _vertexBuf[idx];
         final len = _vertexLen[idx];
         for (var j = 0; j < len; j++) {
-          memory.setUint32LE(cursor, vertex[j]);
+          _writeU32(cursor, vertex[j]);
           cursor += 4;
         }
       }
@@ -918,14 +954,14 @@ class DcTa {
       // the TA itself packs volumes this way; one game's shadow volumes
       // overflow its object list area without it.
       final last = block.address + (block.used - 1) * 4;
-      final previous = memory.getUint32LE(last);
+      final previous = _readU32(last);
       final count = (previous >> 25) & 15;
       if (previous >> 29 == 4 &&
           count < 15 &&
           (previous ^ pointer) & 0x01e00000 == 0 &&
           (previous & 0x1fffff) + (count + 1) * 12 == pointer & 0x1fffff) {
         _pages.markRange(last, 4);
-        memory.setUint32LE(last, previous + (1 << 25));
+        _writeU32(last, previous + (1 << 25));
         return;
       }
     }
@@ -937,14 +973,14 @@ class DcTa {
       final address = descending ? nextObject - bytes : nextObject;
       _checkObject(address, bytes);
       _pages.markRange(block.address + block.used * 4, 4);
-      memory.setUint32LE(block.address + block.used * 4, 0xe0000000 | address);
+      _writeU32(block.address + block.used * 4, 0xe0000000 | address);
       nextObject = descending ? address : address + bytes;
       block.address = address;
       block.used = 0;
     }
     final slot = block.address + block.used++ * 4;
     _pages.markRange(slot, 4);
-    memory.setUint32LE(slot, pointer);
+    _writeU32(slot, pointer);
   }
 
   void _endList() {

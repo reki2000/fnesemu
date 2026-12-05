@@ -171,7 +171,7 @@ class DcMmu {
   }
 
   final _memoKeys = Int64List(1024), _memoValues = Int32List(1024);
-  int _memoVersion = -1;
+  int _memoVersion = -1, _memoEpoch = 1;
 
   int _find(List<_TlbEntry> entries, int address, bool privileged,
       {bool instruction = false}) {
@@ -179,14 +179,17 @@ class DcMmu {
     final single = _control & 0x100 != 0 && privileged;
     final ptehAsid = pteh & 255;
     final asid = single ? 256 : ptehAsid;
+    if (_memoVersion != _TlbEntry.version) {
+      if (++_memoEpoch >= 0x40000000) {
+        _memoKeys.fillRange(0, _memoKeys.length, 0);
+        _memoEpoch = 1;
+      }
+      _memoVersion = _TlbEntry.version;
+    }
     final key = (address >>> 10) |
         (asid << 22) |
         (instruction ? 1 << 31 : 0) |
-        (1 << 32);
-    if (_memoVersion != _TlbEntry.version) {
-      _memoKeys.fillRange(0, _memoKeys.length, 0);
-      _memoVersion = _TlbEntry.version;
-    }
+        (_memoEpoch << 32);
     final slot = (address >>> 10) & 1023;
     if (_memoKeys[slot] == key) return _memoValues[slot];
     var found = -1;

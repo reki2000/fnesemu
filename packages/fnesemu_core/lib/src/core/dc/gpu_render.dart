@@ -22,6 +22,8 @@ class DcGpuRender {
         _vramHalves = Uint16List.view(
             memory.buffer, memory.offsetInBytes, memory.length ~/ 2),
         _vramU32 = Uint32List.view(
+            memory.buffer, memory.offsetInBytes, memory.length >> 2),
+        _vramF32 = Float32List.view(
             memory.buffer, memory.offsetInBytes, memory.length >> 2) {
     created?.call(this);
   }
@@ -33,6 +35,7 @@ class DcGpuRender {
   final ByteData _vramWords;
   final Uint16List _vramHalves;
   final Uint32List _vramU32;
+  final Float32List _vramF32;
   late final _pages = DcVramPages.of(memory);
   final DcGpuPalette palette;
   final fog = DcGpuFog();
@@ -130,8 +133,9 @@ class DcGpuRender {
   int _tileCount = 0, _hiddenFragments = 0, _shownFragments = 0;
   final _savedDepth = Float64List(1024);
   // The vertices of the strip in [_drawMaterial] and the three of a triangle.
-  final _stripVertices = List<_Vertex?>.filled(8, null);
-  final _stripCorners = List<_Vertex>.filled(3, const _Vertex(0, 0, 0, 0));
+  final _stripPool = List<_Vertex>.generate(8, (_) => _Vertex(0, 0, 0, 0));
+  final _stripCorners = List<_Vertex>.filled(3, _Vertex(0, 0, 0, 0));
+  final _quadCorners = List<_Vertex>.filled(4, _Vertex(0, 0, 0, 0));
   final _mipNumerators = Float64List(4);
   // The tile buffers kept over the depth pass of an opaque modifier.
   final _keptColors = Uint32List(1024), _keptSecondary = Uint32List(1024);
@@ -567,36 +571,38 @@ class DcGpuRender {
         _ => 0xffffffff,
       };
 
+  static final _fBits = Uint32List(1);
+  static final _fVal = Float32List.view(_fBits.buffer);
+
+  @pragma('vm:prefer-inline')
   int _word(int address) {
     if (address < 0 || address + 4 > memory.length || address & 3 != 0) {
       throw const DcUnsupported('CORE display-list read outside retail VRAM');
     }
-    final m = memory;
-    return m[address] |
-        (m[address + 1] << 8) |
-        (m[address + 2] << 16) |
-        (m[address + 3] << 24);
+    return _vramU32[address >> 2];
   }
 
+  @pragma('vm:prefer-inline')
   double _value(int bits) {
-    // The mantissa times a power of two is exact for every finite single,
-    // so this equals the single read as a double.
-    final exponent = (bits >> 23) & 0xff;
-    if (exponent == 0xff) {
+    _fBits[0] = bits;
+    final v = _fVal[0];
+    if (!v.isFinite) {
       throw const DcUnsupported('CORE nonfinite parameter');
     }
-    final mantissa = bits & 0x7fffff;
-    final magnitude = exponent == 0
-        ? mantissa * _powersOfTwo[1]
-        : (mantissa | 0x800000) * _powersOfTwo[exponent];
-    return bits & 0x80000000 != 0 ? -magnitude : magnitude;
+    return v;
   }
 
-  /// 2^(e - 150) at index e, the scale of a single's 24-bit mantissa.
-  static final _powersOfTwo = Float64List.fromList(
-      [for (var e = 0; e < 256; e++) math.pow(2.0, e - 150).toDouble()]);
-
-  double _number(int address) => _value(_word(address));
+  @pragma('vm:prefer-inline')
+  double _number(int address) {
+    if (address < 0 || address + 4 > memory.length || address & 3 != 0) {
+      throw const DcUnsupported('CORE display-list read outside retail VRAM');
+    }
+    final v = _vramF32[address >> 2];
+    if (!v.isFinite) {
+      throw const DcUnsupported('CORE nonfinite parameter');
+    }
+    return v;
+  }
 
   void tickMasterClocks(int clocks) {
     if (!busy || _stripWaiting) return;
@@ -1226,35 +1232,56 @@ class DcGpuRender {
     }
     final first = parameter + header * 4, step = stride * 4;
     final attributeOffset = slot * attributes * 4;
+    final pool = _stripPool;
     if (kind == 4 || kind == 5) {
-      final corners = [
-        _vertex(first, isp,
-            attributeOffset: attributeOffset, ignoreShading: sourceSecondary),
-        _vertex(first + step, isp,
-            attributeOffset: attributeOffset, ignoreShading: sourceSecondary),
-        _vertex(first + 2 * step, isp,
-            attributeOffset: attributeOffset, ignoreShading: sourceSecondary)
-      ];
+      _readVertexInto(pool[0], first, isp,
+          attributeOffset: attributeOffset, ignoreShading: sourceSecondary);
+      _readVertexInto(pool[1], first + step, isp,
+          attributeOffset: attributeOffset, ignoreShading: sourceSecondary);
+      _readVertexInto(pool[2], first + 2 * step, isp,
+          attributeOffset: attributeOffset, ignoreShading: sourceSecondary);
       if (kind == 4) {
+        final corners = _stripCorners;
+        corners[0] = pool[0];
+        corners[1] = pool[1];
+        corners[2] = pool[2];
         _triangle(corners, isp, tsp, texture, x, y);
         return;
       }
       final fourth = first + 3 * step;
       // Only X/Y of D are defined; both materials derive their attributes from ABC.
-      final d = _Vertex(_number(fourth), _number(fourth + 4), 0, 0);
-      _quad([...corners, d], isp, tsp, texture, x, y);
+      pool[3]
+        ..x = _number(fourth)
+        ..y = _number(fourth + 4)
+        ..z = 0
+        ..u = 0
+        ..v = 0
+        ..color = 0
+        ..offsetColor = 0;
+      final quad = _quadCorners;
+      quad[0] = pool[0];
+      quad[1] = pool[1];
+      quad[2] = pool[2];
+      quad[3] = pool[3];
+      _quad(quad, isp, tsp, texture, x, y);
       return;
     }
     // Each vertex of the strip is read once, when a triangle first needs it.
-    final strip = _stripVertices..fillRange(0, 8, null);
+    var loaded = 0;
     final mask = (pointer >> 25) & 63;
+    final corners = _stripCorners;
     for (var triangle = 0; triangle < 6; triangle++) {
       if (mask & (1 << (5 - triangle)) == 0) continue;
-      final corners = _stripCorners;
       for (var i = 0; i < 3; i++) {
         final k = triangle + i;
-        corners[i] = strip[k] ??= _vertex(first + k * step, isp,
-            attributeOffset: attributeOffset, ignoreShading: sourceSecondary);
+        final bit = 1 << k;
+        if (loaded & bit == 0) {
+          loaded |= bit;
+          _readVertexInto(pool[k], first + k * step, isp,
+              attributeOffset: attributeOffset,
+              ignoreShading: sourceSecondary);
+        }
+        corners[i] = pool[k];
       }
       if (triangle.isOdd) {
         final a = corners[0];
@@ -1265,11 +1292,17 @@ class DcGpuRender {
     }
   }
 
-  _Vertex _vertex(int address, int isp,
+  void _readVertexInto(_Vertex dst, int address, int isp,
       {bool ignoreShading = false, int attributeOffset = 0}) {
+    dst.x = _number(address);
+    dst.y = _number(address + 4);
+    dst.z = _number(address + 8);
     if (ignoreShading) {
-      return _Vertex(
-          _number(address), _number(address + 4), _number(address + 8), 0);
+      dst.u = 0.0;
+      dst.v = 0.0;
+      dst.color = 0;
+      dst.offsetColor = 0;
+      return;
     }
     var cursor = address + 12 + attributeOffset;
     var u = 0.0, v = 0.0;
@@ -1286,11 +1319,18 @@ class DcGpuRender {
         cursor += 8;
       }
     }
-    final color = _word(cursor);
-    final offset = textured && isp & 0x01000000 != 0 ? _word(cursor + 4) : 0;
-    return _Vertex(
-        _number(address), _number(address + 4), _number(address + 8), color,
-        u: u, v: v, offsetColor: offset);
+    dst.u = u;
+    dst.v = v;
+    dst.color = _word(cursor);
+    dst.offsetColor = textured && isp & 0x01000000 != 0 ? _word(cursor + 4) : 0;
+  }
+
+  _Vertex _vertex(int address, int isp,
+      {bool ignoreShading = false, int attributeOffset = 0}) {
+    final dst = _Vertex(0, 0, 0, 0);
+    _readVertexInto(dst, address, isp,
+        ignoreShading: ignoreShading, attributeOffset: attributeOffset);
+    return dst;
   }
 
   double _edge(_Vertex a, _Vertex b, double x, double y) =>
@@ -3896,10 +3936,9 @@ extension on DcGpuRender {
 }
 
 class _Vertex {
-  const _Vertex(this.x, this.y, this.z, this.color,
-      {this.u = 0, this.v = 0, this.offsetColor = 0});
-  final double x, y, z, u, v;
-  final int color, offsetColor;
+  _Vertex(this.x, this.y, this.z, this.color);
+  double x, y, z, u = 0, v = 0;
+  int color, offsetColor = 0;
 }
 
 class _Fragment {
