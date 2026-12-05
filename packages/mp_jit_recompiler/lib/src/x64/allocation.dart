@@ -116,6 +116,20 @@ final class X64Allocation {
               end >= n ||
               calls[end + 1] == calls[end];
       var reg = -1;
+      // A select tests its condition before writing the result. Either
+      // arm that dies here can therefore supply the result register.
+      if (inst.op == IrOp.select) {
+        for (final operand in [inst.b, inst.c]) {
+          if (exitOwners[operand] == exitOwners[i] &&
+              lastUse[operand] == i &&
+              registers[operand] >= 0 &&
+              allowed(registers[operand])) {
+            reg = registers[operand];
+            active.remove(operand);
+            break;
+          }
+        }
+      }
       final operand = inst.a;
       if (operand >= 0 &&
           exitOwners[operand] == exitOwners[i] &&

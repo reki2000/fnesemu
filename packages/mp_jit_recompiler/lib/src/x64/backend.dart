@@ -1731,20 +1731,21 @@ abstract final class X64Backend {
         case IrOp.ltU:
           if (fused[i] < 0) compare(Cc.b);
         case IrOp.select:
-          // the loads after the comparison are MOVs, which keep the flags
-          // The result register is none of the operands, which are still
-          // live here.
+          // Compare before reusing a dying arm. MOVs preserve the flags.
           final cc = condition(inst.a);
           final dst = registers[i] >= 0 ? registers[i] : R.rax;
-          load(dst, inst.b);
-          final c = inst.c, reg = registers[c];
-          if (constant(c) == null && reg >= 0) {
-            a.cmovRR(cc ^ 1, dst, reg, w: w);
-          } else if (constant(c) == null) {
-            a.cmovRM(cc ^ 1, dst, slot(c), w: w);
+          final reuseFalse = registers[inst.c] == dst;
+          load(dst, reuseFalse ? inst.c : inst.b);
+          final other = reuseFalse ? inst.b : inst.c;
+          final selectCc = reuseFalse ? cc : cc ^ 1;
+          final reg = registers[other];
+          if (constant(other) == null && reg >= 0) {
+            a.cmovRR(selectCc, dst, reg, w: w);
+          } else if (constant(other) == null) {
+            a.cmovRM(selectCc, dst, slot(other), w: w);
           } else {
-            load(R.rcx, c);
-            a.cmovRR(cc ^ 1, dst, R.rcx, w: w);
+            load(R.rcx, other);
+            a.cmovRR(selectCc, dst, R.rcx, w: w);
           }
           save(i, dst);
         case IrOp.sext8:
@@ -1803,6 +1804,7 @@ abstract final class X64Backend {
           // the callbacks read the words into the slot
           final done = label();
           final (spill, reload) = homeCallSaves();
+          late final int dst;
           final slow = inst.exit >= 0
               ? sideExit(block.exits[inst.exit], fault: true)
               : stub(() {
@@ -1818,29 +1820,29 @@ abstract final class X64Backend {
                     a.movMR(vectorSlot(i, 4 * k), R.rax);
                   }
                   reload();
-                  loadVector(0, vectorSlot(i));
+                  loadVector(dst, vectorSlot(i));
                   a.jmp(done);
                 });
+          dst = rawTarget(i);
           load(R.rax, inst.a);
           lookup(R.r12);
           a.testRR64(R.rdx, R.rdx);
           a.jcc(Cc.e, slow);
           a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
-          loadVector(0, Mem(R.rdx, index: R.rcx));
+          loadVector(dst, Mem(R.rdx, index: R.rcx));
           a.bind(done);
-          vsave(i, 0);
-          decodeAt(i, 0);
+          decodeAt(i, dst);
         case IrOp.store when insts[inst.b].type == IrType.v128:
           final done = label();
           // the value is fetched before the jump, so both ways keep the
           // same homes
-          vload(0, inst.b);
+          final src = rawSource(inst.b, 0);
           final (spill, reload) = homeCallSaves();
           final slow = inst.exit >= 0
               ? sideExit(block.exits[inst.exit], fault: true)
               : stub(() {
                   spill();
-                  storeVector(vectorSlot(inst.b), 0);
+                  storeVector(vectorSlot(inst.b), src);
                   a.movMR(_scratch(0), R.rax);
                   for (var k = 0; k < 4; k++) {
                     a.movRM(arg0, _scratch(0));
@@ -1858,7 +1860,7 @@ abstract final class X64Backend {
           a.testRR64(R.rdx, R.rdx);
           a.jcc(Cc.e, slow);
           a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
-          storeVector(Mem(R.rdx, index: R.rcx), 0);
+          storeVector(Mem(R.rdx, index: R.rcx), src);
           a.bind(done);
         case IrOp.load:
           final done = label();

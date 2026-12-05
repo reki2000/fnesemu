@@ -155,6 +155,41 @@ class _ClutSink implements GsResidentSink {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+/// A resident transfer sink that records the words taken by each transfer.
+class _UploadSink implements GsResidentSink {
+  final transfers = <List<int>>[];
+  int remaining = 0, scalarCalls = 0, bulkCalls = 0;
+
+  @override
+  void beginUpload(int psm, int base, int bufferWidth, int x, int y,
+      int width, int height) {
+    remaining = (width * height * GsPsm.pixelBits(psm) + 31) >> 5;
+    transfers.add([]);
+  }
+
+  @override
+  bool uploadWord(int word) {
+    scalarCalls++;
+    if (remaining > 0) {
+      transfers.last.add(word & 0xffffffff);
+      remaining--;
+    }
+    return remaining == 0;
+  }
+
+  @override
+  bool uploadWords(Uint32List src, int start, int words) {
+    bulkCalls++;
+    final n = words < remaining ? words : remaining;
+    transfers.last.addAll(src.sublist(start, start + n));
+    remaining -= n;
+    return remaining == 0;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 Gs _gs() => Gs()
   ..writePrivileged(0, 1)
   ..writeRegister(0x4c, 1 << 16)
@@ -318,6 +353,89 @@ void main() {
       gs.writeRegister(0x52, 4 | 1 << 32);
       gs.writeRegister(0x53, 0);
       expect(gs.hostQuads(Uint32List(4), 0, 1), isFalse);
+    });
+  });
+
+  group('held image data', () {
+    void stop(Gs gs) {
+      gs.writeRegister(0x60, 0);
+      gs.writeRegister(0x60, 0);
+    }
+
+    void transfer(Gs gs, int psm, int pixels) {
+      gs.writeRegister(0x50, 1 << 48 | psm << 56);
+      gs.writeRegister(0x51, 0);
+      gs.writeRegister(0x52, pixels | 1 << 32);
+      gs.writeRegister(0x53, 0);
+    }
+
+    for (final psm in [GsPsm.ct32, GsPsm.ct24, GsPsm.t8, GsPsm.t4]) {
+      test('bulk held data preserves partial transfers and barriers ($psm)', () {
+        final sink = _UploadSink();
+        final gs = _gs()..residentSink = sink;
+        stop(gs);
+        const pixels = 1539;
+        final count = (pixels * GsPsm.pixelBits(psm) + 31) >> 5;
+        final words = Uint32List.fromList([
+          for (var i = 0; i < (count + 7) & ~3; i++) 0x815293a7 ^ (i * 739),
+        ]);
+        transfer(gs, psm, pixels);
+        gs.writeRegister(0x54, words[0] | words[1] << 32);
+        expect(gs.hostQuads(words, 2, (words.length - 4) ~/ 4), isTrue);
+        gs.hostQuad(words[words.length - 2] | words.last << 32, -1);
+        gs.setQ(0x40000000);
+        gs.writeRegister(0x60, 0); // holds the next transfer until another clear
+        transfer(gs, GsPsm.ct32, 1);
+        gs.hostQuad(0x12345678, 0);
+        expect(sink.transfers, isEmpty);
+        gs.writePrivileged(0x12001000, Gs.csrSignal);
+        expect(sink.transfers, [words.sublist(0, count)]);
+        expect(gs.qBits, 0x40000000);
+        expect(sink.scalarCalls, 0);
+        expect(sink.bulkCalls, lessThanOrEqualTo(3));
+        gs.writePrivileged(0x12001000, Gs.csrSignal);
+        expect(sink.transfers, [words.sublist(0, count), [0x12345678]]);
+      });
+    }
+
+    test('held bulk and scalar data retain the same save-state layout', () {
+      final words = Uint32List.fromList([
+        for (var i = 0; i < 1200; i++) 0xf1932507 ^ (i * 997),
+      ]);
+      final scalar = _gs(), bulk = _gs();
+      for (final gs in [scalar, bulk]) {
+        stop(gs);
+        transfer(gs, GsPsm.ct32, 1197);
+      }
+      for (var q = 0; q < words.length; q += 4) {
+        scalar.hostQuad(words[q] | words[q + 1] << 32,
+            words[q + 2] | words[q + 3] << 32);
+      }
+      expect(bulk.hostQuads(words, 0, words.length ~/ 4), isTrue);
+      Uint8List saved(Gs gs) {
+        final w = StateWriter('t', 1, 0);
+        gs.saveState(w);
+        return w.take();
+      }
+      expect(saved(bulk), saved(scalar));
+      final restored = _gs()..loadState(StateReader(saved(bulk), 't', 1, 0));
+      for (final gs in [scalar, bulk, restored]) {
+        gs.writePrivileged(0x12001000, Gs.csrSignal);
+      }
+      expect(saved(bulk), saved(scalar));
+      expect(saved(restored), saved(scalar));
+    });
+
+    test('recording keeps held data on the scalar path', () {
+      final gs = _gs()..residentSink = _UploadSink();
+      final records = <int>[];
+      gsCommandRecorder = (op, reg, value) { if (op == 2) records.add(value); };
+      addTearDown(() => gsCommandRecorder = null);
+      stop(gs);
+      transfer(gs, GsPsm.ct32, 3);
+      expect(gs.hostQuads(Uint32List.fromList([1, 2, 3, 4]), 0, 1), isTrue);
+      gs.writePrivileged(0x12001000, Gs.csrSignal);
+      expect(records, [1, 2, 3]);
     });
   });
 
