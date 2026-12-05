@@ -51,26 +51,41 @@ To compare against the interpreter when building or running from source, pass `-
 - 'Copy' puts the results on the clipboard as lines of JSON, with the device name, the OS, the CPU and its clocks, and the renderer.
 
 
-## Joypad-Keyboard assignment
+## Controls
 
-| system | arrows | S | Z | X | C | A | D | W | Q | E | 1 | 2 | 3 | 4 | R | Enter | Shift |
-|--------|--------|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| NES | up / down / left / right |  |  | B | A |  |  |  |  |  |  |  |  |  |  | Start | Select |
-| PCE | up / down / left / right |  |  | II | I |  |  |  |  |  |  |  |  |  |  | Run | Select |
-| MD | up / down / left / right | Y | A | B | C | X | Z |  |  |  |  |  |  |  |  | Start | Mode |
-| PS | up / down / left / right | ^ | # | x | o |  |  |  | L1 | R1 | L2 | L3 | R2 | R3 |  | Start | Select |
-| PS2 | up / down / left / right | ^ | # | x | o |  |  |  | L1 | R1 | L2 | L3 | R2 | R3 |  | Start | Select |
-| GB | up / down / left / right |  |  | B | A |  |  |  |  |  |  |  |  |  |  | Start | Select |
-| GBA | up / down / left / right |  |  | B | A |  |  |  | L | R |  |  |  |  |  | Start | Select |
-| SNES | up / down / left / right | X | Y | B | A |  |  |  | L | R |  |  |  |  |  | Start | Select |
-| SS | up / down / left / right | Y | A | B | C | X | Z |  | L | R |  |  |  |  |  | Start |  |
-| N64 | up / down / left / right | C-up | C-left | C-down | C-right | A | B | Z | L | R |  |  |  |  |  | Start |  |
-| SMS | up / down / left / right |  |  | 1 | 2 |  |  |  |  |  |  |  |  |  |  | Pause |  |
-| GG | up / down / left / right |  |  | 1 | 2 |  |  |  |  |  |  |  |  |  |  | Start |  |
-| DC | up / down / left / right | Y | X | A | B |  |  |  | L | R |  |  |  |  |  | Start |  |
-| PSP | up / down / left / right | ^ | # | x | o |  |  |  | L | R |  |  |  |  | Home | Start | Select |
-| WS | X1 / X3 / X4 / X2 | Y1 | Y4 | Y3 | Y2 | A | B | Sound |  |  |  |  |  |  | Rotate | Start |  |
-| WS (vertical) | Y2 / Y4 / Y1 / Y3 | X2 | X1 | X4 | X3 | A | B | Sound |  |  |  |  |  |  | Rotate | Start |  |
+Each core places its buttons on the positions of a generic controller, and the keyboard, the touch pad and gamepads are bound to those positions. A button is placed by where it sits on the original controller, not by its letter.
+
+| Position | Keyboard | Gamepad |
+|---|---|---|
+| up / down / left / right | arrows | d-pad (also the left stick on a core without a stick) |
+| north / west / south / east | A / Z / X / C | Y / X / A / B (Triangle / Square / Cross / Circle) |
+| nne / nen (the 5th and 6th face buttons, right of north) | S / D | the free one of RB, RT, LB, LT, in that order |
+| L1 / R1 | Q / E | LB / RB |
+| L2 / R2 | 1 / 3 | LT / RT |
+| L3 / R3 (stick clicks) | 2 / 4 | stick clicks |
+| select / start | Shift / Enter | Back / Start |
+| func 1 / 2 / 3 (functions of the core) | R / W / 5 | |
+| left stick | IJKL | left stick |
+| right stick, or its four switches | TFGH | right stick |
+
+| System | north | west | south | east | nne | nen | L1 / R1 | L2 / R2 | L3 / R3 | right stick switches | select | start | func |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| NES | | | B | A | | | | | | | Select | Start | 1: Flip Disk |
+| PCE | | | II | I | | | | | | | Select | Run | |
+| SNES | X | Y | B | A | | | L / R | | | | Select | Start | |
+| MD | X | A | B | C | Y | Z | | | | | Mode | Start | |
+| SS | X | A | B | C | Y | Z | L / R | | | | | Start | |
+| SMS | | | 1 | 2 | | | | | | | | | 1: Pause |
+| GG | | | 1 | 2 | | | | | | | | Start | |
+| GB | | | B | A | | | | | | | Select | Start | |
+| GBA | | | B | A | | | L / R | | | | Select | Start | |
+| WS | | | B | A | | | | | | Y1-Y4 | | Start | 1: Rotate, 2: Sound |
+| N64 | | B | A | | | | L / R | Z / | | C buttons | | Start | |
+| PS1, PS2 | ^ | # | x | o | | | L1 / R1 | L2 / R2 | L3 / R3 | | Select | Start | |
+| PSP | ^ | # | x | o | | | L / R | | | | Select | Start | 1: Home |
+| DC | Y | X | A | B | | | | L / R | | | | Start | |
+
+The arrows of WS are the X group; a vertical display turns both groups with the screen. The sticks of N64, PS1, PS2, PSP and DC are analog.
 
 # How to develop
 
