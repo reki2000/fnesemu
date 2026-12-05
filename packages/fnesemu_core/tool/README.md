@@ -23,7 +23,7 @@ Command-line tools of the cores. Run them with `dart run tool/<name>.dart` in `p
 | `dc_disc_probe.dart` | Reads one Mode 1 sector of a disc image (LBA 16 by default) through the DC core, as a sector-read diagnostic |
 | `generate_core_registry.dart` | Writes the registry of the core modules |
 
-`input_sequence.dart` holds the syntax of the button presses, which `core_headless`, its server and `scripts/e2e.py` share. `cdrom_drive.dart`, `local_disc.dart`, `dc_bootstrap.dart`, `ps_io.dart` and `logging.dart` are libraries of the tools and the tests, not tools.
+`lib/src/input_sequence.dart` holds the syntax of the button presses, which `core_headless`, its server, `scripts/e2e.py` and the benchmark of the app share. `cdrom_drive.dart`, `local_disc.dart`, `dc_bootstrap.dart`, `ps_io.dart` and `logging.dart` are libraries of the tools and the tests, not tools.
 
 The standalone bundle includes the JIT memory helper as a native asset. Keep `bundle/lib` alongside `bundle/bin`; `dart compile exe` alone does not package this dependency. The e2e runner caches complete bundles and invalidates them when local runtime or native-helper sources change.
 

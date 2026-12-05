@@ -13,6 +13,7 @@ import 'package:fnesemu_core/src/core/ps/ps.dart';
 import 'package:fnesemu_core/src/core/ps2/ps2.dart';
 import 'package:fnesemu_core/src/core/psp/psp.dart';
 import 'package:fnesemu_core/src/core/ss/ss.dart';
+import 'package:fnesemu_core/src/input_sequence.dart';
 import 'package:fnesemu_core/src/pad_button.dart';
 import 'package:fnesemu_core/src/pad_source.dart';
 import 'package:fnesemu_core/src/sram.dart';
@@ -20,7 +21,6 @@ import 'package:fnesemu_core/src/types.dart';
 import 'package:image/image.dart' as img;
 
 import '../cdrom_drive.dart';
-import '../input_sequence.dart';
 import '../local_disc.dart';
 import '../ps_io.dart';
 import 'media_decoder.dart';
@@ -60,7 +60,7 @@ const mediaUsage = """
   <core> <rom|bios> [disc]   the core (nes fds pce md mdcd 32x ps ps2 ss snes gb gba n64
                              sms mk3 smstms gg ws wsc dc psp) and its media;
                              psp takes an executable, or a disc image alone
-  -i, --input SEQ    the button presses, in the syntax of tool/input_sequence.dart
+  -i, --input SEQ    the button presses, in the syntax of lib/src/input_sequence.dart
   -b, --bios FILE    gba / fds: BIOS; dc: flash image (positional media is boot ROM)
   -3, --boot A,B,C   32x: the boot roms (main 256B, master 2048B, slave 1024B)
   -x, --exe FILE     ps: run this PS-EXE after the BIOS boot

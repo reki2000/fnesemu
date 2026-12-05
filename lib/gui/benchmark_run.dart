@@ -80,6 +80,7 @@ class _BenchmarkRun {
     final timing = await _controller.benchmark(
         warmup: scene.warmup,
         measure: scene.measure,
+        input: scene.input,
         onProgress: (frames) {
           if (frames % 10 == 0) onStatus('$label: $frames/${scene.measure}');
         });

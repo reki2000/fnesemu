@@ -39,7 +39,7 @@ Layout of a root:
 A case with slow = true (minutes long) runs only with --slow.
 
 input gives the button presses as one line, read by the headless runner with a cursor at frame 0
-(packages/fnesemu_core/tool/input_sequence.dart):
+(packages/fnesemu_core/lib/src/input_sequence.dart):
   @F          moves the cursor to frame F (not before the cursor)
   _N          moves the cursor N frames on
   B / B:N     holds button B for the default length / N frames and moves the cursor by it
@@ -567,7 +567,7 @@ def buttons(a):
 
 
 def quote_button(name: str) -> str:
-    """The name as written in a sequence (the rule of quoteButton in tool/input_sequence.dart)."""
+    """The name as written in a sequence (the rule of quoteButton in lib/src/input_sequence.dart)."""
     return f'"{name}"' if any(c in '@_:+[]*()|" \t\n\r' for c in name) else name
 
 

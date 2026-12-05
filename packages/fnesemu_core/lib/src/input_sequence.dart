@@ -15,6 +15,9 @@
 
 import 'dart:convert';
 
+import 'pad_button.dart';
+import 'pad_source.dart';
+
 /// a button held from [frame] for [frames] frames
 typedef Press = ({int frame, String button, int frames});
 
@@ -101,6 +104,54 @@ class PadPlayer {
       change(b, down[b]);
     }
   }
+}
+
+/// The names of the controls of a core in a sequence: its buttons, then
+/// `<axis>-` (-1.0, left / up) and `<axis>+` (1.0, right / down) for each
+/// analog axis.
+List<String> padNames(List<PadButton> buttons, List<PadAxis> axes) => [
+      ...buttons.map((b) => b.name),
+      for (final a in axes) ...["${a.name}-", "${a.name}+"],
+    ];
+
+/// A [PadSource] that plays an input sequence on controller 0, frame by
+/// frame, with the controls named by [padNames].
+class PadScript implements PadSource {
+  final List<PadButton> _buttons;
+  final List<PadAxis> _axes;
+  final PadPlayer _player;
+  final _state = PadState();
+
+  PadScript._(this._buttons, this._axes, this._player);
+
+  /// reads [input]; throws [InputError] for an unknown name
+  factory PadScript(
+      String input, List<PadButton> buttons, List<PadAxis> axes) {
+    final names = padNames(buttons, axes);
+    return PadScript._(buttons, axes,
+        PadPlayer(resolveInput(input, names), names.length));
+  }
+
+  /// sets the controls to those of [frame], before the core runs it
+  void step(int frame) {
+    _player.step(frame, (b, down) {
+      if (b < _buttons.length) {
+        down ? _state.press(0, _buttons[b]) : _state.release(0, _buttons[b]);
+        return;
+      }
+      final axis = _axes[(b - _buttons.length) ~/ 2];
+      final dir = (b - _buttons.length).isEven ? -1.0 : 1.0;
+      _state.setAxis(0, axis, down ? dir : 0);
+    });
+  }
+
+  @override
+  bool isPressed(int controllerId, PadButton button) =>
+      _state.isPressed(controllerId, button);
+
+  @override
+  double axis(int controllerId, PadAxis axis) =>
+      _state.axis(controllerId, axis);
 }
 
 /// [name] as written in a sequence

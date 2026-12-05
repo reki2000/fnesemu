@@ -7,13 +7,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fnesemu_core/src/input_sequence.dart';
+
 import 'headless/bench.dart';
 import 'headless/options.dart';
 import 'headless/run.dart';
 import 'headless/serve.dart';
 import 'headless/session.dart';
 import 'headless/trace.dart';
-import 'input_sequence.dart';
 import 'logging.dart';
 
 const _usage = """
