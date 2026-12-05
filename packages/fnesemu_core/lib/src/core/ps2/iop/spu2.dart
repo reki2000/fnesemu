@@ -3,18 +3,13 @@ import 'dart:typed_data';
 import '../../../components/spu/adpcm.dart';
 import '../state.dart';
 
-/// The sound processor (SPU2) at 0x1f900000..0x1f9007ff: two cores of 24
-/// voices that share 2MB of sound memory.
-///
-/// The register layout follows the libsd header of the open PS2 SDK and the
-/// ps2tek AutoDMA page. The voices work like the PS1 SPU: 16-byte ADPCM
-/// blocks of 28 samples, the ADSR envelope and the 4-point gaussian
-/// interpolation.
-///
-/// Not modelled: reverb, noise, volume sweeps (a sweep jumps to its end
-/// value), the MMIX switches and the core input volumes. Core 0 always mixes
-/// into core 1 and the AutoDMA input always mixes into its core. The read
-/// side effects of IRQINFO and the order of the STATX bits are unverified.
+/// SPU2 has two cores of 24 voices sharing 2 MiB of sound RAM. Voices use
+/// 16-byte ADPCM blocks with 28 samples, ADSR envelopes and four-point
+/// Gaussian interpolation. Registers follow the libsd header and ps2tek
+/// AutoDMA page. Reverb, noise, volume sweeps, MMIX switches and core input
+/// volumes are not modelled; a sweep jumps to its end value. Core 0 always
+/// mixes into core 1, and AutoDMA always mixes into its own core. IRQINFO
+/// read effects and the STATX bit order remain unverified.
 class Spu2 {
   static const base = 0x1f900000, end = 0x1f900800;
   static const sampleHz = 48000;

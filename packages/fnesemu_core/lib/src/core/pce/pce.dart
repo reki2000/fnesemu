@@ -290,7 +290,7 @@ class Pce extends Core {
   void setSram(Sram sram) => bus.sram = sram;
 
   @override
-  List<PadButton> get buttons => bus.joypad.buttons;
+  List<PadControl> get controls => bus.joypad.controls;
 
   // ROM CRC
   String crc = "";

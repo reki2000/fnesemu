@@ -3,20 +3,13 @@ import 'dart:typed_data';
 
 import 'allegrex.dart';
 
-/// The multimedia coprocessor: 128 single-precision registers arranged
-/// as eight 4x4 matrices, vector operations of one to four lanes with
-/// operand prefixes, matrix operations and a random generator.
-///
-/// A register operand is seven bits: bits 4-2 select the matrix, bits
-/// 1-0 and 6-5 locate the anchor element, and bit 5 also selects the
-/// orientation of a vector: clear enumerates a column (rows increase),
-/// set enumerates a row (columns increase). Pairs start at element 0 or
-/// 2 of their row or column, triples and quads at element 0.
-///
-/// The arithmetic follows the hardware float rules as far as the test
-/// programs pin them down: denormal inputs and results are flushed to
-/// zero, and the transcendental operations use double-precision
-/// approximations whose results are rounded to single precision.
+/// The VFPU has 128 single-precision registers in eight 4x4 matrices. It
+/// supports one- to four-lane vectors with prefixes, matrix operations and
+/// random generation. Operand bits 4 through 2 select a matrix; bits 1, 0, 6
+/// and 5 select its anchor. Bit 5 selects a column when clear or a row when
+/// set; bit 6 also places the vector's first lane (see [_elems]). Denormal
+/// inputs and results flush to zero. Transcendental operations use
+/// double-precision approximations rounded to single precision.
 extension PspVfpuExec on Allegrex {
   // A float view of a word list: on the Web this is much faster than a
   // ByteData or a word view of a float list.
@@ -77,14 +70,11 @@ extension PspVfpuExec on Allegrex {
         : base + line * 4 + start + i;
   }
 
-  /// The storage indices of a vector operand's lanes, in lane order.
-  ///
-  /// The operand names an anchor element by its matrix, its row (bits
-  /// 6-5) and its column (bits 1-0); bit 5 also gives the direction,
-  /// down a column when clear and along a row when set. A vector's
-  /// bits 1-0 name the column it runs down, or the row it runs along.
-  /// Bit 6 places its first lane: a pair starts at lane 0 or 2, a
-  /// triple at lane 0 or 1, and a quad at lane 0.
+  /// Returns vector storage indices in lane order. Bits 4 through 2 select
+  /// the matrix. Bits 1 and 0 select the column when bit 5 is clear, or the
+  /// row when it is set. Bit 6 chooses a pair's start at lane 0 or 2, or a
+  /// triple's start at 0 or 1; quads start at 0. For scalars, bits 6 and 5
+  /// select the row and bits 1 and 0 select the column.
   static List<int> _elems(int operand, int count) {
     final matrix = (operand >> 2) & 7;
     final base = matrix * 16;
@@ -136,23 +126,14 @@ extension PspVfpuExec on Allegrex {
       ? 0.0
       : (raw ? _floatOf(v[at]) : _clean(_floatOf(v[at])));
 
-  /// Reads the four lanes of [operand]'s vector through a source
-  /// prefix: swizzle or constant selection, absolute value, negation.
-  /// The view covers the vector's own lanes (per [size]); positions
-  /// past its end read as zero. Unless [raw] is set, denormal values
-  /// are flushed to zero on the way in, as the arithmetic operations
-  /// do.
-  ///
-  /// With [pipes] set (the computational operations), quirks of the
-  /// prefix unit apply. A used lane before the last whose field
-  /// names a register lane past the size makes that result lane come
-  /// out as zero (both modes). With pipes == 2 (the reciprocal and
-  /// transcendental operations and vdiv), the last lane is governed
-  /// by the prefix's first field rather than its own: a constant
-  /// there supplies the value, a swizzle of zero applies the field's
-  /// absolute value and negation to the raw last lane, and any other
-  /// swizzle makes the lane zero (as a value for the second source,
-  /// as a written zero for the first).
+  /// Reads four source lanes through swizzle, constants, absolute value and
+  /// negation. Register lanes beyond [size] read as zero, and denormals flush
+  /// unless [raw] is set. With [pipes], an out-of-range swizzle before the
+  /// last used lane forces that result lane to zero. In mode 2, earlier lanes
+  /// bypass the prefix and the last lane uses its first field. A constant
+  /// supplies that lane's value; swizzle zero applies absolute value and
+  /// negation to the raw last lane. Other swizzles produce a zero value for
+  /// the second source or force a written zero for the first source.
   List<double> _readSource(int operand, int prefix,
       [int size = 4,
       bool raw = false,

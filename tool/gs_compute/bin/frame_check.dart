@@ -1,20 +1,16 @@
 // Replays a GS frame trace (packages/fnesemu_core/tool/gs_trace_record.dart)
-// through the software raster of the core and through the compute GS, and
-// compares the local memory and the displayed buffer.
+// through the core's software raster and the compute GS, and compares the
+// local memory and the displayed buffer.
 //
 // dart run bin/frame_check.dart TRACE_DIR [--adapter NAME] [--rounds N]
 //     [--chunk STEPS] [--dump N] [--max-memory-words N]
 //     [--max-display-over8 N]
 //
-// --chunk sets GsCompute.chunkSteps (64), and --dump prints the first N
-// differing words of the local memory.
-//
-// Writes software.png, compute.png and diff.png (differences x8) to TRACE_DIR.
-// Exits with 1 when more words of the local memory differ than
-// --max-memory-words (1024), or more displayed pixels differ by more than 8
-// in a channel than --max-display-over8 (0). The texture and colour
-// interpolation of the compute GS is in 32-bit floats, and the core's in
-// doubles, so a few values differ by a step.
+// Writes software.png, compute.png and diff.png (x8) to TRACE_DIR. Exits
+// with 1 when more memory words differ than --max-memory-words (1024), or
+// more displayed pixels differ by over 8 than --max-display-over8 (0); the
+// compute GS interpolates in 32-bit floats. --chunk sets
+// GsCompute.chunkSteps (64); --dump prints the first N differing words.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';

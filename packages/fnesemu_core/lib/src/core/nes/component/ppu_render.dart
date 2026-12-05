@@ -122,14 +122,10 @@ extension PpuRenderer on Ppu {
       final objY = objRam[objNo * 4];
       final pattern = objRam[objNo * 4 + 1];
 
-      // attribute
-      // 76543210
-      // ||||||||
-      // ||||||++- Palette (4 to 7) of sprite
-      // |||+++--- Unimplemented
-      // ||+------ Priority (0: in front of background; 1: behind background)
-      // |+------- Flip sprite horizontally
-      // +-------- Flip sprite vertically
+      // Sprite attribute bits 0 and 1 select palette 4 through 7; bits 2
+      // through 4 are unused. Bit 5 places the sprite behind the background
+      // when set. Bits 6 and 7 flip the sprite horizontally and vertically,
+      // respectively.
       final attribute = objRam[objNo * 4 + 2];
 
       final objScanY = scanLine - objY - 1;

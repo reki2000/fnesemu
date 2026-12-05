@@ -3,29 +3,36 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'package:fnesemu_core/app_api.dart';
+import 'pad_binding.dart';
 import 'pad_input.dart';
 
-/// Floating action keys in the same staggered rows as a physical keyboard.
-/// The buttons of a core are in the unified key order: the slots after the
-/// directions are S Z X C / A D W / Q E / 1 2 3 4 / R, then the start slot
-/// (Enter) and the select slot (Shift), shown to the left of Z when space allows.
+/// Floating action keys in the same staggered rows as a physical keyboard,
+/// each showing the button of the core on its key ([PadBinding]). The start
+/// and select keys (Enter and Shift) are shown to the left of Z when space
+/// allows. A row ends at its last bound key.
 class VirtualPadWidget extends StatelessWidget {
   final CoreController controller;
   final PadInput input;
   const VirtualPadWidget(
       {super.key, required this.controller, required this.input});
-  static const keys = 'SZXC'
-      'ADW'
-      'QE'
-      '1234'
-      'R';
+  static const rows = ['12345', 'QWERT', 'ASDFGH', 'ZXC'];
   static const keyWidth = 36.4;
   static const keyHeight = 57.2;
   static const gap = 12.0;
 
   @override
   Widget build(BuildContext context) {
-    final buttons = controller.buttons.skip(4).toList();
+    final buttons =
+        PadBinding.buttonsByKey(controller.controls, controller.axes);
+    // the keys of each row up to its last bound one
+    String bound(String row) {
+      var end = row.length;
+      while (end > 0 && buttons[row[end - 1]] == null) {
+        end--;
+      }
+      return row.substring(0, end);
+    }
+
     final colors = Theme.of(context).colorScheme;
     Widget padKey(String caption, PadButton button) {
       return ListenableBuilder(
@@ -74,36 +81,24 @@ class VirtualPadWidget extends StatelessWidget {
     }
 
     Widget key(String letter) {
-      final index = keys.indexOf(letter);
-      if (index >= buttons.length || buttons[index] == PadButton.none) {
+      final button = buttons[letter];
+      if (button == null) {
         return const SizedBox(width: keyWidth, height: keyHeight);
       }
-      return padKey(letter, buttons[index]);
-    }
-
-    // The start and select slots, after the letter and digit slots.
-    Widget systemKey(String caption, int index) {
-      if (index >= buttons.length || buttons[index] == PadButton.none) {
-        return const SizedBox.shrink();
-      }
-      return padKey(caption, buttons[index]);
+      return padKey(letter, button);
     }
 
     final systemKeys = <Widget>[
-      if (buttons.length > 15 && buttons[15] != PadButton.none)
-        systemKey('Shift', 15),
-      if (buttons.length > 14 && buttons[14] != PadButton.none)
-        systemKey('Enter', 14),
+      for (final caption in ['Shift', 'Enter'])
+        if (buttons[caption] != null) padKey(caption, buttons[caption]!),
     ];
     // Keep the Z row aligned with the staggered rows even when a core uses
     // a multi-letter action label that widens one of the upper rows.
     double rowWidth(String letters, int row) {
       var width = row * keyWidth / 2 + (letters.length - 1) * gap;
       for (final letter in letters.split('')) {
-        final index = keys.indexOf(letter);
-        final name = index < buttons.length ? buttons[index].name : '';
-        if (name.length <= 1 ||
-            (index < buttons.length && buttons[index] == PadButton.none)) {
+        final name = buttons[letter]?.name ?? '';
+        if (name.length <= 1) {
           width += keyWidth;
         } else {
           final painter = TextPainter(
@@ -122,12 +117,12 @@ class VirtualPadWidget extends StatelessWidget {
       return width;
     }
 
+    final upper = [for (final row in rows.take(3)) bound(row)];
+    final bottom = bound(rows[3]);
     final upperWidth = [
-      rowWidth('1234', 0),
-      rowWidth('QWER', 1),
-      rowWidth('ASD', 2)
+      for (final (i, row) in upper.indexed) rowWidth(row, i)
     ].reduce(math.max);
-    final bottomInset = math.max(0.0, upperWidth - rowWidth('ZXC', 3));
+    final bottomInset = math.max(0.0, upperWidth - rowWidth(bottom, 3));
     return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -139,11 +134,7 @@ class VirtualPadWidget extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ...[
-                      '1234',
-                      'QWER',
-                      'ASD'
-                    ].asMap().entries.map((row) => Padding(
+                    ...upper.asMap().entries.map((row) => Padding(
                         padding: EdgeInsets.only(
                             left: row.key * keyWidth / 2,
                             top: row.key == 0 ? 0 : gap),
@@ -164,7 +155,7 @@ class VirtualPadWidget extends StatelessWidget {
                         child: Row(
                             mainAxisSize: MainAxisSize.min,
                             spacing: gap,
-                            children: 'ZXC'.split('').map(key).toList())),
+                            children: bottom.split('').map(key).toList())),
                     if (systemKeys.isNotEmpty)
                       FittedBox(
                           fit: BoxFit.scaleDown,

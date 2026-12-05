@@ -197,9 +197,11 @@ class Nes extends Core {
   FdsMapper? _diskMapper;
   static const flipDisk = PadButton('Flip Disk');
   bool _flipDiskHeld = false;
-  // The joypad buttons with the R slot (index 17) replaced: R flips the
-  // disk.
-  late final _diskButtons = List.of(bus.joypad.buttons)..[17] = flipDisk;
+  // The joypad buttons and the disk flip on the core's own button.
+  late final _diskControls = [
+    ...bus.joypad.controls,
+    const PadControl(flipDisk, PadSlot.func1)
+  ];
 
   void _configureDisk(Uint8List? image) {
     final bios = _bios;
@@ -321,7 +323,8 @@ class Nes extends Core {
   }
 
   @override
-  List<PadButton> get buttons => diskSystem ? _diskButtons : bus.joypad.buttons;
+  List<PadControl> get controls =>
+      diskSystem ? _diskControls : bus.joypad.controls;
 
   // ROM CRC
   String crc = "";

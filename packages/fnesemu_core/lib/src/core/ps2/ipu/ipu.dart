@@ -12,25 +12,16 @@ class _Underflow implements Exception {
   const _Underflow();
 }
 
-/// The image processing unit: an MPEG-1/MPEG-2 decoder with registers at
-/// 0x10002000 and FIFOs at 0x10007000.
+/// The IPU decodes MPEG-1 and MPEG-2 using ISO/IEC 11172-2 and 13818-2.
+/// Registers and commands follow ps2tek. VDEC returns code length in bits 16
+/// and above and the value in bits 0 through 15. BDEC outputs a 16x16
+/// luminance raster and two 8x8 chrominance blocks, all with 16-bit values.
+/// CSC takes 256 luminance bytes and 64 bytes for each chrominance block.
 ///
-/// The registers and the command options follow the ps2tek IPU pages. The
-/// decoding follows ISO/IEC 13818-2 (MPEG-2) and ISO/IEC 11172-2 (MPEG-1).
-/// The result layouts follow how the open PS2 SDK MPEG library uses them:
-/// VDEC returns the code length in bits 16.. and the value in bits 0..15,
-/// BDEC writes the luminance as a 16x16 raster of 16-bit values followed by
-/// the two 8x8 chrominance blocks, and a CSC macroblock holds 256 luminance
-/// bytes and 64 bytes of each chrominance.
-///
-/// A command runs as soon as its data is in the input FIFO, which pulls from
-/// DMA channel 4 as needed; a command that runs out of data waits and is
-/// retried when more arrives. The output FIFO feeds DMA channel 3.
-///
-/// Unverified: the colour conversion uses the ITU-R BT.601 studio range,
-/// the alpha thresholds compare each colour channel, the RGB16 dither
-/// matrix, the order of the quantiser matrices (zigzag, as in the
-/// bitstream) and the VQ colour table (little-endian halfwords).
+/// Commands wait for missing input and retry when it arrives. DMA channel 4
+/// feeds input and channel 3 drains output. The BT.601 studio range,
+/// per-channel alpha thresholds, RGB16 dither matrix, zigzag quantiser order
+/// and VQ table of little-endian halfwords remain unverified.
 class Ipu {
   static bool handlesRegister(int address) =>
       address >= 0x10002000 && address < 0x10002040;

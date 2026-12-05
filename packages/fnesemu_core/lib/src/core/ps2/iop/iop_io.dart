@@ -18,15 +18,21 @@ class IopDmaChannel {
   int madr = 0, bcr = 0, chcr = 0, tadr = 0;
 }
 
-/// The IOP internal registers: interrupt controller, DMA controller, timers
-/// and the SIF mailbox, and the devices on the IOP bus. Other addresses read
-/// back what was written.
+/// The IOP register map includes interrupts, DMA, timers and SIF. Other
+/// addresses retain written values. DMA and timer behavior follows ps2tek.
 ///
-/// DMA interrupts follow ps2tek. A channel flag rises only when its mask bit is set, and DICR.31 is DICR.15 or DICR.23 with any flag of DICR or DICR2. An IRQ tag of the SIF channels sets their DICR2 flag when bit 9 or 10 of DICR2 is set, whatever the mask. DMACEN disables every channel, and DMACINTEN disables the channel interrupts (bit 0 clear) or IRQ 3 (bit 1 set). Their reset values are not documented; they start enabled. DPCR starts at 0x07777777.
+/// DMA completion flags require their channel mask. DICR bit 31 is asserted
+/// by bit 15, or by bit 23 with any flag in DICR or DICR2. SIF IRQ tags set a
+/// DICR2 flag when bit 9 or 10 is set, regardless of the channel mask. DMACEN
+/// disables channels. DMACINTEN bit 0 clear disables channel interrupts; bit
+/// 1 set disables IRQ 3. Their reset states are unknown, so both start
+/// enabled. DPCR starts at 0x07777777.
 ///
-/// Timers follow ps2tek: an interrupt needs mode bit 10, which a non-repeating timer clears when it interrupts and a repeating one in LEVL mode toggles. Bit 8 selects the 13.5 MHz pixel clock for timer 0 and the horizontal blank for timers 1 and 3. Timer 2 divides by 8, and timers 4 and 5 by 8, 16 or 256. The gates (mode bits 0-2) are not implemented.
-///
-/// Uncertain details (to be checked against hardware tests): the SIF packet tags.
+/// Timer IRQs need mode bit 10. A non-repeating timer clears it on interrupt;
+/// a repeating LEVL timer toggles it. Bit 8 selects a 13.5 MHz clock for
+/// timer 0 or horizontal blanks for timers 1 and 3. Timer 2 can divide by 8;
+/// timers 4 and 5 can divide by 8, 16 or 256. Gates in bits 0 through 2 are
+/// not implemented. SIF packet tags remain unverified.
 class IopIo implements IopPort {
   static const _channelCount = 14;
   static const _start = 1 << 24;

@@ -1,16 +1,11 @@
-// The compute GS: takes the primitives, transfers and CLUT loads of a Gs,
-// and turns them into ordered steps of the program in gs_compute_shader.dart
-// on the GPU of a ComputeSink, where the local memory stays resident.
-//
-// Ordering: the steps run in order on the GPU. Draws with the same frame and
-// depth buffers go into one raster batch, in which every pixel is owned by
-// one thread. A batch closes when a draw reads a page the batch writes as a
-// texture, writes a page an earlier draw of the batch reads, or uses other
-// buffers. CLUT loads become versions of the CLUT that the draws refer to,
-// read by one step per group of versions; a group runs before the open batch
-// unless a load reads a page the batch writes. Transfers run before the open
-// batch and group unless they touch their pages. A draw that reads its own
-// target pages reads them from a snapshot taken before the batch.
+// The compute GS records primitives, transfers and CLUT loads as ordered
+// shader steps while local memory stays on the GPU. Draws with the same frame
+// and depth buffers form a batch, with one thread owning each pixel. A buffer
+// change or a texture read or write hazard closes the batch. CLUT loads
+// create versions used by draws and run before the open batch unless they
+// read its written pages. Transfers precede the batch and CLUT group unless
+// they touch their pages. Draws reading their own target use a snapshot taken
+// before the batch.
 import 'dart:typed_data';
 
 import '../../../compute_sink.dart';

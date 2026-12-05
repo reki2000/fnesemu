@@ -13,16 +13,10 @@ enum OpllVariant {
   vrc7,
 }
 
-/// The FM synthesis of the YM2413 (OPLL) family: 2-operator channels that
-/// play built-in instruments or one user instrument.
-///
-/// The operators work in the log domain: a quarter sine table of -log2
-/// values and an exponent table, with attenuations in EG units of 0.375dB
-/// (16 units are 6dB, a factor of 2). The chip makes a sample every 72 input
-/// clocks. Every table is computed once; a sample uses integer arithmetic
-/// only. Register layout, multiples, key scale levels and LFO rates follow
-/// the YM2413 datasheet and its application manual and the VRC7 audio page
-/// of the nesdev wiki.
+/// The FM synthesis of the YM2413 (OPLL) family: 2-operator channels playing
+/// built-in instruments or one user instrument. Operators work in the log
+/// domain (attenuation in 0.375dB units), one sample every 72 clocks, with
+/// integer arithmetic over precomputed tables, after the YM2413 datasheet.
 final class Opll {
   final OpllVariant variant;
 

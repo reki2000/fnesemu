@@ -1,15 +1,12 @@
-// Synthetic benchmarks of the emulator cores that need no BIOS, ROM or disc images.
+// Synthetic benchmarks of the cores that need no BIOS, ROM or disc.
 //
 // usage: dart build cli -t tool/bench.dart -o /tmp/bench
 //        /tmp/bench/bundle/bin/bench <core|all> [workload|all] [rounds]
-//        cores: ps, n64, ps2, dc, gba
-//        (with no workload the default workload of the core runs: ps cpu, n64 cpu, ps2 ee, dc cpu; the default rounds is 5)
-//        (the jit workloads need the native library that dart build cli bundles; an executable from dart compile exe cannot load it)
-//        (dart run tool/bench.dart ... also works, but its times are JIT VM times; build the AOT executable to decide speed, as in tool/dart_aot_tips.md)
+//        cores: ps, n64, ps2, dc, gba (default rounds: 5)
 //
-// A new core adds one file under tool/bench/ with its workloads and one entry in tool/bench/registry.dart.
-//
-// Every workload prints a checksum that a faster version must keep equal.
+// The jit workloads need the native library that `dart build cli` bundles.
+// A core adds a file under tool/bench/ and an entry in tool/bench/registry.dart.
+// Every workload prints a checksum that a faster version must keep.
 import 'bench/registry.dart';
 import 'bench/workload.dart';
 

@@ -6,14 +6,10 @@ import 'package:ffi/ffi.dart';
 import 'types.dart';
 import 'yuv.dart';
 
-// The H.264 decoder of Windows: the H.264 decoder transform of Media
-// Foundation, driven through its COM interfaces. The transform decodes on
-// the calling thread, so a decode needs no wait. The pictures come out as
-// NV12 and turn into RGBA here.
-//
-// The GUIDs, the method orders of the interfaces and the codes follow the
-// headers of the Windows SDK (mfapi.h, mfobjects.h, mftransform.h,
-// mferror.h, mfidl.h, codecapi.h).
+// The H.264 decoder of Windows: the Media Foundation H.264 transform through
+// COM. It decodes on the calling thread; pictures turn from NV12 into RGBA
+// here. Definitions follow the Windows SDK headers (mfapi.h, mftransform.h and
+// others).
 
 final class _Guid extends Struct {
   @Uint32()

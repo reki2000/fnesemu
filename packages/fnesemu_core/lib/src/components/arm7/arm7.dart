@@ -5,28 +5,13 @@ import 'regs.dart';
 
 part 'thumb.dart';
 
-/// Shared ARM7-family instruction execution engine.
+/// The ARM7 engine shared by the ARM7DI (DC) and ARM7TDMI (GBA) cores: the
+/// ARM set, and Thumb for cores that enable it. The cores differ through hooks
+/// for memory and fetch, SWI and undefined entry, cycle costs and PSR masks.
+/// With [strict] (ARM7DI), prohibited encodings fault through [unsupported].
 ///
-/// Holds the register file and executes the ARM instruction set both
-/// cores share: data processing, multiply, single and block transfers,
-/// swaps, branches and PSR transfers. The Thumb instruction set is part
-/// of the engine too and runs only on cores that enable it.
-///
-/// The two embeddings differ in policy, not in shared semantics, so the
-/// differences sit behind small hooks in the style of the shared R3000
-/// core: memory access and opcode fetch, exception entry for SWI and
-/// undefined instructions, cycle costs, the MSR writable mask, the CPSR
-/// write mask, and strict handling of encodings the ARM7DI prohibits.
-/// The ARM7DI embedding runs with [strict] set: encodings it prohibits
-/// fault through [unsupported] before they have any effect, and its
-/// tuned cycle accounting comes from its cost hook overrides. The
-/// ARM7TDMI embedding is lenient and keeps its flat cycle costs.
-///
-/// r[15] in the register file is the fetch pointer (see [Arm7Regs]);
-/// execution derives the executing instruction's address from it and
-/// redirects it through an internal next-PC, exactly like the ARM7DI
-/// interpreter did. Branches, loads to PC and exception entries set the
-/// next PC; the sequential advance happens once per instruction.
+/// r[15] is the fetch pointer (see [Arm7Regs]); branches, loads to PC and
+/// exception entries set an internal next PC, applied once per instruction.
 abstract class Arm7Core {
   Arm7Core({
     Uint32List? registers,

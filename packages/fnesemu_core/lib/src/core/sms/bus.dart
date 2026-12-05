@@ -27,20 +27,13 @@ int? romRegion(Uint8List body) {
   return null;
 }
 
-/// the consoles of the sms core
-/// - [tms]: the TMS9918 VDP only, 1KB of RAM
-/// - [standard]: the mode 4 VDP, 8KB of RAM
-/// - [mk3]: the domestic console with the FM sound chip
-/// - [portable]: the 160x144 window, 12-bit colors, the start button, the
-///   stereo PSG and the link port. cartridges for the mode 4 console run in
-///   the compatible mode, which scales the whole picture into the window
-///
-/// mappers
-/// - [Mapper.slots]: registers at 0xfffc-0xffff select the ROM banks of the
-///   slots 0-2 and the cartridge RAM
-/// - [Mapper.pages]: writes to 0x0000, 0x4000 and 0x8000 select the ROM banks
-///
-/// memory map and I/O ports of the sms core
+/// [tms] uses the TMS9918 and 1 KiB of RAM. [standard] uses mode 4 and 8 KiB;
+/// [mk3] adds FM sound. [portable] adds a 160x144 window, 12-bit color,
+/// Start, stereo PSG and a link port. Compatible cartridges scale their whole
+/// picture into that window. [Mapper.slots] uses registers 0xfffc through
+/// 0xffff to select ROM banks for slots 0 through 2 and cartridge RAM.
+/// [Mapper.pages] uses writes to 0x0000, 0x4000 and 0x8000 to select ROM
+/// banks.
 class Bus implements Z80Bus {
   final SmsModel model;
   late final Z80 cpu = Z80(this);

@@ -176,13 +176,14 @@ void main() {
     expect((core.bus.mapper as FdsMapper).sideCount, 1);
   });
 
-  test('Flip Disk occupies R, is edge triggered and bypasses the joypad', () {
+  test('Flip Disk is the core function, edge triggered, and bypasses the joypad', () {
     final core = Nes(diskSystem: true)
       ..setBiosFiles([bios()])
       ..setRom(disk(sides: 2));
     final mapper = core.bus.mapper as FdsMapper;
-    expect(core.buttons[17], Nes.flipDisk);
-    expect(core.buttons.sublist(8, 17), everyElement(PadButton.none));
+    expect(
+        core.controls.where((c) => c.slot == PadSlot.func1).map((c) => c.button),
+        [Nes.flipDisk]);
     // the key is sampled once a frame
     void frame(Nes nes) => nes.runFrame(nes.scanlinesInFrame);
     core.padDown(0, Nes.flipDisk);

@@ -28,30 +28,18 @@ class DcMapleController implements DcMapleDevice {
   static const leftTrigger = PadButton('L');
   static const rightTrigger = PadButton('R');
 
-  /// The buttons in the unified key order: S is Y, Z is X, X is A, C is
-  /// B, Q and E are the L and R triggers (read as analog endpoints) and
-  /// Enter is Start. The stick is an axis (IJKL).
-  static const buttons = [
-    PadButton.up,
-    PadButton.down,
-    PadButton.left,
-    PadButton.right,
-    y,
-    x,
-    a,
-    b,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    leftTrigger,
-    rightTrigger,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    start,
-    PadButton.none,
+  /// The buttons by position: the face buttons in their diamond, the L and
+  /// R triggers (read as analog endpoints) on the triggers. The stick is an
+  /// axis.
+  static const controls = [
+    ...PadControl.directions,
+    PadControl(y, PadSlot.north),
+    PadControl(x, PadSlot.west),
+    PadControl(a, PadSlot.south),
+    PadControl(b, PadSlot.east),
+    PadControl(leftTrigger, PadSlot.l2),
+    PadControl(rightTrigger, PadSlot.r2),
+    PadControl(start, PadSlot.start),
   ];
   static const _digital = [
     (PadButton.right, 0x80),

@@ -15,14 +15,9 @@ int _cop0(int rs, {int rt = 0, int rd = 0}) =>
 
 const _base = 0x1000, _data = 0x2000;
 
-/// A program that touches the translated instructions and ends in a
-/// loop on itself: loads in and out of their delay slots (a load used
-/// by the next instruction, a load overwritten by the next instruction,
-/// lwl merging with the in-flight lwr source), the unaligned accesses,
-/// divides, MFC0 in its delay, an MTC0 the blocks leave out, a
-/// scratchpad access that leaves the compiled RAM mapping, branches of
-/// every kind with loads and stores in their delay slots, and a
-/// subroutine call and return.
+/// A program over the translated instructions, ending in a self loop: loads
+/// in delay slots, lwl/lwr merging, unaligned accesses, divides, COP0 moves,
+/// a scratchpad access, every branch kind, and a call and return.
 final _program = [
   _i(9, 0, 1, _data), // addiu r1, zero, data
   _i(35, 1, 2, 0), // lw r2, 0(r1)

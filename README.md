@@ -26,8 +26,7 @@ The emulator supports JIT CPU recompilation (`packages/mp_jit_recompiler`) and G
 
 | Feature | Cores | Default |
 |---|---|---|
-| JIT | PS1 (R3000), N64 (VR4300), 32X (SH-2), GBA (ARM7TDMI), PS2 (R5900, IOP, VU0/VU1), DC (SH-4, ARM7DI), PSP (Allegrex) | Enabled on supported native hosts and on the Web; build with `--dart-define=USE_JIT=false` to use the interpreters |
-| JIT (optional) | SS (SH-2) | Disabled (`--dart-define=JIT=true`) |
+| JIT | PS1 (R3000), N64 (VR4300), 32X (SH-2), SS (SH-2), GBA (ARM7TDMI), PS2 (R5900, IOP, VU0/VU1), DC (SH-4, ARM7DI), PSP (Allegrex) | Enabled on supported native hosts and on the Web; build with `--dart-define=USE_JIT=false` to use the interpreters |
 | GPU compute | N64 (RDP), PS2 (GS), DC (GPU), PSP (GE) | Software (switchable in UI) |
 
 ### How to try on each platform
@@ -41,36 +40,52 @@ The emulator supports JIT CPU recompilation (`packages/mp_jit_recompiler`) and G
 | iOS | Interpreter only | Metal | Open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
 | Web | WebAssembly | WebGPU | Uses the Wasm JIT by default (pass `--dart-define=USE_JIT=false` when building to use the interpreters); open 'Core setup' -> 'GPU' -> 'Compute' in a WebGPU-capable browser for GPU compute. |
 
-To compare against the interpreter when building or running from source, pass `--dart-define=JIT=false` for PS1, N64, PS2 and PSP, or the per-core flags `SH2_JIT_32X=false` (32X), `GBA_JIT=false` (GBA) and `DC_JIT=false` (DC). `VU_JIT=false` keeps the PS2 VU0/VU1 micro programs on the interpreter while the EE and IOP stay compiled.
+To compare against the interpreter when building or running from source, pass `--dart-define=JIT=false` for PS1, N64, SS, PS2 and PSP, or the per-core flags `SH2_JIT_32X=false` (32X), `GBA_JIT=false` (GBA) and `DC_JIT=false` (DC). `VU_JIT=false` keeps the PS2 VU0/VU1 micro programs on the interpreter while the EE and IOP stay compiled.
 
 ## Benchmark
 
 - 'Benchmark...' in the 'Core setup' menu runs the saved states of a benchmark archive, a `.7z` or `.zip` file, one after another at full speed, and shows the frame rate of each.
-- The archive holds `bench.json`, the states, and the ROMs and BIOS files they need. `lib/gui/benchmark.dart` describes `bench.json`.
+- The archive holds `bench.json`, the states, and the ROMs and BIOS files they need. `lib/gui/benchmark.dart` describes `bench.json`. A scene may play button presses after its state, so that the measured frames move.
 - Discs are not in the archive. The app looks for the disc of a state in the ROM directories it has opened, by the media identity in the state, and remembers where it found it.
 - 'Copy' puts the results on the clipboard as lines of JSON, with the device name, the OS, the CPU and its clocks, and the renderer.
+- On a desktop, `core_headless scene DIR` (`packages/fnesemu_core/tool/README.md`) times the scenes of an unpacked archive with the same code, on the compute GPU.
 
 
-## Joypad-Keyboard assignment
+## Controls
 
-| system | arrows | S | Z | X | C | A | D | W | Q | E | 1 | 2 | 3 | 4 | R | Enter | Shift |
-|--------|--------|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| NES | up / down / left / right |  |  | B | A |  |  |  |  |  |  |  |  |  |  | Start | Select |
-| PCE | up / down / left / right |  |  | II | I |  |  |  |  |  |  |  |  |  |  | Run | Select |
-| MD | up / down / left / right | Y | A | B | C | X | Z |  |  |  |  |  |  |  |  | Start | Mode |
-| PS | up / down / left / right | ^ | # | x | o |  |  |  | L1 | R1 | L2 | L3 | R2 | R3 |  | Start | Select |
-| PS2 | up / down / left / right | ^ | # | x | o |  |  |  | L1 | R1 | L2 | L3 | R2 | R3 |  | Start | Select |
-| GB | up / down / left / right |  |  | B | A |  |  |  |  |  |  |  |  |  |  | Start | Select |
-| GBA | up / down / left / right |  |  | B | A |  |  |  | L | R |  |  |  |  |  | Start | Select |
-| SNES | up / down / left / right | X | Y | B | A |  |  |  | L | R |  |  |  |  |  | Start | Select |
-| SS | up / down / left / right | Y | A | B | C | X | Z |  | L | R |  |  |  |  |  | Start |  |
-| N64 | up / down / left / right | C-up | C-left | C-down | C-right | A | B | Z | L | R |  |  |  |  |  | Start |  |
-| SMS | up / down / left / right |  |  | 1 | 2 |  |  |  |  |  |  |  |  |  |  | Pause |  |
-| GG | up / down / left / right |  |  | 1 | 2 |  |  |  |  |  |  |  |  |  |  | Start |  |
-| DC | up / down / left / right | Y | X | A | B |  |  |  | L | R |  |  |  |  |  | Start |  |
-| PSP | up / down / left / right | ^ | # | x | o |  |  |  | L | R |  |  |  |  | Home | Start | Select |
-| WS | X1 / X3 / X4 / X2 | Y1 | Y4 | Y3 | Y2 | A | B | Sound |  |  |  |  |  |  | Rotate | Start |  |
-| WS (vertical) | Y2 / Y4 / Y1 / Y3 | X2 | X1 | X4 | X3 | A | B | Sound |  |  |  |  |  |  | Rotate | Start |  |
+Each core places its buttons on the positions of a generic controller, and the keyboard, the touch pad and gamepads are bound to those positions. A button is placed by where it sits on the original controller, not by its letter.
+
+| Position | Keyboard | Gamepad |
+|---|---|---|
+| up / down / left / right | arrows | d-pad (also the left stick on a core without a stick) |
+| north / west / south / east | A / Z / X / C | Y / X / A / B (Triangle / Square / Cross / Circle) |
+| nne / nen (the 5th and 6th face buttons, right of north) | S / D | the free one of RB, RT, LB, LT, in that order |
+| L1 / R1 | Q / E | LB / RB |
+| L2 / R2 | 1 / 3 | LT / RT |
+| L3 / R3 (stick clicks) | 2 / 4 | stick clicks |
+| select / start | Shift / Enter | Back / Start |
+| func 1 / 2 / 3 (functions of the core) | R / W / 5 | |
+| left stick | IJKL | left stick |
+| right stick, or its four switches | TFGH | right stick |
+
+| System | north | west | south | east | nne | nen | L1 / R1 | L2 / R2 | L3 / R3 | right stick switches | select | start | func |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| NES | | | B | A | | | | | | | Select | Start | 1: Flip Disk |
+| PCE | | | II | I | | | | | | | Select | Run | |
+| SNES | X | Y | B | A | | | L / R | | | | Select | Start | |
+| MD | X | A | B | C | Y | Z | | | | | Mode | Start | |
+| SS | X | A | B | C | Y | Z | L / R | | | | | Start | |
+| SMS | | | 1 | 2 | | | | | | | | | 1: Pause |
+| GG | | | 1 | 2 | | | | | | | | Start | |
+| GB | | | B | A | | | | | | | Select | Start | |
+| GBA | | | B | A | | | L / R | | | | Select | Start | |
+| WS | | | B | A | | | | | | Y1-Y4 | | Start | 1: Rotate, 2: Sound |
+| N64 | | B | A | | | | L / R | Z / | | C buttons | | Start | |
+| PS1, PS2 | ^ | # | x | o | | | L1 / R1 | L2 / R2 | L3 / R3 | | Select | Start | |
+| PSP | ^ | # | x | o | | | L / R | | | | Select | Start | 1: Home |
+| DC | Y | X | A | B | | | | L / R | | | | Start | |
+
+The arrows of WS are the X group; a vertical display turns both groups with the screen. The sticks of N64, PS1, PS2, PSP and DC are analog.
 
 # How to develop
 
@@ -102,7 +117,7 @@ dependency rules.
 
 ### Recompiler
 
-On native hosts, some CPUs use `packages/mp_jit_recompiler` by default, translating guest code to x86-64 on Linux, Android and Windows x64 hosts, or to ARM64 on macOS, Linux, Windows and Android ARM64 hosts. On the Web, the same cores translate guest code to WebAssembly by default, both with `flutter build web --wasm` and when the app is compiled to JavaScript (`defaultCoreJit` in `packages/fnesemu_core/lib/src/util/jit_adapter.dart`). Build or run with `--dart-define=USE_JIT=false` to use the interpreters of every core. Build or run with `--dart-define=JIT=false` (or `SH2_JIT_32X=false`, `GBA_JIT=false`, `DC_JIT=false`, `VU_JIT=false`) to use the interpreter explicitly, or `--dart-define=JIT=true` to enable SS recompilation. Unsupported hosts, browser policies that prohibit compiling Wasm, and `PS_TRACE=true` builds keep the interpreter automatically. See `packages/mp_jit_recompiler/README.md` and `packages/mp_compute/README.md` for backend and build details.
+On native hosts, some CPUs use `packages/mp_jit_recompiler` by default, translating guest code to x86-64 on Linux, Android and Windows x64 hosts, or to ARM64 on macOS, Linux, Windows and Android ARM64 hosts. On the Web, the same cores translate guest code to WebAssembly by default, both with `flutter build web --wasm` and when the app is compiled to JavaScript (`defaultCoreJit` in `packages/fnesemu_core/lib/src/util/jit_adapter.dart`). Build or run with `--dart-define=USE_JIT=false` to use the interpreters of every core. Build or run with `--dart-define=JIT=false` (or `SH2_JIT_32X=false`, `GBA_JIT=false`, `DC_JIT=false`, `VU_JIT=false`) to use the interpreter explicitly. Unsupported hosts, browser policies that prohibit compiling Wasm, and `PS_TRACE=true` builds keep the interpreter automatically. See `packages/mp_jit_recompiler/README.md` and `packages/mp_compute/README.md` for backend and build details.
 
 Device accesses and writes to translated RAM pages return to the interpreter before the instruction executes, preserving device clocks, interrupts and self-modifying code. Ordinary RAM accesses remain native. A debugger step that stops at a branch delay slot completes that slot before entering compiled code.
 
@@ -184,7 +199,7 @@ python3 scripts/e2e.py lint                      # paths stay in the tree, expec
 
 Covered cores: NES, PCE, SNES, MD, SMS, GB, GBA (with a replacement BIOS), N64, WS and PS1 (test EXEs on OpenBIOS). Cases marked `slow = true` (minutes long) run only with `--slow`.
 
-`scripts/e2e.py` also helps to write a case: it tries inputs, tiles the screenshots and records the chosen frames in `e2e.toml`. An input is one line such as `@60 Start _40 ( right:300 | [A _20]*10 )`; the syntax is in `packages/fnesemu_core/tool/input_sequence.dart` and `e2e.py --help`. Every core has the button `Reset` after its own buttons, which resets the core and keeps the SRAM, for media that ask to turn the power off and on.
+`scripts/e2e.py` also helps to write a case: it tries inputs, tiles the screenshots and records the chosen frames in `e2e.toml`. An input is one line such as `@60 Start _40 ( right:300 | [A _20]*10 )`; the syntax is in `packages/fnesemu_core/lib/src/input_sequence.dart` and `e2e.py --help`. Every core has the button `Reset` after its own buttons, which resets the core and keeps the SRAM, for media that ask to turn the power off and on.
 
 ```sh
 python3 scripts/e2e.py buttons md/vcounter       # the button names of the case

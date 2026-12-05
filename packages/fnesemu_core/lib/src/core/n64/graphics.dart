@@ -674,7 +674,8 @@ class N64Graphics {
               final addr = resolve(w1);
               if (index == 8) {
                 _viewport(addr);
-              } else if (index == 10) {
+              } else if (index == 10 && offset >= 48) {
+                // offsets 0 and 24 hold the LookAt vectors
                 _light(lights[(offset ~/ 24 - 2).clamp(0, 7)], addr);
               }
             case 0xde:

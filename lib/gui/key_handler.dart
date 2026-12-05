@@ -1,16 +1,15 @@
 import 'package:flutter/services.dart';
 
 import 'package:fnesemu_core/app_api.dart';
+import 'pad_binding.dart';
 import 'pad_input.dart';
 
 /// Maps the keyboard to the controller of the running core.
 ///
-/// The buttons of a core are in the unified key order (see the `buttons`
-/// documentation of the core API): the arrow keys are the directional pad,
-/// Enter is the start slot, Shift is the select slot, and the remaining
-/// slots are, in list order, S Z X C / A D W / Q E / 1 2 3 4 / R, where R
-/// is the core-specific action. The analog sticks are driven by IJKL (left)
-/// and TFGH (right); those keys belong to the sticks, not to the buttons.
+/// The keys are bound to the positions of a generic controller
+/// ([PadBinding]), and each core suggests a position for each of its
+/// buttons. The analog sticks are driven by IJKL (left) and TFGH (right);
+/// for a core without a right stick, TFGH are switches of its buttons.
 class KeyHandler {
   final CoreController controller;
   final PadInput input;
@@ -22,35 +21,12 @@ class KeyHandler {
   }
 
   init() {
-    PadButton? maybeButton(int no) {
-      if (no >= controller.buttons.length) return null;
-      final button = controller.buttons[no];
-      return button == PadButton.none ? null : button;
-    }
-
+    final byKey =
+        PadBinding.buttonsByKey(controller.controls, controller.axes);
     _keys = {
-      PhysicalKeyboardKey.arrowDown: PadButton.down,
-      PhysicalKeyboardKey.arrowUp: PadButton.up,
-      PhysicalKeyboardKey.arrowLeft: PadButton.left,
-      PhysicalKeyboardKey.arrowRight: PadButton.right,
-      PhysicalKeyboardKey.keyS: maybeButton(4),
-      PhysicalKeyboardKey.keyZ: maybeButton(5),
-      PhysicalKeyboardKey.keyX: maybeButton(6),
-      PhysicalKeyboardKey.keyC: maybeButton(7),
-      PhysicalKeyboardKey.keyA: maybeButton(8),
-      PhysicalKeyboardKey.keyD: maybeButton(9),
-      PhysicalKeyboardKey.keyW: maybeButton(10),
-      PhysicalKeyboardKey.keyQ: maybeButton(11),
-      PhysicalKeyboardKey.keyE: maybeButton(12),
-      PhysicalKeyboardKey.digit1: maybeButton(13),
-      PhysicalKeyboardKey.digit2: maybeButton(14),
-      PhysicalKeyboardKey.digit3: maybeButton(15),
-      PhysicalKeyboardKey.digit4: maybeButton(16),
-      PhysicalKeyboardKey.keyR: maybeButton(17),
-      PhysicalKeyboardKey.enter: maybeButton(18),
-      PhysicalKeyboardKey.numpadEnter: maybeButton(18),
-      PhysicalKeyboardKey.shiftLeft: maybeButton(19),
-      PhysicalKeyboardKey.shiftRight: maybeButton(19),
+      ...PadBinding.arrows,
+      for (final e in PadBinding.keys.entries)
+        if (byKey[e.value] != null) e.key: byKey[e.value],
     };
 
     // The stick keys, one axis value per key. Only the axes the core

@@ -2,18 +2,13 @@ import '../../../pad_button.dart';
 import '../../../pad_source.dart';
 import '../state.dart';
 
-/// A DualShock 2 on port 1.
-///
-/// A command is `01 cmd 00` followed by its parameters. The reply is 0xff,
-/// the mode byte, 0x5a and the data, one byte for every byte sent. The mode
-/// byte is 0x41 in the digital mode, 0x73 in the analog mode, 0x79 when the
-/// poll carries the pressure bytes, and 0xf3 in the configuration mode. Only
-/// 0x42 (poll) and 0x43 (configuration mode) work outside the
-/// configuration mode.
-///
-/// The replies follow the ps2tek pages on the controller commands. The
-/// replies of 0x40, 0x41 and 0x4f, and the response mask that 0x4f sets,
-/// are not described there and are unverified.
+/// The controller on port 1 accepts `01 cmd 00` followed by parameters.
+/// Replies contain 0xff, a mode byte, 0x5a and data, one byte per byte sent.
+/// The modes are 0x41 for digital, 0x73 for analog, 0x79 for pressure polling
+/// and 0xf3 for configuration. Outside configuration mode, only polling
+/// (0x42) and configuration entry (0x43) work. The command replies follow
+/// ps2tek. Replies to 0x40, 0x41 and 0x4f, and the response mask set by 0x4f,
+/// remain unverified.
 class Ps2Pad {
   // (button, bit in the 16-bit status word, index of its pressure byte)
   static const _buttons = [
@@ -52,30 +47,21 @@ class Ps2Pad {
   int responseMask = 0x3f;
   final _rumble = List<int>.filled(6, 0xff);
 
-  /// The buttons in the unified key order: S is ^, Z is #, X is x, C is
-  /// o, Q is L1, E is R1, the digit keys 1 2 3 4 are L2 L3 R2 R3, Enter
-  /// is Start and Shift is Select.
-  List<PadButton> get buttons => const [
-        PadButton.up,
-        PadButton.down,
-        PadButton.left,
-        PadButton.right,
-        PadButton("^"),
-        PadButton("#"),
-        PadButton("x"),
-        PadButton("o"),
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton("L1"),
-        PadButton("R1"),
-        PadButton("L2"),
-        PadButton("L3"),
-        PadButton("R2"),
-        PadButton("R3"),
-        PadButton.none,
-        PadButton("Start"),
-        PadButton("Select"),
+  /// The buttons by position.
+  List<PadControl> get controls => const [
+        ...PadControl.directions,
+        PadControl(PadButton("^"), PadSlot.north),
+        PadControl(PadButton("#"), PadSlot.west),
+        PadControl(PadButton("x"), PadSlot.south),
+        PadControl(PadButton("o"), PadSlot.east),
+        PadControl(PadButton("L1"), PadSlot.l1),
+        PadControl(PadButton("R1"), PadSlot.r1),
+        PadControl(PadButton("L2"), PadSlot.l2),
+        PadControl(PadButton("R2"), PadSlot.r2),
+        PadControl(PadButton("L3"), PadSlot.l3),
+        PadControl(PadButton("R3"), PadSlot.r3),
+        PadControl(PadButton("Start"), PadSlot.start),
+        PadControl(PadButton("Select"), PadSlot.select),
       ];
 
   void saveState(StateWriter w) {

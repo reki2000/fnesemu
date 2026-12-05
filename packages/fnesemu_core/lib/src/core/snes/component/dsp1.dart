@@ -4,14 +4,10 @@ import '../../../util/int.dart';
 import '../../../util/state.dart';
 import '../rom/snes_file.dart';
 
-/// DSP-1: a cartridge math coprocessor. The main cpu writes a command byte
-/// and its 16-bit parameters to the data register, and reads the results
-/// back from it.
-///
-/// The commands are computed directly (high level) from the equations of
-/// the development manual (book II, chapter 5); the projection commands from
-/// the geometry it describes. The chip computes with its internal tables, so
-/// results here can differ in the lowest bits.
+/// DSP-1 accepts a command byte and 16-bit parameters through its data
+/// register, which also returns results. Commands use high-level equations
+/// from the development manual (book II, chapter 5), including projection
+/// geometry. Hardware lookup tables can produce different low bits.
 class Dsp1 {
   final SnesMapping mapping;
   final int romSize;

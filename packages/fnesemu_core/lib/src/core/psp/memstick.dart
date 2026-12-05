@@ -32,17 +32,12 @@ class PspMsNode {
   }
 }
 
-/// The memory stick: a small writable file tree the kernel serves on
-/// the ms0: device. The tree is persisted through the shared sram
-/// storage under `psp/sram/memorystick` as one serialized image, so
-/// saved data survives restarts the way a memory card image does in
-/// the other cores. Without attached storage the stick is volatile.
-///
-/// The image is a 'MSFS' version 1 header (entry count as u32) and
-/// one record per node in path order: the path length as u16, the
-/// path in UTF-8, a type byte (0 directory, 1 file), the modification
-/// stamp as u32 and, for files, the size as u32 and the bytes. An
-/// image that does not parse is treated as an empty stick.
+/// The writable ms0: file tree persists as one SRAM image under
+/// `psp/sram/memorystick`; it is volatile without attached storage. An MSFS
+/// version 1 image starts with a 32-bit entry count. Nodes follow in path
+/// order, with a 16-bit UTF-8 path length, path bytes, a type byte (0 for
+/// directories, 1 for files) and a 32-bit modification stamp. Files add a
+/// 32-bit size and their bytes. Invalid images load as an empty tree.
 class PspMemStick {
   final PspMsNode root = PspMsNode('', true);
 

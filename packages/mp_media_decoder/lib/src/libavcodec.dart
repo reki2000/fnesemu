@@ -7,16 +7,12 @@ import 'package:ffi/ffi.dart';
 import 'libav_bundled.dart';
 import 'types.dart';
 
-// The ATRAC3 and ATRAC3plus decoders of a shared libavcodec found at run
-// time: the
-// mmd_libav that the build hook bundles (libav_bundled.dart), or a
-// libavcodec and libavutil opened by their file names. The package does not
-// link either, so the library stays separate and replaceable, and only a
-// build under the LGPL is used. Only functions and the leading fields of
-// AVPacket and AVFrame are used, which keep their layout across the major
-// versions 58 to 61; the codec settings go through AVOptions, and the
-// codec data, which no option reaches, through mmd_set_extradata, a helper
-// of mmd_libav only.
+// The ATRAC3 and ATRAC3plus decoders of a libavcodec found at run time: the
+// bundled mmd_libav (libav_bundled.dart) or a libavcodec and libavutil by file
+// name. It is not linked, so only an LGPL build is used and stays replaceable.
+// Only functions and the leading AVPacket and AVFrame fields are used, stable
+// across major versions 58 to 61; settings go through AVOptions and the codec
+// data through mmd_set_extradata of mmd_libav.
 
 typedef _FindDecoderC = Pointer<Void> Function(Pointer<Utf8>);
 typedef _FindDecoder = Pointer<Void> Function(Pointer<Utf8>);

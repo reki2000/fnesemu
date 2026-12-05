@@ -3,20 +3,15 @@ import 'dart:typed_data';
 
 import 'r5900.dart';
 
-/// The EE floating point unit (COP1, single precision only).
+/// COP1 arithmetic is single precision but differs from IEEE 754. Exponent
+/// 255 is finite, giving a maximum magnitude of 0x7fffffff rather than
+/// infinities or NaNs. Denormal inputs and results become zero, overflow
+/// saturates, and results round toward zero.
 ///
-/// Differences from IEEE 754 that the arithmetic follows: an exponent field
-/// of 255 is an ordinary number, so there are no infinities or NaNs and the
-/// largest magnitude is 0x7fffffff; denormal operands read as zero and
-/// denormal results flush to zero; overflow clamps to the largest magnitude;
-/// and results round toward zero.
-///
-/// Operations are evaluated in double precision and truncated to single.
-/// Sums of operands more than 29 binary orders apart and the fused
-/// accumulate forms are not guaranteed to match the hardware to the last bit.
-/// FCR31 flag bits follow the layout of the EE Core User's Manual: C is bit
-/// 23, the cause bits I, D, O, U are bits 17..14 and the sticky bits SI, SD,
-/// SO, SU are bits 6..3.
+/// Double-precision evaluation followed by truncation can differ from
+/// hardware in the last bit for fused accumulation or sums over 29 binary
+/// orders apart. FCR31 places C at bit 23, causes I, D, O and U at bits 17
+/// through 14, and sticky flags SI, SD, SO and SU at bits 6 through 3.
 extension R5900Fpu on R5900 {
   static const _maxMagnitude = 0x7fffffff;
   static const _flagI = 1 << 17, _flagD = 1 << 16;

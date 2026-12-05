@@ -1,23 +1,16 @@
-// Runs the whole core from a state twice, once on the CPU and once with the
-// compute program attached as the app attaches it (the computeSink of the
-// core), and compares the pictures of each frame.
+// Runs the core from a state on the CPU and with its compute program attached
+// as in the app, and compares the pictures of each frame.
 //
 // dart run bin/core_check.dart STATE FRAMES OUT MEDIA... [--core NAME]
 //     [--bios FILE] [--jit on|off] [--adapter NAME] [--max-over8 N]
 //     [--warmup N] [--delay N]
 //
-// --core is ps2 (the default), dc or psp. MEDIA are the BIOS and the disc,
-// for dc the boot ROM and the disc, with the flash as --bios, and for psp
-// the disc. Writes the last pictures as software.png
-// and compute.png to OUT, and prints the time per frame of both runs. Exits
-// with 1 when a picture has more than --max-over8 (16) pixels that differ by
-// more than 8 in a channel, as the compute GS interpolates in 32-bit floats.
-// --warmup runs N frames before the FRAMES that are timed and compared.
-// --delay compares each software picture with the compute picture N frames
-// later, for a core that shows the picture of the GPU one frame late.
-//
-// The headless session is imported from its directory, as it is not in a
-// library of fnesemu_core.
+// --core is ps2 (default), dc or psp; MEDIA are the BIOS and disc (dc: boot
+// ROM and disc, flash as --bios; psp: the disc). Writes software.png and
+// compute.png to OUT and prints the frame times. Exits with 1 when a picture
+// has more than --max-over8 (16) pixels differing by over 8. --warmup runs N
+// untimed frames first; --delay compares with the compute picture N frames
+// later, for a core that shows the GPU picture a frame late.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';

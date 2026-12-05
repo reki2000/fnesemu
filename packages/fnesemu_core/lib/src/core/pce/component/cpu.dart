@@ -53,14 +53,10 @@ enum Interrupt {
   nmi,
 }
 
-/// The Hudson HuC6280 variant layer over the shared 6502 engine. This layer
-/// enables the engine's decimal mode and T flag hooks, drops the page cross
-/// penalties, and wires the engine to the PCE bus through the MPR memory
-/// paging: every engine access is a logical address that this layer
-/// translates, and the zero page and stack bases place them in the paged
-/// work ram page. The 65C02 additions live in cpu_65c02.dart and the
-/// HuC6280 only instructions, including the block transfers that run through
-/// this paging, live in cpu_6280.dart.
+/// The HuC6280 layer enables decimal mode and T flag hooks in the shared 6502
+/// engine and removes page-crossing penalties. Every access uses MPR paging,
+/// including block transfers; zero page and stack use paged work RAM. The
+/// extensions are in cpu_65c02.dart and cpu_6280.dart.
 class Cpu extends Cpu6502<Regs> {
   final Bus bus;
 

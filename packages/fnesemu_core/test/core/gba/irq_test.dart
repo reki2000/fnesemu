@@ -6,14 +6,9 @@ import 'package:test/test.dart';
 
 import 'support/arm7_asm.dart';
 
-/// End-to-end tests for the IRQ delivery chain a real BIOS relies on:
-/// VBlank raise -> HALT wake -> CPU exception entry -> BIOS-style dispatcher
-/// (`ldr pc, [r0, #-4]` via the 0x03FFFFFC IWRAM mirror) -> user handler
-/// (acks IF, sets the BIOS flags word at 0x03007FF8) -> return via
-/// `subs pc, lr, #4`.
-///
-/// The synthetic BIOS mirrors the structure of the real one closely enough
-/// that a hang in IntrWait-style wait loops should reproduce here.
+/// The IRQ chain a BIOS relies on: VBlank, HALT wake, exception entry, a
+/// BIOS-style dispatcher through the 0x03FFFFFC mirror, a user handler that
+/// acks IF and sets the flags at 0x03007FF8, and the return.
 
 /// minimal BIOS: reset stub sets up the banked stacks and jumps to the cart;
 /// the IRQ vector runs the same dispatcher sequence as the official BIOS.

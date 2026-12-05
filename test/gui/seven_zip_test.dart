@@ -69,6 +69,43 @@ void main() {
     expect(zip.read(entry), throwsA(isA<SevenZipException>()));
   });
 
+  test('decodes the pieces of an LZMA2 stream in parallel', () async {
+    // uncompressed chunks: 1 resets the dictionary, 2 keeps it
+    final data = _random(1000);
+    final packed = <int>[];
+    void chunk(int control, int from, int to) =>
+        packed.addAll([control, (to - from - 1) >> 8, (to - from - 1) & 0xff,
+          ...data.sublist(from, to)]);
+    chunk(1, 0, 200);
+    chunk(2, 200, 300);
+    chunk(1, 300, 600);
+    chunk(1, 600, 650);
+    chunk(1, 650, 1000);
+    packed.add(0);
+    final stream = Uint8List.fromList(packed);
+    for (final (start, length) in [(0, 1000), (250, 500), (610, 20)]) {
+      final whole = await SevenZip.lzma2(stream, 16, start, length);
+      final pieces =
+          await SevenZip.lzma2(stream, 16, start, length, pieceSize: 1);
+      final merged = await SevenZip.lzma2(stream, 16, start, length,
+          pieceSize: 250, parallel: 2);
+      final expected = data.sublist(start, start + length);
+      expect(whole, expected);
+      expect(pieces, expected);
+      expect(merged, expected);
+    }
+  });
+
+  test('decodes compressed LZMA2 blocks in parallel', () async {
+    final stream = base64.decode(lzma2Blocks);
+    final expected = _pattern(300000);
+    expect(await SevenZip.lzma2(stream, 22, 0, 300000), expected);
+    expect(await SevenZip.lzma2(stream, 22, 0, 300000, pieceSize: 1),
+        expected);
+    expect(await SevenZip.lzma2(stream, 22, 99990, 20, pieceSize: 1),
+        expected.sublist(99990, 100010));
+  });
+
   test('knows the 7z extension', () {
     expect(isSevenZip('bench.7Z'), isTrue);
     expect(isSevenZip('bench.zip'), isFalse);

@@ -201,7 +201,7 @@ class Snes extends Core {
   }
 
   @override
-  List<PadButton> get buttons => SnesPad.buttons;
+  List<PadControl> get controls => SnesPad.controls;
 
   @override
   void setCdromDrive(CdromDrive drive) {}

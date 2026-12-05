@@ -227,31 +227,21 @@ class Ws extends Core {
     frames = 0;
   }
 
-  /// The buttons in the unified key order: S is Y1, Z is Y4, X is Y3, C
-  /// is Y2, the A key is A, the D key is B, W is Sound, R rotates the
-  /// display and Enter is Start. The arrow keys are the X group.
+  /// The buttons by position: the arrows are the X group and the Y group
+  /// is the right stick as four switches, both turned by the pad on a
+  /// vertical display. Rotate and Sound are the core's own buttons.
   @override
-  List<PadButton> get buttons => const [
-        PadButton.up,
-        PadButton.down,
-        PadButton.left,
-        PadButton.right,
-        Pad.y1, // S
-        Pad.y4, // Z
-        Pad.y3, // X
-        Pad.y2, // C
-        Pad.a, // A
-        Pad.b, // D
-        Pad.sound, // W
-        PadButton.none, // Q
-        PadButton.none, // E
-        PadButton.none, // 1
-        PadButton.none, // 2
-        PadButton.none, // 3
-        PadButton.none, // 4
-        rotate, // R
-        Pad.start, // Enter
-        PadButton.none, // Shift
+  List<PadControl> get controls => const [
+        ...PadControl.directions,
+        PadControl(Pad.y1, PadSlot.rightStickUp),
+        PadControl(Pad.y2, PadSlot.rightStickRight),
+        PadControl(Pad.y3, PadSlot.rightStickDown),
+        PadControl(Pad.y4, PadSlot.rightStickLeft),
+        PadControl(Pad.b, PadSlot.south),
+        PadControl(Pad.a, PadSlot.east),
+        PadControl(rotate, PadSlot.func1),
+        PadControl(Pad.sound, PadSlot.func2),
+        PadControl(Pad.start, PadSlot.start),
       ];
 
   @override

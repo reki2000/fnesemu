@@ -26,18 +26,12 @@ import 'psp_jit.dart';
 
 final _log = DebugLog('psp');
 
-/// The handheld core: a MIPS32r2 processor with 32 MiB of memory, a
-/// frame buffer display of 480 by 272 pixels and a high-level kernel that
-/// runs ELF and PBP executables. A disc in the drive is mounted as an
-/// ISO 9660 file system: the kernel serves its files to the guest, and
-/// with no executable set the core boots the disc's boot file instead.
-/// The memory stick is a writable file tree persisted through the
-/// framework's backup storage, so saved data survives restarts.
-/// The graphics processor is emulated in software (see the graphics
-/// engine's own notes for its coverage) or rasterizes on the host GPU
-/// with a compute sink, the audio channels are mixed
-/// to the framework output and the multimedia coprocessor (VFPU) is
-/// emulated with a few documented accuracy limits.
+/// The core runs ELF and PBP executables with a MIPS32r2 processor, 32 MiB of
+/// memory, a 480 by 272 display and an HLE kernel. Mounted discs expose ISO
+/// 9660 files and boot their executable when none is set. The framework
+/// persists writable storage and receives mixed audio. Graphics use software
+/// rendering or a compute sink. VFPU emulation has the accuracy limits
+/// documented in its implementation.
 class Psp extends Core {
   static const _stateVersion = 9;
   static const _visibleLines = 272;
@@ -158,31 +152,19 @@ class Psp extends Core {
   /// The import codes the kernel has no handler for, by call count.
   Map<int, int> get unknownCalls => _kernel?.unknownCalls ?? {};
 
-  /// The buttons in the unified key order: S is the triangle, Z the
-  /// square, X the cross, C the circle, Q and E are the shoulder buttons,
-  /// the R slot is the home button, Enter is start and Shift is select.
+  /// The buttons by position; the home button is the core's own.
   @override
-  List<PadButton> get buttons => const [
-        PadButton.up,
-        PadButton.down,
-        PadButton.left,
-        PadButton.right,
-        PadButton('^'),
-        PadButton('#'),
-        PadButton('x'),
-        PadButton('o'),
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton('L'),
-        PadButton('R'),
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton.none,
-        PadButton('Home'),
-        PadButton('Start'),
-        PadButton('Select'),
+  List<PadControl> get controls => const [
+        ...PadControl.directions,
+        PadControl(PadButton('^'), PadSlot.north),
+        PadControl(PadButton('#'), PadSlot.west),
+        PadControl(PadButton('x'), PadSlot.south),
+        PadControl(PadButton('o'), PadSlot.east),
+        PadControl(PadButton('L'), PadSlot.l1),
+        PadControl(PadButton('R'), PadSlot.r1),
+        PadControl(PadButton('Home'), PadSlot.func1),
+        PadControl(PadButton('Start'), PadSlot.start),
+        PadControl(PadButton('Select'), PadSlot.select),
       ];
 
   @override

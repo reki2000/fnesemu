@@ -7,20 +7,13 @@ import '../../util/jit_adapter.dart';
 import 'arm7tdmi/arm7.dart';
 import 'bus.dart';
 
-/// Compiled ARM7TDMI execution for the GBA core.
-///
-/// The runtime owns the work RAM buffers and the cartridge ROM copy
-/// it maps (the native runtime can only map its own allocations), and
-/// the bus uses those same buffers, so compiled loads and stores hit
-/// the bytes the interpreter uses, and the block guards see
-/// interpreter and DMA writes. Everything else (BIOS, I/O, palette,
-/// VRAM, OAM, save memory, and the first page of each ROM window,
-/// which holds the cartridge GPIO registers) stays unmapped: a
-/// translated access there exits to the interpreter, which performs
-/// it through the bus. The register file lives in the runtime context
-/// and is shared with the interpreter, as on the DC core; the driver
-/// tag carries the Thumb state, so a run resumes in the state the
-/// previous run or the interpreter left.
+/// Compiled ARM7TDMI code shares runtime-owned work RAM, cartridge ROM and
+/// registers with the interpreter. The native runtime can map only its own
+/// allocations. Shared buffers let guards observe interpreter and DMA writes.
+/// BIOS, I/O, palette, VRAM, OAM and save memory stay unmapped, as does the
+/// first page of each ROM window because it contains cartridge GPIO
+/// registers. Those accesses exit to the interpreter. The block tag carries
+/// Thumb state between compiled and interpreted runs.
 final class GbaJit extends JitAdapter {
   GbaJit._(super.rt, super.native);
 

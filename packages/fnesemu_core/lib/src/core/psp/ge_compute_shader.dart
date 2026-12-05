@@ -3,19 +3,13 @@
 // copy.
 
 const pspGeComputeShader = r'''
-// A compute GE: the 2 MiB video memory is a storage buffer. The pixel
-// pipeline follows PspGeRaster of the core (packages/fnesemu_core/lib/src/
-// core/psp/ge.dart) step by step, so that a frame can be compared with it.
+// The shader keeps 2 MiB of video memory in a storage buffer and follows the
+// PspGeRaster pixel pipeline. Its constants match ge_compute.dart.
 //
-// Entry points:
-//   raster  one 16x16 tile per workgroup: the primitives that the host
-//           binned into the tile, in order; each thread owns two
-//           horizontal pixels, and keeps their color and depth in
-//           registers until the end
-//   copy    a block transfer into video memory, one destination word per
-//           thread
-//
-// The constants below match ge_compute.dart.
+// The raster entry point processes host-binned primitives in order within
+// 16x16 tiles. Each thread keeps the color and depth of two horizontal pixels
+// in registers. The copy entry point transfers one destination word per
+// thread into video memory.
 
 const PRIM_WORDS = 36u;
 const V0 = 6u;

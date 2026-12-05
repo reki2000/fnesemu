@@ -6,26 +6,18 @@ import '../../../util/state.dart';
 import 'vdc.dart';
 import 'vdc_render.dart'; // rgba (512-entry VCE->RGBA table)
 
-/// HuC6202 Video Priority Controller (sgx).
-///
-/// On a plain pce (not sgx) this just converts VDC1's palette-index line buffer
-/// through the (shared) VCE colour table into RGBA. On sgx it also
-/// composes VDC1 (front) and VDC2 (back) according to the priority registers.
-///
-/// sgx mode is latched on first access to any VPC ($08-$0E) or VDC2
-/// ($10-$17) register (see [Bus]); games that never touch those run unchanged.
+/// HuC6202 converts VDC1 palette indices through the shared VCE table. SGX
+/// mode also composes VDC1 in front of VDC2 using the priority registers.
+/// That mode latches on the first VPC access at $08 through $0E or VDC2
+/// access at $10 through $17 (see [Bus]).
 class Vpc {
   bool enabled = false;
 
-  // priority registers: two 4-bit nibbles each, one per window region.
-  //   region index = (inWindow1 ? 0 : 1) | (inWindow2 ? 0 : 2)
-  //     0: inside both windows          -> $08 low nibble
-  //     1: inside window2 only          -> $08 high nibble
-  //     2: inside window1 only          -> $09 low nibble
-  //     3: outside both windows(default)-> $09 high nibble
-  //   nibble bit0   : VDC1 enable
-  //   nibble bit1   : VDC2 enable
-  //   nibble bit2-3 : priority mode (see _mix)
+  // Each priority nibble describes a window region. Regions 0 through 3 use
+  // $08's low and high nibbles, then $09's low and high nibbles. A region
+  // index has bit 0 set outside window 1 and bit 1 set outside window 2.
+  // Nibble bits 0 and 1 enable VDC1 and VDC2; bits 2 and 3 select the
+  // priority mode used by _mix.
   int priority0 = 0x11; // $08
   int priority1 = 0x11; // $09
 

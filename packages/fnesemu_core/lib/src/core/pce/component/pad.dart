@@ -9,29 +9,12 @@ class Pad {
   static const ii = PadButton("II");
   static const i = PadButton("I");
 
-  // In the unified key order: the X key is II, the C key is I, Enter is
-  // Run and Shift is Select; the other slots are empty.
-  final buttons = [
-    PadButton.up,
-    PadButton.down,
-    PadButton.left,
-    PadButton.right,
-    PadButton.none,
-    PadButton.none,
-    ii,
-    i,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    PadButton.none,
-    run,
-    select,
+  final controls = const [
+    ...PadControl.directions,
+    PadControl(ii, PadSlot.south),
+    PadControl(i, PadSlot.east),
+    PadControl(run, PadSlot.start),
+    PadControl(select, PadSlot.select),
   ];
 
   static const controllerNum = 5;
@@ -95,7 +78,7 @@ class Pad {
               buttonValue(i, 0x01);
 
   String dump() {
-    final joys = buttons.map(
+    final joys = controls.map((c) => c.button).map(
       (j) => "${j.name}:${source.isPressed(0, j) ? "*" : "-"}",
     );
     return "$joys";

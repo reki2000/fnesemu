@@ -674,15 +674,10 @@ class Gs {
 
   // ---- the stop at SIGNAL ----
 
-  /// The writes that wait while the GS is stopped, three values each: the
-  /// kind, the register and the data. The GS is stopped while writes from
-  /// [_heldNext] on are held.
-  ///
-  /// A SIGNAL write that comes while the SIGNAL flag of CSR is still set
-  /// stops the GS until the CPU clears the flag. The paths still deliver
-  /// their data here, which is held in order and applied when the flag is
-  /// cleared; the hardware instead stops taking data, which only changes
-  /// the timing of the transfers.
+  /// A second SIGNAL while CSR.SIGNAL is set stops GS execution until the CPU
+  /// clears it. Writes from [_heldNext] are held as triples containing the
+  /// kind, register and data, then replayed in order. Hardware instead stops
+  /// taking path data, so the transfer timing differs.
   var _held = Int64List(3 * 256);
   int _heldNext = 0, _heldEnd = 0;
   final _resumeWords = Uint32List(1024);

@@ -15,30 +15,21 @@ abstract interface class VuCompiler {
   void codeChanged();
 }
 
-/// A vector unit (VU0 or VU1): 32 four-lane float registers, 16 integer
-/// registers, micro memory of 64-bit instruction pairs and data memory of
-/// quadwords.
+/// A VU has 32 four-lane float registers, 16 integer registers, micro memory
+/// of 64-bit instruction pairs and quadword data memory. Micro programs run
+/// synchronously, one cycle per pair. VF hazards interlock each lane for four
+/// cycles, so writes to other lanes do not stall a read. Upper operands are
+/// read before the lower instruction writes.
 ///
-/// A micro program runs to its end when it is started. Every pair takes one
-/// cycle. A pair that reads a field of a VF register written by an FMAC or a
-/// load within the last four cycles stalls until the value is ready, as the
-/// hardware interlocks it. The check is done per field (x, y, z, w), so a
-/// write to one field does not stall a read of another. DIV and SQRT update Q seven cycles after they
-/// issue and RSQRT thirteen; Q is not interlocked, so the pairs before that
-/// read the old value. The elementary function unit (EFU) updates P in the
-/// same way, after the latency of each function. WAITQ and WAITP, and a new
-/// operation of the same unit, wait for the pending result.
-/// The MAC, status and clip flags that an FMAC operation or CLIP sets come
-/// out of the pipeline with its result, so the flag instructions of a pair
-/// see them four cycles after the operation issues. MAX, MINI, ABS, FTOI and
-/// ITOF leave the flags alone. Upper instructions read their operands before
-/// the lower instruction of the same pair writes. Macro mode applies every
-/// result at once.
+/// DIV and SQRT update Q after seven cycles; RSQRT takes thirteen. Q reads
+/// see the old result until then. EFU updates P after each function's
+/// latency. WAITQ, WAITP and new operations of the same unit wait for pending
+/// results. FMAC and CLIP flags become visible after four cycles. MAX, MINI,
+/// ABS, FTOI and ITOF leave flags unchanged. Macro results apply immediately.
 ///
-/// The encoding of the lower special instructions is written from memory of
-/// the manuals and is not yet checked against hardware. The EFU computes in double precision and
-/// rounds to the VU format, so its last bit may differ from the hardware
-/// approximations. Not implemented: the T and D debug bits.
+/// Lower special encodings remain unverified. EFU uses double precision and
+/// rounds to the VU format, so its last bit may differ from hardware. The T
+/// and D debug bits are not implemented.
 class Vu {
   final int index;
   final int microWords; // 32-bit words of micro memory

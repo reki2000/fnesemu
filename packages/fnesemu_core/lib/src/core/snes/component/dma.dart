@@ -21,16 +21,10 @@ class DmaChannel {
   final lineBuf = List<int>.filled(4, 0);
 }
 
-/// DMA/HDMA controller covering $4300-$437F plus the $420B/$420C triggers.
-///
-/// General DMA ($420B): performed instantly (no CPU/DMA cycle interleaving)
-/// when triggered; an approximate cycle cost is added to the CPU clock so
-/// frame timing stays roughly plausible.
-///
-/// HDMA ($420C): processed once per scanline via [hdmaScanline], called from
-/// Snes.exec() at the end of each line (in its hblank), so PPU registers it
-/// writes (scroll, color math, mode7 matrix, etc.) take effect from the next
-/// line on.
+/// General DMA starts at $420B and runs immediately without CPU interleaving.
+/// An approximate cycle cost is added to the CPU clock. HDMA starts at $420C
+/// and runs once per scanline through [hdmaScanline] at the end of hblank.
+/// Its PPU register writes therefore affect the next line.
 class Dma {
   final Bus bus;
   Dma(this.bus);
