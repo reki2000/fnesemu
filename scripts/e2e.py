@@ -580,6 +580,8 @@ def session_start(a):
     cmd = case.base_command(compile_headless(), "serve") + ["--port", "0"]
     if a.load_state:
         cmd += ["--load-state", str(Path(a.load_state).resolve())]
+    if a.gpu:
+        cmd += ["--gpu"]
     subprocess.Popen(cmd, cwd=CORE_PKG, stdout=open(log, "w"), stderr=subprocess.STDOUT,
                      start_new_session=True)
     text = ""
@@ -788,6 +790,7 @@ def main(argv=None):
     p = session.add_parser("start", help="start the session of a case", parents=[common])
     p.add_argument("case")
     p.add_argument("--load-state", help="start from a state saved by session save or run --save-state")
+    p.add_argument("--gpu", action="store_true", help="run the video chips on the compute GPU, as the app does")
     p.set_defaults(func=session_start)
     p = session.add_parser("step", help="advance the session by FRAMES frames from the current frame", parents=[common])
     p.add_argument("frames", type=int, metavar="FRAMES", help="the number of frames to run, not a target frame")

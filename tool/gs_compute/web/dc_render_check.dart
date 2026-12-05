@@ -5,8 +5,9 @@ import 'dart:js_interop';
 
 import 'package:fnesemu_core/src/core/dc/dc_compute.dart';
 import 'package:gs_compute_check/dc_capture.dart';
-import 'package:gs_compute_check/sink.dart';
 import 'package:mp_compute/mp_compute.dart';
+
+import '../../../packages/fnesemu_core/tool/headless/gpu_sink.dart';
 
 @JS('fetch')
 external JSPromise<_Response> _fetch(String url, [JSObject? init]);
