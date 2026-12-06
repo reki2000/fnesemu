@@ -83,12 +83,22 @@ void main() {
     expect(
         tester.widget<FloatingGameMenu>(find.byType(FloatingGameMenu)).expanded,
         isTrue);
+    final toolbar = tester.widget<FloatingGameMenu>(find.byType(FloatingGameMenu)).toolbar;
+    expect(
+        tester.widgetList<Text>(find.descendant(
+            of: find.byWidget(toolbar), matching: find.byType(Text)))
+            .map((text) => text.data).toList(),
+        ['Start', 'Load', 'Recent', 'State', 'Reset', 'Setup', 'Debug', 'Info']);
+    expect(find.byKey(const ValueKey('save-state')), findsNothing);
+    expect(find.byKey(const ValueKey('load-state')), findsNothing);
     final fpsRect = tester.getRect(find.byKey(const ValueKey('fps-indicator')));
     expect(fpsRect.top, 8);
     expect(fpsRect.right, 792);
     expect(find.byTooltip('Load ROM'), findsNothing);
-    await tester.runAsync(() => tester.tap(find.byTooltip('CD / ROM')));
+    await tester.runAsync(() => tester.tap(find.byTooltip('Load')));
     await tester.pumpAndSettle();
+    expect(find.text('Eject'), findsOneWidget);
+    expect(find.text('Empty'), findsOneWidget);
     await tester.runAsync(() async {
       await tester.tap(find.text('Select directory...'));
       await waitForGameList(tester);
@@ -119,7 +129,7 @@ void main() {
     await tester.runAsync(() async {
       await File('${temp.path}/fresh.gb')
           .writeAsBytes(await File('${temp.path}/fixture.gb').readAsBytes());
-      await tester.tap(find.byTooltip('CD / ROM'));
+      await tester.tap(find.byTooltip('Load'));
     });
     await tester.pumpAndSettle();
     expect(find.textContaining('Rescan'), findsNothing);
@@ -142,7 +152,7 @@ void main() {
     await tester.runAsync(() =>
         storage.recordRecent('ss', 'unavailable.cue', folder: '/unavailable'));
     await tester.pump();
-    await tester.runAsync(() => tester.tap(find.byTooltip('History')));
+    await tester.runAsync(() => tester.tap(find.byTooltip('Recent')));
     await tester.pumpAndSettle();
     expect(find.text('GB fixture.gb'), findsOneWidget);
     final unavailable = find.ancestor(
@@ -163,7 +173,7 @@ void main() {
     await tester.pump();
     final cancelled = Completer<String?>();
     picker.select = () => cancelled.future;
-    await tester.tap(find.byTooltip('CD / ROM'));
+    await tester.tap(find.byTooltip('Load'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Select directory...'));
     await tester.pump();
@@ -200,7 +210,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 30));
     });
     await tester.pump();
-    await tester.tap(find.byTooltip('Enable Debug Options'));
+    await tester.tap(find.byTooltip('Debug'));
     await tester.pump();
     await tester.pump();
     final menu = tester.widget<FloatingGameMenu>(find.byType(FloatingGameMenu));
@@ -254,6 +264,16 @@ void main() {
     });
     await tester.pump();
     expect(audio.starts, starts + 1);
+
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const ValueKey('game-menu-toggle')));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    });
+    await tester.pump();
+    final debugTile = tester.widget<ListTile>(find.descendant(
+        of: find.byTooltip('Debug'), matching: find.byType(ListTile)));
+    expect(debugTile.selected, isTrue);
+    expect((debugTile.trailing as Icon).icon, Icons.check);
 
     expect(tester.takeException(), isNull);
     await tester.runAsync(() async {

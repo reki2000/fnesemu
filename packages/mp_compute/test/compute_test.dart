@@ -300,6 +300,7 @@ void main() {
       for (final l in device!.adapters.split('\n'))
         if (l.isNotEmpty) l.substring(2),
     ]);
+    expect(device.name, listed.first);
     final other = ComputeDevice.open(adapter: listed.last);
     expect(other!.name, listed.last);
     other.close();

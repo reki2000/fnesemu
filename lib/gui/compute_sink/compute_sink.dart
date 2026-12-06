@@ -13,10 +13,9 @@ Future<void> prepareComputeSink() => mpc.ComputeDevice.prepare();
 /// The descriptions of the GPUs, for [openComputeSink].
 List<String> computeAdapters() => mpc.ComputeDevice.adapterList();
 
-/// Opens the GPU whose description contains [adapter], or the first discrete
-/// GPU (else the first adapter) when [adapter] is empty. Returns null and
-/// tells [onError] why if it cannot. The cores that do not use compute
-/// programs draw their frames by themselves.
+/// Opens the GPU whose description contains [adapter], or the first GPU when [adapter] is empty.
+/// Returns null and tells [onError] why if it cannot.
+/// The cores that do not use compute programs draw their frames by themselves.
 ComputeSink? openComputeSink(
     {String adapter = '', void Function(String reason)? onError}) {
   final device = mpc.ComputeDevice.open(adapter: adapter, onError: onError);
