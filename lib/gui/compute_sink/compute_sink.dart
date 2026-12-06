@@ -10,6 +10,12 @@ import 'package:mp_compute/mp_compute.dart' as mpc;
 /// opens the GPU.
 Future<void> prepareComputeSink() => mpc.ComputeDevice.prepare();
 
+// runs while a sink compiles a program
+final _programClock = Stopwatch();
+
+/// The time that the sinks spent compiling programs, in microseconds.
+int get computeProgramMicros => _programClock.elapsedMicroseconds;
+
 /// The descriptions of the GPUs, for [openComputeSink].
 List<String> computeAdapters() => mpc.ComputeDevice.adapterList();
 
@@ -41,8 +47,10 @@ class _WgpuComputeSink implements ComputeSink {
   @override
   ComputeProgram program(
           String wgsl, List<String> entryPoints, List<ComputeBinding> bindings,
-          {required int paramStride, required int maxDispatches}) =>
-      _Program(_device.program(
+          {required int paramStride, required int maxDispatches}) {
+    _programClock.start();
+    try {
+      return _Program(_device.program(
           wgsl,
           entryPoints,
           [
@@ -52,6 +60,10 @@ class _WgpuComputeSink implements ComputeSink {
           ],
           paramStride: paramStride,
           maxDispatches: maxDispatches));
+    } finally {
+      _programClock.stop();
+    }
+  }
 }
 
 class _Program implements ComputeProgram {

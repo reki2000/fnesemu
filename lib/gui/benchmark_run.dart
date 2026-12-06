@@ -50,6 +50,7 @@ class _BenchmarkRun {
     final system = CoreFactory.systemOrNull(scene.core);
     if (system == null) return BenchResult(scene, error: 'unknown core');
     final clock = Stopwatch()..start();
+    final compiled = computeProgramMicros;
     final media = await BenchSceneMedia.read(scene, archive);
     final readMs = clock.elapsedMilliseconds;
     final bios = media.bios;
@@ -89,7 +90,8 @@ class _BenchmarkRun {
         jit: _controller.debugger.state.jitEnabled,
         cpuMHzEnd: await currentCpuMHz(),
         readMs: readMs,
-        loadMs: loadMs);
+        loadMs: loadMs,
+        compileMs: (computeProgramMicros - compiled) ~/ 1000);
     final record = result.record(
         machine: benchPlatform,
         build: AppBuild.current,

@@ -149,13 +149,17 @@ class BenchResult {
   /// load the scene up to the warmup
   final int? readMs, loadMs;
 
+  /// milliseconds that the scene spent compiling compute GPU programs
+  final int? compileMs;
+
   const BenchResult(this.scene,
       {this.timing,
       this.error,
       this.jit,
       this.cpuMHzEnd,
       this.readMs,
-      this.loadMs});
+      this.loadMs,
+      this.compileMs});
 
   double get fps => timing?.fps ?? 0;
 
@@ -204,6 +208,7 @@ class BenchResult {
         if (cpuMHzEnd != null) 'cpuMHzEnd': cpuMHzEnd,
         if (readMs != null) 'readMs': readMs,
         if (loadMs != null) 'loadMs': loadMs,
+        if (compileMs != null) 'compileMs': compileMs,
       };
 
   /// The results as lines of JSON: the [shared] fields once, then the
