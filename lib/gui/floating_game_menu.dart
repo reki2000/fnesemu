@@ -63,7 +63,7 @@ class FloatingGameMenu extends StatelessWidget {
               if (expanded && canResume)
                 Positioned.fill(
                   child: Semantics(
-                    label: 'Resume game',
+                    label: 'Start game',
                     button: true,
                     child: GestureDetector(
                       key: const ValueKey('game-menu-backdrop'),
@@ -129,7 +129,7 @@ class FloatingGameMenu extends StatelessWidget {
                                       alignment: Alignment.centerLeft,
                                       child: IconButton(
                                         key: const ValueKey('game-menu-toggle'),
-                                        tooltip: 'Close menu / resume',
+                                        tooltip: 'Close menu and start',
                                         onPressed: busy ? null : onToggle,
                                         icon: const Icon(Icons.menu),
                                       ),

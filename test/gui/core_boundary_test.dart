@@ -29,7 +29,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: MainPage(storage: storage)));
     expect(CoreFactory.systems, isEmpty);
     expect(CoreFactory.biosSetups, isEmpty);
-    await tester.tap(find.byTooltip('History'));
+    await tester.tap(find.byTooltip('Recent'));
     await tester.pumpAndSettle();
     final entry = find.ancestor(
         of: find.text('MISSING-CORE fixture.bin'),

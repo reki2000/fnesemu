@@ -610,8 +610,8 @@ static int submit(MpcProgram *p, int kind, uint32_t binding, uint32_t count,
 }
 
 // Opens the first adapter whose description contains [name] on [backends]
-// (a WGPUInstanceBackend mask, 0 for all), or the first discrete GPU (else
-// the first adapter) when [name] is empty, and writes the list of adapters to
+// (a WGPUInstanceBackend mask, 0 for all), or the first adapter when [name]
+// is empty, and writes the list of adapters to
 // [info], the chosen one marked with '*'. Returns a device, which reports
 // any failure through mpc_error, or null when memory runs out.
 EXPORT MpcDevice *mpc_device_open(const char *name, uint32_t backends,
@@ -629,16 +629,8 @@ EXPORT MpcDevice *mpc_device_open(const char *name, uint32_t backends,
   }
   WGPUAdapter *list;
   size_t count = enumerate(d->instance, backends, &list);
-  // without a name, a discrete GPU is preferred to the first adapter
-  size_t chosen = SIZE_MAX;
+  size_t chosen = count ? 0 : SIZE_MAX;
   char line[512];
-  for (size_t i = 0; i < count && !name[0]; i++) {
-    if (chosen == SIZE_MAX &&
-        describe(list[i], line, sizeof line) == WGPUAdapterType_DiscreteGPU) {
-      chosen = i;
-    }
-  }
-  if (!name[0] && chosen == SIZE_MAX && count) chosen = 0;
   int used = 0;
   for (size_t i = 0; i < count; i++) {
     describe(list[i], line, sizeof line);

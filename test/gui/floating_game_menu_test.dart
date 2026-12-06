@@ -42,7 +42,7 @@ void main() {
             child: Align(
                 alignment: Alignment.topLeft,
                 child: IconButton(
-                    tooltip: 'Resume',
+                    tooltip: 'Start',
                     onPressed: resume,
                     icon: const Icon(Icons.play_arrow)))),
         child: GestureDetector(
@@ -75,7 +75,7 @@ void main() {
     expect(gameTaps, 1);
     await tester.tap(find.byKey(const ValueKey('game-menu-toggle')));
     await tester.pump();
-    await tester.tap(find.byTooltip('Resume'));
+    await tester.tap(find.byTooltip('Start'));
     await tester.pump();
     expect(resumes, 2);
     await tester.tap(find.byKey(const ValueKey('game-menu-toggle')));

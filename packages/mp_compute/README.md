@@ -32,7 +32,7 @@ The browser compiles WGSL with its own compiler, which can be stricter and much 
 
 ## Adapters
 
-`ComputeDevice.open` chooses the first adapter whose description contains the given name, or the first discrete GPU (else the first adapter) when no name is given, on Vulkan, Metal or Direct3D 12 (`ComputeDevice.nativeBackends`) by default. On Windows a GPU can appear once per backend; the first match wins. It enables adapters that report themselves as not conformant, such as dozen (Vulkan over Direct3D 12) in WSL. `ComputeDevice.adapterList` returns the descriptions of the adapters, such as `name (Vulkan, discrete)`, without opening a device, and `open` takes one of them as its adapter name.
+`ComputeDevice.open` chooses the first adapter whose description contains the given name, or the first adapter when no name is given, on Vulkan, Metal or Direct3D 12 (`ComputeDevice.nativeBackends`) by default. On Windows a GPU can appear once per backend; the first match wins. It enables adapters that report themselves as not conformant, such as dozen (Vulkan over Direct3D 12) in WSL. `ComputeDevice.adapterList` returns the descriptions of the adapters, such as `name (Vulkan, discrete)`, without opening a device, and `open` takes one of them as its adapter name.
 
 The shim keeps one WebGPU instance per backend mask for the life of the process. Releasing an instance lets the Vulkan loader unload drivers whose threads still run, and the process then crashes at exit.
 
