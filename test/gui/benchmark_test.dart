@@ -81,6 +81,8 @@ void main() {
     expect((record['jit'], record['cpuMHzEnd']), (true, 2400));
     expect((record['readMs'], record['loadMs'], record['compileMs']),
         (1500, 2100, 900));
+    expect(ok.loadTimes, 'read 1.5s  load 2.1s  compile 0.9s');
+    expect(const BenchResult(scene).loadTimes, isNull);
     expect(record['host'], {'cpu': 'c', 'cpuMaxMHz': 4900, 'gpu': 'Software'});
     expect(record['date'], '2026-11-23');
     expect((record['machine'], record['commit'], record['case']),

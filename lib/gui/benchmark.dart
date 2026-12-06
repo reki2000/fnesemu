@@ -163,6 +163,17 @@ class BenchResult {
 
   double get fps => timing?.fps ?? 0;
 
+  /// the read, load and compile times in seconds, or null without them
+  String? get loadTimes {
+    String s(int ms) => (ms / 1000).toStringAsFixed(1);
+    final times = [
+      if (readMs case final ms?) 'read ${s(ms)}s',
+      if (loadMs case final ms?) 'load ${s(ms)}s',
+      if (compileMs case final ms? when ms > 0) 'compile ${s(ms)}s',
+    ];
+    return times.isEmpty ? null : times.join('  ');
+  }
+
   /// the line of the speed map results; [host] describes the machine: its
   /// OS, CPU and GPU
   Map<String, Object?> record(
@@ -322,15 +333,23 @@ class _BenchResultsDialogState extends State<BenchResultsDialog> {
                 for (final r in widget.results)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Row(children: [
-                      Expanded(
-                          child: Text('${r.scene.core}  ${r.scene.name}',
-                              overflow: TextOverflow.ellipsis)),
-                      Text(r.timing == null
-                          ? r.error ?? 'failed'
-                          : '${r.fps.toStringAsFixed(1)} fps  '
-                              '${(100 * r.fps / r.scene.target).round()}%'),
-                    ]),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(children: [
+                            Expanded(
+                                child: Text('${r.scene.core}  ${r.scene.name}',
+                                    overflow: TextOverflow.ellipsis)),
+                            Text(r.timing == null
+                                ? r.error ?? 'failed'
+                                : '${r.fps.toStringAsFixed(1)} fps  '
+                                    '${(100 * r.fps / r.scene.target).round()}%'),
+                          ]),
+                          if (r.loadTimes case final times?)
+                            Text(times,
+                                textAlign: TextAlign.end,
+                                style: Theme.of(context).textTheme.bodySmall),
+                        ]),
                   ),
               ],
             ),
