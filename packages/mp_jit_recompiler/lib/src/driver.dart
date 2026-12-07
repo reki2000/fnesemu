@@ -79,6 +79,18 @@ final class JitDriver {
     }
   }
 
+  int _invalidations = 0;
+
+  /// Lightweight runtime/driver diagnostics (including async compile state on Web).
+  Map<String, Object?> stats() => {
+        'executedClocks': _executedClocks,
+        'misses': _misses.length,
+        'fallbacks': _fallbacks.length,
+        'invalidations': _invalidations,
+        'nativeEntries': rt.nativeEntries,
+        if (rt.asyncCompileStats case final asyncStats?) ...asyncStats,
+      };
+
   /// Starts a batch with a fresh budget and stop flag, returning its reason and recording consumed guest clocks in [lastClocks].
   /// The last block may overshoot the budget; the remaining context word is signed even though its storage is unsigned.
   /// Adapter state preparation and synchronization remain outside this method.
@@ -181,9 +193,9 @@ final class JitDriver {
       return false;
     }
     if (rt.supportsAsyncInstall) {
-      rt.enqueueInstall(block);
+      final published = rt.enqueueInstall(block);
       onInstall?.call(block);
-      return false;
+      return published;
     }
     rt.install(block);
     onInstall?.call(block);
@@ -194,6 +206,7 @@ final class JitDriver {
   /// [retain] lets the runtime keep the code for [JitRuntime.restore], for a
   /// block whose code guard failed.
   void invalidate(int pc, int tag, {bool warm = false, bool retain = false}) {
+    _invalidations++;
     rt.invalidate(pc, tag, retain: retain);
     final key = jitKey(pc, tag);
     _misses.remove(key);

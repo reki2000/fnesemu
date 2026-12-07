@@ -393,9 +393,15 @@ abstract class JitRuntime {
   /// Whether (pc, tag) is currently queued or compiling asynchronously.
   bool isPending(int pc, int tag) => false;
 
-  /// Queues [block] for asynchronous compilation; synchronous runtimes
-  /// install immediately.
-  void enqueueInstall(IrBlock block) => install(block);
+  /// Queues [block] for asynchronous compilation; returns true when the block
+  /// was published synchronously and is ready to run immediately.
+  bool enqueueInstall(IrBlock block) {
+    install(block);
+    return true;
+  }
+
+  /// Optional lightweight counters for asynchronous batched compilation.
+  Map<String, int>? get asyncCompileStats => null;
 
   /// compiles [block], replacing the block with the same key
   void install(IrBlock block) {

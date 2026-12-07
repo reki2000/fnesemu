@@ -178,7 +178,9 @@ final class _WasmRuntime extends JitRuntime
     implements WasmEnv {
   static const _maxSlots = 1 << 19;
   static const _maxBlocks = 32768;
-  static const _batchSize = 24;
+  static const _batchSize = 8;
+  static const _syncWarmupBlocks = 8;
+  static const _maxInFlightBatches = 4;
 
   final _Table _table = _Table({
     'element': 'anyfunc',
@@ -190,7 +192,16 @@ final class _WasmRuntime extends JitRuntime
   bool _disposed = false;
   int _epoch = 0;
   int _pendingGen = 0;
-  final _pending = <int, int>{};
+  int _inFlightBatches = 0;
+  int _syncInstalls = 0;
+  int _asyncBatches = 0;
+  int _asyncPublished = 0;
+  int _asyncDiscarded = 0;
+  int _invalidations = 0;
+  int _totalPublishMicros = 0;
+  int _maxPublishMicros = 0;
+  final _pending = <int, (int, List<int>)>{};
+  final _pendingAddrs = <int, int>{};
   final _queue = <IrBlock>[];
   bool _flushScheduled = false;
   final _allocations = <(int, int)>[];
@@ -301,25 +312,77 @@ final class _WasmRuntime extends JitRuntime
   @override
   Uint32List get ctx => _ctx;
 
-  /// Batched asynchronous compilation amortizes module instantiation, while a
-  /// higher threshold avoids compiling cold blocks on the Web.
+  /// Keep threshold at 32 so short warmups still compile hot loops promptly.
   @override
-  int get compileThreshold => 64;
+  int get compileThreshold => 32;
 
   @override
   bool get supportsAsyncInstall => true;
 
   @override
-  bool isPending(int pc, int tag) => _pending.containsKey(jitKey(pc, tag));
+  Map<String, int> get asyncCompileStats => {
+        'installedBlocks': _blocks.length,
+        'queuedBlocks': _queue.length,
+        'pendingBlocks': _pending.length,
+        'inFlightBatches': _inFlightBatches,
+        'syncInstalls': _syncInstalls,
+        'asyncBatches': _asyncBatches,
+        'asyncPublished': _asyncPublished,
+        'asyncDiscarded': _asyncDiscarded,
+        'runtimeInvalidations': _invalidations,
+        'meanPublishMicros':
+            _asyncBatches == 0 ? 0 : _totalPublishMicros ~/ _asyncBatches,
+        'maxPublishMicros': _maxPublishMicros,
+      };
 
   @override
-  void enqueueInstall(IrBlock block) {
+  bool isPending(int pc, int tag) {
+    if (_pending.isEmpty) return false;
+    final key = jitKey(pc, tag);
+    if (_pending.containsKey(key) || _pendingAddrs.containsKey(key)) {
+      return true;
+    }
+    return _pendingAddrs.containsKey(jitKey(pc & ~3, tag));
+  }
+
+  void _trackPending(int key, int gen, IrBlock block) {
+    final addrs = <int>[
+      for (final g in block.guards) jitKey(g.addr, block.tag),
+    ];
+    _pending[key] = (gen, addrs);
+    for (final a in addrs) {
+      _pendingAddrs[a] = (_pendingAddrs[a] ?? 0) + 1;
+    }
+  }
+
+  void _untrackPending(int key) {
+    final entry = _pending.remove(key);
+    if (entry == null) return;
+    for (final a in entry.$2) {
+      final left = (_pendingAddrs[a] ?? 1) - 1;
+      if (left <= 0) {
+        _pendingAddrs.remove(a);
+      } else {
+        _pendingAddrs[a] = left;
+      }
+    }
+  }
+
+  @override
+  bool enqueueInstall(IrBlock block) {
     _checkAlive();
     checkBlock(block);
     final key = jitKey(block.pc, block.tag);
-    if (_pending.containsKey(key)) return;
+    if (_pending.containsKey(key)) return false;
+    // Publish the first few hot blocks synchronously so the earliest loop runs
+    // in compiled Wasm without waiting for an event-loop turn.
+    if (_blocks.length < _syncWarmupBlocks && _queue.isEmpty && _inFlightBatches == 0) {
+      install(block);
+      _syncInstalls++;
+      return true;
+    }
     block = optimizeIrBlock(block);
-    _pending[key] = ++_pendingGen;
+    _trackPending(key, ++_pendingGen, block);
     _queue.add(block);
     if (_queue.length >= _batchSize) {
       _flushQueue();
@@ -327,39 +390,54 @@ final class _WasmRuntime extends JitRuntime
       _flushScheduled = true;
       Future.microtask(_flushQueue);
     }
+    return false;
   }
 
   void _flushQueue() {
     _flushScheduled = false;
     if (_disposed || _queue.isEmpty) return;
-    final batch = List<IrBlock>.of(_queue);
-    _queue.clear();
+    if (_inFlightBatches >= _maxInFlightBatches) return;
+    final take = _queue.length <= _batchSize ? _queue.length : _batchSize;
+    final batch = _queue.sublist(0, take);
+    _queue.removeRange(0, take);
     if (_blocks.length + batch.length >= _maxBlocks ||
         _slotCount + batch.length >= _maxSlots - 3) {
       clear();
       for (final b in batch) {
-        _pending[jitKey(b.pc, b.tag)] = ++_pendingGen;
+        _trackPending(jitKey(b.pc, b.tag), ++_pendingGen, b);
       }
     }
     final batchEpoch = _epoch;
     final gens = [
-      for (final b in batch) _pending[jitKey(b.pc, b.tag)] ?? -1,
+      for (final b in batch) _pending[jitKey(b.pc, b.tag)]?.$1 ?? -1,
     ];
     final batchSlots = [
       for (final b in batch) slotFor(b.pc, b.tag),
     ];
     final bytes =
         WasmBackend.compileBatch(batch, this, localMemory: _localAddress);
+    final timer = Stopwatch()..start();
+    _inFlightBatches++;
+    _asyncBatches++;
     _compileAsync(bytes.toJS).toDart.then((module) {
+      timer.stop();
       if (_disposed || _epoch != batchEpoch) return;
+      _inFlightBatches--;
+      final us = timer.elapsedMicroseconds;
+      _totalPublishMicros += us;
+      if (us > _maxPublishMicros) _maxPublishMicros = us;
       final exports = _Instance(module, _imports).exports;
       for (var i = 0; i < batch.length; i++) {
         final block = batch[i];
         final key = jitKey(block.pc, block.tag);
-        if (_pending[key] != gens[i]) continue;
-        _pending.remove(key);
+        if (_pending[key]?.$1 != gens[i]) {
+          _asyncDiscarded++;
+          continue;
+        }
+        _untrackPending(key);
         if (block.guards
             .any((g) => mappedWord(g.addr, endian: g.endian) != g.value)) {
+          _asyncDiscarded++;
           continue;
         }
         final function = exports['r$i'] as JSFunction;
@@ -369,13 +447,18 @@ final class _WasmRuntime extends JitRuntime
           _guarded[key] = (function, block.guards);
         }
         _publish(block.pc, block.tag, batchSlots[i], function);
+        _asyncPublished++;
       }
+      if (_queue.isNotEmpty) _flushQueue();
     }, onError: (_) {
+      timer.stop();
       if (_disposed || _epoch != batchEpoch) return;
+      _inFlightBatches--;
       for (var i = 0; i < batch.length; i++) {
         final key = jitKey(batch[i].pc, batch[i].tag);
-        if (_pending[key] == gens[i]) _pending.remove(key);
+        if (_pending[key]?.$1 == gens[i]) _untrackPending(key);
       }
+      if (_queue.isNotEmpty) _flushQueue();
     });
   }
 
@@ -502,7 +585,7 @@ final class _WasmRuntime extends JitRuntime
     final bytes = WasmBackend.compile(block, this, localMemory: _localAddress);
     final function = _instantiate(bytes);
     final key = jitKey(block.pc, block.tag);
-    _pending.remove(key);
+    _untrackPending(key);
     if (block.guards.isEmpty) {
       _guarded.remove(key);
     } else {
@@ -593,8 +676,9 @@ final class _WasmRuntime extends JitRuntime
   @override
   void invalidate(int pc, int tag, {bool retain = false}) {
     _checkAlive();
+    _invalidations++;
     final key = jitKey(pc, tag);
-    _pending.remove(key);
+    _untrackPending(key);
     final slot = _blocks.get(key);
     if (slot == IntMap.absent) return;
     _blocks.remove(key);
@@ -679,7 +763,9 @@ final class _WasmRuntime extends JitRuntime
   void clear() {
     _checkAlive();
     _epoch++;
+    _inFlightBatches = 0;
     _pending.clear();
+    _pendingAddrs.clear();
     _queue.clear();
     compilationStats?.recordCacheClear(_blocks.length);
     for (var slot = 1; slot < _slotCount; slot++) {
@@ -716,7 +802,9 @@ final class _WasmRuntime extends JitRuntime
   void _retire() {
     _disposed = true;
     _epoch++;
+    _inFlightBatches = 0;
     _pending.clear();
+    _pendingAddrs.clear();
     _queue.clear();
     _finalizer.detach(this);
     _allocations.clear();

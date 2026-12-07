@@ -180,56 +180,144 @@ void main() {
         );
       },
     );
-    // Warm up 17 blocks across threshold; they queue asynchronously instead of
-    // blocking, and repeated hits while pending do not re-translate.
-    for (var pc = 0x1000; pc <= 0x1040; pc += 4) {
+    // Warm up 17 blocks across threshold: the first 8 publish synchronously
+    // for zero-latency cold start, and the rest queue asynchronously in batches
+    // without re-translating while pending.
+    for (var i = 0; i < 17; i++) {
+      final pc = 0x1000 + 4 * i;
       expect(driver.runBudgeted(pc, 0, 10), JitReason.miss);
       expect(driver.runBudgeted(pc, 0, 10), JitReason.miss);
-      expect(rt.isPending(pc, 0), isTrue);
-      expect(driver.runBudgeted(pc, 0, 10), JitReason.miss);
+      if (i < 8) {
+        expect(rt.contains(pc, 0), isTrue);
+        expect(rt.isPending(pc, 0), isFalse);
+      } else {
+        expect(rt.isPending(pc, 0), isTrue);
+        expect(driver.runBudgeted(pc, 0, 10), JitReason.miss);
+      }
     }
     expect(translations, 17);
-    // Wait for the microtask-flushed WebAssembly.compile promise to publish.
+    // Wait for the microtask-flushed WebAssembly.compile promises to publish.
     for (var i = 0; i < 50 && !rt.contains(0x1040, 0); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     expect(rt.contains(0x1000, 0), isTrue);
     expect(rt.contains(0x1040, 0), isTrue);
-    expect(rt.isPending(0x1000, 0), isFalse);
+    expect(rt.isPending(0x1040, 0), isFalse);
     rt.ctx[8] = 0;
     expect(driver.runBudgeted(0x1000, 0, 100), JitReason.user);
     expect(rt.ctx[8], 17);
     expect(rt.exitPc, 0x2000);
+    final stats = driver.stats();
+    expect(stats['installedBlocks'], 17);
+    expect(stats['syncInstalls'], 8);
+    expect(stats['asyncPublished'], 9);
+    expect(stats['asyncBatches'], greaterThanOrEqualTo(1));
+  });
+
+  test('pending blocks suppress overlapping mid-block translations', () async {
+    // Fill the synchronous warmup quota first so subsequent installs are async.
+    for (var i = 0; i < 8; i++) {
+      final w = IrBuilder(0x3000 + 4 * i);
+      rt.install(w.finish(
+          IrExitTerm(IrExit(JitReason.user, 0x3004 + 4 * i)),
+          cost: 1));
+    }
+    final ram = rt.alloc(4096);
+    rt.mapPages(0x2000, ram.length, ram);
+    final words = Uint32List.sublistView(ram);
+    words[0] = 0x12345678;
+    words[1] = 0x12345678;
+    words[2] = 0x12345678;
+    var translations = 0;
+    final driver = JitDriver(
+      rt,
+      threshold: 2,
+      codeWord: (_) => 0x12345678,
+      translate: (pc, tag) {
+        translations++;
+        final b = IrBuilder(pc, tag: tag)
+          ..guard(pc, 0x12345678)
+          ..guard(pc + 4, 0x12345678)
+          ..guard(pc + 8, 0x12345678);
+        return b.finish(IrExitTerm(IrExit(JitReason.user, pc + 12)), cost: 3);
+      },
+    );
+    expect(driver.runBudgeted(0x2000, 0, 10), JitReason.miss);
+    expect(driver.runBudgeted(0x2000, 0, 10), JitReason.miss);
+    expect(translations, 1);
+    expect(rt.isPending(0x2000, 0), isTrue);
+    expect(rt.isPending(0x2004, 0), isTrue);
+    expect(rt.isPending(0x2006, 0), isTrue);
+    expect(rt.isPending(0x2008, 0), isTrue);
+    expect(rt.isPending(0x200c, 0), isFalse);
+    // Stepping through mid-block PCs while 0x2000 compiles must not trigger
+    // overlapping translations.
+    for (var i = 0; i < 5; i++) {
+      expect(driver.runBudgeted(0x2004, 0, 10), JitReason.miss);
+      expect(driver.runBudgeted(0x2006, 0, 10), JitReason.miss);
+      expect(driver.runBudgeted(0x2008, 0, 10), JitReason.miss);
+    }
+    expect(translations, 1);
+    for (var i = 0; i < 50 && !rt.contains(0x2000, 0); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(rt.contains(0x2000, 0), isTrue);
+    expect(rt.isPending(0x2004, 0), isFalse);
   });
 
   test('invalidate and clear discard in-flight async batches safely', () async {
+    // Fill the synchronous warmup quota first so subsequent installs are async.
+    for (var i = 0; i < 8; i++) {
+      final w = IrBuilder(0x3000 + 4 * i);
+      rt.install(w.finish(
+          IrExitTerm(IrExit(JitReason.user, 0x3004 + 4 * i)),
+          cost: 1));
+    }
     final ram = rt.alloc(4096);
     rt.mapPages(0x1000, ram.length, ram);
     final words = Uint32List.sublistView(ram);
     words[0] = 0x11111111;
     words[1] = 0x22222222;
+    words[2] = 0x44444444;
 
     final b0 = IrBuilder(0x1000)..guard(0x1000, 0x11111111);
     final b1 = IrBuilder(0x1004)..guard(0x1004, 0x22222222);
-    rt.enqueueInstall(
-        b0.finish(const IrExitTerm(IrExit(JitReason.user, 0x1004)), cost: 1));
-    rt.enqueueInstall(
-        b1.finish(const IrExitTerm(IrExit(JitReason.user, 0x1008)), cost: 1));
-    // Invalidate b0 and mutate b1's guarded memory before the batch resolves.
+    final b2 = IrBuilder(0x1008)..guard(0x1008, 0x44444444);
+    expect(
+        rt.enqueueInstall(b0.finish(
+            const IrExitTerm(IrExit(JitReason.user, 0x1004)),
+            cost: 1)),
+        isFalse);
+    expect(
+        rt.enqueueInstall(b1.finish(
+            const IrExitTerm(IrExit(JitReason.user, 0x1008)),
+            cost: 1)),
+        isFalse);
+    expect(
+        rt.enqueueInstall(b2.finish(
+            const IrExitTerm(IrExit(JitReason.user, 0x100c)),
+            cost: 1)),
+        isFalse);
+    // Invalidate b0 and mutate b1's guarded memory before the batch resolves;
+    // b2 in the same batch must still publish.
     rt.invalidate(0x1000, 0);
     words[1] = 0x33333333;
-    for (var i = 0; i < 20 && rt.isPending(0x1004, 0); i++) {
+    for (var i = 0; i < 50 && rt.isPending(0x1008, 0); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     expect(rt.contains(0x1000, 0), isFalse);
     expect(rt.contains(0x1004, 0), isFalse);
+    expect(rt.contains(0x1008, 0), isTrue);
 
     // Enqueue a batch and clear() before it resolves.
-    final b2 = IrBuilder(0x1008);
-    rt.enqueueInstall(
-        b2.finish(const IrExitTerm(IrExit(JitReason.user, 0x100c)), cost: 1));
+    final b3 = IrBuilder(0x1010);
+    expect(
+        rt.enqueueInstall(b3.finish(
+            const IrExitTerm(IrExit(JitReason.user, 0x1014)),
+            cost: 1)),
+        isFalse);
     rt.clear();
     await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(rt.contains(0x1008, 0), isFalse);
+    expect(rt.contains(0x1010, 0), isFalse);
   });
 }
