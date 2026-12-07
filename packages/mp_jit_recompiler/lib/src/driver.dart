@@ -180,6 +180,11 @@ final class JitDriver {
       }
       return false;
     }
+    if (rt.supportsAsyncInstall) {
+      rt.enqueueInstall(block);
+      onInstall?.call(block);
+      return false;
+    }
     rt.install(block);
     onInstall?.call(block);
     return true;
@@ -199,6 +204,7 @@ final class JitDriver {
 
   /// Counts a miss of (pc, tag); true once it should be translated.
   bool _hot(int pc, int tag) {
+    if (rt.isPending(pc, tag)) return false;
     final key = jitKey(pc, tag);
     final word = codeWord(pc);
     if (word == null) return false;

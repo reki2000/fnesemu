@@ -159,4 +159,77 @@ void main() {
       other.dispose();
     }
   });
+
+  test('batched async compilation via JitDriver publishes chained blocks',
+      () async {
+    expect(rt.supportsAsyncInstall, isTrue);
+    var translations = 0;
+    final driver = JitDriver(
+      rt,
+      threshold: 2,
+      codeWord: (_) => 1,
+      translate: (pc, tag) {
+        translations++;
+        final b = IrBuilder(pc, tag: tag);
+        b.ctxStore(8, b.add(b.ctxLoad(8), b.c32(1)));
+        return b.finish(
+          pc < 0x1040
+              ? IrJump(pc + 4)
+              : const IrExitTerm(IrExit(JitReason.user, 0x2000)),
+          cost: 1,
+        );
+      },
+    );
+    // Warm up 17 blocks across threshold; they queue asynchronously instead of
+    // blocking, and repeated hits while pending do not re-translate.
+    for (var pc = 0x1000; pc <= 0x1040; pc += 4) {
+      expect(driver.runBudgeted(pc, 0, 10), JitReason.miss);
+      expect(driver.runBudgeted(pc, 0, 10), JitReason.miss);
+      expect(rt.isPending(pc, 0), isTrue);
+      expect(driver.runBudgeted(pc, 0, 10), JitReason.miss);
+    }
+    expect(translations, 17);
+    // Wait for the microtask-flushed WebAssembly.compile promise to publish.
+    for (var i = 0; i < 50 && !rt.contains(0x1040, 0); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(rt.contains(0x1000, 0), isTrue);
+    expect(rt.contains(0x1040, 0), isTrue);
+    expect(rt.isPending(0x1000, 0), isFalse);
+    rt.ctx[8] = 0;
+    expect(driver.runBudgeted(0x1000, 0, 100), JitReason.user);
+    expect(rt.ctx[8], 17);
+    expect(rt.exitPc, 0x2000);
+  });
+
+  test('invalidate and clear discard in-flight async batches safely', () async {
+    final ram = rt.alloc(4096);
+    rt.mapPages(0x1000, ram.length, ram);
+    final words = Uint32List.sublistView(ram);
+    words[0] = 0x11111111;
+    words[1] = 0x22222222;
+
+    final b0 = IrBuilder(0x1000)..guard(0x1000, 0x11111111);
+    final b1 = IrBuilder(0x1004)..guard(0x1004, 0x22222222);
+    rt.enqueueInstall(
+        b0.finish(const IrExitTerm(IrExit(JitReason.user, 0x1004)), cost: 1));
+    rt.enqueueInstall(
+        b1.finish(const IrExitTerm(IrExit(JitReason.user, 0x1008)), cost: 1));
+    // Invalidate b0 and mutate b1's guarded memory before the batch resolves.
+    rt.invalidate(0x1000, 0);
+    words[1] = 0x33333333;
+    for (var i = 0; i < 20 && rt.isPending(0x1004, 0); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(rt.contains(0x1000, 0), isFalse);
+    expect(rt.contains(0x1004, 0), isFalse);
+
+    // Enqueue a batch and clear() before it resolves.
+    final b2 = IrBuilder(0x1008);
+    rt.enqueueInstall(
+        b2.finish(const IrExitTerm(IrExit(JitReason.user, 0x100c)), cost: 1));
+    rt.clear();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(rt.contains(0x1008, 0), isFalse);
+  });
 }

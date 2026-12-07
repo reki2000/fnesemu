@@ -259,6 +259,48 @@ abstract final class WasmBackend {
   /// cost and returns 0 after the stores of its exit term.
   static Uint8List compile(IrBlock block, WasmEnv env,
       {bool function = false, (int, int)? localMemory}) {
+    final importMap = <int, int>{};
+    final importIds = <int>[];
+    int importIndex(int id) => importMap.putIfAbsent(id, () {
+      final index = importIds.length;
+      importIds.add(id);
+      return index;
+    });
+    final (c, locals) = _emitBlockBody(
+      block,
+      env,
+      importIndex,
+      function: function,
+      localMemory: localMemory,
+    );
+    return _module(c, function ? 1 : 0, locals, importIds);
+  }
+
+  /// Compiles [blocks] into a single Wasm module exporting `r0`, `r1`, ...
+  /// sharing one import table and instance.
+  static Uint8List compileBatch(List<IrBlock> blocks, WasmEnv env,
+      {(int, int)? localMemory}) {
+    final importMap = <int, int>{};
+    final importIds = <int>[];
+    int importIndex(int id) => importMap.putIfAbsent(id, () {
+      final index = importIds.length;
+      importIds.add(id);
+      return index;
+    });
+    final bodies = [
+      for (final block in blocks)
+        _emitBlockBody(block, env, importIndex, localMemory: localMemory),
+    ];
+    return _moduleBatch(bodies, importIds);
+  }
+
+  static (_Code, List<(int, int)>) _emitBlockBody(
+    IrBlock block,
+    WasmEnv env,
+    int Function(int) importIndex, {
+    bool function = false,
+    (int, int)? localMemory,
+  }) {
     final c = _Code();
     if (function) {
       // the three helper parameters come before the locals
@@ -267,13 +309,6 @@ abstract final class WasmBackend {
         throw ArgumentError('A function leaves only through its exit term');
       }
     }
-    final importMap = <int, int>{};
-    final importIds = <int>[];
-    int importIndex(int id) => importMap.putIfAbsent(id, () {
-      final index = importIds.length;
-      importIds.add(id);
-      return index;
-    });
     final insts = block.insts;
     final fused = irFusedCompareConsumers(block);
     bool wide(int v) => insts[v].type == IrType.i64;
@@ -1580,11 +1615,80 @@ abstract final class WasmBackend {
     }
     c.i32(0);
     c.op(0x0b);
-    return _module(c, function ? 1 : 0, [
-      (locals32, 0x7f),
-      (locals64, 0x7e),
-      (locals128, 0x7b),
-    ], importIds);
+    return (
+      c,
+      [
+        (locals32, 0x7f),
+        (locals64, 0x7e),
+        (locals128, 0x7b),
+      ],
+    );
+  }
+
+  static Uint8List _moduleBatch(
+    List<(_Code, List<(int, int)>)> bodies,
+    List<int> importIds,
+  ) {
+    final imports = importIds.length;
+    final count = bodies.length;
+    final m = _Code()..bytes.addAll([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+    final types = _Code()..u(3);
+    for (final params in [0, 3, 1]) {
+      types.op(0x60);
+      types.u(params);
+      for (int i = 0; i < params; i++) {
+        types.op(0x7f);
+      }
+      types.op(1, 0x7f);
+    }
+    m.section(1, types);
+    final im = _Code()..u(imports + 2);
+    im.name('env');
+    im.name('memory');
+    im.op(2, 0);
+    im.u(1);
+    im.name('env');
+    im.name('table');
+    im.op(1, 0x70, 0);
+    im.u(0);
+    for (final id in importIds) {
+      im.name('env');
+      im.name('f$id');
+      im.op(0);
+      im.u(1);
+    }
+    m.section(2, im);
+    final funcs = _Code()..u(count);
+    for (var i = 0; i < count; i++) {
+      funcs.u(0);
+    }
+    m.section(3, funcs);
+    final exports = _Code()..u(count);
+    for (var i = 0; i < count; i++) {
+      exports
+        ..name('r$i')
+        ..op(0)
+        ..u(imports + i);
+    }
+    m.section(7, exports);
+    final codeSec = _Code()..u(count);
+    for (final (code, locals) in bodies) {
+      final groups = [
+        for (final g in locals)
+          if (g.$1 != 0) g,
+      ];
+      final body = _Code()..u(groups.length);
+      for (final (n, type) in groups) {
+        body.u(n);
+        body.op(type);
+      }
+      body.bytes.addAll(code.bytes);
+      codeSec
+        ..u(body.bytes.length)
+        ..bytes.addAll(body.bytes);
+    }
+    m.section(10, codeSec);
+    return Uint8List.fromList(m.bytes);
   }
 
   static Uint8List _module(

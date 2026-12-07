@@ -36,6 +36,8 @@ extension type _DispatcherExports._(JSObject _) implements JSObject {
 
 @JS('WebAssembly.validate')
 external bool _validate(JSUint8Array bytes);
+@JS('WebAssembly.compile')
+external JSPromise<_Module> _compileAsync(JSUint8Array bytes);
 
 /// Whether the host compiles the fixed-width SIMD of Wasm: a module whose
 /// function returns a lane of a v128 constant.
@@ -176,6 +178,7 @@ final class _WasmRuntime extends JitRuntime
     implements WasmEnv {
   static const _maxSlots = 1 << 19;
   static const _maxBlocks = 32768;
+  static const _batchSize = 24;
 
   final _Table _table = _Table({
     'element': 'anyfunc',
@@ -185,6 +188,11 @@ final class _WasmRuntime extends JitRuntime
   ByteBuffer get _buffer => _linear.buffer;
   int _slotCount = 1;
   bool _disposed = false;
+  int _epoch = 0;
+  int _pendingGen = 0;
+  final _pending = <int, int>{};
+  final _queue = <IrBlock>[];
+  bool _flushScheduled = false;
   final _allocations = <(int, int)>[];
 
   /// Returns the memory of runtimes dropped without [dispose]; the shared
@@ -293,9 +301,83 @@ final class _WasmRuntime extends JitRuntime
   @override
   Uint32List get ctx => _ctx;
 
-  /// about 3ms to translate, compile and instantiate a block
+  /// Batched asynchronous compilation amortizes module instantiation, while a
+  /// higher threshold avoids compiling cold blocks on the Web.
   @override
-  int get compileThreshold => 32;
+  int get compileThreshold => 64;
+
+  @override
+  bool get supportsAsyncInstall => true;
+
+  @override
+  bool isPending(int pc, int tag) => _pending.containsKey(jitKey(pc, tag));
+
+  @override
+  void enqueueInstall(IrBlock block) {
+    _checkAlive();
+    checkBlock(block);
+    final key = jitKey(block.pc, block.tag);
+    if (_pending.containsKey(key)) return;
+    block = optimizeIrBlock(block);
+    _pending[key] = ++_pendingGen;
+    _queue.add(block);
+    if (_queue.length >= _batchSize) {
+      _flushQueue();
+    } else if (!_flushScheduled) {
+      _flushScheduled = true;
+      Future.microtask(_flushQueue);
+    }
+  }
+
+  void _flushQueue() {
+    _flushScheduled = false;
+    if (_disposed || _queue.isEmpty) return;
+    final batch = List<IrBlock>.of(_queue);
+    _queue.clear();
+    if (_blocks.length + batch.length >= _maxBlocks ||
+        _slotCount + batch.length >= _maxSlots - 3) {
+      clear();
+      for (final b in batch) {
+        _pending[jitKey(b.pc, b.tag)] = ++_pendingGen;
+      }
+    }
+    final batchEpoch = _epoch;
+    final gens = [
+      for (final b in batch) _pending[jitKey(b.pc, b.tag)] ?? -1,
+    ];
+    final batchSlots = [
+      for (final b in batch) slotFor(b.pc, b.tag),
+    ];
+    final bytes =
+        WasmBackend.compileBatch(batch, this, localMemory: _localAddress);
+    _compileAsync(bytes.toJS).toDart.then((module) {
+      if (_disposed || _epoch != batchEpoch) return;
+      final exports = _Instance(module, _imports).exports;
+      for (var i = 0; i < batch.length; i++) {
+        final block = batch[i];
+        final key = jitKey(block.pc, block.tag);
+        if (_pending[key] != gens[i]) continue;
+        _pending.remove(key);
+        if (block.guards
+            .any((g) => mappedWord(g.addr, endian: g.endian) != g.value)) {
+          continue;
+        }
+        final function = exports['r$i'] as JSFunction;
+        if (block.guards.isEmpty) {
+          _guarded.remove(key);
+        } else {
+          _guarded[key] = (function, block.guards);
+        }
+        _publish(block.pc, block.tag, batchSlots[i], function);
+      }
+    }, onError: (_) {
+      if (_disposed || _epoch != batchEpoch) return;
+      for (var i = 0; i < batch.length; i++) {
+        final key = jitKey(batch[i].pc, batch[i].tag);
+        if (_pending[key] == gens[i]) _pending.remove(key);
+      }
+    });
+  }
 
   @override
   bool get vectors => _simd;
@@ -420,6 +502,7 @@ final class _WasmRuntime extends JitRuntime
     final bytes = WasmBackend.compile(block, this, localMemory: _localAddress);
     final function = _instantiate(bytes);
     final key = jitKey(block.pc, block.tag);
+    _pending.remove(key);
     if (block.guards.isEmpty) {
       _guarded.remove(key);
     } else {
@@ -511,6 +594,7 @@ final class _WasmRuntime extends JitRuntime
   void invalidate(int pc, int tag, {bool retain = false}) {
     _checkAlive();
     final key = jitKey(pc, tag);
+    _pending.remove(key);
     final slot = _blocks.get(key);
     if (slot == IntMap.absent) return;
     _blocks.remove(key);
@@ -594,6 +678,9 @@ final class _WasmRuntime extends JitRuntime
   @override
   void clear() {
     _checkAlive();
+    _epoch++;
+    _pending.clear();
+    _queue.clear();
     compilationStats?.recordCacheClear(_blocks.length);
     for (var slot = 1; slot < _slotCount; slot++) {
       if (_slotWords[slot] != 0) _table.set(slot, null);
@@ -628,6 +715,9 @@ final class _WasmRuntime extends JitRuntime
   /// pool reset that retires it reclaims every allocation at once.
   void _retire() {
     _disposed = true;
+    _epoch++;
+    _pending.clear();
+    _queue.clear();
     _finalizer.detach(this);
     _allocations.clear();
     _hostOffsets.clear();
