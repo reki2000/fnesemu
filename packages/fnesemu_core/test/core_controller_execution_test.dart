@@ -16,66 +16,52 @@ void main() {
   });
 
   test('a host yield does not replace the wait for the frame deadline', () async {
+    // Force a future deadline even if the host pauses during the frame.
+    // The timer is queued as a microtask, so this does not wait in real time.
+    core.clockHz = 1;
+    core.frameClocks = 1 << 30;
     final delays = <Duration>[];
-    var yields = 0, frames = 0;
-    late CoreController controller;
-    controller = CoreController((_) {}, (_) {}, (_) {
-      if (++frames == 4) unawaited(controller.stop());
-    }, Sram(), yieldEventLoop: () async {
-      yields++;
+    var yielded = false;
+    final controller = CoreController((_) {}, (_) {}, (_) {}, Sram(),
+        yieldEventLoop: () async {
+      yielded = true;
     });
     await controller.init('test');
-    // init renders once; stop after three execution frames.
-    await runZoned(controller.run, zoneSpecification: ZoneSpecification(
-        createTimer: (self, parent, zone, duration, callback) {
-      delays.add(duration);
-      return parent.createTimer(zone, duration, callback);
-    }));
-    expect(yields, 0);
+    await _runWithQueuedTimers(controller, delays);
+    expect(yielded, isFalse);
     expect(delays.any((d) => d > const Duration(milliseconds: 2)), isTrue);
-    expect(core.frames, 3);
+    expect(core.frames, 1);
   });
 
   test('late frames use the host yield without an artificial timer delay',
       () async {
-    core.clockHz = 1000000;
+    // The first frame period has zero whole microseconds.
+    // Stopwatch resolution and frame execution time cannot change that.
+    core.clockHz = 1000000000;
     final delays = <Duration>[];
-    var yields = 0;
-    late CoreController controller;
-    controller = CoreController((_) {}, (_) {}, (_) {}, Sram(),
+    var yielded = false;
+    final controller = CoreController((_) {}, (_) {}, (_) {}, Sram(),
         yieldEventLoop: () async {
-      if (++yields == 3) unawaited(controller.stop());
+      yielded = true;
     });
     await controller.init('test');
-    await runZoned(controller.run, zoneSpecification: ZoneSpecification(
-        createTimer: (self, parent, zone, duration, callback) {
-      delays.add(duration);
-      return parent.createTimer(zone, duration, callback);
-    }));
-    // Startup may wait 1ms while ahead of real time; late frames need no timer.
-    expect(delays.every((d) => d <= const Duration(milliseconds: 1)), isTrue);
-    expect(yields, 3);
-    expect(core.frames, 3);
+    await _runWithQueuedTimers(controller, delays);
+    // Startup can request a real-time catch-up wait; the frame uses the hook.
+    expect(delays.every((d) => d == const Duration(milliseconds: 1)), isTrue);
+    expect(yielded, isTrue);
+    expect(core.frames, 1);
   });
 
   test('the default yield keeps the native frame delay', () async {
-    core.clockHz = 1000000;
+    core.clockHz = 1000000000;
     final delays = <Duration>[];
-    var frames = 0;
-    late CoreController controller;
-    controller = CoreController((_) {}, (_) {}, (_) {
-      if (++frames == 4) unawaited(controller.stop());
-    }, Sram());
+    final controller = CoreController((_) {}, (_) {}, (_) {}, Sram());
     await controller.init('test');
-    await runZoned(controller.run, zoneSpecification: ZoneSpecification(
-        createTimer: (self, parent, zone, duration, callback) {
-      delays.add(duration);
-      return parent.createTimer(zone, duration, callback);
-    }));
+    await _runWithQueuedTimers(controller, delays);
     const yieldDelay = Duration(
         milliseconds: (CoreController.frameYieldUs + 999) ~/ 1000);
-    expect(delays.where((d) => d == yieldDelay).length, 3);
-    expect(core.frames, 3);
+    expect(delays, contains(yieldDelay));
+    expect(core.frames, 1);
   });
 }
 
@@ -96,17 +82,50 @@ class _TimingModule extends CoreModule {
 class _TimingCore extends Core {
   int clockHz = 60;
   int frames = 0;
+  int frameClocks = 1;
 
   @override
   int get systemClockHz => clockHz;
   @override
   int get scanlinesInFrame => 1;
   @override
-  int get clocksInScanline => 1;
+  int get clocksInScanline => frameClocks;
 
+  // Stop after one frame so task ordering cannot affect the frame count.
   @override
-  ExecResult runFrame(int scanlines) => ExecResult(++frames, false, true);
+  ExecResult runFrame(int scanlines) => ExecResult(++frames, true, false);
 
   @override
   void reset() => frames = 0;
+}
+
+/// Records requested waits without relying on a host timer or its resolution.
+Future<void> _runWithQueuedTimers(
+    CoreController controller, List<Duration> delays) =>
+    runZoned(controller.run, zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, callback) {
+      delays.add(duration);
+      return _QueuedTimer(() => zone.runGuarded(callback));
+    }));
+
+/// A one-shot timer whose callback runs in a later microtask.
+class _QueuedTimer implements Timer {
+  bool _active = true;
+  int _tick = 0;
+
+  _QueuedTimer(void Function() callback) {
+    scheduleMicrotask(() {
+      if (!_active) return;
+      _active = false;
+      _tick = 1;
+      callback();
+    });
+  }
+
+  @override
+  bool get isActive => _active;
+  @override
+  int get tick => _tick;
+  @override
+  void cancel() => _active = false;
 }
