@@ -387,6 +387,22 @@ abstract class JitRuntime {
 
   bool contains(int pc, int tag);
 
+  /// Whether this runtime queues blocks for asynchronous batched compilation.
+  bool get supportsAsyncInstall => false;
+
+  /// Whether (pc, tag) is currently queued or compiling asynchronously.
+  bool isPending(int pc, int tag) => false;
+
+  /// Queues [block] for asynchronous compilation; returns true when the block
+  /// was published synchronously and is ready to run immediately.
+  bool enqueueInstall(IrBlock block) {
+    install(block);
+    return true;
+  }
+
+  /// Optional lightweight counters for asynchronous batched compilation.
+  Map<String, int>? get asyncCompileStats => null;
+
   /// compiles [block], replacing the block with the same key
   void install(IrBlock block) {
     final stats = compilationStats;

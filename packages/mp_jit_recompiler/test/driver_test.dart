@@ -319,7 +319,8 @@ void main() {
     },
   );
 
-  test('a miss on an installed block runs it instead of translating again', () {
+  test('a miss on an installed block runs it instead of translating again',
+      () async {
     final native = JitRuntime.native(
       ctxWords: 32,
       addrMask: 0xffff,
@@ -345,6 +346,18 @@ void main() {
       threshold: 1,
       capacity: 1 << 16,
     );
+    if (native.supportsAsyncInstall) {
+      native.ctx[JitCtx.budget] = 1000;
+      d.run(a, 0);
+      for (var i = 0; i < 50 && !native.contains(a, 0); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      native.ctx[JitCtx.budget] = 1000;
+      d.run(a, 0);
+      for (var i = 0; i < 50 && !native.contains(b, 0); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    }
     native.ctx[JitCtx.budget] = 1000;
     expect(d.run(a, 0), JitReason.budget);
     expect(seen, [a, b]);

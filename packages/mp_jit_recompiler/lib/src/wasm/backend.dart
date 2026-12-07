@@ -45,32 +45,214 @@ abstract final class WasmBackend {
   static const dynEntries = DynTable.entries;
   static int dynIndex(int pc, int tag) => DynTable.index(pc, tag);
 
-  static Uint8List dispatcher(int ctx, {bool tailCalls = false}) {
+  static const lookupEntries = 8192;
+  static const lookupMask = lookupEntries - 1;
+  static const lookupProbes = 4;
+
+  static int lookupIndex(int pc, int tag) =>
+      ((pc >>> DynTable.pcShift) ^ tag) & lookupMask;
+
+  /// Emits the Wasm dispatcher module exporting `run(slot) -> reason`.
+  /// When [lookup] is non-zero, dynamic-jump misses whose target is already
+  /// installed are resolved inside Wasm via the linear-memory lookup table,
+  /// refreshing [dyn] and continuing via `call_indirect` without crossing back
+  /// through JavaScript.
+  static Uint8List dispatcher(
+    int ctx, {
+    int dyn = 0,
+    int lookup = 0,
+    bool tailCalls = false,
+  }) {
     final c = _Code();
-    if (tailCalls) {
-      c.get(0);
-      c.op(0x13);
+    // Parameter 0: slot (i32).
+    // Locals (localBase = 1):
+    // 0: reason, 1: before, 2: retries, 3: pc, 4: tag,
+    // 5: baseIdx, 6: probe, 7: addr, 8: nextSlot, 9: dynAddr
+    c.localBase = 1;
+    const reason = 0, before = 1, retries = 2, pc = 3, tag = 4;
+    const baseIdx = 5, probe = 6, addr = 7, nextSlot = 8, dynAddr = 9;
+
+    void getSlot() {
+      c.op(0x20);
       c.u(0);
-      c.u(0); // return_call_indirect () -> i32
-      c.op(0x0b);
-      return _module(c, 2, const [], const []);
     }
-    c.op(0x03, 0x40); // loop
-    c.get(0);
-    c.op(0x11);
-    c.u(0);
-    c.u(0); // call_indirect () -> i32
-    c.tee(0);
-    c.op(0x45, 0x04, 0x40); // if result == 0
-    c.i32(ctx + 4 * JitCtx.exitReason);
-    c.load();
-    c.op(0x0f);
-    c.op(0x0b, 0x0c);
-    c.u(0); // end; br loop
-    c.op(0x0b);
+
+    void setSlot() {
+      c.op(0x21);
+      c.u(0);
+    }
+
+    void teeSlot() {
+      c.op(0x22);
+      c.u(0);
+    }
+
+    c.op(0x03, 0x40); // loop $dispatch
+    if (lookup != 0) {
+      c.i32(ctx + 4 * JitCtx.budget);
+      c.load();
+      c.set(before);
+    }
+    if (tailCalls) {
+      getSlot();
+      c.op(0x11);
+      c.u(0);
+      c.u(0); // call_indirect () -> i32
+      c.set(reason);
+    } else {
+      c.op(0x03, 0x40); // loop $chain
+      getSlot();
+      c.op(0x11);
+      c.u(0);
+      c.u(0); // call_indirect () -> i32
+      teeSlot();
+      c.op(0x0d);
+      c.u(0); // br_if $chain
+      c.op(0x0b); // end $chain
+      c.i32(ctx + 4 * JitCtx.exitReason);
+      c.load();
+      c.set(reason);
+    }
+
+    if (lookup != 0) {
+      // Only retry in Wasm on JitReason.miss when progress was made and budget remains.
+      c.get(reason);
+      c.i32(JitReason.miss);
+      c.op(0x46, 0x04, 0x40); // if reason == miss
+      c.get(retries);
+      c.i32(8);
+      c.op(0x48); // retries < 8
+      c.i32(ctx + 4 * JitCtx.budget);
+      c.load();
+      c.tee(addr); // reuse addr as after
+      c.i32(0);
+      c.op(0x4a, 0x71); // after > 0
+      c.get(addr);
+      c.get(before);
+      c.op(0x48, 0x71); // after < before
+      c.i32(ctx + 4 * JitCtx.stop);
+      c.load();
+      c.op(0x45, 0x71, 0x04, 0x40); // && stop == 0 -> if
+      c.i32(ctx + 4 * JitCtx.exitPc);
+      c.load();
+      c.set(pc);
+      c.i32(ctx + 4 * JitCtx.exitTag);
+      c.load();
+      c.set(tag);
+      // baseIdx = ((pc >>> pcShift) ^ tag) & lookupMask
+      c.get(pc);
+      c.i32(DynTable.pcShift);
+      c.op(0x76); // shr_u
+      c.get(tag);
+      c.op(0x73); // xor
+      c.i32(lookupMask);
+      c.op(0x71); // and
+      c.set(baseIdx);
+
+      c.i32(0);
+      c.set(probe);
+      c.op(0x03, 0x40); // loop $probe
+      c.i32(lookup);
+      c.get(baseIdx);
+      c.get(probe);
+      c.op(0x6a); // add
+      c.i32(lookupMask);
+      c.op(0x71); // and
+      c.i32(12);
+      c.op(0x6c, 0x6a); // mul, add
+      c.set(addr);
+      c.get(addr);
+      c.load(offset: 8);
+      c.tee(nextSlot);
+      c.op(0x04, 0x40); // if nextSlot != 0
+      c.get(addr);
+      c.load(offset: 0);
+      c.get(pc);
+      c.op(0x46);
+      c.get(addr);
+      c.load(offset: 4);
+      c.get(tag);
+      c.op(0x46, 0x71, 0x04, 0x40); // if entry.pc == pc && entry.tag == tag
+      // Refresh 2-way dyn table at dyn + dynIndex(pc, tag) * 12.
+      if (dyn != 0) {
+        c.i32(dyn);
+        c.get(pc);
+        c.i32(DynTable.pcShift);
+        c.op(0x76);
+        c.get(tag);
+        c.op(0x73);
+        c.i32(DynTable.sets - 1);
+        c.op(0x71);
+        c.i32(24);
+        c.op(0x6c, 0x6a);
+        c.set(dynAddr);
+        // Shift way 0 -> way 1 when way 0 holds a different live entry.
+        c.get(dynAddr);
+        c.load(offset: 0);
+        c.get(pc);
+        c.op(0x47); // !=
+        c.get(dynAddr);
+        c.load(offset: 4);
+        c.get(tag);
+        c.op(0x47, 0x72, 0x04, 0x40); // || -> if different
+        c.get(dynAddr);
+        c.load(offset: 8);
+        c.tee(addr); // reuse addr as prevSlot
+        c.op(0x04, 0x40); // if prevSlot != 0
+        c.get(dynAddr);
+        c.get(dynAddr);
+        c.load(offset: 0);
+        c.store(offset: 12);
+        c.get(dynAddr);
+        c.get(dynAddr);
+        c.load(offset: 4);
+        c.store(offset: 16);
+        c.get(dynAddr);
+        c.get(addr);
+        c.store(offset: 20);
+        c.op(0x0b); // end if prevSlot != 0
+        c.get(dynAddr);
+        c.get(pc);
+        c.store(offset: 0);
+        c.get(dynAddr);
+        c.get(tag);
+        c.store(offset: 4);
+        c.op(0x0b); // end if different
+        c.get(dynAddr);
+        c.get(nextSlot);
+        c.store(offset: 8);
+      }
+      c.get(nextSlot);
+      setSlot();
+      c.get(retries);
+      c.i32(1);
+      c.op(0x6a);
+      c.set(retries);
+      // Branch to outer loop $dispatch: depth = if(match):0, if(nextSlot):1,
+      // loop($probe):2, if(canRetry):3, if(miss):4, loop($dispatch):5.
+      c.op(0x0c);
+      c.u(5);
+      c.op(0x0b); // end if match
+      c.op(0x0b); // end if nextSlot != 0
+      c.get(probe);
+      c.i32(1);
+      c.op(0x6a);
+      c.tee(probe);
+      c.i32(lookupProbes);
+      c.op(0x48); // probe < lookupProbes
+      c.op(0x0d);
+      c.u(0); // br_if $probe
+      c.op(0x0b); // end loop $probe
+      c.op(0x0b); // end if canRetry
+      c.op(0x0b); // end if reason == miss
+    }
+
+    c.get(reason);
+    c.op(0x0f); // return reason
+    c.op(0x0b); // end loop $dispatch
     c.i32(0);
     c.op(0x0b);
-    return _module(c, 2, const [], const []);
+    return _module(c, 2, const [(10, 0x7f)], const []);
   }
 
   /// Compiles [block] to a module exporting `run`. A [function] is a
@@ -79,6 +261,48 @@ abstract final class WasmBackend {
   /// cost and returns 0 after the stores of its exit term.
   static Uint8List compile(IrBlock block, WasmEnv env,
       {bool function = false, (int, int)? localMemory}) {
+    final importMap = <int, int>{};
+    final importIds = <int>[];
+    int importIndex(int id) => importMap.putIfAbsent(id, () {
+      final index = importIds.length;
+      importIds.add(id);
+      return index;
+    });
+    final (c, locals) = _emitBlockBody(
+      block,
+      env,
+      importIndex,
+      function: function,
+      localMemory: localMemory,
+    );
+    return _module(c, function ? 1 : 0, locals, importIds);
+  }
+
+  /// Compiles [blocks] into a single Wasm module exporting `r0`, `r1`, ...
+  /// sharing one import table and instance.
+  static Uint8List compileBatch(List<IrBlock> blocks, WasmEnv env,
+      {(int, int)? localMemory}) {
+    final importMap = <int, int>{};
+    final importIds = <int>[];
+    int importIndex(int id) => importMap.putIfAbsent(id, () {
+      final index = importIds.length;
+      importIds.add(id);
+      return index;
+    });
+    final bodies = [
+      for (final block in blocks)
+        _emitBlockBody(block, env, importIndex, localMemory: localMemory),
+    ];
+    return _moduleBatch(bodies, importIds);
+  }
+
+  static (_Code, List<(int, int)>) _emitBlockBody(
+    IrBlock block,
+    WasmEnv env,
+    int Function(int) importIndex, {
+    bool function = false,
+    (int, int)? localMemory,
+  }) {
     final c = _Code();
     if (function) {
       // the three helper parameters come before the locals
@@ -87,13 +311,6 @@ abstract final class WasmBackend {
         throw ArgumentError('A function leaves only through its exit term');
       }
     }
-    final importMap = <int, int>{};
-    final importIds = <int>[];
-    int importIndex(int id) => importMap.putIfAbsent(id, () {
-      final index = importIds.length;
-      importIds.add(id);
-      return index;
-    });
     final insts = block.insts;
     final fused = irFusedCompareConsumers(block);
     bool wide(int v) => insts[v].type == IrType.i64;
@@ -1400,11 +1617,80 @@ abstract final class WasmBackend {
     }
     c.i32(0);
     c.op(0x0b);
-    return _module(c, function ? 1 : 0, [
-      (locals32, 0x7f),
-      (locals64, 0x7e),
-      (locals128, 0x7b),
-    ], importIds);
+    return (
+      c,
+      [
+        (locals32, 0x7f),
+        (locals64, 0x7e),
+        (locals128, 0x7b),
+      ],
+    );
+  }
+
+  static Uint8List _moduleBatch(
+    List<(_Code, List<(int, int)>)> bodies,
+    List<int> importIds,
+  ) {
+    final imports = importIds.length;
+    final count = bodies.length;
+    final m = _Code()..bytes.addAll([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+    final types = _Code()..u(3);
+    for (final params in [0, 3, 1]) {
+      types.op(0x60);
+      types.u(params);
+      for (int i = 0; i < params; i++) {
+        types.op(0x7f);
+      }
+      types.op(1, 0x7f);
+    }
+    m.section(1, types);
+    final im = _Code()..u(imports + 2);
+    im.name('env');
+    im.name('memory');
+    im.op(2, 0);
+    im.u(1);
+    im.name('env');
+    im.name('table');
+    im.op(1, 0x70, 0);
+    im.u(0);
+    for (final id in importIds) {
+      im.name('env');
+      im.name('f$id');
+      im.op(0);
+      im.u(1);
+    }
+    m.section(2, im);
+    final funcs = _Code()..u(count);
+    for (var i = 0; i < count; i++) {
+      funcs.u(0);
+    }
+    m.section(3, funcs);
+    final exports = _Code()..u(count);
+    for (var i = 0; i < count; i++) {
+      exports
+        ..name('r$i')
+        ..op(0)
+        ..u(imports + i);
+    }
+    m.section(7, exports);
+    final codeSec = _Code()..u(count);
+    for (final (code, locals) in bodies) {
+      final groups = [
+        for (final g in locals)
+          if (g.$1 != 0) g,
+      ];
+      final body = _Code()..u(groups.length);
+      for (final (n, type) in groups) {
+        body.u(n);
+        body.op(type);
+      }
+      body.bytes.addAll(code.bytes);
+      codeSec
+        ..u(body.bytes.length)
+        ..bytes.addAll(body.bytes);
+    }
+    m.section(10, codeSec);
+    return Uint8List.fromList(m.bytes);
   }
 
   static Uint8List _module(

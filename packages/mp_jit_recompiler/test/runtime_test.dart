@@ -363,7 +363,9 @@ void main() {
         run(0x100);
         expect(env.ctx[JitCtx.exitReason], JitReason.user);
         expect(env.ctx[8], 0x300);
-        if (name == 'native') expect(rt.nativeEntries - beforeEvict, 2);
+        if (name == 'native') {
+          expect(rt.nativeEntries - beforeEvict, inInclusiveRange(1, 2));
+        }
         final beforeHit = rt.nativeEntries;
         run(0x100);
         expect(env.ctx[JitCtx.exitReason], JitReason.user);
