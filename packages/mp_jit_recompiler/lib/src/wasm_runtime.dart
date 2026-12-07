@@ -2,6 +2,7 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
+import 'int_map.dart';
 import 'ir.dart';
 import 'optimizer.dart';
 import 'runtime.dart';
@@ -194,7 +195,7 @@ final class _WasmRuntime extends JitRuntime
     }
   });
   final _hostOffsets = Map<Uint8List, int>.identity();
-  final _keys = <int, int>{};
+  final _keys = IntMap();
 
   /// the function and the code guards of each installed block that has some
   final _guarded = <int, (JSFunction, List<IrGuard>)>{};
@@ -202,15 +203,16 @@ final class _WasmRuntime extends JitRuntime
   /// older versions of blocks by key, newest last
   final _retired = <int, List<(JSFunction, List<IrGuard>)>>{};
   static const _retiredVersions = 4;
-  final _blocks = <int, int>{};
+  final _blocks = IntMap();
   final _helpers = <JSFunction>[];
   late final JSObject _env, _imports;
   late final JSFunction _readFn, _writeFn;
   late final _DispatcherExports _dispatcher;
-  late final Uint32List _ctx, _reads, _writes, _slotWords, _dynWords;
+  late final Uint32List _ctx, _reads, _writes, _slotWords, _dynWords, _lookupWords;
 
   @override
   late final int ctxOffset, readTable, writeTable, slots, dyn;
+  late final int _lookup;
   @override
   int get helperCount => _helpers.length;
   @override
@@ -249,6 +251,8 @@ final class _WasmRuntime extends JitRuntime
     _slotWords = _buffer.asUint32List(slots, _maxSlots);
     dyn = _allocate(WasmBackend.dynEntries * 12);
     _dynWords = _buffer.asUint32List(dyn, WasmBackend.dynEntries * 3);
+    _lookup = _allocate(WasmBackend.lookupEntries * 12);
+    _lookupWords = _buffer.asUint32List(_lookup, WasmBackend.lookupEntries * 3);
     _readFn = ((int addr, int size, int _) =>
         read(addr.toUnsigned(32), size).toSigned(32)).toJS;
     _writeFn = ((int addr, int value, int size) {
@@ -266,7 +270,12 @@ final class _WasmRuntime extends JitRuntime
       ..['f1'] = _writeFn;
     _imports = JSObject()..['env'] = _env;
     _dispatcher = _Instance(
-      _Module(WasmBackend.dispatcher(ctxOffset, tailCalls: _tailCall).toJS),
+      _Module(WasmBackend.dispatcher(
+        ctxOffset,
+        dyn: dyn,
+        lookup: _lookup,
+        tailCalls: _tailCall,
+      ).toJS),
       _imports,
     ).exports as _DispatcherExports;
   }
@@ -385,17 +394,21 @@ final class _WasmRuntime extends JitRuntime
   }
 
   @override
-  int slotFor(int pc, int tag) => _keys.putIfAbsent(jitKey(pc, tag), () {
-        if (_slotCount >= _maxSlots) {
-          throw StateError('Wasm JIT link slots exhausted');
-        }
-        final slot = _slotCount++;
-        if (slot >= _table.length) _table.grow((slot + 1 - _table.length));
-        return slot;
-      });
+  int slotFor(int pc, int tag) {
+    final key = jitKey(pc, tag);
+    final existing = _keys.get(key);
+    if (existing != IntMap.absent) return existing;
+    if (_slotCount >= _maxSlots) {
+      throw StateError('Wasm JIT link slots exhausted');
+    }
+    final slot = _slotCount++;
+    if (slot >= _table.length) _table.grow((slot + 1 - _table.length));
+    _keys.put(key, slot);
+    return slot;
+  }
 
   @override
-  bool contains(int pc, int tag) => _blocks.containsKey(jitKey(pc, tag));
+  bool contains(int pc, int tag) => _blocks.get(jitKey(pc, tag)) != IntMap.absent;
 
   @override
   int installBlock(IrBlock block) {
@@ -431,11 +444,43 @@ final class _WasmRuntime extends JitRuntime
     _dynWords[d + 2] = slot;
   }
 
+  void _writeLookup(int pc, int tag, int slot) {
+    final base = WasmBackend.lookupIndex(pc, tag);
+    var empty = -1;
+    for (var p = 0; p < WasmBackend.lookupProbes; p++) {
+      final off = ((base + p) & WasmBackend.lookupMask) * 3;
+      final existing = _lookupWords[off + 2];
+      if (existing != 0 && _lookupWords[off] == pc && _lookupWords[off + 1] == tag) {
+        _lookupWords[off + 2] = slot;
+        return;
+      }
+      if (existing == 0 && empty < 0) empty = off;
+    }
+    final dst = empty >= 0 ? empty : base * 3;
+    _lookupWords[dst] = pc;
+    _lookupWords[dst + 1] = tag;
+    _lookupWords[dst + 2] = slot;
+  }
+
+  void _clearLookup(int pc, int tag) {
+    final base = WasmBackend.lookupIndex(pc, tag);
+    for (var p = 0; p < WasmBackend.lookupProbes; p++) {
+      final off = ((base + p) & WasmBackend.lookupMask) * 3;
+      if (_lookupWords[off + 2] != 0 &&
+          _lookupWords[off] == pc &&
+          _lookupWords[off + 1] == tag) {
+        _lookupWords[off + 2] = 0;
+        return;
+      }
+    }
+  }
+
   void _publish(int pc, int tag, int slot, JSFunction function) {
     _table.set(slot, function);
     _slotWords[slot] = slot;
-    _blocks[jitKey(pc, tag)] = slot;
+    _blocks.put(jitKey(pc, tag), slot);
     _writeDyn(pc, tag, slot);
+    _writeLookup(pc, tag, slot);
   }
 
   @override
@@ -443,7 +488,7 @@ final class _WasmRuntime extends JitRuntime
     if (_retired.isEmpty) return false;
     final key = jitKey(pc, tag);
     final versions = _retired[key];
-    if (versions == null || _blocks.containsKey(key)) return false;
+    if (versions == null || _blocks.get(key) != IntMap.absent) return false;
     for (var i = versions.length - 1; i >= 0; i--) {
       final version = versions[i];
       final (function, guards) = version;
@@ -465,11 +510,13 @@ final class _WasmRuntime extends JitRuntime
   @override
   void invalidate(int pc, int tag, {bool retain = false}) {
     _checkAlive();
-    final slot = _blocks.remove(jitKey(pc, tag));
-    if (slot == null) return;
-    final version = _guarded.remove(jitKey(pc, tag));
+    final key = jitKey(pc, tag);
+    final slot = _blocks.get(key);
+    if (slot == IntMap.absent) return;
+    _blocks.remove(key);
+    final version = _guarded.remove(key);
     if (retain && version != null) {
-      final versions = _retired[jitKey(pc, tag)] ??= [];
+      final versions = _retired[key] ??= [];
       if (versions.length == _retiredVersions) versions.removeAt(0);
       versions.add(version);
     }
@@ -481,17 +528,30 @@ final class _WasmRuntime extends JitRuntime
     if (_dynWords[d + 3] == pc && _dynWords[d + 4] == tag) {
       _dynWords[d + 5] = 0;
     }
+    _clearLookup(pc, tag);
+  }
+
+  @override
+  int tryRun(int pc, int tag) {
+    _checkAlive();
+    final slot = _blocks.get(jitKey(pc, tag));
+    if (slot == IntMap.absent) return -1;
+    return _runSlot(pc, slot);
   }
 
   @override
   int run(int pc, int tag) {
     _checkAlive();
-    final slot = _blocks[jitKey(pc, tag)];
-    if (slot == null) {
+    final slot = _blocks.get(jitKey(pc, tag));
+    if (slot == IntMap.absent) {
       _ctx[JitCtx.exitPc] = pc;
       _ctx[JitCtx.exitTag] = tag;
       return _ctx[JitCtx.exitReason] = JitReason.miss;
     }
+    return _runSlot(pc, slot);
+  }
+
+  int _runSlot(int pc, int slot) {
     nativeEntries++;
     if (_profileFn == null && onNativeExit == null) {
       var target = slot;
@@ -524,9 +584,10 @@ final class _WasmRuntime extends JitRuntime
   // A miss to an installed block refreshes it without compilation.
   int? _refreshExitTarget() {
     final pc = exitPc, tag = exitTag;
-    final target = _blocks[jitKey(pc, tag)];
-    if (target == null) return null;
+    final target = _blocks.get(jitKey(pc, tag));
+    if (target == IntMap.absent) return null;
     _writeDyn(pc, tag, target);
+    _writeLookup(pc, tag, target);
     return target;
   }
 
@@ -534,8 +595,8 @@ final class _WasmRuntime extends JitRuntime
   void clear() {
     _checkAlive();
     compilationStats?.recordCacheClear(_blocks.length);
-    for (final slot in _blocks.values) {
-      _table.set(slot, null);
+    for (var slot = 1; slot < _slotCount; slot++) {
+      if (_slotWords[slot] != 0) _table.set(slot, null);
     }
     _blocks.clear();
     _guarded.clear();
@@ -544,6 +605,7 @@ final class _WasmRuntime extends JitRuntime
     _slotWords.toJS.callMethod<JSAny?>(
         'fill'.toJS, 0.toJS, 0.toJS, _slotCount.toJS);
     _dynWords.toJS.callMethod<JSAny?>('fill'.toJS, 0.toJS);
+    _lookupWords.toJS.callMethod<JSAny?>('fill'.toJS, 0.toJS);
     _slotCount = 1;
   }
 
