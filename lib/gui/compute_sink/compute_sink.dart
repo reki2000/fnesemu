@@ -10,13 +10,18 @@ import 'package:mp_compute/mp_compute.dart' as mpc;
 /// opens the GPU.
 Future<void> prepareComputeSink() => mpc.ComputeDevice.prepare();
 
+// runs while a sink compiles a program
+final _programClock = Stopwatch();
+
+/// The time that the sinks spent compiling programs, in microseconds.
+int get computeProgramMicros => _programClock.elapsedMicroseconds;
+
 /// The descriptions of the GPUs, for [openComputeSink].
 List<String> computeAdapters() => mpc.ComputeDevice.adapterList();
 
-/// Opens the GPU whose description contains [adapter], or the first discrete
-/// GPU (else the first adapter) when [adapter] is empty. Returns null and
-/// tells [onError] why if it cannot. The cores that do not use compute
-/// programs draw their frames by themselves.
+/// Opens the GPU whose description contains [adapter], or the first GPU when
+/// [adapter] is empty. Returns null and tells [onError] why if it cannot. The
+/// cores that do not use compute programs draw their frames by themselves.
 ComputeSink? openComputeSink(
     {String adapter = '', void Function(String reason)? onError}) {
   final device = mpc.ComputeDevice.open(adapter: adapter, onError: onError);
@@ -42,8 +47,10 @@ class _WgpuComputeSink implements ComputeSink {
   @override
   ComputeProgram program(
           String wgsl, List<String> entryPoints, List<ComputeBinding> bindings,
-          {required int paramStride, required int maxDispatches}) =>
-      _Program(_device.program(
+          {required int paramStride, required int maxDispatches}) {
+    _programClock.start();
+    try {
+      return _Program(_device.program(
           wgsl,
           entryPoints,
           [
@@ -53,6 +60,10 @@ class _WgpuComputeSink implements ComputeSink {
           ],
           paramStride: paramStride,
           maxDispatches: maxDispatches));
+    } finally {
+      _programClock.stop();
+    }
+  }
 }
 
 class _Program implements ComputeProgram {

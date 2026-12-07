@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/app_api.dart';
@@ -29,6 +30,31 @@ void main() {
     expect(images, greaterThanOrEqualTo(13));
     expect(audio, 0);
     expect(running.last, isFalse);
+  });
+
+  test('a benchmark awaits the host yield after every warmup and measured frame',
+      () async {
+    final pending = <Completer<void>>[];
+    var images = 0;
+    final controller = CoreController((_) {}, (_) {}, (_) => images++, Sram(),
+        yieldEventLoop: () {
+      final done = Completer<void>();
+      pending.add(done);
+      return done.future;
+    });
+    await controller.init('gb', rom: _rom());
+    final initialImages = images;
+    final run = controller.benchmark(warmup: 2, measure: 3);
+    for (var frame = 0; frame < 5; frame++) {
+      await Future<void>.delayed(Duration.zero);
+      expect(pending.length, frame + 1);
+      expect(images - initialImages, frame + 1);
+      // The next frame cannot run until the host returns control.
+      await Future<void>.delayed(Duration.zero);
+      expect(images - initialImages, frame + 1);
+      pending[frame].complete();
+    }
+    expect((await run).frames, 3);
   });
 
   test('a benchmark ends at its time limit', () async {

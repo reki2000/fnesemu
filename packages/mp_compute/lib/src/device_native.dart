@@ -78,7 +78,7 @@ class ComputeDevice {
   }
 
   /// Opens the first adapter whose description contains [adapter], or the
-  /// first discrete GPU (else the first adapter) when [adapter] is empty, on
+  /// first adapter when [adapter] is empty, on
   /// the backends of the WGPUInstanceBackend mask [backends] (0 for all).
   /// Returns null when the platform has no shim or no such adapter; [onError]
   /// receives the reason.

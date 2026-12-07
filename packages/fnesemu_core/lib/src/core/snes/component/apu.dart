@@ -9,13 +9,12 @@ import 'spc700.dart';
 /// oscillators); this cross-multiplies elapsed main-CPU cycles into SPC700
 /// cycles so the two stay in proportion without accumulating drift.
 class Apu {
-  Apu() {
-    dsp = Dsp();
-    spc = Spc700(dsp);
-  }
+  Apu() : this._(Dsp());
 
-  late final Dsp dsp;
-  late final Spc700 spc;
+  Apu._(this.dsp) : spc = Spc700(dsp);
+
+  final Dsp dsp;
+  final Spc700 spc;
 
   static const spcClockHz = 1024000; // ~1.024MHz SPC700/DSP clock
   static const dspSampleHz = 32000; // native DSP output rate
@@ -102,10 +101,10 @@ class Apu {
     _dspCycleAccum += spcCycles;
     while (_dspCycleAccum >= _spcCyclesPerSample) {
       _dspCycleAccum -= _spcCyclesPerSample;
-      final (l, r) = dsp.mixSample();
+      dsp.mixSampleInto();
       if (_bufLength == _bufL.length) _grow();
-      _bufL[_bufLength] = l;
-      _bufR[_bufLength] = r;
+      _bufL[_bufLength] = dsp.mixL;
+      _bufR[_bufLength] = dsp.mixR;
       _bufLength++;
     }
   }

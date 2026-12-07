@@ -18,6 +18,7 @@ import 'debug/debug_controller.dart';
 import 'debug/debug_pane.dart';
 import 'debug/game_layout.dart';
 import 'floating_game_menu.dart';
+import 'frame_yield/frame_yield.dart';
 import 'game_list.dart';
 import 'gamepad_input.dart';
 import 'host_info/host_info.dart';
@@ -33,6 +34,7 @@ import 'state_slot.dart';
 import 'state_slot_dialog.dart';
 import 'storage.dart';
 import 'ticker_image.dart';
+import 'url_file/url_file.dart';
 
 part 'benchmark_run.dart';
 part 'loader.dart';
@@ -106,6 +108,8 @@ class MainPage extends StatefulWidget {
 enum _DiscAction { eject, empty, select }
 
 enum _SetupAction { gpu, benchmark }
+
+enum _StateAction { save, load }
 
 class MainPageState extends State<MainPage> {
   late final SoundPlayer _mPlayer;
@@ -197,10 +201,12 @@ class MainPageState extends State<MainPage> {
     _computeOpened = false;
   }
 
+  String get _gpuSetting => _storage.setting(_gpuKey) ?? "compute";
+
   /// the renderer of the GPU setting that is available: "software" or
   /// "compute"
   String get _renderer =>
-      _storage.setting(_gpuKey) == "compute" && _openCompute() != null
+      _gpuSetting == "compute" && _openCompute() != null
           ? "compute"
           : "software";
 
@@ -226,7 +232,8 @@ class MainPageState extends State<MainPage> {
               buf.displayWidth,
               displayHeight: buf.displayHeight);
         },
-        _storage);
+        _storage,
+        yieldEventLoop: frameYield);
 
     _debugRequested = widget.config.debug;
 
@@ -247,9 +254,11 @@ class MainPageState extends State<MainPage> {
 
     // opening the compute GPU takes a moment, so it waits for the first frame
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (_storage.setting(_gpuKey) == "compute") await _prepareCompute();
+      if (_gpuSetting == "compute") await _prepareCompute();
+      if (!mounted) return;
       _applyGpu();
-      if (mounted) setState(() {});
+      setState(() {});
+      await _benchmarkFromAddress();
     });
 
     _cdromWaitTimer = Timer.periodic(
@@ -350,6 +359,27 @@ class MainPageState extends State<MainPage> {
             dialogTitle: 'Select a benchmark archive (.7z / .zip)'))
         ?.firstOrNull;
     if (file == null || !mounted) return;
+    await _runBenchmark(file);
+  }
+
+  /// runs the benchmark archive at the URL of the `bench` parameter of the
+  /// address of the page, and prints the results, so that a browser can be
+  /// measured without the file dialog
+  Future<void> _benchmarkFromAddress() async {
+    final url = Uri.base.queryParameters['bench'];
+    if (url == null) return;
+    _benchmarkStatus.value = 'downloading';
+    try {
+      await _runBenchmark(await downloadFile(Uri.base.resolve(url)),
+          printResults: true);
+    } catch (e) {
+      print('benchmark failed: $e');
+      _benchmarkStatus.value = null;
+    }
+  }
+
+  Future<void> _runBenchmark(RandomReadFile file,
+      {bool printResults = false}) async {
     _benchmarkStatus.value = 'loading';
     setState(() => _menuOpen = false);
     final List<BenchResult> results;
@@ -374,6 +404,16 @@ class MainPageState extends State<MainPage> {
       _nextDisc = null;
       _romName = '';
       if (mounted) setState(() => _menuOpen = true);
+    }
+    if (printResults) {
+      final lines = BenchResult.lines(results,
+          machine: _storage.setting(_benchmarkMachineKey) ?? benchPlatform,
+          build: AppBuild.current,
+          date: DateTime.now(),
+          host: host);
+      for (final line in [...lines.split('\n'), 'done']) {
+        print('benchmark $line');
+      }
     }
     if (!mounted) return;
     await showDialog<void>(
@@ -512,7 +552,7 @@ class MainPageState extends State<MainPage> {
         "in ${watch.elapsedMilliseconds}ms");
     if (!mounted) return false;
     if (system.biosRequired && bios.isEmpty) {
-      AppSnackBar.show("set the BIOS of ${system.name} from Core setup");
+      AppSnackBar.show("set the BIOS of ${system.name} from Setup");
       _coreSetupKey.currentState?.showButtonMenu();
       return false;
     }
@@ -580,7 +620,7 @@ class MainPageState extends State<MainPage> {
                   "compute",
                   "",
                   'Compute: automatic',
-                  currentAdapter == "" ? _compute?.name : 'a discrete GPU first'
+                  currentAdapter == "" ? _compute?.name : 'the first GPU'
                 ),
                 for (final a in adapters) ("compute", a, 'Compute', a),
                 if (adapters.isEmpty)
@@ -1125,7 +1165,7 @@ class MainPageState extends State<MainPage> {
       );
 
   Widget _menuActionTile(IconData icon, String label, VoidCallback? onTap,
-          {Key? key}) =>
+          {Key? key, bool selected = false}) =>
       Tooltip(
         message: label,
         child: ListTile(
@@ -1136,6 +1176,8 @@ class MainPageState extends State<MainPage> {
           leading: Icon(icon, size: 20),
           title: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
           enabled: onTap != null,
+          selected: selected,
+          trailing: selected ? const Icon(Icons.check) : null,
           onTap: onTap,
         ),
       );
@@ -1164,20 +1206,20 @@ class MainPageState extends State<MainPage> {
                 children: [
                   _menuActionTile(
                     Icons.play_arrow,
-                    'Resume',
+                    'Start',
                     _hasGame ? () => _do(_resumeFromMenu) : null,
                   ),
                   PopupMenuButton<Object>(
-                    tooltip: "CD / ROM",
+                    tooltip: "Load",
                     onSelected: (action) =>
                         _menuAction(() async => _discMenuAction(action)),
                     itemBuilder: (_) => [
                       const PopupMenuItem(
                           value: _DiscAction.eject,
-                          child: Text("Eject (open tray)")),
+                          child: Text("Eject")),
                       const PopupMenuItem(
                           value: _DiscAction.empty,
-                          child: Text("Empty (closed, no disc)")),
+                          child: Text("Empty")),
                       const PopupMenuItem(
                           value: _DiscAction.select,
                           child: Text("Select directory...")),
@@ -1187,10 +1229,10 @@ class MainPageState extends State<MainPage> {
                         PopupMenuItem(
                             value: directory.id, child: Text(directory.path)),
                     ],
-                    child: _menuPopupChild(Icons.folder_open, 'CD / ROM'),
+                    child: _menuPopupChild(Icons.folder_open, 'Load'),
                   ),
                   PopupMenuButton<RecentGame>(
-                    tooltip: 'History',
+                    tooltip: 'Recent',
                     onSelected: (game) =>
                         _menuAction(() => _launchHistory(game)),
                     itemBuilder: (_) => [
@@ -1204,20 +1246,30 @@ class MainPageState extends State<MainPage> {
                             child: Text(
                                 '${(CoreFactory.systemOrNull(game.core)?.name ?? game.core).toUpperCase()} ${game.name}')),
                     ],
-                    child: _menuPopupChild(Icons.history, 'History'),
+                    child: _menuPopupChild(Icons.history, 'Recent'),
                   ),
                   const Divider(height: 1),
-                  _menuActionTile(
-                    Icons.save,
-                    'Save state',
-                    _canUseStates ? () => _showSaveStateDialog() : null,
-                    key: const ValueKey('save-state'),
-                  ),
-                  _menuActionTile(
-                    Icons.restore,
-                    'Load state',
-                    _canUseStates ? () => _showLoadStateDialog() : null,
-                    key: const ValueKey('load-state'),
+                  PopupMenuButton<_StateAction>(
+                    tooltip: 'State',
+                    onSelected: (action) => action == _StateAction.save
+                        ? _showSaveStateDialog()
+                        : _showLoadStateDialog(),
+                    itemBuilder: (context) => [
+                      for (final (action, icon, label, key) in [
+                        (_StateAction.save, Icons.save, 'Save...', 'save-state'),
+                        (_StateAction.load, Icons.restore, 'Load...', 'load-state'),
+                      ])
+                        PopupMenuItem(
+                          value: action,
+                          enabled: _canUseStates,
+                          child: _menuActionTile(icon, label,
+                              _canUseStates
+                                  ? () => Navigator.of(context).pop(action)
+                                  : null,
+                              key: ValueKey(key)),
+                        ),
+                    ],
+                    child: _menuPopupChild(Icons.save, 'State'),
                   ),
                   _menuActionTile(
                     Icons.restart_alt,
@@ -1227,7 +1279,7 @@ class MainPageState extends State<MainPage> {
                   const Divider(height: 1),
                   PopupMenuButton<Object>(
                     key: _coreSetupKey,
-                    tooltip: "Core setup",
+                    tooltip: "Setup",
                     onSelected: (item) => _menuAction(() async => switch (item) {
                           BiosSetup() => _selectBios(item),
                           _SetupAction.benchmark => _selectBenchmark(),
@@ -1251,22 +1303,17 @@ class MainPageState extends State<MainPage> {
                               subtitle: Text('Run the states of a .7z / .zip'),
                               trailing: Icon(Icons.speed))),
                     ],
-                    child: _menuPopupChild(Icons.settings, 'Core setup'),
+                    child: _menuPopupChild(Icons.settings, 'Setup'),
                   ),
-                  _debugging
-                      ? _menuActionTile(
-                          Icons.bug_report,
-                          'Disable Debug Options',
-                          () => _do(() => _debug(false)),
-                        )
-                      : _menuActionTile(
-                          Icons.bug_report_outlined,
-                          'Enable Debug Options',
-                          () => _do(() => _debug(true)),
-                        ),
+                  _menuActionTile(
+                    _debugRequested ? Icons.bug_report : Icons.bug_report_outlined,
+                    'Debug',
+                    () => _do(() => _debug(!_debugRequested)),
+                    selected: _debugRequested,
+                  ),
                   _menuActionTile(
                     Icons.info_outline,
-                    'License',
+                    'Info',
                     () => _menuAction(() async {
                       await Navigator.of(context).push(MaterialPageRoute<void>(
                           builder: (_) => const LicensePage()));

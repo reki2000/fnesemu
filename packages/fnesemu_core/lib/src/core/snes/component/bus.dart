@@ -59,6 +59,8 @@ class Bus implements CpuBus {
   Uint8List rom = Uint8List(0x8000);
   int _romMask = 0x7fff;
   SnesMapping mapping = SnesMapping.loRom;
+  bool _isHiRom = false;
+  bool _hasCoprocessor = false;
 
   Uint8List sram = Uint8List(0);
   int _sramMask = 0;
@@ -73,9 +75,18 @@ class Bus implements CpuBus {
   /// (set up by the owning core, which knows the scanline timing).
   bool Function() inHBlank = () => false;
 
+  static void _noop() {}
+
+  /// Catch-up hook invoked before accessing APU ports $2140-$2143.
+  void Function() syncApu = _noop;
+
+  @pragma('vm:prefer-inline')
+  bool get timerEnabled => _irqMode != 0;
+
   void setRom(SnesFile file) {
     rom = file.rom;
     mapping = file.mapping;
+    _isHiRom = mapping == SnesMapping.hiRom;
     sdd1 = file.hasSdd1 ? (Sdd1(rom)..reset()) : null;
     sa1 = file.hasSa1 ? Sa1(this, rom, file.sramSize) : null;
     spc7110 = file.hasSpc7110
@@ -85,6 +96,12 @@ class Bus implements CpuBus {
     dsp1 = file.hasDsp1 ? (Dsp1(file.mapping, rom.length)..reset()) : null;
     superFx =
         file.hasSuperFx ? SuperFx(this, rom, _superFxRamSize(file)) : null;
+    _hasCoprocessor = sdd1 != null ||
+        sa1 != null ||
+        spc7110 != null ||
+        cx4 != null ||
+        dsp1 != null ||
+        superFx != null;
 
     // round rom size to power of two for cheap masking
     var size = 0x8000;
@@ -119,8 +136,34 @@ class Bus implements CpuBus {
   @override
   int read(int addr) {
     addr &= 0xffffff;
-    final bank = addr.shr16;
-    final page = addr.mask16;
+    final bank = addr >> 16;
+    final page = addr & 0xffff;
+
+    if (!_hasCoprocessor) {
+      if ((bank & 0x7f) < 0x40) {
+        if (page >= 0x8000) {
+          final a = _isHiRom
+              ? ((bank & 0x3f) << 16) | page
+              : ((bank & 0x7f) << 15) | (page & 0x7fff);
+          return rom[a & _romMask];
+        }
+        if (page < 0x2000) return wram[page];
+        if (page < 0x6000) return _readMmio(page);
+        final off = _sramOffset(bank, page);
+        return off < 0 ? 0 : sramRead(off);
+      }
+      if (bank == 0x7e || bank == 0x7f) {
+        return wram[((bank & 1) << 16) | page];
+      }
+      if (_sramMask != 0) {
+        final off = _sramOffset(bank, page);
+        if (off >= 0) return sramRead(off);
+      }
+      final a = _isHiRom
+          ? ((bank & 0x3f) << 16) | page
+          : ((bank & 0x7f) << 15) | (page & 0x7fff);
+      return rom[a & _romMask];
+    }
 
     // $7E-$7F: full WRAM
     if (bank == 0x7e || bank == 0x7f) {
@@ -202,8 +245,35 @@ class Bus implements CpuBus {
   void write(int addr, int data) {
     addr &= 0xffffff;
     data &= 0xff;
-    final bank = addr.shr16;
-    final page = addr.mask16;
+    final bank = addr >> 16;
+    final page = addr & 0xffff;
+
+    if (!_hasCoprocessor) {
+      if ((bank & 0x7f) < 0x40) {
+        if (page < 0x2000) {
+          wram[page] = data;
+          return;
+        }
+        if (page < 0x6000) {
+          _writeMmio(page, data);
+          return;
+        }
+        if (page < 0x8000 && _sramMask != 0) {
+          final off = _sramOffset(bank, page);
+          if (off >= 0) sramWrite(off, data);
+        }
+        return;
+      }
+      if (bank == 0x7e || bank == 0x7f) {
+        wram[((bank & 1) << 16) | page] = data;
+        return;
+      }
+      if (_sramMask != 0) {
+        final off = _sramOffset(bank, page);
+        if (off >= 0) sramWrite(off, data);
+      }
+      return;
+    }
 
     if (bank == 0x7e || bank == 0x7f) {
       wram[bank.mask1.shl16 | page] = data;
@@ -253,7 +323,10 @@ class Bus implements CpuBus {
   // ------------------------------------------------------------ MMIO
   int _readMmio(int page) {
     if (page >= 0x2100 && page < 0x2140) return ppu.read(page);
-    if (page >= 0x2140 && page < 0x2144) return apu.mainCpuRead(page - 0x2140);
+    if (page >= 0x2140 && page < 0x2144) {
+      syncApu();
+      return apu.mainCpuRead(page - 0x2140);
+    }
     if (page >= 0x4300 && page < 0x4380) return dma.read(page);
     switch (page) {
       case 0x2180: // WMDATA
@@ -305,6 +378,7 @@ class Bus implements CpuBus {
       return;
     }
     if (page >= 0x2140 && page < 0x2144) {
+      syncApu();
       apu.mainCpuWrite(page - 0x2140, data);
       return;
     }

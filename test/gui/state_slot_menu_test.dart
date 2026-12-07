@@ -96,6 +96,8 @@ void main() {
         home: MainPage(
             storage: storage, soundPlayer: SoundPlayer(audioStream: audio))));
 
+    await tester.tap(find.byTooltip('State'));
+    await tester.pumpAndSettle();
     // without a game, the state buttons are disabled
     expect(
         tester
@@ -108,8 +110,11 @@ void main() {
             .onTap,
         isNull);
 
+    await tester.tapAt(const Offset(700, 500));
+    await tester.pumpAndSettle();
+
     // boot the fixture ROM through the directory picker
-    await tester.runAsync(() => tester.tap(find.byTooltip('CD / ROM')));
+    await tester.runAsync(() => tester.tap(find.byTooltip('Load')));
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       await tester.tap(find.text('Select directory...'));
@@ -142,6 +147,8 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 30));
     });
     await tester.pump();
+    await tester.tap(find.byTooltip('State'));
+    await tester.pumpAndSettle();
     expect(
         tester
             .widget<ListTile>(find.byKey(const ValueKey('save-state')))
@@ -175,6 +182,8 @@ void main() {
     await tester.runAsync(() => _untilSaved(storage, gameId, 3));
 
     // the load dialog disables the empty slots and shows the saved ones
+    await tester.tap(find.byTooltip('State'));
+    await tester.pumpAndSettle();
     await tester.runAsync(() async => _press(tester, 'load-state'));
     await _untilFound(tester, find.byType(StateSlotDialog));
     expect(find.byType(StateSlotDialog), findsOneWidget);

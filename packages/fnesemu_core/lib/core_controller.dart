@@ -57,8 +57,21 @@ class CoreController {
   final CoreControllerState _state;
   final Sram _sram;
 
-  CoreController(onStateChange, this._onAudio, this._onImage, this._sram)
-      : _state = CoreControllerState(onStateChange);
+  /// [yieldEventLoop] yields once without a pacing delay.
+  /// Hosts can supply a task queue instead of a timer.
+  /// Without a hook, yields wait [frameYieldUs] microseconds rounded up to milliseconds.
+  /// Frame deadlines and waits while ahead of real time still use timers.
+  CoreController(onStateChange, this._onAudio, this._onImage, this._sram,
+      {Future<void> Function()? yieldEventLoop})
+      : _state = CoreControllerState(onStateChange),
+        _yieldEventLoop = yieldEventLoop ?? _defaultYield,
+        _minimumYieldUs = yieldEventLoop == null ? frameYieldUs : 0;
+
+  final Future<void> Function() _yieldEventLoop;
+  final int _minimumYieldUs;
+
+  static Future<void> _defaultYield() => Future<void>.delayed(
+      const Duration(milliseconds: (frameYieldUs + 999) ~/ 1000));
 
   Core _core = Core();
   late final Debugger debugger =
@@ -76,13 +89,20 @@ class CoreController {
   /// replaces the core with a new one of [system] (CoreSystem.id), loaded
   /// with [bios] and [rom]. without [rom], the core boots its BIOS.
   /// the emulation is stopped during the replacement, and stays stopped.
-  /// if loading fails, the previous core and its sram are kept.
+  /// If loading fails, no core is loaded and the previous sram is kept.
   Future<void> init(String system,
       {Uint8List? rom,
       List<Uint8List> bios = const [],
       CdromDrive? drive}) async {
-    final wasRunning = _state.running;
+    final metadata = CoreFactory.system(system);
     await stop();
+
+    // Dispose before construction can retire runtimes and reuse their memory.
+    // Graphics cleanup may still access the old runtime and guest buffers.
+    _core.dispose();
+    _core = Core();
+    _system = "";
+    debugger.setCore(_core);
 
     // setRom() switches the shared sram to the new rom
     final sramId = _sram.id;
@@ -106,19 +126,14 @@ class CoreController {
     } catch (_) {
       created?.dispose();
       _restoreSram(sramId, sramData);
-      if (wasRunning) {
-        run();
-      }
       rethrow;
     }
 
-    _core.dispose();
     _core = core
       ..input = _input
       ..computeSink = _computeSink
       ..mediaDecoder = _mediaDecoder;
     _system = system;
-    final metadata = CoreFactory.system(system);
     debugger.setCore(_core,
         paletteCount: metadata.debugPaletteCount,
         vramBits: metadata.debugVramBits);
@@ -144,7 +159,7 @@ class CoreController {
 
   bool _stopRequested = false;
 
-  // Fixed event-loop yield within the core's frame period.
+  // Default timer yield within the core's frame period.
   static const frameYieldUs =
       int.fromEnvironment('FRAME_YIELD_US', defaultValue: 2000);
 
@@ -207,9 +222,13 @@ class CoreController {
         final frameDeadlineUs = framePacer.advance(
             clocksPerFrame: clocksInFrame,
             clockHz: _core.systemClockHz,
-            minimumDeadlineUs: frameEndUs + frameYieldUs);
-        await Future.delayed(Duration(
-            milliseconds: (frameDeadlineUs - frameEndUs + 999) ~/ 1000));
+            minimumDeadlineUs: frameEndUs + _minimumYieldUs);
+        if (frameDeadlineUs > frameEndUs + _minimumYieldUs) {
+          await Future.delayed(Duration(
+              milliseconds: (frameDeadlineUs - frameEndUs + 999) ~/ 1000));
+        } else {
+          await _yieldEventLoop();
+        }
 
         // keeps up to 1 frame behind
         final behind = targetClocks - _currentCpuClocks;
@@ -253,7 +272,6 @@ class CoreController {
     final wall = Stopwatch(), inCore = Stopwatch();
     final fpsCounter =
         FrameCounter(duration: const Duration(milliseconds: 500));
-    const yieldDelay = Duration(milliseconds: (frameYieldUs + 999) ~/ 1000);
     var frames = 0;
     _state.running = true;
     _stopRequested = false;
@@ -286,7 +304,7 @@ class CoreController {
           if (wall.elapsed >= limit) break;
         }
         // yields the event loop as normal execution does without FPS pacing
-        await Future.delayed(yieldDelay);
+        await _yieldEventLoop();
       }
     } finally {
       wall.stop();

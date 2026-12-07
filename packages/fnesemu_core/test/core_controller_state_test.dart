@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/app_api.dart';
+import 'package:fnesemu_core/src/core_module.dart';
+import 'package:fnesemu_core/src/internal/core_registry.dart';
 import 'package:test/test.dart';
 
 // a ROM whose entry point loops on itself
@@ -18,6 +20,43 @@ Future<void> _until(bool Function() ready) async {
 }
 
 void main() {
+  test('replacement disposes the old core before reclaiming its memory', () async {
+    final installed = installedCoreModules.toList();
+    addTearDown(() => registerCoreModules(installed));
+    final module = _LifecycleModule();
+    registerCoreModules([module]);
+    final controller = CoreController((_) {}, (_) {}, (_) {}, Sram());
+
+    for (var i = 0; i < 4; i++) {
+      await controller.init('test');
+      expect(controller.system, 'test');
+    }
+    expect(module.created, 4);
+    await controller.stop();
+    module.current!.dispose();
+  });
+
+  test('a failed replacement leaves no disposed core and can be retried', () async {
+    final installed = installedCoreModules.toList();
+    addTearDown(() => registerCoreModules(installed));
+    final module = _LifecycleModule();
+    registerCoreModules([module]);
+    final sram = Sram()..init('previous', Uint8List.fromList([1, 2, 3]));
+    final controller = CoreController((_) {}, (_) {}, (_) {}, sram);
+    await controller.init('test');
+
+    await expectLater(controller.init('test', rom: Uint8List(1)), throwsStateError);
+    expect(sram.id, 'previous');
+    expect(sram.data, [1, 2, 3]);
+    expect(controller.system, isEmpty);
+    expect(module.current!.disposed, isTrue);
+    await expectLater(controller.saveState(), throwsStateError);
+    await controller.init('test');
+    expect(controller.system, 'test');
+    await controller.stop();
+    module.current!.dispose();
+  });
+
   test('save and load without a core throw a StateError', () async {
     final controller = CoreController((_) {}, (_) {}, (_) {}, Sram());
     await expectLater(controller.saveState(), throwsStateError);
@@ -99,5 +138,51 @@ class _SavedDcFlashSram extends Sram {
   @override
   void init(String id, Uint8List initialData) {
     super.init(id, id == 'dc/sram/system_flash' ? saved : initialData);
+  }
+}
+
+/// Models a factory that reclaims a shared pool during construction.
+class _LifecycleModule extends CoreModule {
+  _LifecycleCore? current;
+  int created = 0;
+
+  @override
+  List<CoreSystem> get systems => const [CoreSystem('test', 'Test')];
+
+  @override
+  Core create(String id) {
+    // Cleanup must finish while the previous generation still owns the pool.
+    expect(current == null || current!.disposed, isTrue);
+    current?.retired = true;
+    created++;
+    return current = _LifecycleCore();
+  }
+
+  @override
+  CoreSystem? identifyRom(String name, Uint8List body) => null;
+}
+
+class _LifecycleCore extends Core {
+  bool retired = false;
+  bool disposed = false;
+  late Sram sram;
+
+  @override
+  void dispose() {
+    expect(retired, isFalse, reason: 'cleanup accessed reclaimed memory');
+    expect(disposed, isFalse, reason: 'cleanup ran twice');
+    disposed = true;
+  }
+
+  @override
+  void reset() {}
+
+  @override
+  void setSram(Sram sram) => this.sram = sram;
+
+  @override
+  void setRom(Uint8List rom) {
+    sram.init('replacement', Uint8List(2));
+    throw StateError('invalid synthetic media');
   }
 }
