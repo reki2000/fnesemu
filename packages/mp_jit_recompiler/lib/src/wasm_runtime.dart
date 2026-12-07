@@ -178,9 +178,10 @@ final class _WasmRuntime extends JitRuntime
     implements WasmEnv {
   static const _maxSlots = 1 << 19;
   static const _maxBlocks = 32768;
-  static const _batchSize = 8;
+  static const _batchSize = 24;
   static const _syncWarmupBlocks = 8;
-  static const _maxInFlightBatches = 4;
+  static const _maxInFlightBatches = 32;
+  static const _maxQueuedBlocks = 256;
 
   final _Table _table = _Table({
     'element': 'anyfunc',
@@ -197,6 +198,9 @@ final class _WasmRuntime extends JitRuntime
   int _asyncBatches = 0;
   int _asyncPublished = 0;
   int _asyncDiscarded = 0;
+  int _asyncDiscardGen = 0;
+  int _asyncDiscardGuard = 0;
+  bool _forceSync = false;
   int _invalidations = 0;
   int _totalPublishMicros = 0;
   int _maxPublishMicros = 0;
@@ -317,7 +321,7 @@ final class _WasmRuntime extends JitRuntime
   int get compileThreshold => 32;
 
   @override
-  bool get supportsAsyncInstall => true;
+  bool get supportsAsyncInstall => !_forceSync;
 
   @override
   Map<String, int> get asyncCompileStats => {
@@ -329,6 +333,9 @@ final class _WasmRuntime extends JitRuntime
         'asyncBatches': _asyncBatches,
         'asyncPublished': _asyncPublished,
         'asyncDiscarded': _asyncDiscarded,
+        'asyncDiscardGen': _asyncDiscardGen,
+        'asyncDiscardGuard': _asyncDiscardGuard,
+        'forceSync': _forceSync ? 1 : 0,
         'runtimeInvalidations': _invalidations,
         'meanPublishMicros':
             _asyncBatches == 0 ? 0 : _totalPublishMicros ~/ _asyncBatches,
@@ -337,17 +344,24 @@ final class _WasmRuntime extends JitRuntime
 
   @override
   bool isPending(int pc, int tag) {
+    if (_forceSync) return false;
+    if (_queue.length >= _maxQueuedBlocks) return true;
     if (_pending.isEmpty) return false;
     final key = jitKey(pc, tag);
     if (_pending.containsKey(key) || _pendingAddrs.containsKey(key)) {
       return true;
     }
-    return _pendingAddrs.containsKey(jitKey(pc & ~3, tag));
+    return _pendingAddrs.containsKey(jitKey(pc & ~3, tag)) ||
+        _pendingAddrs.containsKey(jitKey((pc & addrMask) & ~3, tag));
   }
 
   void _trackPending(int key, int gen, IrBlock block) {
+    final base = block.pc & ~3;
+    final words = block.guards.isEmpty ? 1 : block.guards.length;
     final addrs = <int>[
-      for (final g in block.guards) jitKey(g.addr, block.tag),
+      for (var i = 0; i < words; i++)
+        jitKey((base + i * 4) & 0xffffffff, block.tag),
+      for (final g in block.guards) jitKey((g.addr & addrMask) & ~3, block.tag),
     ];
     _pending[key] = (gen, addrs);
     for (final a in addrs) {
@@ -432,12 +446,25 @@ final class _WasmRuntime extends JitRuntime
         final key = jitKey(block.pc, block.tag);
         if (_pending[key]?.$1 != gens[i]) {
           _asyncDiscarded++;
+          _asyncDiscardGen++;
           continue;
         }
         _untrackPending(key);
-        if (block.guards
-            .any((g) => mappedWord(g.addr, endian: g.endian) != g.value)) {
+        if (block.guards.any((g) {
+          final current = mappedWord(g.addr, endian: g.endian);
+          return current != null && current != g.value;
+        })) {
           _asyncDiscarded++;
+          _asyncDiscardGuard++;
+          if (!_forceSync &&
+              _asyncDiscardGuard >= 16 &&
+              _asyncDiscardGuard * 2 >= _asyncPublished) {
+            _forceSync = true;
+            for (final q in _queue) {
+              _untrackPending(jitKey(q.pc, q.tag));
+            }
+            _queue.clear();
+          }
           continue;
         }
         final function = exports['r$i'] as JSFunction;

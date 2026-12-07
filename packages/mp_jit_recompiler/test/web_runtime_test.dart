@@ -320,4 +320,62 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(rt.contains(0x1010, 0), isFalse);
   });
+
+  test('virtual PC pending suppression and unmapped guard publish work',
+      () async {
+    for (var i = 0; i < 8; i++) {
+      final w = IrBuilder(0x3000 + 4 * i);
+      rt.install(w.finish(
+          IrExitTerm(IrExit(JitReason.user, 0x3004 + 4 * i)),
+          cost: 1));
+    }
+    // Block at virtual PC 0x00401000 with guards at unmapped physical address
+    // 0x0c010000..0x0c010008 (mappedWord returns null for unmapped code pages).
+    final b = IrBuilder(0x00401000)
+      ..guard(0x0c010000, 0xaaaaaaaa)
+      ..guard(0x0c010004, 0xbbbbbbbb)
+      ..guard(0x0c010008, 0xcccccccc);
+    expect(
+        rt.enqueueInstall(b.finish(
+            const IrExitTerm(IrExit(JitReason.user, 0x0040100c)),
+            cost: 3)),
+        isFalse);
+    expect(rt.isPending(0x00401004, 0), isTrue);
+    expect(rt.isPending(0x00401006, 0), isTrue);
+    expect(rt.isPending(0x00401008, 0), isTrue);
+    expect(rt.isPending(0x0040100c, 0), isFalse);
+    for (var i = 0; i < 50 && !rt.contains(0x00401000, 0); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(rt.contains(0x00401000, 0), isTrue);
+    expect(rt.asyncCompileStats!['asyncDiscarded'], 0);
+  });
+
+  test('repeated async guard discards switch the runtime to sync fallback',
+      () async {
+    for (var i = 0; i < 8; i++) {
+      final w = IrBuilder(0x3000 + 4 * i);
+      rt.install(w.finish(
+          IrExitTerm(IrExit(JitReason.user, 0x3004 + 4 * i)),
+          cost: 1));
+    }
+    final ram = rt.alloc(4096);
+    rt.mapPages(0x1000, ram.length, ram);
+    final words = Uint32List.sublistView(ram);
+    for (var i = 0; i < 20; i++) {
+      words[i] = 0x11111111;
+      final b = IrBuilder(0x1000 + 4 * i)..guard(0x1000 + 4 * i, 0x11111111);
+      expect(
+          rt.enqueueInstall(b.finish(
+              IrExitTerm(IrExit(JitReason.user, 0x1004 + 4 * i)),
+              cost: 1)),
+          isFalse);
+      words[i] = 0x22222222;
+    }
+    for (var i = 0; i < 50 && rt.supportsAsyncInstall; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(rt.supportsAsyncInstall, isFalse);
+    expect(rt.asyncCompileStats!['forceSync'], 1);
+  });
 }
