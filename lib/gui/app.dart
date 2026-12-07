@@ -18,6 +18,7 @@ import 'debug/debug_controller.dart';
 import 'debug/debug_pane.dart';
 import 'debug/game_layout.dart';
 import 'floating_game_menu.dart';
+import 'frame_yield/frame_yield.dart';
 import 'game_list.dart';
 import 'gamepad_input.dart';
 import 'host_info/host_info.dart';
@@ -231,7 +232,8 @@ class MainPageState extends State<MainPage> {
               buf.displayWidth,
               displayHeight: buf.displayHeight);
         },
-        _storage);
+        _storage,
+        yieldEventLoop: frameYield);
 
     _debugRequested = widget.config.debug;
 
