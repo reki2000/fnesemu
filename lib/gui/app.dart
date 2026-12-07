@@ -33,6 +33,7 @@ import 'state_slot.dart';
 import 'state_slot_dialog.dart';
 import 'storage.dart';
 import 'ticker_image.dart';
+import 'url_file/url_file.dart';
 
 part 'benchmark_run.dart';
 part 'loader.dart';
@@ -255,6 +256,7 @@ class MainPageState extends State<MainPage> {
       if (!mounted) return;
       _applyGpu();
       setState(() {});
+      await _benchmarkFromAddress();
     });
 
     _cdromWaitTimer = Timer.periodic(
@@ -355,6 +357,27 @@ class MainPageState extends State<MainPage> {
             dialogTitle: 'Select a benchmark archive (.7z / .zip)'))
         ?.firstOrNull;
     if (file == null || !mounted) return;
+    await _runBenchmark(file);
+  }
+
+  /// runs the benchmark archive at the URL of the `bench` parameter of the
+  /// address of the page, and prints the results, so that a browser can be
+  /// measured without the file dialog
+  Future<void> _benchmarkFromAddress() async {
+    final url = Uri.base.queryParameters['bench'];
+    if (url == null) return;
+    _benchmarkStatus.value = 'downloading';
+    try {
+      await _runBenchmark(await downloadFile(Uri.base.resolve(url)),
+          printResults: true);
+    } catch (e) {
+      print('benchmark failed: $e');
+      _benchmarkStatus.value = null;
+    }
+  }
+
+  Future<void> _runBenchmark(RandomReadFile file,
+      {bool printResults = false}) async {
     _benchmarkStatus.value = 'loading';
     setState(() => _menuOpen = false);
     final List<BenchResult> results;
@@ -379,6 +402,16 @@ class MainPageState extends State<MainPage> {
       _nextDisc = null;
       _romName = '';
       if (mounted) setState(() => _menuOpen = true);
+    }
+    if (printResults) {
+      final lines = BenchResult.lines(results,
+          machine: _storage.setting(_benchmarkMachineKey) ?? benchPlatform,
+          build: AppBuild.current,
+          date: DateTime.now(),
+          host: host);
+      for (final line in [...lines.split('\n'), 'done']) {
+        print('benchmark $line');
+      }
     }
     if (!mounted) return;
     await showDialog<void>(
