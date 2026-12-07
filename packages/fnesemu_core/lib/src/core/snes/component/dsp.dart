@@ -134,14 +134,14 @@ class Dsp {
 
   // raw scratch for PMON/FIR registers we don't implement, so reads
   // return the last-written value.
-  final _scratch = List<int>.filled(0x80, 0);
+  final _scratch = Uint8List(0x80);
 
-  static const _rateToSamples = [
-    0xffffffff, 2048, 1536, 1280, 1024, 768, 640, 512, //
+  final _rateToSamples = Int32List.fromList(const [
+    0x7fffffff, 2048, 1536, 1280, 1024, 768, 640, 512, //
     384, 320, 256, 192, 160, 128, 96, 80, //
     64, 48, 40, 32, 24, 20, 16, 12, //
     10, 8, 6, 5, 4, 3, 2, 1, //
-  ];
+  ]);
 
   void reset() {
     for (final v in voices) {
@@ -407,7 +407,7 @@ class Dsp {
     }
 
     final period = _rateToSamples[rate];
-    if (period == 0xffffffff) return; // rate 0: never advances
+    if (period == 0x7fffffff) return; // rate 0: never advances
     v.envTick = (v.envTick + 1);
     if (v.envTick < period) return;
     v.envTick = 0;
@@ -508,13 +508,26 @@ class Dsp {
     _noiseSampleValue = _noiseLfsr.bit14 ? (_noiseLfsr - 0x8000) : _noiseLfsr;
   }
 
+  double mixL = 0.0;
+  double mixR = 0.0;
+
+  static const _inv4096 = 1.0 / 4096.0;
+  static const _inv128 = 1.0 / 128.0;
+  static const _inv32768 = 1.0 / 32768.0;
+
   /// advances all voices by one output sample (called at the DSP's native
   /// 32000Hz rate) and returns (left, right) as floats in roughly [-1, 1].
   (double, double) mixSample() {
+    mixSampleInto();
+    return (mixL, mixR);
+  }
+
+  /// Allocation-free variant of [mixSample]; writes results to [mixL]/[mixR].
+  void mixSampleInto() {
     // noise LFSR ticks at a rate selected by FLG bits0-4 (same period table
     // used by the envelope rates).
     final noisePeriod = _rateToSamples[flg.mask5];
-    if (noisePeriod != 0xffffffff) {
+    if (noisePeriod != 0x7fffffff) {
       _noiseTick++;
       if (_noiseTick >= noisePeriod) {
         _noiseTick = 0;
@@ -522,8 +535,8 @@ class Dsp {
       }
     }
 
-    double left = 0, right = 0;
-    double echoInL = 0, echoInR = 0;
+    double left = 0.0, right = 0.0;
+    double echoInL = 0.0, echoInR = 0.0;
 
     for (int i = 0; i < 8; i++) {
       final v = voices[i];
@@ -548,7 +561,7 @@ class Dsp {
         final s0 = v.decoded[v.nibbleIndex];
         final next = v.nibbleIndex + 1;
         final s1 = next < 16 ? v.decoded[next] : s0;
-        final frac = v.pitchCounter / 0x1000;
+        final frac = v.pitchCounter * _inv4096;
         sample = (s0 + (s1 - s0) * frac).round();
       }
       _stepEnvelope(v);
@@ -557,10 +570,10 @@ class Dsp {
       v.outx = amp;
       v.envx = v.env;
 
-      final ampL = amp * (v.volL.rel8) / 128.0;
-      final ampR = amp * (v.volR.rel8) / 128.0;
-      left += ampL / 32768.0;
-      right += ampR / 32768.0;
+      final ampL = amp * (v.volL.rel8) * _inv128;
+      final ampR = amp * (v.volR.rel8) * _inv128;
+      left += ampL * _inv32768;
+      right += ampR * _inv32768;
       if (eonMask.bit(i)) {
         echoInL += ampL;
         echoInR += ampR;
@@ -594,8 +607,8 @@ class Dsp {
       final echoOutL = (_ram(addr) | _ram(addr + 1).shl8).rel16;
       final echoOutR = (_ram(addr + 2) | _ram(addr + 3).shl8).rel16;
 
-      left += echoOutL / 32768.0 * (evolL.rel8) / 128.0;
-      right += echoOutR / 32768.0 * (evolR.rel8) / 128.0;
+      left += echoOutL * _inv32768 * (evolL.rel8) * _inv128;
+      right += echoOutR * _inv32768 * (evolR.rel8) * _inv128;
 
       if (!flg.bit5) {
         final newL = _clamp16(echoInL.round() + (echoOutL * (efb.rel8)) ~/ 128);
@@ -608,10 +621,15 @@ class Dsp {
       _echoPos = (_echoPos + 4) % bufBytes;
     }
 
-    if (flg.bit6) return (0.0, 0.0); // FLG mute
+    if (flg.bit6) {
+      mixL = 0.0;
+      mixR = 0.0;
+      return; // FLG mute
+    }
 
-    left *= (mainVolL.rel8) / 128.0;
-    right *= (mainVolR.rel8) / 128.0;
-    return (left.clamp(-1.0, 1.0), right.clamp(-1.0, 1.0));
+    left *= (mainVolL.rel8) * _inv128;
+    right *= (mainVolR.rel8) * _inv128;
+    mixL = left < -1.0 ? -1.0 : (left > 1.0 ? 1.0 : left);
+    mixR = right < -1.0 ? -1.0 : (right > 1.0 ? 1.0 : right);
   }
 }

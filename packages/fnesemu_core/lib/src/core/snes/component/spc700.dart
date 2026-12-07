@@ -43,29 +43,29 @@ class Spc700 {
 
   final Dsp dsp;
 
-  final ram = List<int>.filled(0x10000, 0);
+  final ram = Uint8List(0x10000);
 
   int a = 0, x = 0, y = 0, sp = 0xef, psw = 0x02, pc = 0xffc0;
   int cycle = 0;
 
   // CPU<->SPC ports: portIn = what the main CPU wrote (SPC reads $F4-F7),
   // portOut = what the SPC wrote (main CPU reads $2140-2143).
-  final portIn = List<int>.filled(4, 0);
-  final portOut = List<int>.filled(4, 0);
+  final portIn = Uint8List(4);
+  final portOut = Uint8List(4);
 
   // I/O registers
   int test = 0x0a;
   int control = 0xb0; // bit7 = IPL ROM enabled
   int dspAddr = 0;
-  final timerTarget = List<int>.filled(3, 0); // $FA-FC
-  final timerOut = List<int>.filled(3, 0); // $FD-FF, 4-bit, read-clears
+  final timerTarget = Uint8List(3); // $FA-FC
+  final timerOut = Uint8List(3); // $FD-FF, 4-bit, read-clears
   final _timerEnabled = List<bool>.filled(3, false);
-  final _timerDiv = List<int>.filled(3, 0); // stage-1 prescaler counter
+  final _timerDiv = Int32List(3); // stage-1 prescaler counter
 
   /// Saves the 64KB RAM, the registers, the CPU ports, the timers and the DSP state.
   void saveState(StateWriter w) {
     w.section('snes-spc');
-    w.bytes(Uint8List.fromList(ram));
+    w.bytes(ram);
     w.ints([
       a, x, y, sp, psw, pc, cycle, test, control, dspAddr, ...portIn,
       ...portOut, ...timerTarget, ...timerOut, ..._timerDiv, ..._stage2,
@@ -129,18 +129,20 @@ class Spc700 {
   }
 
   // -------------------------------------------------------------- memory
+  @pragma('vm:prefer-inline')
   int read(int addr) {
     addr &= 0xffff;
+    if (addr >= 0x100 && addr < 0xffc0) return ram[addr];
     if (addr >= 0xffc0 && control.bit7) return iplRom[addr - 0xffc0];
     if (addr >= 0xf0 && addr <= 0xff) return _readIo(addr - 0xf0);
     return ram[addr];
   }
 
+  @pragma('vm:prefer-inline')
   void write(int addr, int val) {
     addr &= 0xffff;
-    val &= 0xff;
     if (addr >= 0xf0 && addr <= 0xff) {
-      _writeIo(addr - 0xf0, val);
+      _writeIo(addr - 0xf0, val & 0xff);
       return; // I/O writes do not also fall through to backing RAM
     }
     ram[addr] = val;
@@ -244,7 +246,7 @@ class Spc700 {
     }
   }
 
-  final _stage2 = List<int>.filled(3, 0);
+  final _stage2 = Int32List(3);
 
   // --------------------------------------------------------------- ports
   /// called by the main bus when the 65816 writes $2140-2143.

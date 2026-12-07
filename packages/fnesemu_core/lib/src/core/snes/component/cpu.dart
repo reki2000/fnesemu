@@ -56,9 +56,11 @@ class Cpu {
   @pragma('vm:prefer-inline')
   void _write8(int addr, int v) => bus.write(addr.mask24, v.mask8);
 
+  @pragma('vm:prefer-inline')
   int _read(int addr, int size) =>
       size == 1 ? _read8(addr) : _read8(addr) | _read8((addr + 1).mask24).shl8;
 
+  @pragma('vm:prefer-inline')
   void _write(int addr, int v, int size) {
     _write8(addr, v.mask8);
     if (size == 2) _write8((addr + 1).mask24, v.shr8);
@@ -84,7 +86,9 @@ class Cpu {
     return v;
   }
 
+  @pragma('vm:prefer-inline')
   int _fetch16() => _fetch8() | _fetch8().shl8;
+  @pragma('vm:prefer-inline')
   int _fetch24() => _fetch8() | _fetch8().shl8 | _fetch8().shl16;
 
   // ------------------------------------------------------------ stack ops
@@ -131,14 +135,18 @@ class Cpu {
   // ----------------------------------------------------- register access
   @pragma('vm:prefer-inline')
   int get _a => mSize == 1 ? regs.a.mask8 : regs.a.mask16;
+  @pragma('vm:prefer-inline')
   void _setA(int v) => regs.a = mSize == 1 ? regs.a.setL8(v) : v.mask16;
+  @pragma('vm:prefer-inline')
   void _setX(int v) => regs.x = xSize == 1 ? v.mask8 : v.mask16;
+  @pragma('vm:prefer-inline')
   void _setY(int v) => regs.y = xSize == 1 ? v.mask8 : v.mask16;
 
   // ---------------------------------------------------- addressing modes
   // each returns the 24-bit effective address.
   // emulation-mode quirk: when e=1 and DL==0, d+offset+index wraps within
   // the direct page (8-bit); otherwise the sum wraps at 16 bits.
+  @pragma('vm:prefer-inline')
   int _dp() => (regs.d + _fetch8()).mask16;
 
   int _dpIndexed(int index) {
@@ -165,10 +173,15 @@ class Cpu {
   int _idpY() => (regs.dbr.shl16 | _dpPtr16(_dp())).inc24(regs.y);
   int _ildp() => _ptr24(_dp());
   int _ildpY() => _ptr24(_dp()).inc24(regs.y);
+  @pragma('vm:prefer-inline')
   int _abs() => regs.dbr.shl16 | _fetch16();
+  @pragma('vm:prefer-inline')
   int _absX() => (regs.dbr.shl16 | _fetch16()).inc24(regs.x);
+  @pragma('vm:prefer-inline')
   int _absY() => (regs.dbr.shl16 | _fetch16()).inc24(regs.y);
+  @pragma('vm:prefer-inline')
   int _long() => _fetch24();
+  @pragma('vm:prefer-inline')
   int _longX() => _fetch24().inc24(regs.x);
   int _sr() => (regs.s + _fetch8()).mask16;
   int _srY() => (regs.dbr.shl16 | _ptr16(_sr())).inc24(regs.y);

@@ -224,52 +224,102 @@ extension PpuRenderer on Ppu {
     return (mapX, mapY);
   }
 
-  /// Fills the packed _BgSamples of BG [bgIdx] for the whole line [y], with
-  /// the same result as _bgPixel for each column. The tilemap entry and the
-  /// decoded row change only every 8 columns. Not for offset-per-tile or
-  /// mosaic, which move columns individually.
-  void _fillBgLine(int bgIdx, int bpp, int y, Int32List out) {
+  /// Fills the packed BG samples of BG [bgIdx] for the whole line [y], storing
+  /// 0 for transparent and `0x200 | (priority << 8) | cgramIndex` for opaque.
+  @pragma('vm:unsafe:no-bounds-checks')
+  void _fillBgLine(
+      int bgIdx, int bpp, int y, Int32List out, int palBase, int palStep) {
     final bg = bgs[bgIdx];
     final big = bg.bigChar;
-    final tileSizePx = big ? 16 : 8;
-    final mapPxW = (bg.wideX ? 64 : 32) * tileSizePx;
-    final mapPxH = (bg.wideY ? 64 : 32) * tileSizePx;
+    final tileShift = big ? 4 : 3;
+    final tileMask = big ? 15 : 7;
+    final wideX = bg.wideX;
+    final wideY = bg.wideY;
+    final mapPxW = (wideX ? 64 : 32) << tileShift;
+    final mapPxH = (wideY ? 64 : 32) << tileShift;
     final sy = (y + bg.vofs) & (mapPxH - 1);
-    final yInCell = sy % tileSizePx;
-    final wordsPerTile = bpp * 4;
+    final yInCell = sy & tileMask;
+    final cellRow = sy >> tileShift;
+    final quadYOff = (wideY && cellRow >= 32) ? (wideX ? 0x800 : 0x400) : 0;
+    final rowTmBase = bg.tilemapAddr + quadYOff + ((cellRow & 31) << 5);
+    final wordsPerTile = bpp << 2;
+    final charBase = bg.charBase;
+    final hofs = bg.hofs;
+    final mapMaskW = mapPxW - 1;
+    final vr = vram;
+    final exp = expandPlane;
+    final w = width;
 
-    final hofs = bg.hofs, mapMask = mapPxW - 1, expandPlane = this.expandPlane;
-    var group = -1; // 8-column group of the decoded row
-    var low = 0, high = 0, attr = 0;
-    var hFlip = false;
-    for (var x = 0; x < width; x++) {
-      final sx = (x + hofs) & mapMask;
-      if (sx.shr3 != group) {
-        group = sx.shr3;
-        final entry = _tilemapEntryRaw(bgIdx, sx, sy);
-        final tileNum = entry.mask10;
-        hFlip = entry.bit14;
-        final vFlip = entry.bit15;
-        attr = _BgSample.pack(0, entry.shr10.mask3, entry.shr13.mask1);
-        final xInCell = sx % tileSizePx;
-        final srcX = hFlip ? (tileSizePx - 1 - xInCell) : xInCell;
-        final srcY = vFlip ? (tileSizePx - 1 - yInCell) : yInCell;
-        final subTile = tileNum + (srcX ~/ 8) + (srcY ~/ 8) * 16;
-        final byteBase = ((bg.charBase + subTile * wordsPerTile) * 2).mask16;
-        final rowAddress = (byteBase + (srcY % 8) * 2).mask16;
+    int x = 0;
+    while (x < w) {
+      final sx = (x + hofs) & mapMaskW;
+      final sub = sx & 7;
+      final rem = w - x;
+      final run = 8 - sub < rem ? 8 - sub : rem;
+
+      final cellCol = sx >> tileShift;
+      final quadXOff = (wideX && cellCol >= 32) ? 0x400 : 0;
+      final entryAddr = (rowTmBase + quadXOff + (cellCol & 31)) & 0x7fff;
+      final entryByte = entryAddr << 1;
+      final entry = vr[entryByte] | (vr[entryByte + 1] << 8);
+
+      final tileNum = entry & 0x3ff;
+      final hFlip = (entry & 0x4000) != 0;
+      final vFlip = (entry & 0x8000) != 0;
+      final cgramBase = palBase + ((entry >> 10) & 7) * palStep;
+      final priFlag = 0x200 | ((entry >> 5) & 0x100);
+
+      final xInCell = sx & tileMask;
+      final srcX = hFlip ? (tileMask - xInCell) : xInCell;
+      final srcY = vFlip ? (tileMask - yInCell) : yInCell;
+      final subTile = tileNum + (srcX >> 3) + ((srcY >> 3) << 4);
+      final byteBase = ((charBase + subTile * wordsPerTile) << 1) & 0xffff;
+      final rowAddress = (byteBase + ((srcY & 7) << 1)) & 0xffff;
+
+      int low, high;
+      if (bpp == 4) {
+        final a0 = vr[rowAddress], b0 = vr[(rowAddress + 1) & 0xffff];
+        final r1 = (rowAddress + 16) & 0xffff;
+        final a1 = vr[r1], b1 = vr[(r1 + 1) & 0xffff];
+        low = (exp[a0 >> 4] | (exp[b0 >> 4] << 1)) |
+            ((exp[a1 >> 4] | (exp[b1 >> 4] << 1)) << 2);
+        high = (exp[a0 & 15] | (exp[b0 & 15] << 1)) |
+            ((exp[a1 & 15] | (exp[b1 & 15] << 1)) << 2);
+      } else if (bpp == 2) {
+        final a0 = vr[rowAddress], b0 = vr[(rowAddress + 1) & 0xffff];
+        low = exp[a0 >> 4] | (exp[b0 >> 4] << 1);
+        high = exp[a0 & 15] | (exp[b0 & 15] << 1);
+      } else {
         low = 0;
         high = 0;
         for (var plane = 0; plane < bpp; plane += 2) {
-          final addr = (rowAddress + plane * 8).mask16;
-          final a = vram[addr], b = vram[(addr + 1).mask16];
-          low |= (expandPlane[a.shr4] | expandPlane[b.shr4].shl1) << plane;
-          high |= (expandPlane[a.mask4] | expandPlane[b.mask4].shl1) << plane;
+          final addr = (rowAddress + (plane << 3)) & 0xffff;
+          final a = vr[addr], b = vr[(addr + 1) & 0xffff];
+          low |= (exp[a >> 4] | (exp[b >> 4] << 1)) << plane;
+          high |= (exp[a & 15] | (exp[b & 15] << 1)) << plane;
         }
       }
-      final col8 = hFlip ? 7 - sx.mask3 : sx.mask3;
-      final rowPixels = col8 < 4 ? low : high;
-      final colorIndex = (rowPixels >> (col8.mask2 * 8)) & _BgSample.colorMask;
-      out[x] = colorIndex == 0 ? _BgSample.transparent : attr | colorIndex;
+
+      if ((low | high) == 0) {
+        for (int k = 0; k < run; k++) {
+          out[x + k] = 0;
+        }
+      } else if (!hFlip) {
+        int col = sub;
+        for (int k = 0; k < run; k++, col++) {
+          final rowPixels = col < 4 ? low : high;
+          final ci = (rowPixels >> ((col & 3) << 3)) & 0xff;
+          out[x + k] = ci == 0 ? 0 : (priFlag | (cgramBase + ci));
+        }
+      } else {
+        int col = 7 - sub;
+        for (int k = 0; k < run; k++, col--) {
+          final rowPixels = col < 4 ? low : high;
+          final ci = (rowPixels >> ((col & 3) << 3)) & 0xff;
+          out[x + k] = ci == 0 ? 0 : (priFlag | (cgramBase + ci));
+        }
+      }
+      x += run;
     }
   }
 
@@ -325,33 +375,41 @@ extension PpuRenderer on Ppu {
 
   /// evaluates OAM for one scanline, filling per-column output arrays.
   /// outColor[x] stays -1 (transparent) where no sprite drew a pixel.
-  void _evalSprites(
-      int y, List<int> outColor, List<int> outPalette, List<int> outPriority) {
+  @pragma('vm:unsafe:no-bounds-checks')
+  void _evalSprites(int y, Int16List outColor, Uint8List outPalette,
+      Uint8List outPriority) {
     rangeOver = false;
     timeOver = false;
     final sizes = _objSizeTable[objSizeSel.mask3];
+    final smallW = sizes[0], smallH = sizes[1];
+    final largeW = sizes[2], largeH = sizes[3];
+    final oamBuf = oam;
+    final vr = vram;
+    final exp = expandPlane;
+    final objInterlace = setini.bit1;
+    final oddBit = oddField ? 1 : 0;
+    final base0 = objBase.shl13;
+    final base1 = (base0 + (objGap + 1).shl12) & 0x7fff;
 
     int found = 0;
     int tileBudget = 34;
 
     for (int i = 0; i < 128; i++) {
-      final base = i * 4;
-      final hiByte = oam[512 + i.shr2];
-      final hiShift = i.mask2 * 2;
-      final xMsb = hiByte.shr(hiShift).mask1;
-      final large = hiByte.bit(hiShift + 1);
+      final base = i << 2;
+      final hiByte = oamBuf[512 + (i >> 2)];
+      final hiShift = (i & 3) << 1;
+      final xMsb = (hiByte >> hiShift) & 1;
+      final large = (hiByte & (1 << (hiShift + 1))) != 0;
 
-      final rawX = oam[base] | xMsb.shl8;
+      final rawX = oamBuf[base] | (xMsb << 8);
       final x = rawX >= 256 ? rawX - 512 : rawX; // sign-extend 9-bit
-      final oy = oam[base + 1];
-      final tileLow = oam[base + 2];
-      final attr = oam[base + 3];
+      final oy = oamBuf[base + 1];
 
-      final w = large ? sizes[2] : sizes[0];
-      final h = large ? sizes[3] : sizes[1];
+      final w = large ? largeW : smallW;
+      final h = large ? largeH : smallH;
 
-      final fieldY = (y - oy).mask8;
-      final dy = setini.bit1 ? fieldY * 2 + (oddField ? 1 : 0) : fieldY;
+      final fieldY = (y - oy) & 0xff;
+      final dy = objInterlace ? (fieldY << 1) + oddBit : fieldY;
       if (dy >= h) continue;
       // fully off-screen (OBJ is always 256px)
       if (x <= -w || x >= Ppu.widthNormal) continue;
@@ -362,50 +420,54 @@ extension PpuRenderer on Ppu {
       }
       found++;
 
-      final tilesWide = w ~/ 8;
+      final tilesWide = w >> 3;
       if (tileBudget <= 0) {
         timeOver = true;
         continue; // still counts for Range, but draws nothing more
       }
       tileBudget -= tilesWide;
 
-      final vFlip = attr.bit7;
-      final hFlip = attr.bit6;
-      final priority = attr.shr4.mask2;
-      final palette = attr.shr1.mask3;
-      final nameBit = attr.mask1;
-
-      final tileBase24 =
-          (objBase.shl13 + (nameBit != 0 ? (objGap + 1).shl12 : 0)).mask15;
+      final tileLow = oamBuf[base + 2];
+      final attr = oamBuf[base + 3];
+      final vFlip = (attr & 0x80) != 0;
+      final hFlip = (attr & 0x40) != 0;
+      final priority = (attr >> 4) & 3;
+      final palette = (attr >> 1) & 7;
+      final tileBase24 = (attr & 1) != 0 ? base1 : base0;
 
       final srcY = vFlip ? (h - 1 - dy) : dy;
+      final cellRow = srcY >> 3;
+      final row8x2 = (srcY & 7) << 1;
+      final rowNib = (tileLow + (cellRow << 4)) & 0xf0;
 
-      for (int sx = 0; sx < w; sx++) {
+      final startSx = x < 0 ? -x : 0;
+      final endSx = x + w > Ppu.widthNormal ? Ppu.widthNormal - x : w;
+      int lastCellCol = -1;
+      int low = 0, high = 0;
+
+      for (int sx = startSx; sx < endSx; sx++) {
         final screenX = x + sx;
-        if (screenX < 0 || screenX >= Ppu.widthNormal) continue;
         if (outColor[screenX] != -1) continue;
 
         final srcX = hFlip ? (w - 1 - sx) : sx;
-        final cellCol = srcX ~/ 8;
-        final cellRow = srcY ~/ 8;
-        final col8 = srcX % 8;
-        final row8 = srcY % 8;
-
-        // OBJ name table wraps independently in each nibble (16-wide grid)
-        final subTile =
-            (tileLow + cellRow.shl4) & 0xf0 | (tileLow + cellCol).mask4;
-
-        final byteBase = ((tileBase24 + subTile.shl4) * 2).mask16;
-
-        int colorIndex = 0;
-        for (int p = 0; p < 2; p++) {
-          final byte0 = vram[(byteBase + p * 16 + row8 * 2).mask16];
-          final byte1 = vram[(byteBase + p * 16 + row8 * 2 + 1).mask16];
-          final bit0 = byte0.shr(7 - col8).mask1;
-          final bit1 = byte1.shr(7 - col8).mask1;
-          colorIndex |= bit0.shl(p * 2) | bit1.shl(p * 2 + 1);
+        final cellCol = srcX >> 3;
+        if (cellCol != lastCellCol) {
+          lastCellCol = cellCol;
+          // OBJ name table wraps independently in each nibble (16-wide grid)
+          final subTile = rowNib | ((tileLow + cellCol) & 0x0f);
+          final r0 = (((tileBase24 + (subTile << 4)) << 1) + row8x2) & 0xffff;
+          final a0 = vr[r0], b0 = vr[(r0 + 1) & 0xffff];
+          final r1 = (r0 + 16) & 0xffff;
+          final a1 = vr[r1], b1 = vr[(r1 + 1) & 0xffff];
+          low = (exp[a0 >> 4] | (exp[b0 >> 4] << 1)) |
+              ((exp[a1 >> 4] | (exp[b1 >> 4] << 1)) << 2);
+          high = (exp[a0 & 15] | (exp[b0 & 15] << 1)) |
+              ((exp[a1 & 15] | (exp[b1 & 15] << 1)) << 2);
         }
 
+        final col8 = srcX & 7;
+        final rowPixels = col8 < 4 ? low : high;
+        final colorIndex = (rowPixels >> ((col8 & 3) << 3)) & 0xff;
         if (colorIndex == 0) continue;
         outColor[screenX] = colorIndex;
         outPalette[screenX] = palette;
@@ -515,6 +577,139 @@ extension PpuRenderer on Ppu {
     return line;
   }
 
+  /// Populates [outPix] and [outRank] for a 256px screen using one sequential
+  /// pass per active layer instead of scanning priority slots per pixel.
+  /// Ranks come from [layerRankLo], [layerRankHi], [objRank] (higher = closer
+  /// to front; 0 = backdrop).
+  @pragma('vm:unsafe:no-bounds-checks')
+  void _composeScreenLayers(Int32List outPix, Uint8List outRank,
+      int screenEnable, int winMask, List<int> bpp) {
+    final bgLines = bgLinePixels;
+    var initialized = false;
+    for (var b = 0; b < 4; b++) {
+      if ((screenEnable & (1 << b)) == 0 || bpp[b] == 0) continue;
+      final bg = bgLines[b];
+      final rLo = layerRankLo[b];
+      final rHi = layerRankHi[b];
+      final layerBits = b << _ScreenPixel.sourceShift;
+      final Uint8List? win = (winMask & (1 << b)) != 0 ? _windowLineOf(b) : null;
+      if (!initialized) {
+        initialized = true;
+        if (win == null) {
+          for (int x = 0; x < Ppu.widthNormal; x++) {
+            final s = bg[x];
+            if (s != 0) {
+              outRank[x] = (s & 0x100) != 0 ? rHi : rLo;
+              outPix[x] = (s & 0xff) | layerBits;
+            } else {
+              outRank[x] = 0;
+              outPix[x] = _ScreenPixel.backdrop;
+            }
+          }
+        } else {
+          for (int x = 0; x < Ppu.widthNormal; x++) {
+            final s = bg[x];
+            if (s != 0 && win[x] == 0) {
+              outRank[x] = (s & 0x100) != 0 ? rHi : rLo;
+              outPix[x] = (s & 0xff) | layerBits;
+            } else {
+              outRank[x] = 0;
+              outPix[x] = _ScreenPixel.backdrop;
+            }
+          }
+        }
+      } else if (win == null) {
+        for (int x = 0; x < Ppu.widthNormal; x++) {
+          final s = bg[x];
+          if (s == 0) continue;
+          final r = (s & 0x100) != 0 ? rHi : rLo;
+          if (r > outRank[x]) {
+            outRank[x] = r;
+            outPix[x] = (s & 0xff) | layerBits;
+          }
+        }
+      } else {
+        for (int x = 0; x < Ppu.widthNormal; x++) {
+          final s = bg[x];
+          if (s == 0 || win[x] != 0) continue;
+          final r = (s & 0x100) != 0 ? rHi : rLo;
+          if (r > outRank[x]) {
+            outRank[x] = r;
+            outPix[x] = (s & 0xff) | layerBits;
+          }
+        }
+      }
+    }
+    if (!initialized) {
+      outRank.fillRange(0, Ppu.widthNormal, 0);
+      outPix.fillRange(0, Ppu.widthNormal, _ScreenPixel.backdrop);
+    }
+    if ((screenEnable & 0x10) != 0) {
+      final objColor = objLineColor;
+      final objPal = objLinePalette;
+      final objPri = objLinePriority;
+      final oRank = objRank;
+      final Uint8List? win = (winMask & 0x10) != 0 ? _windowLineOf(4) : null;
+      const objBits = _ScreenPixel.objSource << _ScreenPixel.sourceShift;
+      if (win == null) {
+        for (int x = 0; x < Ppu.widthNormal; x++) {
+          final oc = objColor[x];
+          if (oc == -1) continue;
+          final r = oRank[objPri[x]];
+          if (r > outRank[x]) {
+            outRank[x] = r;
+            final pal = objPal[x];
+            outPix[x] = (128 + (pal << 4) + oc) |
+                objBits |
+                (pal << _ScreenPixel.objPaletteShift);
+          }
+        }
+      } else {
+        for (int x = 0; x < Ppu.widthNormal; x++) {
+          final oc = objColor[x];
+          if (oc == -1 || win[x] != 0) continue;
+          final r = oRank[objPri[x]];
+          if (r > outRank[x]) {
+            outRank[x] = r;
+            final pal = objPal[x];
+            outPix[x] = (128 + (pal << 4) + oc) |
+                objBits |
+                (pal << _ScreenPixel.objPaletteShift);
+          }
+        }
+      }
+    }
+  }
+
+  /// Fast composite when all active BGs were prefetched by _fillBgLine.
+  @pragma('vm:prefer-inline')
+  @pragma('vm:unsafe:no-bounds-checks')
+  int _compositeFast(Int32List slots, int start, int end, int bgX, int objX) {
+    final objColor = objLineColor;
+    final bgLines = bgLinePixels;
+    for (var i = start; i < end; i++) {
+      final slot = slots[i];
+      final layer = slot & 7;
+      if ((slot & _slotWindowed) != 0 && windowLine[layer][bgX] != 0) continue;
+      final hi = (slot >> 4) & 3;
+      if (layer == 4) {
+        final color = objColor[objX];
+        if (color != -1 && objLinePriority[objX] == hi) {
+          final palette = objLinePalette[objX];
+          return (128 + (palette << 4) + color) |
+              (_ScreenPixel.objSource << _ScreenPixel.sourceShift) |
+              (palette << _ScreenPixel.objPaletteShift);
+        }
+      } else {
+        final sample = bgLines[layer][bgX];
+        if (sample > 0 && ((sample >> 8) & 1) == hi) {
+          return (sample & 0xff) | (layer << _ScreenPixel.sourceShift);
+        }
+      }
+    }
+    return _ScreenPixel.backdrop;
+  }
+
   /// Composites one screen at column x from its slots [start] to [end] of
   /// screenSlots, returning _ScreenPixel's packed int format. Its OBJ
   /// palette is meaningful only for an OBJ source. bgX is the BG-side
@@ -522,19 +717,20 @@ extension PpuRenderer on Ppu {
   /// 0..255 - sprites stay 256px-wide and are stretched 2x when
   /// width==512, matching real hardware).
   @pragma('vm:prefer-inline')
+  @pragma('vm:unsafe:no-bounds-checks')
   int _composite(Int32List slots, int start, int end, int bgX, int objX,
       int y, List<int> bpp) {
     for (var i = start; i < end; i++) {
       final slot = slots[i];
       final layer = slot & 7;
       if (slot & _slotWindowed != 0 && windowLine[layer][bgX] != 0) continue;
-      final hi = slot.shr4.mask2;
+      final hi = (slot >> 4) & 3;
       if (layer == 4) {
         final color = objLineColor[objX];
         if (color != -1 && objLinePriority[objX] == hi) {
           final palette = objLinePalette[objX];
           return _ScreenPixel.pack(
-              128 + palette * 16 + color, _ScreenPixel.objSource, palette);
+              128 + (palette << 4) + color, _ScreenPixel.objSource, palette);
         }
       } else {
         final pixels = bgLinePixels[layer];
@@ -543,15 +739,18 @@ extension PpuRenderer on Ppu {
           final mx = (mosaicEnable.bit(layer) && mosaicSize > 0)
               ? (bgX ~/ (mosaicSize + 1)) * (mosaicSize + 1)
               : bgX;
-          sample = _bgPixel(layer, bpp[layer], mx, y);
+          final raw = _bgPixel(layer, bpp[layer], mx, y);
+          sample = raw == _BgSample.transparent
+              ? 0
+              : (0x200 |
+                  (_BgSample.priority(raw) << 8) |
+                  (bgPaletteBase[layer] +
+                      _BgSample.palette(raw) * bgPaletteStep[layer] +
+                      _BgSample.colorIndex(raw)));
           pixels[bgX] = sample;
         }
-        if (sample != _BgSample.transparent &&
-            _BgSample.priority(sample) == hi) {
-          final cgramIndex = bgPaletteBase[layer] +
-              _BgSample.palette(sample) * bgPaletteStep[layer] +
-              _BgSample.colorIndex(sample);
-          return _ScreenPixel.pack(cgramIndex, layer, 0);
+        if (sample > 0 && ((sample >> 8) & 1) == hi) {
+          return (sample & 0xff) | (layer << _ScreenPixel.sourceShift);
         }
       }
     }
@@ -582,15 +781,17 @@ extension PpuRenderer on Ppu {
   /// and OAM y=0. Modes 5 and 6 sample BG at 512 pixels and stretch 256-pixel
   /// sprites by two. The hardware's even and odd main-screen and sub-screen
   /// interleaving for pseudo-hires transparency is not reproduced.
+  @pragma('vm:unsafe:no-bounds-checks')
   void renderScanline(int line) {
     if (line < 1 || line > displayLines) return;
-    windowLineReady = 0;
     final y = line - 1; // output row and OBJ line
     final bgY = interlaced && (bgMode == 5 || bgMode == 6)
         ? line * 2 + (oddField ? 1 : 0)
         : line;
 
+    final prevWidth = width;
     resizeOutput();
+    if (width != prevWidth) windowLineReady = 0;
     final outputY = interlaced ? y * 2 + (oddField ? 1 : 0) : y;
     final row = outputY * width;
 
@@ -599,6 +800,9 @@ extension PpuRenderer on Ppu {
       return;
     }
 
+    // Keep backdrop cache fresh even if a test wrote cgram[0..1] directly.
+    updateCgramEntry(0);
+
     if (bgMode == 7) {
       _renderMode7Scanline(row, y, bgY);
       _applyBrightness(row, width);
@@ -606,11 +810,12 @@ extension PpuRenderer on Ppu {
     }
 
     final bpp = _bgBpp[bgMode];
-    final backdrop = _rgba(0);
+    final rgba = cgramRgba;
+    final c15 = cgram15;
 
     if (bpp == null) {
       // unimplemented mode: backdrop only (see class doc)
-      buffer.fillRange(row, row + width, backdrop);
+      buffer.fillRange(row, row + width, rgba[0]);
       _applyBrightness(row, width);
       return;
     }
@@ -624,113 +829,242 @@ extension PpuRenderer on Ppu {
       _evalSprites(y, objColor, objPalette, objPriority);
     }
 
+    for (var i = 0; i < 4; i++) {
+      final depth = bpp[i];
+      bgPaletteBase[i] = depth != 8 && bgMode == 0 ? i * 32 : 0;
+      bgPaletteStep[i] = depth == 8 ? 0 : (bgMode == 0 || depth == 2 ? 4 : 16);
+    }
+
     // VRAM and registers can change between lines, so caches never survive
     // a scanline. Main/sub screens and priority slots share each BG sample.
-    bgRowKey.fillRange(0, 4, -1);
     final shown = mainScreenEnable | (cgwsel.bit1 ? subScreenEnable : 0);
     final opt = bgMode == 2 || bgMode == 4 || bgMode == 6;
+    var allPrefetched = true;
     for (var i = 0; i < 4; i++) {
+      final depth = bpp[i];
+      if (depth == 0 || !shown.bit(i)) continue;
       final pixels = bgLinePixels[i];
-      if (bpp[i] != 0 &&
-          shown.bit(i) &&
-          !(opt && i < 2) &&
-          !(mosaicEnable.bit(i) && mosaicSize > 0)) {
-        _fillBgLine(i, bpp[i], bgY, pixels);
+      if (!(opt && i < 2) && !(mosaicEnable.bit(i) && mosaicSize > 0)) {
+        _fillBgLine(i, depth, bgY, pixels, bgPaletteBase[i], bgPaletteStep[i]);
       } else {
+        bgRowKey[i] = -1;
         pixels.setRange(0, width, notFetchedLine);
+        allPrefetched = false;
       }
     }
     final order = _priorityOrder(bgMode, bg3Priority);
     final subscreenMode = cgwsel.bit1;
     final hires = width == Ppu.widthHires;
 
-    for (var i = 0; i < 4; i++) {
-      final depth = bpp[i];
-      bgPaletteBase[i] = depth != 8 && bgMode == 0 ? i * 32 : 0;
-      bgPaletteStep[i] = depth == 8 ? 0 : (bgMode == 0 || depth == 2 ? 4 : 16);
+    // color math settings of the line (CGWSEL, CGADSUB)
+    final cgad = cgadsub;
+    final subtract = cgad.bit7;
+    final halfBit = cgad.bit6;
+    final ccBits = cgwsel.shr6.mask2;
+    final mmBits = cgwsel.shr4.mask2;
+    final outBuf = buffer;
+    final w = width;
+
+    // Fast layer-pass composition for normal 256px width when all active BGs
+    // were prefetched by _fillBgLine.
+    if (allPrefetched && !hires) {
+      final orderLen = order.length;
+      for (var i = 0; i < orderLen; i++) {
+        final (isObj, bgIdx, hi) = order[i];
+        final rank = orderLen - i;
+        if (isObj) {
+          objRank[hi] = rank;
+        } else if (hi != 0) {
+          layerRankHi[bgIdx] = rank;
+        } else {
+          layerRankLo[bgIdx] = rank;
+        }
+      }
+      final mLine = mainLine;
+      _composeScreenLayers(mLine, mainRank, mainScreenEnable, tmw, bpp);
+
+      if (((cgad & 0x3f) == 0 || mmBits == 3) && ccBits == 0) {
+        for (int x = 0; x < Ppu.widthNormal; x++) {
+          outBuf[row + x] = rgba[mLine[x] & 0xff];
+        }
+        _applyBrightness(row, w);
+        return;
+      }
+
+      final sLine = subLine;
+      if (subscreenMode) {
+        _composeScreenLayers(sLine, subRank, subScreenEnable, tsw, bpp);
+      }
+      final colorWindow =
+          ccBits == 1 || ccBits == 2 || mmBits == 1 || mmBits == 2
+              ? _windowLineOf(5)
+              : null;
+      final fR = fixedColorR, fG = fixedColorG, fB = fixedColorB;
+
+      for (int x = 0; x < Ppu.widthNormal; x++) {
+        final main = mLine[x];
+        final mainIdx = _ScreenPixel.cgramIndex(main);
+        final mainKind = _ScreenPixel.source(main);
+
+        final insideColorWindow = colorWindow != null && colorWindow[x] != 0;
+        final clipToBlack = ccBits == 0
+            ? false
+            : ccBits == 1
+                ? !insideColorWindow
+                : ccBits == 2
+                    ? insideColorWindow
+                    : true;
+        final mathEnabled = mmBits == 0
+            ? true
+            : mmBits == 1
+                ? insideColorWindow
+                : mmBits == 2
+                    ? !insideColorWindow
+                    : false;
+
+        final allowed = mathEnabled &&
+            (cgad & (1 << mainKind)) != 0 &&
+            (mainKind != _ScreenPixel.objSource ||
+                _ScreenPixel.objPalette(main) >= 4);
+
+        if (!allowed) {
+          outBuf[row + x] = clipToBlack ? 0xff000000 : rgba[mainIdx];
+          continue;
+        }
+
+        int subR = fR, subG = fG, subB = fB;
+        bool subIsBackdrop = false;
+        if (subscreenMode) {
+          final sub = sLine[x];
+          subIsBackdrop =
+              _ScreenPixel.source(sub) == _ScreenPixel.backdropSource;
+          if (!subIsBackdrop) {
+            final c = c15[sub & 0xff];
+            subR = c & 0x1f;
+            subG = (c >> 5) & 0x1f;
+            subB = (c >> 10) & 0x1f;
+          }
+        }
+
+        final base = clipToBlack ? 0 : c15[mainIdx];
+        var r = base & 0x1f;
+        var g = (base >> 5) & 0x1f;
+        var b = (base >> 10) & 0x1f;
+        final half = halfBit && !clipToBlack && !subIsBackdrop;
+        r = _mathChannel(r, subR, subtract, half);
+        g = _mathChannel(g, subG, subtract, half);
+        b = _mathChannel(b, subB, subtract, half);
+        outBuf[row + x] = _rgb555(r, g, b);
+      }
+      _applyBrightness(row, w);
+      return;
     }
+
     final slots = screenSlots;
     final mainEnd = _fillSlots(order, bpp, mainScreenEnable, tmw, 0);
     final subEnd = subscreenMode
         ? _fillSlots(order, bpp, subScreenEnable, tsw, mainEnd)
         : mainEnd;
 
-    // color math settings of the line (CGWSEL, CGADSUB)
-    final cgad = cgadsub;
-    final subtract = cgad.bit7;
-    final ccBits = cgwsel.shr6.mask2;
-    final mmBits = cgwsel.shr4.mask2;
+    // Fast path: no color math and no clip-to-black on this scanline.
+    if (((cgad & 0x3f) == 0 || mmBits == 3) && ccBits == 0) {
+      for (int x = 0; x < w; x++) {
+        final objX = hires ? (x >> 1) : x;
+        final main = allPrefetched
+            ? _compositeFast(slots, 0, mainEnd, x, objX)
+            : _composite(slots, 0, mainEnd, x, objX, bgY, bpp);
+        outBuf[row + x] = rgba[main & 0xff];
+      }
+      _applyBrightness(row, w);
+      return;
+    }
+
     final colorWindow = ccBits == 1 || ccBits == 2 || mmBits == 1 || mmBits == 2
         ? _windowLineOf(5)
         : null;
+    final fR = fixedColorR, fG = fixedColorG, fB = fixedColorB;
 
-    for (int x = 0; x < width; x++) {
-      final objX = hires ? x ~/ 2 : x;
-      final main = _composite(slots, 0, mainEnd, x, objX, bgY, bpp);
+    for (int x = 0; x < w; x++) {
+      final objX = hires ? (x >> 1) : x;
+      final main = allPrefetched
+          ? _compositeFast(slots, 0, mainEnd, x, objX)
+          : _composite(slots, 0, mainEnd, x, objX, bgY, bpp);
       final mainIdx = _ScreenPixel.cgramIndex(main);
       final mainKind = _ScreenPixel.source(main);
 
-      int subR = fixedColorR, subG = fixedColorG, subB = fixedColorB;
-      bool subIsBackdrop = false;
-      if (subscreenMode) {
-        final sub = _composite(slots, mainEnd, subEnd, x, objX, bgY, bpp);
-        // the sub screen's backdrop is the fixed color, not CGRAM[0]
-        subIsBackdrop = _ScreenPixel.source(sub) == _ScreenPixel.backdropSource;
-        if (!subIsBackdrop) {
-          final subIdx = _ScreenPixel.cgramIndex(sub);
-          final c = cgram[subIdx * 2] | cgram[subIdx * 2 + 1].shl8;
-          subR = c.mask5;
-          subG = c.shr5.mask5;
-          subB = c.shr10.mask5;
-        }
-      }
+      final insideColorWindow = colorWindow != null && colorWindow[x] != 0;
+      final clipToBlack = ccBits == 0
+          ? false
+          : ccBits == 1
+              ? !insideColorWindow
+              : ccBits == 2
+                  ? insideColorWindow
+                  : true;
+      final mathEnabled = mmBits == 0
+          ? true
+          : mmBits == 1
+              ? insideColorWindow
+              : mmBits == 2
+                  ? !insideColorWindow
+                  : false;
 
       // does this main-screen source permit color math? (CGADSUB bits5-0;
       // OBJ only with palettes 4-7)
-      final allowed = cgad.bit(mainKind) &&
+      final allowed = mathEnabled &&
+          (cgad & (1 << mainKind)) != 0 &&
           (mainKind != _ScreenPixel.objSource ||
               _ScreenPixel.objPalette(main) >= 4);
-      final insideColorWindow = colorWindow != null && colorWindow[x] != 0;
-      final clipToBlack = switch (ccBits) {
-        1 => !insideColorWindow,
-        2 => insideColorWindow,
-        3 => true,
-        _ => false,
-      };
-      // CGWSEL bits5-4 select where math is *allowed*: 0=always,
-      // 1=inside the color window, 2=outside, 3=never
-      final mathEnabled = switch (mmBits) {
-        0 => true,
-        1 => insideColorWindow,
-        2 => !insideColorWindow,
-        _ => false,
-      };
-      final base = clipToBlack
-          ? 0
-          : cgram[mainIdx * 2] | cgram[mainIdx * 2 + 1].shl8;
-      var r = base.mask5, g = base.shr5.mask5, b = base.shr10.mask5;
-      if (allowed && mathEnabled) {
-        // no halving when the main pixel is clipped to black or when the
-        // sub screen shows its backdrop (the fixed color)
-        final half = cgad.bit6 && !clipToBlack && !subIsBackdrop;
-        r = _mathChannel(r, subR, subtract, half);
-        g = _mathChannel(g, subG, subtract, half);
-        b = _mathChannel(b, subB, subtract, half);
+
+      if (!allowed) {
+        outBuf[row + x] = clipToBlack ? 0xff000000 : rgba[mainIdx];
+        continue;
       }
-      buffer[row + x] = _rgb555(r, g, b);
+
+      int subR = fR, subG = fG, subB = fB;
+      bool subIsBackdrop = false;
+      if (subscreenMode) {
+        final sub = allPrefetched
+            ? _compositeFast(slots, mainEnd, subEnd, x, objX)
+            : _composite(slots, mainEnd, subEnd, x, objX, bgY, bpp);
+        // the sub screen's backdrop is the fixed color, not CGRAM[0]
+        subIsBackdrop =
+            ((sub >> _ScreenPixel.sourceShift) & 7) == _ScreenPixel.backdropSource;
+        if (!subIsBackdrop) {
+          final c = c15[sub & 0xff];
+          subR = c & 0x1f;
+          subG = (c >> 5) & 0x1f;
+          subB = (c >> 10) & 0x1f;
+        }
+      }
+
+      final base = clipToBlack ? 0 : c15[mainIdx];
+      var r = base & 0x1f;
+      var g = (base >> 5) & 0x1f;
+      var b = (base >> 10) & 0x1f;
+      // no halving when the main pixel is clipped to black or when the
+      // sub screen shows its backdrop (the fixed color)
+      final half = halfBit && !clipToBlack && !subIsBackdrop;
+      r = _mathChannel(r, subR, subtract, half);
+      g = _mathChannel(g, subG, subtract, half);
+      b = _mathChannel(b, subB, subtract, half);
+      outBuf[row + x] = _rgb555(r, g, b);
     }
-    _applyBrightness(row, width);
+    _applyBrightness(row, w);
   }
 
   /// scales one rendered row by the INIDISP master brightness (0-15).
+  @pragma('vm:unsafe:no-bounds-checks')
   void _applyBrightness(int row, int w) {
-    if (brightness == 15) return;
-    for (int i = row; i < row + w; i++) {
-      final c = buffer[i];
-      final r = c.mask8 * brightness ~/ 15;
-      final g = c.shr8.mask8 * brightness ~/ 15;
-      final b = c.shr16.mask8 * brightness ~/ 15;
-      buffer[i] = 0xff000000 | b.shl16 | g.shl8 | r;
+    final br = brightness;
+    if (br == 15) return;
+    final outBuf = buffer;
+    final end = row + w;
+    for (int i = row; i < end; i++) {
+      final c = outBuf[i];
+      final r = (c & 0xff) * br ~/ 15;
+      final g = ((c >> 8) & 0xff) * br ~/ 15;
+      final b = ((c >> 16) & 0xff) * br ~/ 15;
+      outBuf[i] = 0xff000000 | (b << 16) | (g << 8) | r;
     }
   }
 
@@ -752,8 +1086,10 @@ extension PpuRenderer on Ppu {
 
   /// renders one scanline in BG mode 7 (rotation/scaling). BG1 only -
   /// EXTBG (mode7 BG2) is not implemented; see Ppu's class doc.
+  @pragma('vm:unsafe:no-bounds-checks')
   void _renderMode7Scanline(int row, int y, int bgY) {
-    final backdrop = _rgba(0);
+    final rgba = cgramRgba;
+    final backdrop = rgba[0];
 
     // the palette and the priority of a column are read only where a
     // sprite set its color
@@ -779,49 +1115,48 @@ extension PpuRenderer on Ppu {
     // wrapped to a signed 10 bit range, and every product is truncated to a
     // multiple of 64 before summing.
     // https://wiki.superfamicom.org/mode-7
-    int clip(int v) => v.bit13 ? (v | ~0x3ff) : v.mask10;
-    final h = clip(hofs - x0), vv = clip(vofs - y0);
+    final dh = hofs - x0;
+    final dv = vofs - y0;
+    final h = dh.bit13 ? (dh | ~0x3ff) : dh.mask10;
+    final vv = dv.bit13 ? (dv | ~0x3ff) : dv.mask10;
     final baseX =
         ((a * h) & ~63) + ((b * vv) & ~63) + ((b * sy) & ~63) + x0.shl8;
     final baseY =
         ((c * h) & ~63) + ((d * vv) & ~63) + ((d * sy) & ~63) + y0.shl8;
 
-    for (int x = 0; x < Ppu.widthNormal; x++) {
-      int color = backdrop;
+    final vr = vram;
+    final outBuf = buffer;
+    int mx = hFlipScreen ? baseX + a * (Ppu.widthNormal - 1) : baseX;
+    int my = hFlipScreen ? baseY + c * (Ppu.widthNormal - 1) : baseY;
+    final stepX = hFlipScreen ? -a : a;
+    final stepY = hFlipScreen ? -c : c;
 
-      // priority order (front->back): OBJ3, OBJ2, OBJ1, BG1 (single layer,
-      // no EXTBG), OBJ0, backdrop
-      final hasObj = objColor[x] != -1;
-      if (hasObj && objPriority[x] >= 1) {
-        color = _rgba(128 + objPalette[x] * 16 + objColor[x]);
-      } else if (bg1Enabled) {
-        final sx = hFlipScreen ? (Ppu.widthNormal - 1 - x) : x;
-        final u = (baseX + a * sx).shr8;
-        final v = (baseY + c * sx).shr8;
-        final outOfRange = u < 0 || u >= 1024 || v < 0 || v >= 1024;
-
-        int tileNum = -1;
-        if (outOfRange && overMode == 2) {
-          tileNum = -1; // transparent
-        } else if (outOfRange && overMode == 3) {
-          tileNum = 0; // fill with character 0
-        } else {
-          tileNum = _m7TilemapByte(u.shr3.mask7, v.shr3.mask7);
-        }
+    for (int x = 0; x < Ppu.widthNormal; x++, mx += stepX, my += stepY) {
+      final oc = objColor[x];
+      if (oc != -1 && objPriority[x] >= 1) {
+        outBuf[row + x] = rgba[128 + (objPalette[x] << 4) + oc];
+        continue;
+      }
+      if (bg1Enabled) {
+        final u = mx >> 8;
+        final v = my >> 8;
+        final outOfRange = (u | v) & ~0x3ff != 0;
 
         int bg1Pixel = 0;
-        if (tileNum >= 0) bg1Pixel = _m7CharByte(tileNum, u.mask3, v.mask3);
+        if (!outOfRange || overMode < 2) {
+          final tileNum = vr[(((v >> 3) & 0x7f) << 8) | (((u >> 3) & 0x7f) << 1)];
+          bg1Pixel = vr[((tileNum << 6) | ((v & 7) << 3) | (u & 7)) * 2 + 1];
+        } else if (overMode == 3) {
+          bg1Pixel = vr[(((v & 7) << 3) | (u & 7)) * 2 + 1];
+        }
 
         if (bg1Pixel != 0) {
-          color = _rgba(bg1Pixel);
-        } else if (hasObj) {
-          color = _rgba(128 + objPalette[x] * 16 + objColor[x]);
+          outBuf[row + x] = rgba[bg1Pixel];
+          continue;
         }
-      } else if (hasObj) {
-        color = _rgba(128 + objPalette[x] * 16 + objColor[x]);
       }
-
-      buffer[row + x] = color;
+      outBuf[row + x] =
+          oc != -1 ? rgba[128 + (objPalette[x] << 4) + oc] : backdrop;
     }
   }
 }

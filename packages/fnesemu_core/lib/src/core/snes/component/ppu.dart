@@ -63,6 +63,15 @@ class Ppu {
   // The layer slots of the main and the sub screen for one line, in
   // priority order, and the CGRAM index base and palette step of each BG.
   final screenSlots = Int32List(32);
+  // Per-line composited screen buffers and priority ranks for fast layer-pass
+  // composition (normal 256px width).
+  final mainLine = Int32List(widthNormal);
+  final mainRank = Uint8List(widthNormal);
+  final subLine = Int32List(widthNormal);
+  final subRank = Uint8List(widthNormal);
+  final layerRankLo = Uint8List(4);
+  final layerRankHi = Uint8List(4);
+  final objRank = Uint8List(4);
   // Rows of -1 to reset the OBJ colors and the BG samples of a line with a
   // copy, which is faster than fillRange.
   final noObjLine = Int16List(widthNormal)..fillRange(0, widthNormal, -1);
@@ -81,7 +90,29 @@ class Ppu {
   // ------------------------------------------------------------- memory
   final vram = Uint8List(0x10000); // 64KB, byte-addressed (word reg * 2)
   final cgram = Uint8List(512); // 256 entries x 2 bytes, BGR555 in low 15 bits
+  final cgram15 = Uint16List(256); // cached 15-bit BGR555 per CGRAM entry
+  final cgramRgba = Uint32List(256)..fillRange(0, 256, 0xff000000);
   final oam = Uint8List(544); // 512-byte sprite table + 32-byte high table
+
+  @pragma('vm:prefer-inline')
+  void updateCgramEntry(int index) {
+    final base = index << 1;
+    final c = cgram[base] | (cgram[base + 1] << 8);
+    cgram15[index] = c;
+    final r5 = c & 0x1f;
+    final g5 = (c >> 5) & 0x1f;
+    final b5 = (c >> 10) & 0x1f;
+    final r = (r5 << 3) | (r5 >> 2);
+    final g = (g5 << 3) | (g5 >> 2);
+    final b = (b5 << 3) | (b5 >> 2);
+    cgramRgba[index] = 0xff000000 | (b << 16) | (g << 8) | r;
+  }
+
+  void rebuildCgram() {
+    for (int i = 0; i < 256; i++) {
+      updateCgramEntry(i);
+    }
+  }
 
   Ppu() {
     reset();
@@ -146,6 +177,7 @@ class Ppu {
     w2Right = 0;
     wbglog = 0;
     wobjlog = 0;
+    windowLineReady = 0;
     tmw = 0;
     tsw = 0;
     cgwsel = 0;
@@ -264,6 +296,7 @@ class Ppu {
     } else {
       cgram[base] = _cgramLowByte;
       cgram[base + 1] = val.mask7;
+      updateCgramEntry(cgramAddr);
       cgramAddr = (cgramAddr + 1).mask8;
       cgramLatchHigh = false;
     }
@@ -447,6 +480,8 @@ class Ppu {
     }
     s.bytesInto(vram);
     s.bytesInto(cgram);
+    rebuildCgram();
+    windowLineReady = 0;
     s.bytesInto(oam);
     final image = s.bytes();
     if (image.length == buffer.lengthInBytes) {
@@ -595,31 +630,58 @@ class Ppu {
         mosaicEnable = val.mask4;
         break;
       case 0x2123: // W12SEL
-        w12sel = val;
+        if (w12sel != val) {
+          w12sel = val;
+          windowLineReady = 0;
+        }
         break;
       case 0x2124: // W34SEL
-        w34sel = val;
+        if (w34sel != val) {
+          w34sel = val;
+          windowLineReady = 0;
+        }
         break;
       case 0x2125: // WOBJSEL
-        wobjsel = val;
+        if (wobjsel != val) {
+          wobjsel = val;
+          windowLineReady = 0;
+        }
         break;
       case 0x2126: // WH0 (window1 left)
-        w1Left = val;
+        if (w1Left != val) {
+          w1Left = val;
+          windowLineReady = 0;
+        }
         break;
       case 0x2127: // WH1 (window1 right)
-        w1Right = val;
+        if (w1Right != val) {
+          w1Right = val;
+          windowLineReady = 0;
+        }
         break;
       case 0x2128: // WH2 (window2 left)
-        w2Left = val;
+        if (w2Left != val) {
+          w2Left = val;
+          windowLineReady = 0;
+        }
         break;
       case 0x2129: // WH3 (window2 right)
-        w2Right = val;
+        if (w2Right != val) {
+          w2Right = val;
+          windowLineReady = 0;
+        }
         break;
       case 0x212a: // WBGLOG
-        wbglog = val;
+        if (wbglog != val) {
+          wbglog = val;
+          windowLineReady = 0;
+        }
         break;
       case 0x212b: // WOBJLOG
-        wobjlog = val;
+        if (wobjlog != val) {
+          wobjlog = val;
+          windowLineReady = 0;
+        }
         break;
       case 0x212e: // TMW
         tmw = val.mask5;
