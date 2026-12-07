@@ -39,15 +39,18 @@ class Snes extends Core {
   @override
   List<DebugPatternTable> get patternTables => ppu.debugPatternTables;
 
-  Snes() {
-    bus = Bus(padPort);
-    cpu = Cpu(bus);
-    ppu = Ppu();
-    dma = Dma(bus);
-    apu = Apu();
+  Snes() : this._(Bus());
+
+  Snes._(this.bus)
+      : cpu = Cpu(bus),
+        ppu = Ppu(),
+        dma = Dma(bus),
+        apu = Apu() {
+    bus.pad.source = padPort;
     bus.ppu = ppu;
     bus.dma = dma;
     bus.apu = apu;
+    bus.syncApu = _syncApuPreExec;
     bus.inHBlank = () => _nextScanlineCycle - cpu.cycle <= _cpuCyclesInHBlank;
     ppu.beam = () {
       final inLine = cpuCyclesInScanline - (_nextScanlineCycle - cpu.cycle);
@@ -57,11 +60,25 @@ class Snes extends Core {
     };
   }
 
-  late final Bus bus;
-  late final Cpu cpu;
-  late final Ppu ppu;
-  late final Dma dma;
-  late final Apu apu;
+  final Bus bus;
+  final Cpu cpu;
+  final Ppu ppu;
+  final Dma dma;
+  final Apu apu;
+
+  int _apuSyncCycle = 0;
+
+  @pragma('vm:prefer-inline')
+  void _syncApuPreExec() => _syncApuTo(_apuSyncCycle);
+
+  @pragma('vm:prefer-inline')
+  void _syncApuTo(int targetCycle) {
+    final delta = targetCycle - _lastApuCycle;
+    if (delta > 0) {
+      apu.exec(delta, cpuClock);
+      _lastApuCycle = targetCycle;
+    }
+  }
 
   // Nominal NTSC master clock. The CPU currently uses fixed six-clock cycles.
   static const masterClock = 21477270;
@@ -119,61 +136,91 @@ class Snes extends Core {
 
   @override
   ExecResult runFrame(int scanlines) {
+    final c = cpu;
+    final b = bus;
+    final hasCoproc = b.sa1 != null || b.superFx != null;
     var rendered = false;
     while (scanlines > 0) {
-      final status = _advance();
-      if (status == _stepStopped) return ExecResult(cpu.cycle * 6, true, false);
-      rendered = status == _stepRenderedLine;
-      if (rendered) scanlines--;
+      _apuSyncCycle = c.cycle;
+      if (!c.exec()) return ExecResult(c.cycle * 6, true, false);
+      if (hasCoproc) {
+        b.sa1?.run(c.cycle);
+        b.superFx?.run(c.cycle);
+      }
+      if (!_timerFiredThisLine &&
+          b.timerEnabled &&
+          b.timerReached(_scanline, _nextScanlineCycle - cpuCyclesInScanline,
+              c.cycle, cpuCyclesInScanline)) {
+        _timerFiredThisLine = true;
+      }
+      if (c.cycle >= _nextScanlineCycle) {
+        _syncApuTo(c.cycle);
+        if (c.cycle >= _nextAudioFlushCycle) {
+          _nextAudioFlushCycle += cpuCyclesInScanline * 16;
+          final buf = apu.flush();
+          if (buf.isNotEmpty) {
+            _onAudio(AudioBuffer(Apu.dspSampleHz, 2, buf));
+          }
+        }
+        _finishScanline();
+        rendered = true;
+        scanlines--;
+      } else {
+        rendered = false;
+      }
     }
-    return ExecResult(cpu.cycle * 6, false, rendered);
+    return ExecResult(c.cycle * 6, false, rendered);
   }
 
   // Returns one of the _step* codes without allocating an instruction result.
   @pragma('vm:prefer-inline')
   int _advance() {
+    _apuSyncCycle = cpu.cycle;
     if (!cpu.exec()) return _stepStopped;
     bus.sa1?.run(cpu.cycle);
     bus.superFx?.run(cpu.cycle);
 
-    apu.exec(cpu.cycle - _lastApuCycle, cpuClock);
-    _lastApuCycle = cpu.cycle;
     if (!_timerFiredThisLine &&
+        bus.timerEnabled &&
         bus.timerReached(_scanline, _nextScanlineCycle - cpuCyclesInScanline,
             cpu.cycle, cpuCyclesInScanline)) {
       _timerFiredThisLine = true;
     }
-    if (cpu.cycle >= _nextAudioFlushCycle) {
-      _nextAudioFlushCycle += cpuCyclesInScanline * 16;
-      final buf = apu.flush();
-      if (buf.isNotEmpty) {
-        _onAudio(AudioBuffer(Apu.dspSampleHz, 2, buf));
-      }
-    }
 
-    bool rendered = false;
     if (cpu.cycle >= _nextScanlineCycle) {
-      if (_scanline == 0) dma.hdmaInit();
-      ppu.renderScanline(_scanline);
-      // HDMA runs in this line's hblank, so it affects the following line
-      if (_scanline <= ppu.displayLines) dma.hdmaScanline();
-      _scanline++;
-      _timerFiredThisLine = false;
-      _nextScanlineCycle += cpuCyclesInScanline;
-      rendered = true;
-
-      if (_scanline == ppu.displayLines + 1) {
-        ppu.onVBlank();
-        bus.enterVBlank();
-      } else if (_scanline >= scanlinesInFrame_) {
-        _scanline = 0;
-        ppu.oddField = !ppu.oddField;
-        bus.leaveVBlank();
-        if (++_frames % 60 == 0) bus.spc7110?.tickSecond();
+      _syncApuTo(cpu.cycle);
+      if (cpu.cycle >= _nextAudioFlushCycle) {
+        _nextAudioFlushCycle += cpuCyclesInScanline * 16;
+        final buf = apu.flush();
+        if (buf.isNotEmpty) {
+          _onAudio(AudioBuffer(Apu.dspSampleHz, 2, buf));
+        }
       }
+      _finishScanline();
+      return _stepRenderedLine;
     }
 
-    return rendered ? _stepRenderedLine : _stepContinues;
+    return _stepContinues;
+  }
+
+  void _finishScanline() {
+    if (_scanline == 0) dma.hdmaInit();
+    ppu.renderScanline(_scanline);
+    // HDMA runs in this line's hblank, so it affects the following line
+    if (_scanline <= ppu.displayLines) dma.hdmaScanline();
+    _scanline++;
+    _timerFiredThisLine = false;
+    _nextScanlineCycle += cpuCyclesInScanline;
+
+    if (_scanline == ppu.displayLines + 1) {
+      ppu.onVBlank();
+      bus.enterVBlank();
+    } else if (_scanline >= scanlinesInFrame_) {
+      _scanline = 0;
+      ppu.oddField = !ppu.oddField;
+      bus.leaveVBlank();
+      if (++_frames % 60 == 0) bus.spc7110?.tickSecond();
+    }
   }
 
   /// returns screen buffer as 256x224 rgba (modes 0/1/3 + sprites render;
@@ -192,6 +239,7 @@ class Snes extends Core {
     _scanline = 0;
     _nextScanlineCycle = cpuCyclesInScanline;
     _lastApuCycle = 0;
+    _apuSyncCycle = 0;
     _nextAudioFlushCycle = 0;
     _timerFiredThisLine = false;
     ppu.reset();
@@ -221,6 +269,7 @@ class Snes extends Core {
 
   @override
   Uint8List saveState() {
+    _syncApuTo(cpu.cycle);
     final w = StateWriter('snes', _stateVersion, _stateMedia,
         frame: elapsedFrames);
     w.section('snes');
@@ -282,6 +331,7 @@ class Snes extends Core {
     _frames = v[1];
     _nextScanlineCycle = v[2];
     _lastApuCycle = v[3];
+    _apuSyncCycle = cpu.cycle;
     _nextAudioFlushCycle = v[4];
     _timerFiredThisLine = timerFired;
   }
