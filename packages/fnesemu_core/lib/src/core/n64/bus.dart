@@ -932,9 +932,9 @@ class N64Bus {
         width > 640 ||
         height > 576) {
       _fields.reset();
-      return ImageBuffer(320, 240, Uint32List(320 * 240));
+      return ImageBuffer(320, 240, hostWords(320 * 240));
     }
-    final output = Uint32List(width * height);
+    final output = hostWords(width * height);
     final origin = vi[1].mask24;
     final size = mode == 2 ? 2 : 4;
     // ByteData reads are faster than byte reads, above all on the RDRAM of
