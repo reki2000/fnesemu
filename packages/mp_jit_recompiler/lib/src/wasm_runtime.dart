@@ -728,9 +728,9 @@ final class _WasmRuntime extends JitRuntime
 
   @override
   int tryRun(int pc, int tag) {
-    _checkAlive();
     final slot = _blocks.get(jitKey(pc, tag));
     if (slot == IntMap.absent) return -1;
+    _checkAlive();
     return _runSlot(pc, slot);
   }
 
