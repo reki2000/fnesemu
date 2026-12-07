@@ -76,13 +76,20 @@ class CoreController {
   /// replaces the core with a new one of [system] (CoreSystem.id), loaded
   /// with [bios] and [rom]. without [rom], the core boots its BIOS.
   /// the emulation is stopped during the replacement, and stays stopped.
-  /// if loading fails, the previous core and its sram are kept.
+  /// If loading fails, no core is loaded and the previous sram is kept.
   Future<void> init(String system,
       {Uint8List? rom,
       List<Uint8List> bios = const [],
       CdromDrive? drive}) async {
-    final wasRunning = _state.running;
+    final metadata = CoreFactory.system(system);
     await stop();
+
+    // Dispose before construction can retire runtimes and reuse their memory.
+    // Graphics cleanup may still access the old runtime and guest buffers.
+    _core.dispose();
+    _core = Core();
+    _system = "";
+    debugger.setCore(_core);
 
     // setRom() switches the shared sram to the new rom
     final sramId = _sram.id;
@@ -106,19 +113,14 @@ class CoreController {
     } catch (_) {
       created?.dispose();
       _restoreSram(sramId, sramData);
-      if (wasRunning) {
-        run();
-      }
       rethrow;
     }
 
-    _core.dispose();
     _core = core
       ..input = _input
       ..computeSink = _computeSink
       ..mediaDecoder = _mediaDecoder;
     _system = system;
-    final metadata = CoreFactory.system(system);
     debugger.setCore(_core,
         paletteCount: metadata.debugPaletteCount,
         vramBits: metadata.debugVramBits);
