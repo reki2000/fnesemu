@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import '../dyn_table.dart';
 import '../ir.dart';
 import '../runtime.dart';
+import 'module_bytes.dart'
+    if (dart.library.js_interop) 'module_bytes_web.dart';
 
 /// Linear-memory offsets and link slots shared by generated Wasm modules.
 abstract interface class WasmEnv {
@@ -1412,7 +1414,7 @@ abstract final class WasmBackend {
     List<int> importIds,
   ) {
     final imports = importIds.length;
-    final m = _Code()..bytes.addAll([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+    final m = _Code(moduleBytes())..bytes.addAll([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
     final types = _Code()..u(3);
     for (final params in [0, 3, 1]) {
       types.op(0x60);
@@ -1466,12 +1468,13 @@ abstract final class WasmBackend {
           ..u(1)
           ..u(body.bytes.length)
           ..bytes.addAll(body.bytes));
-    return Uint8List.fromList(m.bytes);
+    return finishModuleBytes(m.bytes);
   }
 }
 
 final class _Code {
-  final bytes = <int>[];
+  _Code([List<int>? bytes]) : bytes = bytes ?? <int>[];
+  final List<int> bytes;
   void op(int a, [int? b, int? c, int? d]) {
     bytes.add(a);
     if (b != null) bytes.add(b);

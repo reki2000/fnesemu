@@ -491,22 +491,54 @@ final class IrBlock {
     this.guards,
     this.exits,
   ) {
-    verify();
+    assert(() {
+      verify();
+      return true;
+    }());
   }
 
   late final bool usesI64 = insts.any((i) => i.type == IrType.i64);
 
-  /// One past the last context word that the block accesses.
-  int _ctxEnd = 0;
+  /// One past the last context word, or -1 for a negative context index.
+  late final int _ctxEnd = _contextEnd();
 
-  /// Checks context bounds; construction verified the rest.
+  int _contextEnd() {
+    var end = 0;
+    void access(int word, IrType type) {
+      if (word < 0) end = -1;
+      if (end < 0) return;
+      final next = word + type.bytes ~/ 4;
+      if (next > end) end = next;
+    }
+    void stores(IrExit exit) {
+      for (final (word, value) in exit.stores) {
+        access(word, insts[value.index].type);
+      }
+    }
+    for (final inst in insts) {
+      if (inst.op == IrOp.ctxLoad || inst.op == IrOp.ctxStore) {
+        access(inst.imm, inst.type);
+      }
+      if (inst.op == IrOp.exitIf || inst.op == IrOp.guardMapped) {
+        stores(exits[inst.aux]);
+      } else if ((inst.op == IrOp.load || inst.op == IrOp.store) && inst.exit >= 0) {
+        stores(exits[inst.exit]);
+      }
+    }
+    if (term case IrExitTerm(:final exit)) stores(exit);
+    return end;
+  }
+
+  /// Checks context bounds even when assertions and full verification are off.
   void checkContext(int ctxWords) {
-    if (_ctxEnd > ctxWords) verify(ctxWords: ctxWords);
+    if (_ctxEnd < 0 || _ctxEnd > ctxWords) {
+      throw StateError('IrBlock ${pc.toRadixString(16)}: out-of-bounds context access');
+    }
   }
 
   /// Checks SSA operands and widths; runtimes also check context bounds.
   void verify({int? ctxWords}) {
-    // Messages are built only on failure: verify runs on every installed block.
+    // Build diagnostic messages only on failure.
     void fail(String message) {
       throw StateError('IrBlock ${pc.toRadixString(16)}: $message');
     }
@@ -525,12 +557,9 @@ final class IrBlock {
     if (!(cost >= 0)) {
       fail('negative block cost');
     }
-    var ctxEnd = 0;
     void exitStores(int at, IrExit e) {
       for (final (word, v) in e.stores) {
         value(v.index, at);
-        final end = word + insts[v.index].type.bytes ~/ 4;
-        if (end > ctxEnd) ctxEnd = end;
         if (!(word >= 0 &&
             (ctxWords == null ||
                 word + insts[v.index].type.bytes ~/ 4 <= ctxWords))) {
@@ -607,8 +636,6 @@ final class IrBlock {
             fail('i32 constant has an upper word');
           }
         case IrOp.ctxLoad || IrOp.ctxStore:
-          final end = inst.imm + inst.type.bytes ~/ 4;
-          if (end > ctxEnd) ctxEnd = end;
           if (!(inst.imm >= 0 &&
               (ctxWords == null ||
                   inst.imm + inst.type.bytes ~/ 4 <= ctxWords))) {
@@ -752,7 +779,6 @@ final class IrBlock {
         }
       default:
     }
-    _ctxEnd = ctxEnd;
   }
 
   @override

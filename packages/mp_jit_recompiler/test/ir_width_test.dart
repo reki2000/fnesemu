@@ -233,19 +233,37 @@ void main() {
         test('verifier rejects ${entry.key}', () {
           final b = IrBuilder(0x100);
           entry.value(b);
-          expect(() => _finish(b), throwsStateError);
+          expect(() => _finish(b).verify(), throwsStateError);
         });
       }
       test('branch and dynamic addresses remain i32', () {
         final b = IrBuilder(0x100), wide = b.c64(BigInt.one);
-        expect(() => b.finish(IrBranch(wide, 0x100, 0x200), cost: 1),
+        expect(() => b.finish(IrBranch(wide, 0x100, 0x200), cost: 1).verify(),
             throwsStateError);
-        expect(() => b.finish(IrJumpDyn(wide), cost: 1), throwsStateError);
+        expect(() => b.finish(IrJumpDyn(wide), cost: 1).verify(), throwsStateError);
       });
       test('i64 context accesses check both words', () {
         final b = IrBuilder(0x100);
         b.ctxLoad(63, type: IrType.i64);
         expect(() => rt.install(_finish(b)), throwsStateError);
+      });
+      test('wide context stores and deferred stores keep bounds checks', () {
+        final b = IrBuilder(0x100);
+        final value = b.c64Parts(3, 1);
+        b.ctxStore(63, value);
+        expect(() => rt.install(_finish(b)), throwsStateError);
+        final terminal = IrBuilder(0x100);
+        final wide = terminal.c64Parts(3, 1);
+        expect(
+            () => rt.install(terminal.finish(
+                IrExitTerm(IrExit(JitReason.user, 0x104, stores: [(63, wide)])),
+                cost: 1)),
+            throwsStateError);
+        final side = IrBuilder(0x100);
+        final sideValue = side.c64Parts(3, 1);
+        side.exitIf(side.c32(1),
+            IrExit(JitReason.user, 0x104, stores: [(63, sideValue)]));
+        expect(() => rt.install(_finish(side)), throwsStateError);
       });
       test('instruction guards use the declared guest byte order', () {
         final ram = rt.alloc(4096)..setAll(0, [1, 0x23, 0x45, 0x67]);

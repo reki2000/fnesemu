@@ -141,10 +141,10 @@ class N64RdpCompute {
   Int32List _signedInput = Int32List(0);
   Uint8List _inputBytes = Uint8List(0);
   Float32List _floatInput = Float32List(0);
-  final _params = Uint32List(_tableWords);
-  final _tiles = Uint32List(_tileHeader + _maxTiles * _tileWords);
+  final _params = hostWords(_tableWords);
+  final _tiles = hostWords(_tileHeader + _maxTiles * _tileWords);
   Int32List _tileSlots = Int32List(0);
-  final _dispatch = Uint32List.fromList([0, 0, 1, 1]);
+  final _dispatch = hostWords(4)..setAll(0, [0, 0, 1, 1]);
   static final _noParams = Uint32List(0);
   Uint32List _pixels = Uint32List(0);
   Uint32List _tileSeeds = Uint32List(0);
@@ -294,7 +294,7 @@ class N64RdpCompute {
     if (needed <= _input.length) return;
     final capacity = math.min(
         _inputWords, math.max(needed, math.max(4096, _input.length * 2)));
-    final input = Uint32List((capacity + 1) & ~1);
+    final input = hostWords((capacity + 1) & ~1);
     input.setRange(0, _inputUsed, _input);
     _input = input;
     _signedInput = Int32List.view(input.buffer);
@@ -420,7 +420,7 @@ class N64RdpCompute {
     }
     final length = end - start;
     final words = 1 + (length + 3) ~/ 4;
-    if (_pixels.length < words) _pixels = Uint32List(words);
+    if (_pixels.length < words) _pixels = hostWords(words);
     final pixels = Uint32List.sublistView(_pixels, 0, words);
     final snapshot = Uint8List.view(pixels.buffer, 4, length);
     pixels[0] = 0;
@@ -448,7 +448,7 @@ class N64RdpCompute {
       }
       final count = rect.width * rect.height;
       final chunks = (count + _backgroundChunk - 1) ~/ _backgroundChunk;
-      final commands = Uint32List(chunks * 4);
+      final commands = hostWords(chunks * 4);
       for (var at = 0; at < commands.length; at += 4) {
         commands[at] = 2;
         commands[at + 1] = commands[at + 2] = commands[at + 3] = 1;
@@ -719,7 +719,7 @@ class N64RdpCompute {
     final pixelWords = colorWords + (_deferredDepthOutput ? 0 : _depthOutputWords);
     final words = pending ? _pendingWords :
         tileCount == 0 ? _outputUsed : tileCount * _tilePixels * pixelWords;
-    if (_pixels.length < words) _pixels = Uint32List(words);
+    if (_pixels.length < words) _pixels = hostWords(words);
     final pixels = Uint32List.sublistView(_pixels, 0, words);
     try {
       if (pending) {
@@ -887,7 +887,7 @@ class N64RdpCompute {
       _pendingDepthSync = false;
     }
     _deferredDepth = null;
-    if (_depthReadback.length < words) _depthReadback = Uint32List(words);
+    if (_depthReadback.length < words) _depthReadback = hostWords(words);
     try {
       _program.read(4, first * 12, Uint32List.sublistView(_depthReadback, 0, words));
       target.fillRange(0, target.length, double.infinity);
@@ -981,7 +981,7 @@ class N64RdpCompute {
       if (loadColor || loadDepth) {
         final seedWords = (loadColor ? 1 : 0) + (loadDepth ? 2 : 0);
         final words = tileCount * _tilePixels * seedWords ~/ (packedSeedColor ? 2 : 1);
-        if (_tileSeeds.length < words) _tileSeeds = Uint32List(words);
+        if (_tileSeeds.length < words) _tileSeeds = hostWords(words);
         if (packedSeedColor) {
           _loadPackedColorTiles(tileCount, target);
         } else {

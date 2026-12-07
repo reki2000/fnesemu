@@ -8,5 +8,6 @@ export 'src/diagnostics.dart';
 export 'src/driver.dart';
 export 'src/entry_profiles.dart';
 export 'src/execution_stats.dart';
+export 'src/host_words.dart';
 export 'src/ir.dart';
 export 'src/runtime.dart';

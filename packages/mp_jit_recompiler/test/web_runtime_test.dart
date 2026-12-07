@@ -1,9 +1,11 @@
 @TestOn('browser || node')
 library;
 
+import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
+import 'package:mp_jit_recompiler/src/wasm/module_bytes_web.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -18,6 +20,16 @@ void main() {
         write: (_, __, ___) {})!;
   });
   tearDown(() => rt.dispose());
+
+  test('assembled modules cross the JS boundary without cloning', () {
+    final builder = moduleBytes()
+      ..addAll(List.generate(1025, (i) => i & 255));
+    final bytes = finishModuleBytes(builder);
+    final js = bytes.toJS;
+    js.toDart[1000] = 17;
+    expect(bytes[1000], 17);
+    expect(js.toDart.length, 1025);
+  });
 
   test('Dart buffer views remain shared after allocations and cache clears',
       () {
