@@ -180,17 +180,13 @@ class EeTimers {
   int read(int address) {
     _flush();
     final t = (address >> 11) & 3;
-    switch ((address >> 4) & 15) {
-      case 0:
-        return count[t];
-      case 1:
-        return mode[t];
-      case 2:
-        return compare[t];
-      case 3:
-        return t < 2 ? hold[t] : 0;
-    }
-    return 0;
+    return switch ((address >> 4) & 15) {
+      0 => count[t],
+      1 => mode[t],
+      2 => compare[t],
+      3 => t < 2 ? hold[t] : 0,
+      _ => 0,
+    };
   }
 
   void write(int address, int value) {

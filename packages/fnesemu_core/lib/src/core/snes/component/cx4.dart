@@ -206,33 +206,20 @@ class Cx4 {
     0x010000, 0xfeffff, 0x000100, 0x00feff,
   ];
 
-  int _readReg(int op) {
-    switch (op) {
-      case 0x00:
-        return _a;
-      case 0x01:
-        return _mh;
-      case 0x02:
-        return _ml;
-      case 0x03:
-        return _extDta;
-      case 0x08:
-        return _romDta;
-      case 0x0c:
-        return _ramDta;
-      case 0x13:
-        return _extPtr;
-      case 0x1c:
-        return _ramPtr;
-      case 0x2e:
-        return busRead(_extPtr);
-      case >= 0x50 && < 0x60:
-        return _constants[op - 0x50];
-      case >= 0x60 && < 0x70:
-        return _r[op.mask4];
-    }
-    return 0;
-  }
+  int _readReg(int op) => switch (op) {
+        0x00 => _a,
+        0x01 => _mh,
+        0x02 => _ml,
+        0x03 => _extDta,
+        0x08 => _romDta,
+        0x0c => _ramDta,
+        0x13 => _extPtr,
+        0x1c => _ramPtr,
+        0x2e => busRead(_extPtr),
+        >= 0x50 && < 0x60 => _constants[op - 0x50],
+        >= 0x60 && < 0x70 => _r[op.mask4],
+        _ => 0,
+      };
 
   void _writeReg(int op, int v) {
     v &= 0xffffff;

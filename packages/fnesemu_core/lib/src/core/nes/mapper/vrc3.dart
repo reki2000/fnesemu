@@ -110,14 +110,11 @@ class MapperVrc3 extends Mapper {
     final bank = addr & 0xc000;
     final offset = addr.mask14;
 
-    switch (bank) {
-      case 0x8000:
-        return prgRoms[_prgBank][offset];
-      case 0xc000:
-        return prgRoms[prgRoms.length - 1][offset];
-    }
-
-    return 0xff;
+    return switch (bank) {
+      0x8000 => prgRoms[_prgBank][offset],
+      0xc000 => prgRoms[prgRoms.length - 1][offset],
+      _ => 0xff,
+    };
   }
 
   @override

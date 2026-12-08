@@ -130,19 +130,14 @@ class Sio2 {
     if (o < 0x40) return _send3[o >> 2];
     if (o >= 0x40 && o < 0x50) return _send1[(o - 0x40) >> 2];
     if (o >= 0x50 && o < 0x60) return _send2[(o - 0x50) >> 2];
-    switch (o) {
-      case 0x64:
-        return receive();
-      case 0x68:
-        return control;
-      case 0x6c:
-        return stat6c;
-      case 0x70:
-        return 0xf; // RECV2: the high nibble is always set
-      case 0x74:
-        return 0; // RECV3
-    }
-    return _regs[address] ?? 0;
+    return switch (o) {
+      0x64 => receive(),
+      0x68 => control,
+      0x6c => stat6c,
+      0x70 => 0xf, // RECV2: the high nibble is always set
+      0x74 => 0, // RECV3
+      _ => _regs[address] ?? 0,
+    };
   }
 
   void write(int address, int size, int value) {

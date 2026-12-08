@@ -209,23 +209,16 @@ class Dmac {
   int read(int address) {
     if (address == 0x1000f520) return enabler;
     if (address >= 0x1000e000) {
-      switch (address & 0xff) {
-        case 0x00:
-          return ctrl;
-        case 0x10:
-          return stat;
-        case 0x20:
-          return pcr;
-        case 0x30:
-          return sqwc;
-        case 0x40:
-          return rbsr;
-        case 0x50:
-          return rbor;
-        case 0x60:
-          return stadr;
-      }
-      return 0;
+      return switch (address & 0xff) {
+        0x00 => ctrl,
+        0x10 => stat,
+        0x20 => pcr,
+        0x30 => sqwc,
+        0x40 => rbsr,
+        0x50 => rbor,
+        0x60 => stadr,
+        _ => 0,
+      };
     }
     final ch = _channelOf(address);
     if (ch < 0) return 0;

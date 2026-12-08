@@ -58,16 +58,11 @@ class Joypad {
     if (_strobe) counter = 0;
   }
 
-  int read(int addr) {
-    switch (addr) {
-      case 0x4016:
-        return _read1();
-      case 0x4017:
-        return _read2();
-      default:
-        return 0x00;
-    }
-  }
+  int read(int addr) => switch (addr) {
+        0x4016 => _read1(),
+        0x4017 => _read2(),
+        _ => 0x00,
+      };
 
   // a standard pad reads 1 after its 8 buttons
   int _read1() {
