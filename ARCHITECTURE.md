@@ -15,7 +15,7 @@ Each package owns its domain and communicates through the interfaces below.
 | File picker | `packages/mp_bigfile_picker` | Platform file/directory selection and random reads | Flutter and platform APIs; no app/core dependencies |
 | App | `lib/` | GUI, storage, and package adapters | All packages |
 | Core tools | `packages/fnesemu_core/tool` | Headless runs, benchmarks, and CPU tests | Cores, `dart:io`, disc images, media decoders, GPU compute (`--gpu`); never the app |
-| App tools | `tool/*.dart` | Flutter-dependent tools (`controller_gui_bench.dart`) and audio output (`vgmplayer.dart`) | App dependencies; `vgmplayer.dart` imports core internals under `fnesemu_core/src/`, and `controller_gui_bench.dart` imports a core tool |
+| App tools | `tool/*.dart` | Audio output (`vgmplayer.dart`) | App dependencies; `vgmplayer.dart` imports core internals under `fnesemu_core/src/` |
 | GPU compute checks | `tool/gs_compute` | A separate Dart package (`gs_compute_check`) that compares the compute programs of the PS2 GS, DC CORE, PSP GE and N64 RDP with the software renderers | Cores, including internals under `src/` and the headless session of the core tools, `mp_compute`, disc images, media decoders; no Flutter |
 
 ## Package interfaces

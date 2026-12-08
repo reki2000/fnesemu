@@ -32,7 +32,7 @@ A positive budget lets the final block complete or take a precise exit, so adapt
 
 ## PS1
 
-PS1 enables recompilation by default. The RAM mapping mirrors 2MiB over the first 8MiB, and the bus and the JIT must agree on read and write ranges and on every alias used for code-page protection and invalidation. `packages/fnesemu_core/tool/ps_jit_bench.dart` compares the interpreter with the recompiler.
+PS1 enables recompilation by default. The RAM mapping mirrors 2MiB over the first 8MiB, and the bus and the JIT must agree on read and write ranges and on every alias used for code-page protection and invalidation.
 
 ## N64
 
@@ -54,7 +54,6 @@ The translation limit is 24 instructions, and the `inlineJumps` constructor para
 
 ### Tools and checks
 
-`tool/n64_jit_compare.dart` compares variants. Build it with `dart build cli` and retain its bundled native library. Pass a case JSON containing shared media and input arguments, plus `--warmup` and `--frames` to select the interval. Use `--cop1 --fpu` when comparing floating-point variants.
 
 Differential tests compare CPU, reference IR and compiled execution for full-width integer values, FPU layouts and control, finite and special operands, delay slots, traps, precise memory faults, host writes and aliases. ARM64 QEMU checks exercise float arithmetic, conversion and N64 translation with compiled availability asserted and skipped tests rejected.
 
@@ -72,7 +71,7 @@ The VU frontend (`vu_translator.dart`, adapter `vu_jit.dart`) compiles the micro
 
 Blocks keep the interpreter's timing model: each pair waits for the VF fields it reads and for Q or P, and the frontend drops a wait when the value was written four or more pairs earlier. A pending division or EFU result and the flag results are applied lazily, when an instruction reads them or they leave the pipeline. Floating point uses the exact decode, binary64 arithmetic and truncating encode of the EE frontend; MAX, MINI and CLIP compare the images as ordered integers. On a runtime with `vectors`, the FMAC operations, MAX, MINI, CLIP and MOVE work on the four fields at once with the v128 operations, as do ITOF, FTOI, LQ and an SQ of all four fields. A block holds at most 800 v128 values. Between blocks, the flag results of the last three pairs keep one context slot per pair age. A pair whose XGKICK or end bit takes effect after the next pair is compiled only together with that pair. EATANxy, EATANxz, ESIN, EATAN, EEXP and the upper opcodes 0x30 to 0x3b use the interpreter. The run stops at `maxPairs` as the interpreter does. `test/core/ps2/vu_jit_test.dart` runs random micro programs on reference IR, native code and the interpreter and compares the registers, flags, memory, cycles and XGKICKs.
 
-The adapter remembers a recent LW that returned without executing because its address was outside mapped main memory. On a later entry it rechecks the instruction and the effective address before going directly to the interpreter; a load that changes to a RAM address can still run natively. Reset clears the hint. The synthetic [PS2 JIT MMIO benchmark](../../fnesemu_core/tool/ps2_jit_mmio_bench.dart) measures repeated device reads and checks their side effects, guest clocks and results without requiring media.
+The adapter remembers a recent LW that returned without executing because its address was outside mapped main memory. On a later entry it rechecks the instruction and the effective address before going directly to the interpreter; a load that changes to a RAM address can still run natively. Reset clears the hint.
 
 ## SH-2 (SS and 32X)
 
@@ -84,7 +83,6 @@ The specialization mechanism is described in the [frontend guide](frontends.md#g
 
 SS uses a default 64-clock quantum. 32X alternates the CPUs in bounded 64-clock quanta clipped to the main CPU deadline, and quantum 1 selects instruction alternation with one-instruction compilation. Changing a quantum changes CPU and device interleaving and requires independent synchronization checks. The options are `--ss-slice-clocks` and `--32x-slice-clocks`.
 
-`sh2_slice_compare.dart --case FILE --warmup N --frames N [--out DIR]` compares the supported quantum and interpreter or JIT variants in one AOT process. The case JSON contains media and input arguments without mode or quantum options. `ss_slice_compare.dart` is a compatibility entry point. Output capture includes periodic PNGs and continuous audio.
 
 ### SS
 
@@ -104,10 +102,6 @@ SS uses a default 64-clock quantum. 32X alternates the CPUs in bounded 64-clock 
 - On-chip ticks follow each native batch or CPU instruction. Debugger steps still execute one instruction.
 - Interpreter and JIT instances can exchange checkpoints with the same CPU quantum.
 - Validate game progression, rendering and continuous audio when changing the quantum.
-
-## Synthetic benchmark
-
-`tool/sh2_jit_bench.dart` creates an in-memory SH-2 program and compares interpretation with native execution without external media. It checks CPU state, clocks and work RAM outside the timing. `tool/jit_compile_bench.dart` measures the compile path. Synthetic instruction throughput does not predict whole-core or GUI throughput.
 
 ## Frame comparison
 
