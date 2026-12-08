@@ -67,8 +67,7 @@ abstract class Mapper {
   /// Restores the state written by [saveState].
   void loadState(StateReader s) {
     s.section('nes-mapper');
-    final v = s.ints();
-    if (v.length != 3) throw const StateMismatch('mapper state layout');
+    final v = s.fields(3, 'mapper');
     fetchPhase = v[0];
     ppuCtl = v[1];
     ppuMask = v[2];

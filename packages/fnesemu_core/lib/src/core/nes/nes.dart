@@ -292,8 +292,7 @@ class Nes extends Core {
   void loadState(Uint8List state) {
     final s = StateReader(state, 'nes', _stateVersion, _stateMedia);
     s.section('nes');
-    final clocks = s.ints();
-    if (clocks.length != 2) throw const StateMismatch('nes state layout');
+    final clocks = s.fields(2, 'nes');
     final flipDiskHeld = s.boolean();
     cpu.loadState(s);
     bus.loadState(s);

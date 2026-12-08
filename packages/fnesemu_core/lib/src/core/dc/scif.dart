@@ -336,7 +336,6 @@ class DcScif {
   }
 
   void tickPeripheralClocks(int clocks) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     if (!clockEnabled) return;
     _startIfIdle();
     while (clocks > 0) {

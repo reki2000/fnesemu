@@ -193,8 +193,7 @@ class Ws extends Core {
   void _loadDirect(Uint8List state) {
     final s = StateReader(state, 'ws', _stateVersion, _stateMedia);
     s.section('ws');
-    final v = s.ints();
-    if (v.length != 4) throw const StateMismatch('ws core state layout');
+    final v = s.fields(4, 'ws core');
     _nextLineCycles = v[0];
     _soundCycles = v[1];
     frames = v[2];

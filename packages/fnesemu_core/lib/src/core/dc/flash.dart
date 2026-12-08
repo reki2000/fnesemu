@@ -308,7 +308,6 @@ class DcFlash {
   }
 
   void tickMasterClocks(int clocks) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     if (_programRemaining != 0) {
       if (clocks < _programRemaining) {
         _programRemaining -= clocks;

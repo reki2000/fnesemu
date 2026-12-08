@@ -11,8 +11,7 @@ class _Envelope {
   }
 
   void loadState(StateReader s) {
-    final v = s.ints();
-    if (v.length != 3) throw const StateMismatch('fds envelope state layout');
+    final v = s.fields(3, 'fds envelope');
     control = v[0];
     gain = v[1];
     timer = v[2];
@@ -84,8 +83,7 @@ class FdsAudio {
     s.bytesInto(modulation);
     _volume.loadState(s);
     _modGain.loadState(s);
-    final v = s.ints();
-    if (v.length != 7) throw const StateMismatch('fds audio state layout');
+    final v = s.fields(7, 'fds audio');
     _pitch = v[0];
     _modPitch = v[1];
     _wavePhase = v[2];

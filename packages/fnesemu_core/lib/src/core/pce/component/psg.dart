@@ -85,8 +85,7 @@ class Wave {
   /// Restores the state written by [saveState], replaying the noise draws so the generator continues the saved sequence.
   void loadState(StateReader s) {
     s.section('pce-psg-wave');
-    final v = s.ints();
-    if (v.length != 16) throw const StateMismatch('psg wave state layout');
+    final v = s.fields(16, 'psg wave');
     freq = v[0];
     freqOffset = v[1];
     counter = v[2];
@@ -247,8 +246,7 @@ class Psg {
   /// Restores the state written by [saveState].
   void loadState(StateReader s) {
     s.section('pce-psg');
-    final v = s.ints();
-    if (v.length != 7) throw const StateMismatch('psg state layout');
+    final v = s.fields(7, 'psg');
     cycle = v[0];
     ch = v[1];
     ampL = v[2];

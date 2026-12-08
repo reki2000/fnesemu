@@ -250,7 +250,6 @@ class DcSci {
   }
 
   void tickPeripheralClocks(int clocks) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     if (externalClock) return;
     _advance(clocks);
   }
@@ -258,7 +257,6 @@ class DcSci {
   /// Advances complete SCK input cycles (16 per asynchronous bit, one per synchronous bit).
   /// Receiver endpoints still inject already decoded frames independently.
   void tickExternalClocks(int clocks) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     if (!externalClock) return;
     _advance(clocks);
   }

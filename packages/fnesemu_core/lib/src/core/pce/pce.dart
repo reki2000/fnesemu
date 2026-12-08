@@ -263,8 +263,7 @@ class Pce extends Core {
   void loadState(Uint8List state) {
     final s = StateReader(state, 'pce', _stateVersion, _stateMedia);
     s.section('pce');
-    final clocks = s.ints();
-    if (clocks.length != 2) throw const StateMismatch('pce state layout');
+    final clocks = s.fields(2, 'pce');
     final vdc2Synced = s.boolean();
     cpu.loadState(s);
     bus.loadState(s);

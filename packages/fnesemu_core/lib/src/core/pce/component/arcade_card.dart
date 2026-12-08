@@ -51,15 +51,13 @@ class ArcadeCard {
   void loadState(StateReader s) {
     s.section('pce-arcade');
     for (final port in _ports) {
-      final v = s.ints();
-      if (v.length != 4) throw const StateMismatch('arcade port layout');
+      final v = s.fields(4, 'arcade port');
       port.base = v[0];
       port.offset = v[1];
       port.increment = v[2];
       port.control = v[3];
     }
-    final v = s.ints();
-    if (v.length != 3) throw const StateMismatch('arcade state layout');
+    final v = s.fields(3, 'arcade');
     _shiftData = v[0];
     _shiftAmount = v[1];
     _rotateAmount = v[2];

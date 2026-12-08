@@ -75,8 +75,7 @@ class Dsp1 {
   /// Restores the state written by [saveState].
   void loadState(StateReader s) {
     s.section('snes-dsp1');
-    final v = s.ints();
-    if (v.length != 8) throw const StateMismatch('snes dsp1 state layout');
+    final v = s.fields(8, 'snes dsp1');
     _state = v[0];
     _command = v[1];
     _lowByte = v[2];
@@ -94,8 +93,7 @@ class Dsp1 {
     _output = s.ints();
     for (final m in [_matrixA, _matrixB, _matrixC]) {
       for (final row in m) {
-        final r = s.ints();
-        if (r.length != 3) throw const StateMismatch('snes dsp1 state layout');
+        final r = s.fields(3, 'snes dsp1');
         row.setAll(0, r);
       }
     }

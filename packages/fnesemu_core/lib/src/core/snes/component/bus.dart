@@ -503,8 +503,7 @@ class Bus implements CpuBus {
     for (var i = 0; i < sramBytes.length; i++) {
       sramWrite(i, sramBytes[i]);
     }
-    final v = s.ints();
-    if (v.length != 7) throw const StateMismatch('snes bus state layout');
+    final v = s.fields(7, 'snes bus');
     _irqMode = v[0];
     _hTime = v[1];
     _vTime = v[2];

@@ -63,8 +63,7 @@ class Cx4 {
     s.section('snes-cx4');
     s.bytesInto(ram);
     s.bytesInto(_io);
-    final v = s.ints();
-    if (v.length != 12) throw const StateMismatch('snes cx4 state layout');
+    final v = s.fields(12, 'snes cx4');
     _a = v[0];
     _mh = v[1];
     _ml = v[2];
@@ -80,8 +79,7 @@ class Cx4 {
     _n = s.boolean();
     _z = s.boolean();
     _c = s.boolean();
-    final r = s.ints();
-    if (r.length != 16) throw const StateMismatch('snes cx4 state layout');
+    final r = s.fields(16, 'snes cx4');
     _r.setAll(0, r);
     _stack
       ..clear()

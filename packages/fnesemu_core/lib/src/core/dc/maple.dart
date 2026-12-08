@@ -522,7 +522,6 @@ class DcMaple {
   }
 
   void tickMasterClocks(int clocks) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     if (_busy && _remaining == 0) {
       _tickDevices(clocks);
       return;

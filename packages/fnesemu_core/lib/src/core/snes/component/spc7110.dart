@@ -487,8 +487,7 @@ class _Rtc4513 {
   void loadState(StateReader s) {
     s.section('snes-spc7110-rtc');
     s.bytesInto(_regs);
-    final v = s.ints();
-    if (v.length != 4) throw const StateMismatch('snes spc7110 state layout');
+    final v = s.fields(4, 'snes spc7110');
     _state = v[0];
     _index = v[1];
     _time = DateTime.fromMillisecondsSinceEpoch(v[2], isUtc: true);

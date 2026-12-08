@@ -52,9 +52,6 @@ class DcAicaDspAlu {
       bool latchY = false,
       bool latchFraction = false,
       bool latchAddress = false}) {
-    if (ySelect < 0 || ySelect > 3 || shift < 0 || shift > 3) {
-      throw ArgumentError('AICA DSP selector is outside its two-bit range');
-    }
     input = input.toSigned(24);
     temporary = temporary.toSigned(24);
     final x = xInput ? input : temporary;

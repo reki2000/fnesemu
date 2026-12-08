@@ -69,8 +69,7 @@ class MapperNamco163 extends Mapper {
     s.section('namco163');
     s.intsInto(_chrBank);
     s.intsInto(_prgBank);
-    final v = s.ints();
-    if (v.length != 3) throw const StateMismatch('namco163 state layout');
+    final v = s.fields(3, 'namco163');
     _prgBankMask = v[0];
     _irqCounter = v[1];
     _prevCycle = v[2];

@@ -155,8 +155,7 @@ class Arm7 extends Arm7Core {
 
   void loadState(StateReader s) {
     s.section('gba-cpu');
-    final v = s.ints();
-    if (v.length != 3) throw const StateMismatch('gba cpu state layout');
+    final v = s.fields(3, 'gba cpu');
     final flags = [for (var i = 0; i < 5; i++) s.boolean()];
     cycles = v[0];
     // v[1] and v[2] are the old pipeline's prefetched opcodes, which

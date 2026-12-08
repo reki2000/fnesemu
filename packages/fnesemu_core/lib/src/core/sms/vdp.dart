@@ -116,8 +116,7 @@ class Vdp {
     s.bytesInto(vram);
     s.bytesInto(cram);
     s.bytesInto(reg);
-    final v = s.ints();
-    if (v.length != 11) throw const StateMismatch('sms vdp state layout');
+    final v = s.fields(11, 'sms vdp');
     _addr = v[0];
     _code = v[1];
     _readBuffer = v[2];

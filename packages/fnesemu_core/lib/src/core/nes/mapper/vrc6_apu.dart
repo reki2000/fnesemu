@@ -52,8 +52,7 @@ class _PulseWave with _Wave {
 
   void loadState(StateReader s) {
     loadWaveState(s);
-    final v = s.ints();
-    if (v.length != 4) throw const StateMismatch('vrc6 pulse state layout');
+    final v = s.fields(4, 'vrc6 pulse');
     duty = v[0];
     volume = v[1];
     _timer = v[2];
@@ -102,8 +101,7 @@ class _SawToothWave with _Wave {
 
   void loadState(StateReader s) {
     loadWaveState(s);
-    final v = s.ints();
-    if (v.length != 4) throw const StateMismatch('vrc6 saw state layout');
+    final v = s.fields(4, 'vrc6 saw');
     accum = v[0];
     _timer = v[1];
     _count = v[2];

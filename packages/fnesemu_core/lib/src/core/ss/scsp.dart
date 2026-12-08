@@ -131,8 +131,7 @@ class Scsp {
     r.bytesInto(ram);
     r.intsInto(_regs);
     for (final s in _slots) {
-      final v = r.ints();
-      if (v.length != 5) throw const StateMismatch('scsp slot state layout');
+      final v = r.fields(5, 'scsp slot');
       s.pos = v[0];
       s.eg = v[1];
       s.egFrac = v[2];
@@ -143,8 +142,7 @@ class Scsp {
     }
     r.intsInto(_timer);
     r.intsInto(_timerSub);
-    final v = r.ints();
-    if (v.length != 2) throw const StateMismatch('scsp state layout');
+    final v = r.fields(2, 'scsp');
     _cpuClocks = v[0];
     _ringPtr = v[1];
     r.intsInto(_ring);

@@ -93,8 +93,7 @@ class MapperMMC1 extends Mapper {
   @override
   void loadMapperState(StateReader s) {
     s.section('mmc1');
-    final v = s.ints();
-    if (v.length != 11) throw const StateMismatch('mmc1 state layout');
+    final v = s.fields(11, 'mmc1');
     _shiftReg = v[0];
     _counter = v[1];
     _ramBank = v[2];

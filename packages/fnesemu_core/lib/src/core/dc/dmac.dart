@@ -298,7 +298,6 @@ class DcDmac {
   }
 
   void tickTransferUnits(int units) {
-    if (units < 0) throw ArgumentError.value(units, 'units');
     const priorities = [
       [0, 1, 2, 3],
       [0, 2, 3, 1],

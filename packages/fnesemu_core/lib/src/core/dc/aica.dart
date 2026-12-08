@@ -655,7 +655,6 @@ class DcAica {
   /// an ARM register access first brings the devices to its own time and
   /// then ends the span, since it may move the next event.
   void tickMasterClocks(int clocks) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     do {
       final event = clocksToDeviceEvent;
       final span = event == null || event >= clocks

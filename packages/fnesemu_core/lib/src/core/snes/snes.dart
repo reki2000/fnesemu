@@ -300,8 +300,7 @@ class Snes extends Core {
   void loadState(Uint8List state) {
     final s = StateReader(state, 'snes', _stateVersion, _stateMedia);
     s.section('snes');
-    final v = s.ints();
-    if (v.length != 5) throw const StateMismatch('snes state layout');
+    final v = s.fields(5, 'snes');
     final timerFired = s.boolean();
     cpu.loadState(s);
     bus.loadState(s);

@@ -138,8 +138,7 @@ class MapperMmc5 extends Mapper {
   @override
   void loadMapperState(StateReader s) {
     s.section('mmc5');
-    final v = s.ints();
-    if (v.length != 21) throw const StateMismatch('mmc5 state layout');
+    final v = s.fields(21, 'mmc5');
     _prgMode = v[0];
     _chrMode = v[1];
     _ramProtect1 = v[2];

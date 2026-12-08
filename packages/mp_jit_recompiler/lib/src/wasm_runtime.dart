@@ -125,7 +125,6 @@ final class _LinearMemory {
 
   /// Returns zeroed memory, aligned to the host page size.
   int allocate(int size) {
-    if (size < 0) throw ArgumentError.value(size, 'size');
     size = _round(size);
     for (var i = 0; i < _free.length; i++) {
       final (offset, free) = _free[i];

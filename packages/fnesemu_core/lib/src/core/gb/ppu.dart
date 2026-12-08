@@ -114,8 +114,7 @@ class Ppu {
 
   void loadState(StateReader s) {
     s.section('gb-ppu');
-    final v = s.ints();
-    if (v.length != 19) throw const StateMismatch('gb ppu state layout');
+    final v = s.fields(19, 'gb ppu');
     lcdc = v[0];
     stat = v[1];
     scy = v[2];

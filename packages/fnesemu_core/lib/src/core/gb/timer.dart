@@ -26,8 +26,7 @@ class Timer {
 
   void loadState(StateReader s) {
     s.section('gb-timer');
-    final v = s.ints();
-    if (v.length != 4) throw const StateMismatch('gb timer state layout');
+    final v = s.fields(4, 'gb timer');
     counter = v[0];
     tima = v[1];
     tma = v[2];

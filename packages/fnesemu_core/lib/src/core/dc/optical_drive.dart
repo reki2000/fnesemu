@@ -690,7 +690,6 @@ class DcOpticalDrive {
   }
 
   void tickMasterClocks(int clocks, {bool prepared = false}) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     if (clocks == 0) return;
     if (!prepared) prepare();
     if (_waitingSector) {

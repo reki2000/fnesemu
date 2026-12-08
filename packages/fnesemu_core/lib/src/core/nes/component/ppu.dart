@@ -74,8 +74,7 @@ class Ppu {
   /// Restores the state written by [saveState] into the existing buffers.
   void loadState(StateReader s) {
     s.section('nes-ppu');
-    final v = s.ints();
-    if (v.length != 12) throw const StateMismatch('ppu state layout');
+    final v = s.fields(12, 'ppu');
     ctl1 = v[0];
     ctl2 = v[1];
     status = v[2];

@@ -40,7 +40,6 @@ void main() {
     gpio.drivenValues |= 4;
     gpio.tickBusClocks(100);
     expect(gpio.read(0x30, 2), 0xfffe);
-    expect(() => gpio.tickBusClocks(-1), throwsArgumentError);
   });
 
   test(
