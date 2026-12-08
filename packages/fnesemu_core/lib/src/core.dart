@@ -89,6 +89,9 @@ class Core extends CoreDebug {
   /// [saveState].
   Future<void>? computeWait() => null;
 
+  String get computeWaitReason => 'compute';
+  Map<String, int> get computeStartupMetrics => const {};
+
   /// releases what the core holds outside the Dart heap; the core is not
   /// used afterwards
   void dispose() {}

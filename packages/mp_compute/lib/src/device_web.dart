@@ -9,6 +9,7 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
+import 'metrics.dart';
 import 'types.dart';
 
 @JS('navigator.gpu')
@@ -57,6 +58,12 @@ class _PipelineSet {
 
 class ComputeDevice {
   ComputeDevice._(this._device, this.name);
+
+  bool metricsEnabled = measureCompute;
+  final metrics = ComputeMetrics();
+
+  Map<String, int> takeMetrics() => metrics.take();
+  Map<String, int> get startupMetrics => metrics.startup;
 
   static ComputeDevice? _prepared;
   static String? _failure;
@@ -181,6 +188,8 @@ class ComputeDevice {
       paramStride, maxDispatches,
     ]);
     final cached = _pipelines[key];
+    metrics.startup = {};
+    final timer = metricsEnabled ? (Stopwatch()..start()) : null;
     final buffers = <JSObject>[];
     final entries = <JSAny>[], resources = <JSAny>[];
     var params = -1;
@@ -234,18 +243,24 @@ class ComputeDevice {
         }),
       );
     }
+    if (timer != null) metrics.startup['buffersUs'] = timer.elapsedMicroseconds;
     final groupLayout = cached?.layout ??
         _device.call<JSObject>('createBindGroupLayout', [
           _object({'entries': entries.toJS}),
         ]);
     final pipes = cached?.pipes ?? (() {
+      timer?.reset();
       final module = _device.call<JSObject>('createShaderModule', [
         _object({'code': wgsl.toJS}),
       ]);
+      if (timer != null) {
+        metrics.startup['shaderModuleUs'] = timer.elapsedMicroseconds;
+        timer.reset();
+      }
       final layout = _device.call<JSObject>('createPipelineLayout', [
         _object({'bindGroupLayouts': [groupLayout].toJS}),
       ]);
-      return [
+      final made = [
         for (final entry in entryPoints)
           _device.call<JSObject>('createComputePipeline', [
             _object({
@@ -254,6 +269,8 @@ class ComputeDevice {
             }),
           ]),
       ];
+      if (timer != null) metrics.startup['pipelineUs'] = timer.elapsedMicroseconds;
+      return made;
     })();
     final set = cached ?? _PipelineSet(groupLayout, pipes);
     if (cached == null) {
@@ -270,6 +287,8 @@ class ComputeDevice {
       params,
       group,
       pipes,
+      entryPoints,
+      metrics.startup,
       paramStride,
     );
     _device.call<JSPromise<JSObject?>>('popErrorScope').toDart.then((error) {
@@ -303,6 +322,8 @@ class ComputeProgram {
     this._params,
     this._group,
     this._pipes,
+    this._entries,
+    this._startup,
     this.paramStride,
   );
 
@@ -312,6 +333,9 @@ class ComputeProgram {
   final JSObject _group;
   final List<JSObject> _pipes;
   final int paramStride;
+  final List<String> _entries;
+  final Map<String, int> _startup;
+  bool _firstRun = true;
 
   /// the ranges of the last prefetch of each binding
   final _fetches = <int, _Fetch>{};
@@ -341,6 +365,7 @@ class ComputeProgram {
     _check();
     final data = Uint32List.sublistView(words, start, end ?? words.length);
     if (data.isEmpty) return;
+    if (device.metricsEnabled) device.metrics.transfer('upload', binding, data.lengthInBytes);
     _queue.call('writeBuffer', [_buffers[binding], byteOffset.toJS, data.toJS]);
   }
 
@@ -380,9 +405,22 @@ class ComputeProgram {
       pass.call('dispatchWorkgroups', [x.toJS, y.toJS, z.toJS]);
     }
     pass.call('end');
+    if (device.metricsEnabled) device.metrics.run(_entries, dispatches, count);
+    final first = device.metricsEnabled && _firstRun ? (Stopwatch()..start()) : null;
+    _firstRun = false;
     _queue.call('submit', [
       [commands.call<JSObject>('finish')].toJS,
     ]);
+    if (device.metricsEnabled) {
+      device.metrics.add('submits');
+      if (first != null) {
+        final startup = _startup;
+        _queue.call<JSPromise<JSAny?>>('onSubmittedWorkDone').toDart.then(
+          (_) => startup['firstDispatchUs'] = first.elapsedMicroseconds,
+          onError: (Object _) => 0,
+        );
+      }
+    }
   }
 
   /// Copies [bytes] at [byteOffset] of [binding] after the runs so far and
@@ -390,6 +428,7 @@ class ComputeProgram {
   /// A new prefetch of a binding drops the last range of that binding.
   void prefetch(int binding, int byteOffset, int bytes) {
     _check();
+    final timer = device.metricsEnabled ? (Stopwatch()..start()) : null;
     _release(binding);
     final size = (bytes + 3) & ~3;
     final JSObject buffer;
@@ -414,13 +453,20 @@ class ComputeProgram {
     _queue.call('submit', [
       [commands.call<JSObject>('finish')].toJS,
     ]);
+    if (device.metricsEnabled) {
+      device.metrics.add('submits');
+      device.metrics.transfer('readback', binding, size);
+    }
     final fetch =
         _fetches[binding] = _Fetch(byteOffset, bytes, size, buffer, capacity);
     fetch.future = buffer
         .call<JSPromise<JSAny?>>('mapAsync', [_read.toJS, 0.toJS, size.toJS])
         .toDart
         .then(
-          (_) => fetch.settled = true,
+          (_) {
+            fetch.settled = true;
+            if (timer != null) device.metrics.add('prefetchMapUs', timer.elapsedMicroseconds);
+          },
           onError: (Object e) {
             fetch
               ..error = '$e'
@@ -459,11 +505,13 @@ class ComputeProgram {
       throw ComputeException('read before the prefetch has come');
     }
     if (fetch.error case final error?) throw ComputeException(error);
+    final timer = device.metricsEnabled ? (Stopwatch()..start()) : null;
     final range = fetch.buffer.call<JSArrayBuffer>('getMappedRange', [
       0.toJS,
       fetch.size.toJS,
     ]);
     target.setRange(0, target.length, range.toDart.asUint32List(start, target.length));
+    if (timer != null) device.metrics.add('mappedCopyUs', timer.elapsedMicroseconds);
     _fetches.remove(binding);
     fetch.buffer.call('unmap');
     final prev = _staging[binding];
@@ -479,6 +527,7 @@ class ComputeProgram {
   }
 
   void dispose() {
+    if (identical(device.metrics.startup, _startup)) device.metrics.startup = {};
     for (final binding in [..._fetches.keys]) {
       _release(binding);
     }

@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
+import '../../benchmark_metrics.dart';
 import '../../cdrom_drive.dart';
 import '../../compute_sink.dart';
 import '../../core.dart';
@@ -490,6 +491,8 @@ class Dc extends Core {
       final duration =
           bus.cpg.stabilizing ? bus.cpg.stabilizationClocks : bus.cpg.cpuPeriod;
       try {
+        // single steps are not timed: a timer per instruction would cost
+        // more than the instruction
         cpu.step();
       } on DcUnsupported catch (error) {
         stopReason = error.toString();
@@ -564,8 +567,10 @@ class Dc extends Core {
     final previousLines = bus.gpu.spg.completedLines;
     final wasVideoRunning = bus.gpu.spg.running;
     final previousArmInstructions = bus.aica.executedInstructions;
-    final steps = cpu
-        .runCompiled((_batchDeadline - _batchedClocks + period - 1) ~/ period);
+    final budget = (_batchDeadline - _batchedClocks + period - 1) ~/ period;
+    final metrics = RenderMetrics.active;
+    final steps = metrics == null ? cpu.runCompiled(budget) :
+        metrics.measure('mainCpu', () => cpu.runCompiled(budget));
     if (steps == 0) return null;
     final elapsed = steps * period;
     _clocks += elapsed;
@@ -671,6 +676,14 @@ class Dc extends Core {
     }
     return _executionResult(elapsed, flags)..linesLeft = linesLeft;
   }
+
+  @override
+  Map<String, int> get computeStartupMetrics => {
+    if (bus.gpu.render.compute?.hostAllocationUs case final us?) 'hostAllocationUs': us,
+  };
+
+  @override
+  String get computeWaitReason => bus.gpu.render.waitRequested ? 'memoryAccess' : 'display';
 
   @override
   Future<void>? computeWait() => bus.gpu.render.computeWait;

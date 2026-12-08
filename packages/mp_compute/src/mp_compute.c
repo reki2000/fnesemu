@@ -24,7 +24,9 @@
 #include <stdlib.h>
 #include <string.h>
 #if !defined(_WIN32)
+#include <stdatomic.h>
 #include <pthread.h>
+#include <time.h>
 #endif
 
 #include "webgpu/webgpu.h"
@@ -79,6 +81,52 @@ typedef pthread_t MpcThread;
 // the bytes that a queued call counts for at least
 #define ITEM_COST 4096ull
 
+// Frame counters are sampled without draining the worker. Worker events belong
+// to the interval in which they are observed. Startup observations persist.
+enum { SUBMITS, QUEUE_US, MAP_US, COPY_US, COPY_CALLS, COPY_BYTES = COPY_CALLS + MPC_MAX_BINDINGS,
+       MODULE_US = COPY_BYTES + MPC_MAX_BINDINGS, BUFFERS_US, PIPELINE_US, POLL_US, CALLER_QUEUE_US, METRIC_COUNT };
+
+static uint64_t micros(void) {
+#if defined(_WIN32)
+  LARGE_INTEGER counter, frequency;
+  QueryPerformanceFrequency(&frequency);
+  QueryPerformanceCounter(&counter);
+  return counter.QuadPart / frequency.QuadPart * 1000000ull +
+         counter.QuadPart % frequency.QuadPart * 1000000ull / frequency.QuadPart;
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+#endif
+}
+
+// Owned by the device and, after registration, its completion callback.
+typedef struct FirstRun {
+  MpcMutex mu;
+  int owners;
+  uint64_t start, elapsed;
+} FirstRun;
+
+static void release_first(FirstRun *f) {
+  if (!f) return;
+  MUTEX_LOCK(&f->mu);
+  int last = --f->owners == 0;
+  MUTEX_UNLOCK(&f->mu);
+  if (last) {
+    MUTEX_DESTROY(&f->mu);
+    free(f);
+  }
+}
+
+static void first_done(WGPUQueueWorkDoneStatus status, WGPUStringView message,
+                       void *userdata1, void *userdata2) {
+  FirstRun *f = userdata1;
+  MUTEX_LOCK(&f->mu);
+  if (status == WGPUQueueWorkDoneStatus_Success) f->elapsed = micros() - f->start;
+  MUTEX_UNLOCK(&f->mu);
+  release_first(f);
+}
+
 typedef struct MpcProgram MpcProgram;
 
 // Memory for the input of a queued call; the data follows the header.
@@ -97,7 +145,7 @@ typedef struct Item {
   uint32_t binding, count;
   uint64_t offset, bytes;
   // the bytes of input that the item holds in the queue
-  uint64_t held;
+  uint64_t held, enqueuedUs;
   // the number of the call, in the order of the queue
   uint64_t seq;
   Block *data, *params;
@@ -112,6 +160,7 @@ typedef struct ReadRequest {
   // the number of the last call that the read follows
   uint64_t after;
   int status, done;
+  uint64_t requestedUs;
 } ReadRequest;
 
 // Immutable pipelines and their explicit layout, retained until eviction or
@@ -132,6 +181,13 @@ typedef struct MpcDevice {
   WGPUDevice device;
   WGPUQueue queue;
   int profile;
+#if defined(_WIN32)
+  LONG metrics;
+#else
+  atomic_int metrics;
+#endif
+  uint64_t values[METRIC_COUNT];
+  FirstRun *first;
   // The first error, which stays. Written under [mu] before the first byte.
   char error[1024];
   // the queue of the worker and what it shares with the callers
@@ -150,7 +206,44 @@ typedef struct MpcDevice {
   uint32_t pipelineSets, pipelineCompilations;
 } MpcDevice;
 
+static void add_metric(MpcDevice *d, int slot, uint64_t n) {
+  MUTEX_LOCK(&d->mu);
+  d->values[slot] += n;
+  MUTEX_UNLOCK(&d->mu);
+}
+
+static int metrics_enabled(MpcDevice *d) {
+#if defined(_WIN32)
+  return InterlockedCompareExchange(&d->metrics, 0, 0);
+#else
+  return atomic_load_explicit(&d->metrics, memory_order_relaxed);
+#endif
+}
+
+EXPORT void mpc_set_metrics(MpcDevice *d, int32_t enabled) {
+#if defined(_WIN32)
+  InterlockedExchange(&d->metrics, enabled);
+#else
+  atomic_store_explicit(&d->metrics, enabled, memory_order_relaxed);
+#endif
+}
+
+EXPORT void mpc_take_metrics(MpcDevice *d, uint64_t *out) {
+  MUTEX_LOCK(&d->mu);
+  memcpy(out, d->values, sizeof d->values);
+  memset(d->values, 0, MODULE_US * sizeof *out);
+  d->values[CALLER_QUEUE_US] = 0;
+  MUTEX_UNLOCK(&d->mu);
+  out[METRIC_COUNT] = 0;
+  if (d->first) {
+    MUTEX_LOCK(&d->first->mu);
+    out[METRIC_COUNT] = d->first->elapsed;
+    MUTEX_UNLOCK(&d->first->mu);
+  }
+}
+
 struct MpcProgram {
+  FirstRun *first;
   MpcDevice *d;
   uint32_t entryCount, bindingCount, paramBinding, paramStride, maxDispatches;
   char *names[MPC_MAX_ENTRIES];
@@ -503,6 +596,12 @@ static void run_item(MpcDevice *d, Item *it) {
   }
 }
 
+static void copy_mapped(MpcDevice *d, void *target, const void *src, uint64_t bytes) {
+  uint64_t mark = metrics_enabled(d) ? micros() : 0;
+  memcpy(target, src, bytes);
+  if (mark) add_metric(d, COPY_US, micros() - mark);
+}
+
 static int do_read(MpcProgram *p, uint32_t binding, uint64_t offset,
                    void *target, uint64_t bytes);
 
@@ -512,6 +611,7 @@ static void worker_loop(MpcDevice *d) {
     ReadRequest *rq = d->request;
     if (rq && d->completed >= rq->after) {
       // the read goes before the calls that were queued after its prefetch
+      if (rq->requestedUs) d->values[CALLER_QUEUE_US] += micros() - rq->requestedUs;
       d->request = NULL;
       d->busy = 1;
       MUTEX_UNLOCK(&d->mu);
@@ -530,6 +630,7 @@ static void worker_loop(MpcDevice *d) {
       if (!d->head) d->tail = NULL;
       d->busy = 1;
       MUTEX_UNLOCK(&d->mu);
+      if (it->enqueuedUs) add_metric(d, QUEUE_US, micros() - it->enqueuedUs);
       run_item(d, it);
       block_put(d, it->data);
       block_put(d, it->params);
@@ -572,7 +673,9 @@ static void start_worker(MpcDevice *d) {
 static void drain(MpcDevice *d) {
   if (!d->started) return;
   MUTEX_LOCK(&d->mu);
+  uint64_t mark = metrics_enabled(d) && (d->head || d->busy) ? micros() : 0;
   while (d->head || d->busy) COND_WAIT(&d->done, &d->mu);
+  if (mark) d->values[CALLER_QUEUE_US] += micros() - mark;
   MUTEX_UNLOCK(&d->mu);
 }
 
@@ -580,10 +683,13 @@ static void drain(MpcDevice *d) {
 // input is queued. Takes over the blocks of [it] and frees them on failure.
 static void enqueue(MpcDevice *d, Item *it) {
   MUTEX_LOCK(&d->mu);
+  uint64_t mark = metrics_enabled(d) && d->queued > QUEUE_LIMIT ? micros() : 0;
   while (d->queued > QUEUE_LIMIT && (d->head || d->busy)) {
     COND_WAIT(&d->done, &d->mu);
   }
+  if (mark) d->values[CALLER_QUEUE_US] += micros() - mark;
   d->queued += it->held;
+  if (metrics_enabled(d)) it->enqueuedUs = micros();
   it->seq = ++d->seq;
   if (d->tail) {
     d->tail->next = it;
@@ -632,6 +738,9 @@ EXPORT MpcDevice *mpc_device_open(const char *name, uint32_t backends,
                                   char *info, int32_t infoLength) {
   MpcDevice *d = calloc(1, sizeof *d);
   if (!d) return NULL;
+#if !defined(_WIN32)
+  atomic_init(&d->metrics, 0);
+#endif
   MUTEX_INIT(&d->mu);
   COND_INIT(&d->work);
   COND_INIT(&d->done);
@@ -804,9 +913,22 @@ EXPORT MpcProgram *mpc_program_create(MpcDevice *d, const char *wgsl,
   src.code = sv(wgsl);
   WGPUShaderModuleDescriptor sd = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
   sd.nextInChain = &src.chain;
+  release_first(d->first);
+  d->first = NULL;
+  memset(&d->values[MODULE_US], 0, (POLL_US - MODULE_US + 1) * sizeof(uint64_t));
+  if (metrics_enabled(d)) {
+    d->first = calloc(1, sizeof *d->first);
+    if (d->first) {
+      MUTEX_INIT(&d->first->mu);
+      p->first = d->first;
+      d->first->owners = 2;
+    }
+  }
+  uint64_t mark = metrics_enabled(d) ? micros() : 0;
   WGPUShaderModule module = cached ? NULL :
       wgpuDeviceCreateShaderModule(d->device, &sd);
 
+  if (metrics_enabled(d)) { d->values[MODULE_US] = micros() - mark; mark = micros(); }
   WGPUBindGroupLayoutEntry le[MPC_MAX_BINDINGS];
   WGPUBindGroupEntry ge[MPC_MAX_BINDINGS];
   const WGPUBufferUsage storage = WGPUBufferUsage_Storage |
@@ -839,6 +961,7 @@ EXPORT MpcProgram *mpc_program_create(MpcDevice *d, const char *wgsl,
     le[i] = l;
     ge[i] = g;
   }
+  if (metrics_enabled(d)) d->values[BUFFERS_US] = micros() - mark;
   WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
   ld.entryCount = bindingCount;
   ld.entries = le;
@@ -850,6 +973,7 @@ EXPORT MpcProgram *mpc_program_create(MpcDevice *d, const char *wgsl,
   pd.bindGroupLayouts = &layout;
   WGPUPipelineLayout pipelineLayout =
       cached ? NULL : wgpuDeviceCreatePipelineLayout(d->device, &pd);
+  if (metrics_enabled(d)) mark = micros();
   for (uint32_t i = 0; i < entryCount; i++) {
     p->names[i] = strdup(entries[i]);
     WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
@@ -864,6 +988,7 @@ EXPORT MpcProgram *mpc_program_create(MpcDevice *d, const char *wgsl,
       d->pipelineCompilations++;
     }
   }
+  if (metrics_enabled(d)) d->values[PIPELINE_US] = micros() - mark;
   WGPUBindGroupDescriptor gd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
   gd.layout = layout;
   gd.entryCount = bindingCount;
@@ -882,7 +1007,9 @@ EXPORT MpcProgram *mpc_program_create(MpcDevice *d, const char *wgsl,
     p->profileRead = buffer(d, PROFILE_DISPATCHES * 16,
                             WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
   }
+  if (metrics_enabled(d)) mark = micros();
   poll_device(d, 1, NULL, NULL, NULL);
+  if (metrics_enabled(d)) d->values[POLL_US] = micros() - mark;
   if (!cached && !has_error(d)) keep_pipelines(p, wgsl, kinds, sizes, layout);
   wgpuBindGroupLayoutRelease(layout);
   if (has_error(d)) {
@@ -1004,7 +1131,21 @@ static int do_run(MpcProgram *p, const uint32_t *dispatches, uint32_t count,
                                          0, timed * 16ull);
   }
   WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, NULL);
+  FirstRun *f = p->first;
+  int first = f && !f->start;
+  if (first) {
+    f->start = micros();
+    f->owners++;
+  }
   wgpuQueueSubmit(d->queue, 1, &cmd);
+  if (metrics_enabled(d)) add_metric(d, SUBMITS, 1);
+  if (first) {
+    WGPUQueueWorkDoneCallbackInfo cb = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+    cb.mode = WGPUCallbackMode_AllowProcessEvents;
+    cb.callback = first_done;
+    cb.userdata1 = f;
+    wgpuQueueOnSubmittedWorkDone(d->queue, cb);
+  }
   wgpuCommandBufferRelease(cmd);
   wgpuComputePassEncoderRelease(pass);
   wgpuCommandEncoderRelease(enc);
@@ -1065,6 +1206,13 @@ static WGPUSubmissionIndex copy_to_readback(MpcProgram *p, uint32_t binding,
   wgpuCommandEncoderCopyBufferToBuffer(enc, p->buffers[binding], offset,
                                        p->readback, 0, bytes);
   WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, NULL);
+  if (metrics_enabled(d)) {
+    MUTEX_LOCK(&d->mu);
+    d->values[SUBMITS]++;
+    d->values[COPY_CALLS + binding]++;
+    d->values[COPY_BYTES + binding] += bytes;
+    MUTEX_UNLOCK(&d->mu);
+  }
   WGPUSubmissionIndex index = wgpuQueueSubmitForIndex(d->queue, 1, &cmd);
   wgpuCommandBufferRelease(cmd);
   wgpuCommandEncoderRelease(enc);
@@ -1075,6 +1223,7 @@ static WGPUSubmissionIndex copy_to_readback(MpcProgram *p, uint32_t binding,
 // mpc_read, or unmaps it.
 static int settle_prefetch(MpcProgram *p) {
   MpcDevice *d = p->d;
+  uint64_t mark = metrics_enabled(d) ? micros() : 0;
   int emptyPolls = 0, seen = 0;
   // a mapping that is done, or that only waits for its events, must not
   // wait for the work that was submitted after the prefetch
@@ -1096,6 +1245,7 @@ static int settle_prefetch(MpcProgram *p) {
       break;
     }
   }
+  if (mark) add_metric(d, MAP_US, micros() - mark);
   p->prefetched = 0;
   return has_error(d) ? 2 : 0;
 }
@@ -1181,7 +1331,7 @@ static int do_read(MpcProgram *p, uint32_t binding, uint64_t offset,
         if (!has_error(d)) set_error(d, "unmapped buffer");
         return 2;
       }
-      memcpy(target, src, bytes);
+      copy_mapped(d, target, src, bytes);
       wgpuBufferUnmap(p->readback);
       return 0;
     }
@@ -1194,13 +1344,16 @@ static int do_read(MpcProgram *p, uint32_t binding, uint64_t offset,
     return 2;
   }
   copy_to_readback(p, binding, offset, bytes);
-  if (map_read(d, p->readback, bytes)) return 2;
+  uint64_t mark = metrics_enabled(d) ? micros() : 0;
+  int status = map_read(d, p->readback, bytes);
+  if (mark) add_metric(d, MAP_US, micros() - mark);
+  if (status) return 2;
   const void *src = wgpuBufferGetConstMappedRange(p->readback, 0, bytes);
   if (!src) {
     if (!has_error(d)) set_error(d, "unmapped buffer");
     return 2;
   }
-  memcpy(target, src, bytes);
+  copy_mapped(d, target, src, bytes);
   wgpuBufferUnmap(p->readback);
   return 0;
 }
@@ -1218,7 +1371,7 @@ EXPORT int32_t mpc_read(MpcProgram *p, uint32_t binding, uint64_t offset,
   if (d->started && bytes && p->queuedPrefetch &&
       p->queuedBinding == binding && p->queuedOffset == offset &&
       p->queuedBytes == bytes) {
-    ReadRequest rq = {p, binding, offset, bytes, target, p->queuedSeq, 0, 0};
+    ReadRequest rq = {p, binding, offset, bytes, target, p->queuedSeq, 0, 0, metrics_enabled(d) ? micros() : 0};
     p->queuedPrefetch = 0;
     MUTEX_LOCK(&d->mu);
     d->request = &rq;
@@ -1249,6 +1402,12 @@ EXPORT void mpc_program_destroy(MpcProgram *p) {
   if (p->queries) wgpuQuerySetRelease(p->queries);
   if (p->resolved) wgpuBufferRelease(p->resolved);
   if (p->profileRead) wgpuBufferRelease(p->profileRead);
+  if (p->first && p->d->first == p->first) {
+    release_first(p->d->first);
+    p->d->first = NULL;
+    memset(&p->d->values[MODULE_US], 0, (POLL_US - MODULE_US + 1) * sizeof(uint64_t));
+  }
+  release_first(p->first);
   free(p);
 }
 
@@ -1273,6 +1432,7 @@ EXPORT void mpc_device_close(MpcDevice *d) {
     free(b);
   }
 
+  release_first(d->first);
   while (d->pipelines) {
     PipelineSet *set = d->pipelines;
     d->pipelines = set->next;

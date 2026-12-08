@@ -212,6 +212,7 @@ class BenchResult {
                   .toStringAsFixed(2)),
           'coreFps': double.parse(t.coreFps.toStringAsFixed(1)),
           'frames': t.frames,
+          if (t.metrics case final metrics?) 'gpuMetrics': metrics,
         },
         if (error != null) 'error': error,
         'target': scene.target,

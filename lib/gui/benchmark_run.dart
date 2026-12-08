@@ -28,6 +28,20 @@ class _BenchmarkRun {
   }
 
   Future<List<BenchResult>> run(List<BenchScene> scenes) async {
+    final measured = const bool.fromEnvironment('GPU_METRICS') ||
+        Uri.base.queryParameters.containsKey('bench');
+    final sink = _controller.computeSink;
+    final source = sink is ComputeMetricsSource ? sink as ComputeMetricsSource : null;
+    final previous = source?.metricsEnabled;
+    if (measured) source?.metricsEnabled = true;
+    try {
+      return await _runScenes(scenes, measured);
+    } finally {
+      if (measured && previous != null) source!.metricsEnabled = previous;
+    }
+  }
+
+  Future<List<BenchResult>> _runScenes(List<BenchScene> scenes, bool measured) async {
     final results = <BenchResult>[];
     for (final (i, scene) in scenes.indexed) {
       if (_cancelled) {
@@ -37,7 +51,7 @@ class _BenchmarkRun {
       final label = '${i + 1}/${scenes.length} ${scene.name}';
       onStatus('$label: loading');
       try {
-        results.add(await _scene(scene, label));
+        results.add(await _scene(scene, label, measured));
       } catch (e, st) {
         _log.errorc(() => 'benchmark ${scene.name}: $e\n$st');
         results.add(BenchResult(scene, error: '$e'));
@@ -46,7 +60,7 @@ class _BenchmarkRun {
     return results;
   }
 
-  Future<BenchResult> _scene(BenchScene scene, String label) async {
+  Future<BenchResult> _scene(BenchScene scene, String label, bool measured) async {
     final system = CoreFactory.systemOrNull(scene.core);
     if (system == null) return BenchResult(scene, error: 'unknown core');
     final clock = Stopwatch()..start();
@@ -81,6 +95,7 @@ class _BenchmarkRun {
     final timing = await _controller.benchmark(
         warmup: scene.warmup,
         measure: scene.measure,
+        collectMetrics: measured,
         input: scene.input,
         onProgress: (frames) {
           if (frames % 10 == 0) onStatus('$label: $frames/${scene.measure}');

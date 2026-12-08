@@ -625,6 +625,9 @@ class Ps2 extends Core {
     ..linesLeft = linesLeft;
 
   @override
+  String get computeWaitReason => io.gs.syncRequested ? 'localTransfer' : 'display';
+
+  @override
   Future<void>? computeWait() => io.gs.computeWait();
 
   void _updateInterruptLines() {

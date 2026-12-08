@@ -121,3 +121,9 @@ Pointer<T> malloc<T extends NativeType>(int bytes) {
   if (p == nullptr) throw StateError('out of native memory');
   return p.cast<T>();
 }
+
+@Native<Void Function(Pointer<MpcDevice>, Pointer<Uint64>)>()
+external void mpc_take_metrics(Pointer<MpcDevice> device, Pointer<Uint64> values);
+
+@Native<Void Function(Pointer<MpcDevice>, Int32)>()
+external void mpc_set_metrics(Pointer<MpcDevice> device, int enabled);

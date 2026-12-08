@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../benchmark_metrics.dart';
 import '../../cdrom_drive.dart';
 import '../../state.dart';
 import '../../util/int.dart';
@@ -608,6 +609,12 @@ class DcBus {
   void tickCpuClocks(int clocks) => tickMasterClocks(clocks * cpg.cpuPeriod);
 
   void tickMasterClocks(int clocks) {
+    final metrics = RenderMetrics.active;
+    if (metrics == null) return _tickDevicesMeasured(clocks);
+    return metrics.measure('devices', () => _tickDevicesMeasured(clocks));
+  }
+
+  void _tickDevicesMeasured(int clocks) {
     if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     deviceEpoch++;
     while (clocks > 0) {

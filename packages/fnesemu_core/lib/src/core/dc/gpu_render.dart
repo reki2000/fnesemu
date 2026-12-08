@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../benchmark_metrics.dart';
 import '../../state.dart';
 import '../../util/uint32list.dart';
 import 'dc_compute.dart';
@@ -701,10 +702,20 @@ class DcGpuRender {
         !identical(computing, compute)) {
       computing = _computing = null;
     }
+    if (_x < 0) {
+      RenderMetrics.active?.count(computing == null ? 'softwareRenders' : 'computeRenders');
+    }
     var writes = control & 0x10000000 == 0;
     if (computing != null) {
       if (_computeIndex < 0) {
-        _recordRender(computing);
+        final metrics = RenderMetrics.active;
+        if (metrics == null) {
+          _recordRender(computing);
+        } else {
+          final program = computing;
+          metrics.measure('recordRender', () => _recordRender(program));
+        }
+        computing.submit();
         _deferRender(computing);
       }
       final index = _computeIndex++;
@@ -3654,6 +3665,21 @@ class DcGpuRender {
       : read(offset);
 
   void _writeTile(int originX, int originY,
+      {int? scaledFirst,
+      int? scaledEnd,
+      Uint32List? pixels,
+      int pixelBase = 0}) {
+    final metrics = RenderMetrics.active;
+    if (metrics == null) {
+      return _writeTilePixels(originX, originY, scaledFirst: scaledFirst,
+          scaledEnd: scaledEnd, pixels: pixels, pixelBase: pixelBase);
+    }
+    return metrics.measure('writeTile', () => _writeTilePixels(originX, originY,
+        scaledFirst: scaledFirst, scaledEnd: scaledEnd, pixels: pixels,
+        pixelBase: pixelBase));
+  }
+
+  void _writeTilePixels(int originX, int originY,
       {int? scaledFirst,
       int? scaledEnd,
       Uint32List? pixels,

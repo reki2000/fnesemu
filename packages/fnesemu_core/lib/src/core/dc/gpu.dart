@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../benchmark_metrics.dart';
 import '../../state.dart';
 import '../../types.dart';
 import '../../util/int.dart';
@@ -288,6 +289,13 @@ class DcGpu {
   ImageBuffer get presentedImage => _presented;
 
   void _finishField(bool field2) {
+    final metrics = RenderMetrics.active;
+    if (metrics == null) return _presentField(field2);
+    return metrics.measure('scanout', () => _presentField(field2));
+  }
+
+  void _presentField(bool field2) {
+    RenderMetrics.active?.count(_scanSkipped ? 'repeatedFields' : 'presentedFields');
     if (_scanSkipped) {
       _scanSkipped = false;
       _scanning = null;
@@ -552,6 +560,12 @@ class DcGpu {
 
   @pragma('vm:unsafe:no-bounds-checks')
   void _scanLine(int line, bool field2) {
+    final metrics = RenderMetrics.active;
+    if (metrics == null) return _scanRow(line, field2);
+    return metrics.measure('scanout', () => _scanRow(line, field2));
+  }
+
+  void _scanRow(int line, bool field2) {
     if (_readControl & 1 == 0 && _scanning == null) return;
     final second = _selectSecond(field2);
     final firstLine = (second ? _startY >> 16 : _startY) & 1023;

@@ -74,3 +74,11 @@ abstract interface class ComputeSink {
       String wgsl, List<String> entryPoints, List<ComputeBinding> bindings,
       {required int paramStride, required int maxDispatches});
 }
+
+/// Optional diagnostics supplied by a measured compute backend.
+abstract interface class ComputeMetricsSource {
+  bool get metricsEnabled;
+  set metricsEnabled(bool value);
+  Map<String, int> takeMetrics();
+  Map<String, int> get startupMetrics;
+}

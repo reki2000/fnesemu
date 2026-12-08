@@ -321,6 +321,10 @@ class N64 extends Core {
   set computeSink(ComputeSink? sink) => graphics.computeSink = sink;
 
   @override
+  String get computeWaitReason => graphics.hasPendingStream ? 'commandStream' :
+      graphics.waitRequested ? 'memoryAccess' : 'scanout';
+
+  @override
   Future<void>? computeWait() => graphics.computeWait;
 
   static const _stateVersion = 4;
