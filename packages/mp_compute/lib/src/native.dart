@@ -122,5 +122,5 @@ Pointer<T> malloc<T extends NativeType>(int bytes) {
 @Native<Void Function(Pointer<MpcDevice>, Pointer<Uint64>)>()
 external void mpc_take_metrics(Pointer<MpcDevice> device, Pointer<Uint64> values);
 
-@Native<Void Function(Pointer<MpcDevice>)>()
-external void mpc_enable_metrics(Pointer<MpcDevice> device);
+@Native<Void Function(Pointer<MpcDevice>, Int32)>()
+external void mpc_set_metrics(Pointer<MpcDevice> device, int enabled);

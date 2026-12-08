@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-/// Optional diagnostics, compiled out of normal builds.
+/// Default for callers that do not select diagnostics at runtime.
 const measureCompute = bool.fromEnvironment('GPU_METRICS');
 
 class ComputeMetrics {

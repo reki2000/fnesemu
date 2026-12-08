@@ -52,6 +52,7 @@ String _message(JSAny? error) {
 class ComputeDevice {
   ComputeDevice._(this._device, this.name);
 
+  bool metricsEnabled = measureCompute;
   final metrics = ComputeMetrics();
 
   Map<String, int> takeMetrics() => metrics.take();
@@ -169,12 +170,12 @@ class ComputeDevice {
   }) {
     _check();
     _device.call('pushErrorScope', ['validation'.toJS]);
-    final timer = measureCompute ? (Stopwatch()..start()) : null;
+    final timer = metricsEnabled ? (Stopwatch()..start()) : null;
     final module = _device.call<JSObject>('createShaderModule', [
       _object({'code': wgsl.toJS}),
     ]);
+    metrics.startup = {};
     if (timer != null) {
-      metrics.startup = {};
       metrics.startup['shaderModuleUs'] = timer.elapsedMicroseconds;
       timer.reset();
     }
@@ -261,6 +262,7 @@ class ComputeDevice {
       group,
       pipes,
       entryPoints,
+      metrics.startup,
       paramStride,
     );
     _device.call<JSPromise<JSObject?>>('popErrorScope').toDart.then((error) {
@@ -292,6 +294,7 @@ class ComputeProgram {
     this._group,
     this._pipes,
     this._entries,
+    this._startup,
     this.paramStride,
   );
 
@@ -302,6 +305,7 @@ class ComputeProgram {
   final List<JSObject> _pipes;
   final int paramStride;
   final List<String> _entries;
+  final Map<String, int> _startup;
   bool _firstRun = true;
 
   /// the ranges of the last prefetch of each binding
@@ -332,7 +336,7 @@ class ComputeProgram {
     _check();
     final data = Uint32List.sublistView(words, start, end ?? words.length);
     if (data.isEmpty) return;
-    if (measureCompute) device.metrics.transfer('upload', binding, data.lengthInBytes);
+    if (device.metricsEnabled) device.metrics.transfer('upload', binding, data.lengthInBytes);
     _queue.call('writeBuffer', [_buffers[binding], byteOffset.toJS, data.toJS]);
   }
 
@@ -372,16 +376,16 @@ class ComputeProgram {
       pass.call('dispatchWorkgroups', [x.toJS, y.toJS, z.toJS]);
     }
     pass.call('end');
-    if (measureCompute) device.metrics.run(_entries, dispatches, count);
-    final first = measureCompute && _firstRun ? (Stopwatch()..start()) : null;
+    if (device.metricsEnabled) device.metrics.run(_entries, dispatches, count);
+    final first = device.metricsEnabled && _firstRun ? (Stopwatch()..start()) : null;
+    _firstRun = false;
     _queue.call('submit', [
       [commands.call<JSObject>('finish')].toJS,
     ]);
-    if (measureCompute) {
+    if (device.metricsEnabled) {
       device.metrics.add('submits');
       if (first != null) {
-        _firstRun = false;
-        final startup = device.metrics.startup;
+        final startup = _startup;
         _queue.call<JSPromise<JSAny?>>('onSubmittedWorkDone').toDart.then(
           (_) => startup['firstDispatchUs'] = first.elapsedMicroseconds,
           onError: (Object _) => 0,
@@ -395,7 +399,7 @@ class ComputeProgram {
   /// A new prefetch of a binding drops the last range of that binding.
   void prefetch(int binding, int byteOffset, int bytes) {
     _check();
-    final timer = measureCompute ? (Stopwatch()..start()) : null;
+    final timer = device.metricsEnabled ? (Stopwatch()..start()) : null;
     _release(binding);
     final size = (bytes + 3) & ~3;
     final JSObject buffer;
@@ -420,7 +424,7 @@ class ComputeProgram {
     _queue.call('submit', [
       [commands.call<JSObject>('finish')].toJS,
     ]);
-    if (measureCompute) {
+    if (device.metricsEnabled) {
       device.metrics.add('submits');
       device.metrics.transfer('readback', binding, size);
     }
@@ -472,7 +476,7 @@ class ComputeProgram {
       throw ComputeException('read before the prefetch has come');
     }
     if (fetch.error case final error?) throw ComputeException(error);
-    final timer = measureCompute ? (Stopwatch()..start()) : null;
+    final timer = device.metricsEnabled ? (Stopwatch()..start()) : null;
     final range = fetch.buffer.call<JSArrayBuffer>('getMappedRange', [
       0.toJS,
       fetch.size.toJS,
@@ -494,6 +498,7 @@ class ComputeProgram {
   }
 
   void dispose() {
+    if (identical(device.metrics.startup, _startup)) device.metrics.startup = {};
     for (final binding in [..._fetches.keys]) {
       _release(binding);
     }

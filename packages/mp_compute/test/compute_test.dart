@@ -83,6 +83,34 @@ void main() {
 
   final skip = device == null ? 'no compute device: $reason' : false;
 
+  test('frame counters include a prefetched copy only once', () {
+    final gpu = device!;
+    final enabled = gpu.metricsEnabled;
+    gpu.metricsEnabled = true;
+    final program = addProgram();
+    try {
+      gpu.takeMetrics();
+      program.write(0, 0, Uint32List(256));
+      program.run(Uint32List.fromList([1, 4, 1, 1, 1, 2, 1, 1]),
+          2, Uint32List(128), wait: false);
+      program.prefetch(0, 0, 32);
+      program.read(0, 0, Uint32List(8));
+      final metrics = gpu.takeMetrics();
+      expect(metrics['runs.twice'], 1);
+      expect(metrics['dispatches.twice'], 2);
+      expect(metrics['workgroups.twice'], 6);
+      expect(metrics['submits'], 2);
+      expect(metrics['upload.0.bytes'], 1024);
+      expect(metrics['upload.2.bytes'], 512);
+      expect(metrics['readback.0.calls'], 1);
+      expect(metrics['readback.0.bytes'], 32);
+      expect(gpu.takeMetrics(), isEmpty);
+    } finally {
+      program.dispose();
+      gpu.metricsEnabled = enabled;
+    }
+  }, skip: skip);
+
   test('runs submitted without waiting keep the order of the calls', () {
     final program = addProgram();
     final source = Uint32List(256);
