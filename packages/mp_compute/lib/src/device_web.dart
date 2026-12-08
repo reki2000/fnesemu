@@ -4,6 +4,7 @@
 // [ComputeProgram.read] takes it ([ComputeDevice.waits] is false). Errors,
 // such as a shader that does not compile, throw at the next call or read.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
@@ -48,6 +49,12 @@ String _message(JSAny? error) {
   return '$error';
 }
 
+class _PipelineSet {
+  _PipelineSet(this.layout, this.pipes);
+  final JSObject layout;
+  final List<JSObject> pipes;
+}
+
 class ComputeDevice {
   ComputeDevice._(this._device, this.name);
 
@@ -57,6 +64,11 @@ class ComputeDevice {
   final JSObject _device;
   late final JSObject _queue = _device['queue'] as JSObject;
   String? _error;
+  final _pipelines = <String, _PipelineSet>{};
+  int _pipelineCompilations = 0;
+
+  /// Number of pipelines compiled on this device, excluding cache hits.
+  int get pipelineCompilations => _pipelineCompilations;
 
   /// the description of the adapter
   final String name;
@@ -163,9 +175,12 @@ class ComputeDevice {
   }) {
     _check();
     _device.call('pushErrorScope', ['validation'.toJS]);
-    final module = _device.call<JSObject>('createShaderModule', [
-      _object({'code': wgsl.toJS}),
+    final key = jsonEncode([
+      wgsl, entryPoints,
+      [for (final b in bindings) [b.kind.index, b.bytes]],
+      paramStride, maxDispatches,
     ]);
+    final cached = _pipelines[key];
     final buffers = <JSObject>[];
     final entries = <JSAny>[], resources = <JSAny>[];
     var params = -1;
@@ -219,26 +234,36 @@ class ComputeDevice {
         }),
       );
     }
-    final groupLayout = _device.call<JSObject>('createBindGroupLayout', [
-      _object({'entries': entries.toJS}),
-    ]);
-    final layout = _device.call<JSObject>('createPipelineLayout', [
-      _object({
-        'bindGroupLayouts': [groupLayout].toJS,
-      }),
-    ]);
+    final groupLayout = cached?.layout ??
+        _device.call<JSObject>('createBindGroupLayout', [
+          _object({'entries': entries.toJS}),
+        ]);
+    final pipes = cached?.pipes ?? (() {
+      final module = _device.call<JSObject>('createShaderModule', [
+        _object({'code': wgsl.toJS}),
+      ]);
+      final layout = _device.call<JSObject>('createPipelineLayout', [
+        _object({'bindGroupLayouts': [groupLayout].toJS}),
+      ]);
+      return [
+        for (final entry in entryPoints)
+          _device.call<JSObject>('createComputePipeline', [
+            _object({
+              'layout': layout,
+              'compute': _object({'module': module, 'entryPoint': entry.toJS}),
+            }),
+          ]),
+      ];
+    })();
+    final set = cached ?? _PipelineSet(groupLayout, pipes);
+    if (cached == null) {
+      _pipelineCompilations += pipes.length;
+      _pipelines[key] = set;
+      if (_pipelines.length > 8) _pipelines.remove(_pipelines.keys.first);
+    }
     final group = _device.call<JSObject>('createBindGroup', [
       _object({'layout': groupLayout, 'entries': resources.toJS}),
     ]);
-    final pipes = [
-      for (final entry in entryPoints)
-        _device.call<JSObject>('createComputePipeline', [
-          _object({
-            'layout': layout,
-            'compute': _object({'module': module, 'entryPoint': entry.toJS}),
-          }),
-        ]),
-    ];
     final program = ComputeProgram._(
       this,
       buffers,
@@ -248,7 +273,10 @@ class ComputeDevice {
       paramStride,
     );
     _device.call<JSPromise<JSObject?>>('popErrorScope').toDart.then((error) {
-      if (error != null) program._fail(_message(error));
+      if (error != null) {
+        if (identical(_pipelines[key], set)) _pipelines.remove(key);
+        program._fail(_message(error));
+      }
     });
     return program;
   }

@@ -470,8 +470,13 @@ class DcCompute {
 
   /// Runs the program on the recorded frame without waiting.
   void submit() {
-    _syncVram();
     final f = frame, shared = _shared;
+    final codes = f.slotCount * 1024;
+    if (f.jobCount == 0) {
+      shared.output.fillRange(codes, codes + f.entryCount, 0);
+      return;
+    }
+    _syncVram();
     _program
       ..write(_recordBinding, 0, f.records, 0, f.recordCount * recordWords)
       ..write(
@@ -482,11 +487,6 @@ class DcCompute {
           entryOffset + f.entryCount * entryWords)
       ..write(_tableBinding, jobOffset * 4, f.tables, jobOffset,
           jobOffset + f.jobCount * 2);
-    final codes = f.slotCount * 1024;
-    if (f.jobCount == 0) {
-      shared.output.fillRange(codes, codes + f.entryCount, 0);
-      return;
-    }
     _program.write(_outputBinding, codes * 4, shared.zeros, 0, f.entryCount);
     shared.dispatch
       ..[0] = 0
