@@ -7,6 +7,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../benchmark_metrics.dart';
 import '../../compute_sink.dart';
 import 'dc_compute_shader.dart';
 import 'fault.dart';
@@ -386,10 +387,18 @@ class DcComputeFrame {
 
 /// The program and the buffers that renders on one GPU share.
 class _Program {
-  _Program(ComputeSink sink)
-      : program = sink.program(dcComputeShader, const ['tile'], _bindings,
-            paramStride: 256, maxDispatches: 1),
-        waits = sink.waits;
+  factory _Program(ComputeSink sink) {
+    final program = sink.program(dcComputeShader, const ['tile'], _bindings,
+        paramStride: 256, maxDispatches: 1);
+    final timer = sink is ComputeMetricsSource && (sink as ComputeMetricsSource).metricsEnabled
+        ? (Stopwatch()..start()) : null;
+    final shared = _Program._(program, sink.waits);
+    if (timer != null) shared.hostAllocationUs = timer.elapsedMicroseconds;
+    return shared;
+  }
+
+  _Program._(this.program, this.waits);
+  int? hostAllocationUs;
 
   final ComputeProgram program;
   final bool waits;
@@ -430,10 +439,18 @@ class DcCompute {
   late final _pages = DcVramPages.of(memory);
   bool _pending = false;
 
+  int? get hostAllocationUs => _shared.hostAllocationUs;
+
   ComputeProgram get _program => _shared.program;
 
   /// The records of the render in progress.
   DcComputeFrame get frame => _shared.frame;
+
+  void _write(int binding, int offset, Uint32List words, [int start = 0, int? end]) {
+    final metrics = RenderMetrics.active;
+    if (metrics == null) return _program.write(binding, offset, words, start, end);
+    metrics.measure('uploadCall', () => _program.write(binding, offset, words, start, end));
+  }
 
   /// Copies the pages of VRAM that the textures of the frame read and that
   /// were written since they were copied.
@@ -441,7 +458,8 @@ class DcCompute {
     final shared = _shared, copied = shared.copied;
     final pages = memory.length >> 12;
     if (!identical(shared.memory, memory)) {
-      _program.write(_vramBinding, 0, _vramWords);
+      _write(_vramBinding, 0, _vramWords);
+      RenderMetrics.active?.count('vramUploadPages', pages);
       shared.memory = memory;
       for (var page = 0; page < pages; page++) {
         copied[page] = _pages.at(page << 12);
@@ -462,32 +480,46 @@ class DcCompute {
           copied[page] = _pages.at(page << 12);
           page++;
         }
-        _program.write(
+        RenderMetrics.active?.count('vramUploadPages', page - first);
+        _write(
             _vramBinding, first << 12, _vramWords, first << 10, page << 10);
       }
     }
   }
 
+  void _upload() {
+    _syncVram();
+    final f = frame;
+    _write(_recordBinding, 0, f.records, 0, f.recordCount * recordWords);
+    _write(
+        _modifierBinding, 0, f.modifiers, 0, f.modifierCount * modifierWords);
+    _write(_tableBinding, 0, f.tables, 0,
+        textureOffset + f.textureCount * textureWords);
+    _write(_tableBinding, entryOffset * 4, f.tables, entryOffset,
+        entryOffset + f.entryCount * entryWords);
+    _write(_tableBinding, jobOffset * 4, f.tables, jobOffset,
+        jobOffset + f.jobCount * 2);
+  }
+
   /// Runs the program on the recorded frame without waiting.
   void submit() {
-    _syncVram();
     final f = frame, shared = _shared;
-    _program
-      ..write(_recordBinding, 0, f.records, 0, f.recordCount * recordWords)
-      ..write(
-          _modifierBinding, 0, f.modifiers, 0, f.modifierCount * modifierWords)
-      ..write(_tableBinding, 0, f.tables, 0,
-          textureOffset + f.textureCount * textureWords)
-      ..write(_tableBinding, entryOffset * 4, f.tables, entryOffset,
-          entryOffset + f.entryCount * entryWords)
-      ..write(_tableBinding, jobOffset * 4, f.tables, jobOffset,
-          jobOffset + f.jobCount * 2);
+    final metrics = RenderMetrics.active;
+    if (metrics == null) {
+      _upload();
+    } else {
+      metrics.measure('uploadPrepare', _upload);
+      metrics.count('records', f.recordCount);
+      metrics.count('entries', f.entryCount);
+      metrics.count('jobs', f.jobCount);
+      metrics.count('slots', f.slotCount);
+    }
     final codes = f.slotCount * 1024;
     if (f.jobCount == 0) {
       shared.output.fillRange(codes, codes + f.entryCount, 0);
       return;
     }
-    _program.write(_outputBinding, codes * 4, shared.zeros, 0, f.entryCount);
+    _write(_outputBinding, codes * 4, shared.zeros, 0, f.entryCount);
     shared.dispatch
       ..[0] = 0
       ..[1] = 16
@@ -510,6 +542,12 @@ class DcCompute {
   /// Waits for the program and reads its results.
   void finish() {
     if (!_pending) return;
+    final metrics = RenderMetrics.active;
+    if (metrics == null) return _readOutput();
+    return metrics.measure('readResult', () => _readOutput());
+  }
+
+  void _readOutput() {
     _pending = false;
     final f = frame;
     _program.read(

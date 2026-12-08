@@ -8,7 +8,7 @@ part of 'gpu_render.dart';
 
 extension on DcGpuRender {
   /// Records every region entry of the render from the current one, and
-  /// submits it. An entry whose lists fail a check keeps the error, which
+  /// leaves it ready to submit. An entry whose lists fail a check keeps the error, which
   /// [_tile] throws when it reaches that entry.
   void _recordRender(DcCompute compute) {
     final frame = compute.frame..clear();
@@ -41,7 +41,6 @@ extension on DcGpuRender {
       _sortMode = 0;
       _materialArea = _shadowArea = -1;
     }
-    compute.submit();
   }
 
   void _recordEntry(DcComputeFrame frame, int region, int control, bool type2) {

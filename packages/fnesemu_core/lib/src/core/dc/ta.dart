@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../benchmark_metrics.dart';
 import '../../state.dart';
 import '../../util/uint8list.dart';
 import 'fault.dart';
@@ -430,6 +431,12 @@ class DcTa {
   }
 
   void accept(Uint8List bytes) {
+    final metrics = RenderMetrics.active;
+    if (metrics == null) return _accept(bytes);
+    return metrics.measure('ta', () => _accept(bytes));
+  }
+
+  void _accept(Uint8List bytes) {
     if (bytes.length != 32) {
       throw const DcUnsupported('TA input requires a 32-byte burst');
     }

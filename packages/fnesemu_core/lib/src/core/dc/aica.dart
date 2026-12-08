@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../benchmark_metrics.dart';
 import '../../components/arm7/jit/translator.dart';
 import '../../state.dart';
 import '../../util/uint8list.dart';
@@ -710,7 +711,12 @@ class DcAica {
         // ARM cycles minus this base are the remaining-cycle count.
         final base = _cycleBase = arm.cycles - _armRemaining;
         final executed = arm.executed;
-        arm.run(limit + base + 1);
+        final metrics = RenderMetrics.active;
+        if (metrics == null) {
+          arm.run(limit + base + 1);
+        } else {
+          metrics.measure('soundCpu', () => arm.run(limit + base + 1));
+        }
         executedInstructions += arm.executed - executed;
         _armRemaining = arm.cycles - base;
         // A register access ends the span at its instruction.
@@ -734,7 +740,12 @@ class DcAica {
   void _syncArm() {
     if (_armBatch) {
       final time = _armTime(arm.instructionStart - _cycleBase);
-      _advanceDevices(time - _batchSynced);
+      final metrics = RenderMetrics.active;
+      if (metrics == null) {
+        _advanceDevices(time - _batchSynced);
+      } else {
+        metrics.measure('devices', () => _advanceDevices(time - _batchSynced));
+      }
       _batchSynced = time;
     }
     _deviceChanged = true;
@@ -760,7 +771,8 @@ class DcAica {
         _armRearm = false;
         _captureArmInterrupt();
         arm.fiq = _armInterruptLevel != 0;
-        _armRemaining += arm.step();
+        final metrics = RenderMetrics.active;
+        _armRemaining += metrics == null ? arm.step() : metrics.measure('soundCpu', arm.step);
         if (arm.instructionExecuted) executedInstructions++;
       } on DcUnsupported {
         // A development stop must not leave a zero/negative scheduler deadline.
