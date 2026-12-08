@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:fnesemu_core/app_api.dart' as core;
 import 'package:mp_compute/mp_compute.dart';
 
-class WgpuComputeSink implements core.ComputeSink {
+class WgpuComputeSink implements core.ComputeSink, core.ComputeMetricsSource {
   WgpuComputeSink(this.device);
 
   final ComputeDevice device;
@@ -20,6 +20,12 @@ class WgpuComputeSink implements core.ComputeSink {
 
   /// releases the GPU after the last core that uses the sink
   void close() => device.close();
+
+  @override
+  Map<String, int> takeMetrics() => device.takeMetrics();
+
+  @override
+  Map<String, int> get startupMetrics => device.startupMetrics;
 
   @override
   String get name => device.name;

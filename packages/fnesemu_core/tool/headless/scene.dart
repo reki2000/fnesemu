@@ -99,6 +99,7 @@ Future<void> scene(List<String> args) async {
       "gpu": sink?.name,
       "jitEnabled": controller.debugger.state.jitEnabled,
       "frames": timing.frames,
+      if (timing.metrics case final metrics?) "gpuMetrics": metrics,
       "us": timing.wallUs,
       "msPerFrame":
           timing.frames == 0 ? 0 : timing.wallUs / timing.frames / 1000,

@@ -659,6 +659,9 @@ class Dc extends Core {
   }
 
   @override
+  String get computeWaitReason => bus.gpu.render.waitRequested ? 'memoryAccess' : 'display';
+
+  @override
   Future<void>? computeWait() => bus.gpu.render.computeWait;
 
   /// Controllers attached before the input is connected read through

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fnesemu_core/src/benchmark_metrics.dart';
 import 'package:fnesemu_core/src/core/n64/n64.dart';
 import 'package:fnesemu_core/src/types.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
@@ -142,6 +143,7 @@ Future<void> bench(List<String> args) async {
 
   final ticksPerSecond = _ticksPerSecond();
   final timer = Stopwatch();
+  BenchmarkMetrics? metrics;
   final end = warmup + measure * repetitions;
   Process? lock;
   var cpuStart = 0, jitStart = 0;
@@ -191,6 +193,9 @@ Future<void> bench(List<String> args) async {
         lock =
             await acquireBenchmarkLock(o["--lock"],
                 syncDir: s.frame == warmup ? o["--sync"] : null);
+        if (gpuMetricsEnabled) {
+          metrics = BenchmarkMetrics(s.computeSink, renderMetrics: name == 'dc');
+        }
         timer.reset();
         cpuStart = _cpuTicks();
         if (core is N64 && core.jit != null) {
@@ -205,14 +210,16 @@ Future<void> bench(List<String> args) async {
       }
       final timed = s.frame >= warmup;
       if (timed) timer.start();
-      final running = s.execFrame();
+      final start = metrics == null ? 0 : timer.elapsedMicroseconds;
+      final running = metrics == null ? s.execFrame() : metrics.run(s.execFrame);
       // Warmup frames convert the image only when it is hashed or saved;
       // the conversion does not change the emulated state.
       final save = outDir != null && (s.frame + 1) % every == 0;
       final image = timed || checksum || hashes != null || save
-          ? core.imageBuffer()
+          ? (metrics == null ? core.imageBuffer() : metrics.run(core.imageBuffer))
           : null;
       timer.stop();
+      metrics?.frame(timer.elapsedMicroseconds - start);
       if (!running) throw StateError("stopped at frame ${s.frame}");
       await s.endFrame();
 
@@ -275,6 +282,7 @@ Future<void> bench(List<String> args) async {
           "fromFrame": s.frame - measure + 1,
           "toFrame": s.frame,
           "frames": measure,
+          if (metrics != null) "gpuMetrics": metrics.report(core.computeStartupMetrics),
           "us": us,
           "msPerFrame": us / measure / 1000,
           "fps": us > 0 ? measure * 1000000 / us : null,

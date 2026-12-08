@@ -241,6 +241,9 @@ class Psp extends Core {
   }
 
   @override
+  String get computeWaitReason => 'display';
+
+  @override
   Future<void>? computeWait() => _gpu?.computeWait;
 
   @override

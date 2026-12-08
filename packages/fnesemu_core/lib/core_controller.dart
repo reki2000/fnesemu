@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'core_factory.dart';
 import 'debugger.dart';
+import 'src/benchmark_metrics.dart';
 import 'src/cdrom_drive.dart';
 import 'src/compute_sink.dart';
 import 'src/core.dart';
@@ -42,7 +43,9 @@ class BenchmarkTiming {
   /// the time spent in the core, with the picture handed to the UI
   final int coreUs;
 
-  const BenchmarkTiming(this.frames, this.wallUs, this.coreUs);
+  final Map<String, Object>? metrics;
+
+  const BenchmarkTiming(this.frames, this.wallUs, this.coreUs, [this.metrics]);
 
   double get fps => wallUs == 0 ? 0 : frames * 1e6 / wallUs;
   double get coreFps => coreUs == 0 ? 0 : frames * 1e6 / coreUs;
@@ -270,6 +273,7 @@ class CoreController {
     final source = _input;
     if (script != null) _core.input = script;
     final wall = Stopwatch(), inCore = Stopwatch();
+    BenchmarkMetrics? metrics;
     final fpsCounter =
         FrameCounter(duration: const Duration(milliseconds: 500));
     var frames = 0;
@@ -280,15 +284,24 @@ class CoreController {
       for (var i = 0; i < warmup + measure && !_stopRequested; i++) {
         final measuring = i >= warmup;
         script?.step(i);
-        if (i == warmup) wall.start();
+        if (i == warmup) {
+          if (gpuMetricsEnabled) {
+            metrics = BenchmarkMetrics(_computeSink, renderMetrics: _system == 'dc');
+          }
+          wall.start();
+        }
+        final start = metrics == null ? 0 : wall.elapsedMicroseconds;
         if (measuring) inCore.start();
-        var wait = _runFrame();
+        var wait = metrics == null ? _runFrame() : metrics.run(_runFrame);
         while (wait != null) {
           // the time waiting for the GPU results is not in the core
           inCore.stop();
+          final before = metrics == null ? 0 : wall.elapsedMicroseconds;
+          final reason = metrics == null ? '' : _core.computeWaitReason;
           await wait.catchError((Object _) {});
+          metrics?.wait(reason, wall.elapsedMicroseconds - before);
           if (measuring) inCore.start();
-          wait = _runFrame();
+          wait = metrics == null ? _runFrame() : metrics.run(_runFrame);
         }
         inCore.stop();
         fpsCounter.count();
@@ -301,10 +314,19 @@ class CoreController {
         if (measuring) {
           frames++;
           onProgress?.call(frames);
-          if (wall.elapsed >= limit) break;
+          if (wall.elapsed >= limit) {
+            metrics?.frame(wall.elapsedMicroseconds - start);
+            break;
+          }
         }
         // yields the event loop as normal execution does without FPS pacing
+        final beforeYield = metrics == null ? 0 : wall.elapsedMicroseconds;
         await _yieldEventLoop();
+        if (metrics != null) {
+          final now = wall.elapsedMicroseconds;
+          metrics.wait('yield', now - beforeYield, yieldOnly: true);
+          metrics.frame(now - start);
+        }
       }
     } finally {
       wall.stop();
@@ -314,7 +336,8 @@ class CoreController {
       _state.running = false;
     }
     return BenchmarkTiming(
-        frames, wall.elapsedMicroseconds, inCore.elapsedMicroseconds);
+        frames, wall.elapsedMicroseconds, inCore.elapsedMicroseconds,
+        metrics?.report(_core.computeStartupMetrics));
   }
 
   /// the media identity of the loaded core ([Core.stateMedia]); the

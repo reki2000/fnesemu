@@ -33,10 +33,16 @@ void closeComputeSink(ComputeSink sink) {
   if (sink is _WgpuComputeSink) sink._device.close();
 }
 
-class _WgpuComputeSink implements ComputeSink {
+class _WgpuComputeSink implements ComputeSink, ComputeMetricsSource {
   _WgpuComputeSink(this._device);
 
   final mpc.ComputeDevice _device;
+
+  @override
+  Map<String, int> takeMetrics() => _device.takeMetrics();
+
+  @override
+  Map<String, int> get startupMetrics => _device.startupMetrics;
 
   @override
   String get name => _device.name;
