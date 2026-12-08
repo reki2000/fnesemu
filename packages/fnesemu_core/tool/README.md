@@ -60,6 +60,32 @@ dart build cli -t tool/core_headless.dart -o /tmp/core-headless
 - `ab A B [--rounds N] -- scene|bench <arguments>` runs `A scene|bench ...` and `B scene|bench ...` in the order A, B, B, A for each round while it holds the benchmark lock, and prints each result, then a summary line with the mean fps of each build, the change from A to B and, with `--checksum`, whether the image hashes are equal. Build A and B from two worktrees with `dart build cli -t tool/core_headless.dart -o DIR`. Do not hold the lock around it; `--no-lock` is for a caller that holds it.
 - `--media-decoder` gives the core the decoders of `mp_media_decoder`, so that PSP movies show their pictures (GStreamer for H.264 on Linux, and an LGPL libavcodec for ATRAC3plus). The compiled runner does not bundle the libavcodec, because `mp_media_decoder` is a dev dependency here: set `MP_MEDIA_DECODER_LIBAV_DIR` to a directory with a build of `tool/build_libav_atrac.sh` or a downloaded `mmd_libav` of the `libav-atrac` release.
 
+### Frame diagnostics
+
+Pass `--gpu-metrics` to `scene` or `bench` to include the optional `gpuMetrics` JSON object.
+For GPU case measurements use `bench --gpu --frame-runner --gpu-metrics`.
+The URL-driven app benchmark (`?bench=`) includes the same object.
+A build with `--dart-define=GPU_METRICS=true` also enables it for the interactive app benchmark.
+
+Each element of `frames` covers one measured frame after warmup, in order.
+`scene` includes presentation, compute suspension and the event-loop yield in its frame time.
+`bench` follows its existing timer around execution and image retrieval.
+`stopUs` measures suspension of the core at a compute dependency; yields have separate counts and durations.
+Percentiles use nearest ranks over all measured frames, including zero-stop frames.
+`overBudgetFraction` is the fraction exceeding 1/60 second.
+
+`runs.<entry>` counts runs containing that entry, with dispatches and workgroups counted separately.
+Uploads include uniform parameters; readbacks count buffer copies, including prefetches, once.
+Backend work completed across a frame boundary is sampled in the interval where it is observed, without draining the GPU.
+Native worker queue residence sums per-item latency and can exceed wall time.
+Caller queue stalls, native mapping waits, Web prefetch-to-map latency and mapped CPU copy times are diagnostic intervals and can overlap.
+
+Renderer host stages use exclusive times during synchronous core calls.
+`readResultUs` includes any blocking backend read and its mapped copy; the backend counters describe work inside that interval.
+`presentedFields` and `repeatedFields` count scanout fields.
+Startup times are separate from measured frame totals.
+`firstDispatchUs` runs from the first submission to its observed queue-completion callback, including callback delivery latency.
+
 ## JIT configuration
 
 The current JIT defaults of each core, their build options and the adapter policies are in the [core adapter guide](../../mp_jit_recompiler/docs/cores.md). The diagnostics behind `--profile-*` are in the [diagnostics guide](../../mp_jit_recompiler/docs/diagnostics.md), and the workflow and acceptance protocol in the [performance guide](../../mp_jit_recompiler/docs/performance.md). See also [CPU profiling](cpu_profile_notes.md) and the [Dart AOT performance notes](dart_aot_tips.md).

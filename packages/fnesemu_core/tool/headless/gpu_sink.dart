@@ -22,6 +22,12 @@ class WgpuComputeSink implements core.ComputeSink, core.ComputeMetricsSource {
   void close() => device.close();
 
   @override
+  bool get metricsEnabled => device.metricsEnabled;
+
+  @override
+  set metricsEnabled(bool value) => device.metricsEnabled = value;
+
+  @override
   Map<String, int> takeMetrics() => device.takeMetrics();
 
   @override

@@ -35,6 +35,7 @@ bench <core> <media...> [options]: times the frames after a warmup
   --profile-cpu      CPU dispatch, idle clocks and CPU-side bus requests;
                      requires --jit on|off and an available compiled backend
   --profile-exits    diagnostic return reasons, budgets and hot PCs; timing is perturbed
+  --gpu-metrics      report per-frame compute, render and host wait diagnostics
   --checksum         also print fnv-1a hashes of the frame images and the audio
   --motion           also print how much the picture moves in each timed block:
                      the mean percentage of pixels that change from frame to
@@ -70,6 +71,7 @@ Future<void> bench(List<String> args) async {
     ...mediaFlags,
     "--checksum",
     "--motion",
+    "--gpu-metrics",
     "--profile-blocks",
     "--profile-exits",
     "--profile-cpu",
@@ -97,7 +99,9 @@ Future<void> bench(List<String> args) async {
     throw UsageError("--warmup-jit takes on or off and requires --jit");
   }
 
-  final s = await Session.open(name, files, o, recordAudio: outDir != null);
+  final measured = gpuMetricsEnabled || o.flag('--gpu-metrics');
+  final s = await Session.open(name, files, o,
+      recordAudio: outDir != null, computeMetrics: measured);
   final core = s.core;
   if (warmupJit != null) core.jitSuspended = warmupJit == "off";
   final loadState = o["--load-state"], saveState = o["--save-state"];
@@ -193,7 +197,7 @@ Future<void> bench(List<String> args) async {
         lock =
             await acquireBenchmarkLock(o["--lock"],
                 syncDir: s.frame == warmup ? o["--sync"] : null);
-        if (gpuMetricsEnabled) {
+        if (measured) {
           metrics = BenchmarkMetrics(s.computeSink, renderMetrics: name == 'dc');
         }
         timer.reset();

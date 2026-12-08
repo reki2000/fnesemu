@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/app_api.dart';
+import 'package:fnesemu_core/src/benchmark_metrics.dart';
 
 import 'bench.dart';
 import 'benchmark_lock.dart';
@@ -16,6 +17,7 @@ scene DIR [NAME...] [options]: times the scenes of DIR/bench.json (all when no
   the input of the scene, on the compute GPU. DIR holds bench.json and the
   files it names, as the benchmark archive unpacked. One JSON line per scene.
   --soft             draws in the cores instead of on the compute GPU
+  --gpu-metrics      report per-frame compute, render and host wait diagnostics
   --checksum         also print the fnv-1a hash of the measured images
   --motion           also print how much the picture moves (see bench)
   --lock FILE        hold flock(1) on FILE while each scene is timed, as bench
@@ -38,7 +40,7 @@ class _DirFiles implements BenchFiles {
 
 Future<void> scene(List<String> args) async {
   final o = Options.parse(args,
-      valued: {"--lock"}, flags: {"--soft", "--checksum", "--motion"});
+      valued: {"--lock"}, flags: {"--soft", "--checksum", "--motion", "--gpu-metrics"});
   if (o.positional.isEmpty) throw UsageError("scene takes a directory");
   final files = _DirFiles(Directory(o.positional.first).absolute.path);
   final all =
@@ -57,6 +59,8 @@ Future<void> scene(List<String> args) async {
       : WgpuComputeSink.open(
               adapter: Platform.environment["FNESEMU_GPU_ADAPTER"] ?? "") ??
           (throw UsageError("no compute GPU; --soft draws in the cores"));
+  final measured = gpuMetricsEnabled || o.flag('--gpu-metrics');
+  sink?.metricsEnabled = measured;
   final motion = o.flag("--motion") ? Motion() : null;
   final checksum = o.flag("--checksum");
   var skip = 0, imageHash = fnvBasis;
@@ -89,7 +93,7 @@ Future<void> scene(List<String> args) async {
     final BenchmarkTiming timing;
     try {
       timing = await controller.benchmark(
-          warmup: scene.warmup, measure: scene.measure, input: scene.input);
+          collectMetrics: measured, warmup: scene.warmup, measure: scene.measure, input: scene.input);
     } finally {
       await releaseBenchmarkLock(lock);
     }

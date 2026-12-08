@@ -261,6 +261,7 @@ class CoreController {
       {required int warmup,
       required int measure,
       Duration limit = const Duration(seconds: 20),
+      bool collectMetrics = gpuMetricsEnabled,
       String? input,
       void Function(int frames)? onProgress}) async {
     if (_system.isEmpty) {
@@ -274,6 +275,10 @@ class CoreController {
     if (script != null) _core.input = script;
     final wall = Stopwatch(), inCore = Stopwatch();
     BenchmarkMetrics? metrics;
+    final sink = _computeSink;
+    final sourceMetrics = sink is ComputeMetricsSource ? sink as ComputeMetricsSource : null;
+    final previousMetrics = sourceMetrics?.metricsEnabled;
+    if (collectMetrics) sourceMetrics?.metricsEnabled = true;
     final fpsCounter =
         FrameCounter(duration: const Duration(milliseconds: 500));
     var frames = 0;
@@ -285,14 +290,14 @@ class CoreController {
         final measuring = i >= warmup;
         script?.step(i);
         if (i == warmup) {
-          if (gpuMetricsEnabled) {
+          if (collectMetrics) {
             metrics = BenchmarkMetrics(_computeSink, renderMetrics: _system == 'dc');
           }
           wall.start();
         }
         final start = metrics == null ? 0 : wall.elapsedMicroseconds;
         if (measuring) inCore.start();
-        var wait = metrics == null ? _runFrame() : metrics.run(_runFrame);
+        var wait = metrics == null ? _runFrame() : metrics.run<Future<void>?>(_runFrame);
         while (wait != null) {
           // the time waiting for the GPU results is not in the core
           inCore.stop();
@@ -301,7 +306,7 @@ class CoreController {
           await wait.catchError((Object _) {});
           metrics?.wait(reason, wall.elapsedMicroseconds - before);
           if (measuring) inCore.start();
-          wait = metrics == null ? _runFrame() : metrics.run(_runFrame);
+          wait = metrics == null ? _runFrame() : metrics.run<Future<void>?>(_runFrame);
         }
         inCore.stop();
         fpsCounter.count();
@@ -330,6 +335,7 @@ class CoreController {
       }
     } finally {
       wall.stop();
+      if (collectMetrics && previousMetrics != null) sourceMetrics!.metricsEnabled = previousMetrics;
       _core.input = source;
       _muted = false;
       _stopRequested = false;

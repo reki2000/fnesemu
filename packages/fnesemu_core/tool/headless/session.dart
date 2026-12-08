@@ -155,7 +155,7 @@ class Session {
   /// loads the media of [o] into the core of [name]; with [recordAudio],
   /// keeps the audio output in [pcm]
   static Future<Session> open(String name, List<String> files, Options o,
-      {bool recordAudio = true}) async {
+      {bool recordAudio = true, bool computeMetrics = false}) async {
     final mode = o["--jit"];
     if (mode != null && mode != "on" && mode != "off") {
       throw UsageError("--jit takes on or off");
@@ -247,9 +247,11 @@ class Session {
     core.setSram(Sram());
     WgpuComputeSink? sink;
     if (o.flag("--gpu")) {
-      core.computeSink = sink = WgpuComputeSink.open(
+      sink = WgpuComputeSink.open(
               adapter: Platform.environment["FNESEMU_GPU_ADAPTER"] ?? "") ??
           (throw UsageError("--gpu: no compute GPU"));
+      sink.metricsEnabled = computeMetrics;
+      core.computeSink = sink;
     }
 
     final bios = o["--bios"];

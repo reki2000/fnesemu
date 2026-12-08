@@ -77,6 +77,8 @@ abstract interface class ComputeSink {
 
 /// Optional diagnostics supplied by a measured compute backend.
 abstract interface class ComputeMetricsSource {
+  bool get metricsEnabled;
+  set metricsEnabled(bool value);
   Map<String, int> takeMetrics();
   Map<String, int> get startupMetrics;
 }

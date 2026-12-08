@@ -39,6 +39,12 @@ class _WgpuComputeSink implements ComputeSink, ComputeMetricsSource {
   final mpc.ComputeDevice _device;
 
   @override
+  bool get metricsEnabled => _device.metricsEnabled;
+
+  @override
+  set metricsEnabled(bool value) => _device.metricsEnabled = value;
+
+  @override
   Map<String, int> takeMetrics() => _device.takeMetrics();
 
   @override

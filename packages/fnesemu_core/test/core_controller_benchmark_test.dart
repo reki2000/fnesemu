@@ -44,7 +44,7 @@ void main() {
     });
     await controller.init('gb', rom: _rom());
     final initialImages = images;
-    final run = controller.benchmark(warmup: 2, measure: 3);
+    final run = controller.benchmark(warmup: 2, measure: 3, collectMetrics: true);
     for (var frame = 0; frame < 5; frame++) {
       await Future<void>.delayed(Duration.zero);
       expect(pending.length, frame + 1);
@@ -54,7 +54,13 @@ void main() {
       expect(images - initialImages, frame + 1);
       pending[frame].complete();
     }
-    expect((await run).frames, 3);
+    final timing = await run;
+    expect(timing.frames, 3);
+    final metrics = timing.metrics!;
+    expect(metrics['frames'], hasLength(3));
+    expect(metrics['stopUsP95'], 0);
+    expect(metrics['totals'], containsPair('yield.count', 3));
+    expect(metrics['frameUsP95'] as int, greaterThanOrEqualTo(metrics['frameUsP50'] as int));
   });
 
   test('a benchmark ends at its time limit', () async {

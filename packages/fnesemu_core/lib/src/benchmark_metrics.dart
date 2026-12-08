@@ -36,7 +36,7 @@ class RenderMetrics {
     final result = {
       ..._counts,
       for (final e in _ticks.entries)
-        '${e.key}Us': e.value * 1000000 ~/ Stopwatch.frequency,
+        '${e.key}Us': e.value * 1000000 ~/ _clock.frequency,
     };
     _counts.clear();
     _ticks.clear();
