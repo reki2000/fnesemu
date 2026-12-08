@@ -1260,20 +1260,11 @@ extension PspVfpuExec on Allegrex {
   static int _packColor(int word, int format) {
     final r = word & 0xff, g = (word >> 8) & 0xff;
     final b = (word >> 16) & 0xff, a = (word >> 24) & 0xff;
-    switch (format) {
-      case 0x59: // 4444
-        return (r >> 4) |
-            ((g >> 4) << 4) |
-            ((b >> 4) << 8) |
-            ((a >> 4) << 12);
-      case 0x5a: // 5551
-        return (r >> 3) |
-            ((g >> 3) << 5) |
-            ((b >> 3) << 10) |
-            ((a >> 7) << 15);
-      default: // 5650
-        return (r >> 3) | ((g >> 2) << 5) | ((b >> 3) << 11);
-    }
+    return switch (format) {
+      0x59 => (r >> 4) | ((g >> 4) << 4) | ((b >> 4) << 8) | ((a >> 4) << 12), // 4444
+      0x5a => (r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10) | ((a >> 7) << 15), // 5551
+      _ => (r >> 3) | ((g >> 2) << 5) | ((b >> 3) << 11), // 5650
+    };
   }
 
   /// VFPU6: the matrix operations, the transform products and the

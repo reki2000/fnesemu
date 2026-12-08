@@ -15,34 +15,21 @@ IrBlock optimizeIrBlock(IrBlock block) {
   int maskOf(IrInst i, int? y) {
     if (i.type != IrType.i32) return full;
     final ma = maskOfValue(i.a), mb = maskOfValue(i.b);
-    switch (i.op) {
-      case IrOp.constant:
-        return i.imm.toUnsigned(32);
-      case IrOp.and:
-        return ma & mb;
-      case IrOp.or || IrOp.xor:
-        return ma | mb;
-      case IrOp.shl:
-        return y == null ? full : (ma << (y & 31)).toUnsigned(32);
-      case IrOp.shrU:
-        return y == null ? full : ma >>> (y & 31);
-      case IrOp.shrS:
-        return y == null || ma >>> 31 != 0 ? full : ma >>> (y & 31);
-      case IrOp.eq || IrOp.ne || IrOp.ltS || IrOp.ltU:
-        return 1;
-      case IrOp.select:
-        return maskOfValue(i.b) | maskOfValue(i.c);
-      case IrOp.zext8:
-        return 0xff;
-      case IrOp.zext16:
-        return 0xffff;
-      case IrOp.vuMac:
-        return 0xffff;
-      case IrOp.add when ma & mb == 0:
-        return ma | mb;
-      default:
-        return full;
-    }
+    return switch (i.op) {
+      IrOp.constant => i.imm.toUnsigned(32),
+      IrOp.and => ma & mb,
+      IrOp.or || IrOp.xor => ma | mb,
+      IrOp.shl => y == null ? full : (ma << (y & 31)).toUnsigned(32),
+      IrOp.shrU => y == null ? full : ma >>> (y & 31),
+      IrOp.shrS => y == null || ma >>> 31 != 0 ? full : ma >>> (y & 31),
+      IrOp.eq || IrOp.ne || IrOp.ltS || IrOp.ltU => 1,
+      IrOp.select => maskOfValue(i.b) | maskOfValue(i.c),
+      IrOp.zext8 => 0xff,
+      IrOp.zext16 => 0xffff,
+      IrOp.vuMac => 0xffff,
+      IrOp.add when ma & mb == 0 => ma | mb,
+      _ => full,
+    };
   }
 
   int remap(int v) => v < 0 ? -1 : aliases[v];

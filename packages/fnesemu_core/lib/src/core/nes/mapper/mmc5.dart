@@ -445,16 +445,12 @@ class MapperMmc5 extends Mapper {
   int _ntByte(int addr) {
     final offset = addr.mask10;
     final src = (_ntMap >> (addr.shr10.mask2 * 2)).mask2;
-    switch (src) {
-      case 0:
-        return _ciram[offset];
-      case 1:
-        return _ciram[0x400 + offset];
-      case 2:
-        return _exMode < 2 ? _exram[offset] : 0;
-      default:
-        return offset >= 0x3c0 ? _fillColor * 0x55 : _fillTile;
-    }
+    return switch (src) {
+      0 => _ciram[offset],
+      1 => _ciram[0x400 + offset],
+      2 => _exMode < 2 ? _exram[offset] : 0,
+      _ => offset >= 0x3c0 ? _fillColor * 0x55 : _fillTile,
+    };
   }
 
   @override

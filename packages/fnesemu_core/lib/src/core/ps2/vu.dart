@@ -672,14 +672,11 @@ class Vu {
       case 10:
         return _fields(mask, col == 3 ? 0 : mask);
       case 11:
-        switch (col) {
-          case 2:
-            return _fields(14, 14);
-          case 3:
-            return _fields(0, 0);
-          default:
-            return _fields(mask, mask);
-        }
+        return switch (col) {
+          2 => _fields(14, 14),
+          3 => _fields(0, 0),
+          _ => _fields(mask, mask),
+        };
     }
     return _fields(0, 0);
   }

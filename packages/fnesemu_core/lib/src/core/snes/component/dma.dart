@@ -132,32 +132,20 @@ class Dma {
 
   int read(int addr) {
     final c = channels[addr.shr4.mask3];
-    switch (addr.mask4) {
-      case 0x0:
-        return c.dmap;
-      case 0x1:
-        return c.bbad;
-      case 0x2:
-        return c.a1tAddr.mask8;
-      case 0x3:
-        return c.a1tAddr.shr8;
-      case 0x4:
-        return c.a1bBank;
-      case 0x5:
-        return c.dasLen.mask8;
-      case 0x6:
-        return c.dasLen.shr8;
-      case 0x7:
-        return c.dasbBank;
-      case 0x8:
-        return c.a2aAddr.mask8;
-      case 0x9:
-        return c.a2aAddr.shr8;
-      case 0xa:
-        return c.ntrl;
-      default:
-        return 0;
-    }
+    return switch (addr.mask4) {
+      0x0 => c.dmap,
+      0x1 => c.bbad,
+      0x2 => c.a1tAddr.mask8,
+      0x3 => c.a1tAddr.shr8,
+      0x4 => c.a1bBank,
+      0x5 => c.dasLen.mask8,
+      0x6 => c.dasLen.shr8,
+      0x7 => c.dasbBank,
+      0x8 => c.a2aAddr.mask8,
+      0x9 => c.a2aAddr.shr8,
+      0xa => c.ntrl,
+      _ => 0,
+    };
   }
 
   // ---------------------------------------------- general DMA ($420B)

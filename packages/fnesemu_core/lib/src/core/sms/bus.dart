@@ -263,21 +263,15 @@ class Bus implements Z80Bus {
 
     if (fm != null && port == 0xf2) return audioControl;
 
-    switch (port & 0xc1) {
-      case 0x40:
-        return vdp.vCounter;
-      case 0x41:
-        return vdp.hLatch;
-      case 0x80:
-        return vdp.readData();
-      case 0x81:
-        return vdp.readStatus();
-      case 0xc0:
-        return pad.portA();
-      case 0xc1:
-        return pad.portB(ioControl, domestic: model == SmsModel.mk3);
-    }
-    return 0xff;
+    return switch (port & 0xc1) {
+      0x40 => vdp.vCounter,
+      0x41 => vdp.hLatch,
+      0x80 => vdp.readData(),
+      0x81 => vdp.readStatus(),
+      0xc0 => pad.portA(),
+      0xc1 => pad.portB(ioControl, domestic: model == SmsModel.mk3),
+      _ => 0xff,
+    };
   }
 
   @override

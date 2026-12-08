@@ -407,22 +407,15 @@ class Bus {
       timedIo = true;
       return reg <= 0x0df ? dma.read16(reg) : timers.read16(reg);
     }
-    switch (reg) {
-      case _dispstat:
-        return _readDispstat();
-      case _vcount:
-        return vcount.mask8;
-      case _keyInput:
-        return pad.keyInput;
-      case _ie:
-        return irq.ie;
-      case _if:
-        return irq.if_;
-      case _ime:
-        return irq.ime;
-      default:
-        return io[reg] | io[reg + 1].shl8;
-    }
+    return switch (reg) {
+      _dispstat => _readDispstat(),
+      _vcount => vcount.mask8,
+      _keyInput => pad.keyInput,
+      _ie => irq.ie,
+      _if => irq.if_,
+      _ime => irq.ime,
+      _ => io[reg] | io[reg + 1].shl8,
+    };
   }
 
   void _writeIo16(int reg, int data) {

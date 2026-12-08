@@ -212,34 +212,21 @@ class Dsp {
           return v.outx.shr8.mask8;
       }
     }
-    switch (addr) {
-      case 0x0c:
-        return mainVolL.mask8;
-      case 0x1c:
-        return mainVolR.mask8;
-      case 0x2c:
-        return evolL.mask8;
-      case 0x3c:
-        return evolR.mask8;
-      case 0x0d:
-        return efb.mask8;
-      case 0x3d:
-        return nonMask;
-      case 0x4d:
-        return eonMask;
-      case 0x5d:
-        return dir.shr8.mask8;
-      case 0x6d:
-        return esa;
-      case 0x7d:
-        return edl;
-      case 0x6c:
-        return flg;
-      case 0x7c:
-        return endx;
-      default:
-        return _scratch[addr];
-    }
+    return switch (addr) {
+      0x0c => mainVolL.mask8,
+      0x1c => mainVolR.mask8,
+      0x2c => evolL.mask8,
+      0x3c => evolR.mask8,
+      0x0d => efb.mask8,
+      0x3d => nonMask,
+      0x4d => eonMask,
+      0x5d => dir.shr8.mask8,
+      0x6d => esa,
+      0x7d => edl,
+      0x6c => flg,
+      0x7c => endx,
+      _ => _scratch[addr],
+    };
   }
 
   void write(int addr, int val) {

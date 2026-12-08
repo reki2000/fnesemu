@@ -73,15 +73,11 @@ class Backup {
   // --- region 0x0E/0x0F (SRAM / Flash, 8-bit bus) ---------------------------
 
   int read8(int offset) {
-    switch (type) {
-      case BackupType.sram:
-        return storage.read8(offset.mask15);
-      case BackupType.flash512:
-      case BackupType.flash1m:
-        return _flash!.read8(offset.mask16);
-      default:
-        return 0xff;
-    }
+    return switch (type) {
+      BackupType.sram => storage.read8(offset.mask15),
+      BackupType.flash512 || BackupType.flash1m => _flash!.read8(offset.mask16),
+      _ => 0xff,
+    };
   }
 
   void write8(int offset, int data) {

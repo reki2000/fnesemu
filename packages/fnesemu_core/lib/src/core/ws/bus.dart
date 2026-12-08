@@ -380,38 +380,22 @@ class Bus implements V30Bus {
   // I/O
 
   @override
-  int input8(int port) {
-    switch (port) {
-      case 0x02:
-        return _line;
-      case 0x92:
-        return sound.lfsr.mask8;
-      case 0x93:
-        return sound.lfsr.shr8;
-      case 0xa0: // bits 2-3 are writable
-        return 0x81 | (color ? 0x02 : 0) | io[0xa0] & 0x0c;
-      case 0xa8:
-        return _hblankCounter.mask8;
-      case 0xa9:
-        return _hblankCounter.shr8;
-      case 0xaa:
-        return _vblankCounter.mask8;
-      case 0xab:
-        return _vblankCounter.shr8;
-      case 0xb3: // the send buffer is empty while the serial port is enabled
-        return io[0xb3] & 0xc0 | (io[0xb3].bit7 ? 0x04 : 0);
-      case 0xb5:
-        return pad.read(io[0xb5]);
-      case >= 0xba && <= 0xbe:
-        return internalEeprom.readPort(port - 0xba);
-      case >= 0xc4 && <= 0xc8:
-        return cartEeprom.readPort(port - 0xc4);
-      case 0xca:
-      case 0xcb:
-        return 0x80; // no RTC
-    }
-    return io[port];
-  }
+  int input8(int port) => switch (port) {
+        0x02 => _line,
+        0x92 => sound.lfsr.mask8,
+        0x93 => sound.lfsr.shr8,
+        0xa0 => 0x81 | (color ? 0x02 : 0) | io[0xa0] & 0x0c, // bits 2-3 are writable
+        0xa8 => _hblankCounter.mask8,
+        0xa9 => _hblankCounter.shr8,
+        0xaa => _vblankCounter.mask8,
+        0xab => _vblankCounter.shr8,
+        0xb3 => io[0xb3] & 0xc0 | (io[0xb3].bit7 ? 0x04 : 0), // the send buffer is empty while the serial port is enabled
+        0xb5 => pad.read(io[0xb5]),
+        >= 0xba && <= 0xbe => internalEeprom.readPort(port - 0xba),
+        >= 0xc4 && <= 0xc8 => cartEeprom.readPort(port - 0xc4),
+        0xca || 0xcb => 0x80, // no RTC
+        _ => io[port],
+      };
 
   @override
   void output8(int port, int data) {
