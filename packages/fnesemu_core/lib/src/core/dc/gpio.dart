@@ -88,7 +88,6 @@ class DcGpio {
       enabled && (_interruptMask & ~_outputMasks[0] & ~_sample[0]) != 0;
 
   void tickBusClocks(int clocks) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     if (clocks == 0) return;
     // Floating inputs without pull-up resolve low as a deterministic policy.
     _sample[0] =

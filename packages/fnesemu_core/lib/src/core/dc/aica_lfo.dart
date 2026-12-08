@@ -69,7 +69,6 @@ class DcAicaLfo {
   }
 
   void _synchronize(int clock, int control) {
-    if (clock < _clock) throw ArgumentError('LFO sample clock moved backwards');
     if (control & 0x8000 != 0) {
       _phase = 0;
     } else {

@@ -267,7 +267,6 @@ final class Arm64Assembler {
     );
   }
   void memory(bool load, int reg, int base, int offset, {int size = 8}) {
-    if (offset < 0) throw ArgumentError.value(offset);
     if (offset % size != 0 || offset ~/ size >= 4096) {
       immediate(17, base, offset >>> 12, shifted: true);
       immediate(17, 17, offset & 4095);

@@ -79,7 +79,6 @@ class DcMemoryCardTimer {
   }
 
   void tickMasterClocks(int clocks) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     // The independent battery-backed RTC is not driven by emulated clocks.
   }
 

@@ -177,7 +177,6 @@ class DcBsc {
   }
 
   void tickBusClocks(int clocks) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     final divisor = _divisors[(_values[7] >> 3) & 7];
     if (divisor == 0) return;
     final elapsed = _phase + clocks, ticks = elapsed ~/ divisor;
