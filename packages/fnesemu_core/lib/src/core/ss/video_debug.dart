@@ -204,53 +204,6 @@ extension Vdp2VideoDebug on Vdp2 {
     return canvas.raster();
   }
 
-  (int, int, int) _debugNbgLine(int n, int y) {
-    // scroll position in 16.8 fixed point
-    int sx, sy, dx;
-    if (n < 2) {
-      final base = 0x70 + n * 0x10;
-      sx = reg(base).mask11.shl8 | reg(base + 2).shr8;
-      sy = reg(base + 4).mask11.shl8 | reg(base + 6).shr8;
-      dx = reg(base + 8).mask3.shl8 | reg(base + 10).shr8;
-      int dy = reg(base + 12).mask3.shl8 | reg(base + 14).shr8;
-      // zoom registers are 0 after reset: treat as 1.0
-      if (dx == 0) dx = 0x100;
-      if (dy == 0) dy = 0x100;
-      sy += y * dy;
-
-      // line scroll
-      final scrctl = reg(0x9a) >> (n * 8);
-      if (scrctl & 0x0e != 0) {
-        final interval = 1 << scrctl.shr4.mask2;
-        final tableAddr =
-            (reg(0xa0 + n * 4).mask3.shl16 | reg(0xa2 + n * 4) & 0xfffe).shl1;
-        final entrySize = (scrctl.bit1 ? 4 : 0) +
-            (scrctl.bit2 ? 4 : 0) +
-            (scrctl.bit3 ? 4 : 0);
-        int addr = tableAddr + (y ~/ interval) * entrySize;
-        if (scrctl.bit1) {
-          sx += vramData.getUint32(addr & 0x7fffc).shr8 & 0x7ffff;
-          addr += 4;
-        }
-        if (scrctl.bit2) {
-          sy = reg(base + 4).mask11.shl8 | reg(base + 6).shr8;
-          sy += vramData.getUint32(addr & 0x7fffc).shr8 & 0x7ffff;
-          addr += 4;
-        }
-        if (scrctl.bit3) {
-          dx = vramData.getUint32(addr & 0x7fffc).shr8.mask11;
-        }
-      }
-    } else {
-      final base = 0x90 + (n - 2) * 4;
-      sx = reg(base).mask11.shl8;
-      sy = (reg(base + 2).mask11 + y).shl8;
-      dx = 0x100;
-    }
-
-    return (sx, sy, dx);
-  }
-
   DebugRaster _debugNbg(int n, bool map) {
     final copy = _debugClone(), cfg = _MapCfg();
     copy._setupNbg(n, cfg);
@@ -262,7 +215,7 @@ extension Vdp2VideoDebug on Vdp2 {
       line.fillRange(0, width, 0);
       copy._lastCellKey = -1;
       final visible = copy._renderNbg(n, y, width, line);
-      final (sx, sy, dx) = copy._debugNbgLine(n, y);
+      final (sx, sy, dx) = copy._nbgScroll(n, y);
       for (var x = 0; x < width; x++) {
         if (visible && !cfg.bitmap) {
           final px = (sx + x * dx) >> 8, py = sy >> 8;

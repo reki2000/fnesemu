@@ -441,16 +441,9 @@ class Vdp2 {
     cfg.bitmapH = size.bit0 ? 512 : 256;
   }
 
-  @pragma('vm:unsafe:no-bounds-checks')
-  bool _renderNbg(int n, int y, int w, Int32List buf) {
-    final cfg = _cfg;
-    _setupNbg(n, cfg);
-
-    if (cfg.priority == 0 && cfg.sfprMode != 1) {
-      return false;
-    }
-
-    // scroll position in 16.8 fixed point
+  /// The scroll position and the horizontal step of NBG [n] on line [y], in
+  /// 16.8 fixed point.
+  (int, int, int) _nbgScroll(int n, int y) {
     int sx, sy, dx;
     if (n < 2) {
       final base = 0x70 + n * 0x10;
@@ -492,7 +485,19 @@ class Vdp2 {
       sy = (reg(base + 2).mask11 + y).shl8;
       dx = 0x100;
     }
+    return (sx, sy, dx);
+  }
 
+  @pragma('vm:unsafe:no-bounds-checks')
+  bool _renderNbg(int n, int y, int w, Int32List buf) {
+    final cfg = _cfg;
+    _setupNbg(n, cfg);
+
+    if (cfg.priority == 0 && cfg.sfprMode != 1) {
+      return false;
+    }
+
+    final (sx, sy, dx) = _nbgScroll(n, y);
     final py = sy.shr8;
 
     if (cfg.bitmap) {

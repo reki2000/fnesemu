@@ -6,6 +6,7 @@ import '../../../util/state.dart';
 import 'mapper.dart';
 import 'mirror.dart';
 import 'vrc6_apu.dart';
+import 'vrc_irq.dart';
 
 final _log = DebugLog('nes.mapper.vrc6');
 
@@ -13,12 +14,7 @@ final _log = DebugLog('nes.mapper.vrc6');
 class MapperVrc6 extends Mapper {
   final Vrc6Apu _apu = Vrc6Apu();
 
-  // IRQ related counters, flags etc.
-  int _irqLatch = 0;
-  int _irqCounter = 0;
-  bool _irqEnabled = false;
-  bool _irqEnabledAfterAcknoledge = false;
-  bool _irqModeCycle = false;
+  late final _irq = VrcIrq(holdIrq);
 
   // ram 8k 6000-7fff
   bool _ramEnabled = true;
@@ -74,15 +70,15 @@ class MapperVrc6 extends Mapper {
   void saveMapperState(StateWriter w) {
     w.section('vrc6');
     w.ints([
-      _irqLatch, _irqCounter, _chrBankMask, _prgBankMask, _chrMode, //
-      _prgBank8000, mode, _prescaledClock, _prevCycle
+      _irq.latch, _irq.counter, _chrBankMask, _prgBankMask, _chrMode, //
+      _prgBank8000, mode, _irq.prescaledClock, _irq.prevCycle
     ]);
     w.ints(_chrBank);
     w.ints(_ppuReg);
     w.ints(_prgBank);
-    w.boolean(_irqEnabled);
-    w.boolean(_irqEnabledAfterAcknoledge);
-    w.boolean(_irqModeCycle);
+    w.boolean(_irq.enabled);
+    w.boolean(_irq.enabledAfterAcknowledge);
+    w.boolean(_irq.modeCycle);
     w.boolean(_ramEnabled);
     w.boolean(_chrA10);
     _apu.saveState(w);
@@ -93,21 +89,21 @@ class MapperVrc6 extends Mapper {
     s.section('vrc6');
     final v = s.ints();
     if (v.length != 9) throw const StateMismatch('vrc6 state layout');
-    _irqLatch = v[0];
-    _irqCounter = v[1];
+    _irq.latch = v[0];
+    _irq.counter = v[1];
     _chrBankMask = v[2];
     _prgBankMask = v[3];
     _chrMode = v[4];
     _prgBank8000 = v[5];
     mode = v[6];
-    _prescaledClock = v[7];
-    _prevCycle = v[8];
+    _irq.prescaledClock = v[7];
+    _irq.prevCycle = v[8];
     s.intsInto(_chrBank);
     s.intsInto(_ppuReg);
     s.intsInto(_prgBank);
-    _irqEnabled = s.boolean();
-    _irqEnabledAfterAcknoledge = s.boolean();
-    _irqModeCycle = s.boolean();
+    _irq.enabled = s.boolean();
+    _irq.enabledAfterAcknowledge = s.boolean();
+    _irq.modeCycle = s.boolean();
     _ramEnabled = s.boolean();
     _chrA10 = s.boolean();
     _apu.loadState(s);
@@ -164,11 +160,11 @@ class MapperVrc6 extends Mapper {
       case 0xf000:
         switch (addrToReg(addr)) {
           case 0:
-            return _setIrqLatchLow(data);
+            return _irq.setLatch(data);
           case 1:
-            return _setIrqControl(data);
+            return _irq.control(data);
           case 2:
-            return _setIrqAcknoledge();
+            return _irq.acknowledge();
         }
     }
   }
@@ -227,48 +223,11 @@ class MapperVrc6 extends Mapper {
     mirror(_mirrors[data.mask2]);
   }
 
-  void _setIrqLatchLow(int data) {
-    _irqLatch = data;
-    holdIrq(false);
-  }
 
-  void _setIrqControl(int data) {
-    _irqEnabledAfterAcknoledge = data.bit0;
-    _irqEnabled = data.bit1;
-    if (_irqEnabled) {
-      _irqCounter = _irqLatch;
-    }
-    _prescaledClock = 0;
-    _irqModeCycle = data.bit2;
-    holdIrq(false);
-  }
 
-  void _setIrqAcknoledge() {
-    _irqEnabled = _irqEnabledAfterAcknoledge;
-    holdIrq(false);
-  }
-
-  static const cyclesToTickIrq = 341;
-  int _prescaledClock = 0;
-  int _prevCycle = 0;
 
   @override
-  void handleClock(int cycles) {
-    if (_irqEnabled && !_irqModeCycle) {
-      _prescaledClock += (cycles - _prevCycle) * 3;
-
-      while (_prescaledClock >= cyclesToTickIrq) {
-        _prescaledClock -= cyclesToTickIrq;
-        _irqCounter += 1;
-
-        if (_irqCounter == 0x100) {
-          _irqCounter = _irqLatch;
-          holdIrq(true);
-        }
-      }
-    }
-    _prevCycle = cycles;
-  }
+  void handleClock(int cycles) => _irq.clock(cycles);
 
   @override
   Float32List handleApu(int cycles) => _apu.exec(cycles);
@@ -279,9 +238,7 @@ class MapperVrc6 extends Mapper {
     final prgBanks = range(0, 4).map((i) => _prgBank[i].x2).toList().join(" ");
     final reg = _ppuReg.map((i) => i.x2).toList().join(" ");
 
-    return "rom: irq:${_irqEnabled ? '*' : '-'}${_irqModeCycle ? 'c' : 's'} "
-        "@${_irqCounter.d3z}"
-        "/${_irqLatch.d3z} "
+    return "rom: ${_irq.dump()}"
         "chr: $chrBanks prg: $prgBanks r:$reg "
         "ram:${_ramEnabled ? '*' : ' '}"
         "\n"
