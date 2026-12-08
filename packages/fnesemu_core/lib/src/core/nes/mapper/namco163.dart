@@ -135,7 +135,6 @@ class MapperNamco163 extends Mapper {
         } else {
           _chrBank[bank] = chrRoms.length + data.mask1;
         }
-        break;
 
       // nametable select
       case 0xc000:
@@ -146,27 +145,23 @@ class MapperNamco163 extends Mapper {
         final bank = (reg - 0x8000).shr11;
         _chrBank[bank] =
             data >= 0xe0 ? chrRoms.length + data.mask1 : data % chrRoms.length;
-        break;
 
       // prg rom bank 0x8000 select
       case 0xe000:
         _prgBank[0] = data & _prgBankMask;
         // _enableSound = data.bit6;
         // _pin22 = !data.bit7;
-        break;
 
       // prg rom bank 0xa000 select
       case 0xe800:
         _prgBank[1] = data & _prgBankMask;
         _chrRamEnabled[0] = !data.bit6;
         _chrRamEnabled[1] = !data.bit7;
-        break;
 
       // prg rom bank 0xc000 select
       case 0xf000:
         _prgBank[2] = data & _prgBankMask;
         // _pin44 = data.bit7;
-        break;
 
       // prg ram write protect
       case 0xf800:
@@ -180,7 +175,6 @@ class MapperNamco163 extends Mapper {
             _ramProtect[i] = true;
           }
         }
-        break;
     }
   }
 

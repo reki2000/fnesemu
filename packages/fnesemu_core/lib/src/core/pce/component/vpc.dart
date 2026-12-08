@@ -80,25 +80,18 @@ class Vpc {
     switch (reg.mask4) {
       case 0x08:
         priority0 = data;
-        break;
       case 0x09:
         priority1 = data;
-        break;
       case 0x0a:
         window1 = window1.setL8(data);
-        break;
       case 0x0b:
         window1 = window1.setH8(data.mask2);
-        break;
       case 0x0c:
         window2 = window2.setL8(data);
-        break;
       case 0x0d:
         window2 = window2.setH8(data.mask2);
-        break;
       case 0x0e:
         vdcSelect = data.mask1;
-        break;
     }
   }
 

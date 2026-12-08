@@ -276,48 +276,35 @@ class Scu {
         break;
       case 0x80:
         dsp.writeControl(data & mask);
-        break;
       case 0x84:
         dsp.writeProgram(data);
-        break;
       case 0x88:
         dsp.writeDataAddr(data);
-        break;
       case 0x8c:
         dsp.writeData(data);
-        break;
       case 0x90:
         t0c = (t0c & ~mask | data & mask).mask10;
-        break;
       case 0x94:
         t1s = (t1s & ~mask | data & mask).mask9;
-        break;
       case 0x98:
         t1md = (t1md & ~mask | data & mask) & 0x101;
-        break;
       case 0xa0:
         ims = (ims & ~mask | data & mask) & 0xbfff;
         _updateIrl();
-        break;
       case 0xa4:
         // writing 0 clears the status bits
         ist &= data | ~mask;
         _updateIrl();
-        break;
       case 0xa8:
         break;
       case 0xb0:
         asr0 = asr0 & ~mask | data & mask;
-        break;
       case 0xb4:
         asr1 = asr1 & ~mask | data & mask;
-        break;
       case 0xb8:
         aref = aref & ~mask | data & mask;
-        break;
       case 0xc4:
         rsel = rsel & ~mask | data & mask;
-        break;
     }
   }
 
@@ -466,22 +453,16 @@ class ScuDma {
     switch (reg) {
       case 0x00:
         readAddr = data & 0x7ffffff;
-        break;
       case 0x04:
         writeAddr = data & 0x7ffffff;
-        break;
       case 0x08:
         count = data & (level == 0 ? 0xfffff : 0xfff);
-        break;
       case 0x0c:
         add = data & 0x107;
-        break;
       case 0x10:
         en = data & 0x101;
-        break;
       case 0x14:
         md = data & 0x1010107;
-        break;
     }
   }
 }

@@ -44,29 +44,22 @@ class MapperMMC2 extends Mapper {
       case 0x6000:
       case 0x7000:
         writeSram(addr - 0x6000, data);
-        break;
 
       case 0xa000:
         _prgBanks[0] = data.mask4;
-        break;
 
       case 0xb000:
         _chrBanks[0] = data.mask5;
-        break;
       case 0xc000:
         _chrBanks[2] = data.mask5;
-        break;
 
       case 0xd000:
         _chrBanks[1] = data.mask5;
-        break;
       case 0xe000:
         _chrBanks[3] = data.mask5;
-        break;
 
       case 0xf000:
         mirror(data.bit0 ? Mirror.horizontal : Mirror.vertical);
-        break;
     }
   }
 

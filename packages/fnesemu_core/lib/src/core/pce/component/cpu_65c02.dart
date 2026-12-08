@@ -12,45 +12,37 @@ extension Cpu65c02 on Cpu {
         regs.a = readAddressing(op);
         cycle += 2;
         flagsNZ(regs.a);
-        break;
 
       // STA (zero page indirect)
       case 0x92:
         write(address(op, st: true), regs.a);
         cycle += 2;
-        break;
 
       // ADC (zero page indirect): the arithmetic lives in the shared engine
       case 0x72:
         execAdc(op);
-        break;
 
       // SBC (zero page indirect)
       case 0xf2:
         execSbc(op);
-        break;
 
       // CMP (zero page indirect)
       case 0xd2:
         final cmp = regs.a - readAddressing(op);
         cycle += 2;
         flags(cmp, sub: true);
-        break;
 
       // AND (zero page indirect)
       case 0x32:
         execAnd(op);
-        break;
 
       // EOR (zero page indirect)
       case 0x52:
         execEor(op);
-        break;
 
       // ORA (zero page indirect)
       case 0x12:
         execOra(op);
-        break;
 
       // BIT zero page X, absolute X and immediate forms
       case 0x34:
@@ -66,7 +58,6 @@ extension Cpu65c02 on Cpu {
             ((dst & regs.a == 0) ? Flags.Z : 0) |
             (regs.p & 0x3d);
         cycle += 2;
-        break;
 
       // JMP (indirect) and (absolute, X): the CMOS forms read the high byte
       // from the next linear address, without the NMOS page wrap bug
@@ -75,12 +66,10 @@ extension Cpu65c02 on Cpu {
         final addr = absolute() + (op == 0x7c ? regs.x : 0);
         regs.pc = read(addr) | (read((addr + 1).mask16).shl8);
         cycle += 3;
-        break;
 
       // BRA
       case 0x80:
         branch(true);
-        break;
 
       // TSB : Test and Set Bits with A
       case 0x04:
@@ -93,7 +82,6 @@ extension Cpu65c02 on Cpu {
             (regs.p & ~(Flags.N | Flags.V | Flags.Z));
         write(addr, m | regs.a);
         cycle += 5;
-        break;
 
       // TRB : Test and Reset Bits with A
       case 0x14:
@@ -106,25 +94,20 @@ extension Cpu65c02 on Cpu {
             (regs.p & ~(Flags.N | Flags.V | Flags.Z));
         write(addr, m & ~regs.a);
         cycle += 5;
-        break;
 
       // STZ
       case 0x64:
         write(zeropage(), 0);
         cycle += 2;
-        break;
       case 0x74:
         write(zeropageXY(regs.x), 0);
         cycle += 2;
-        break;
       case 0x9c:
         write(absolute(), 0);
         cycle += 2;
-        break;
       case 0x9e:
         write(absoluteXY(regs.x), 0);
         cycle += 2;
-        break;
 
       // RMB
       case 0x07:
@@ -138,7 +121,6 @@ extension Cpu65c02 on Cpu {
         final addr = zeropage();
         write(addr, read(addr) & ~(1 << op.shr4));
         cycle += 7;
-        break;
 
       // SMB
       case 0x87:
@@ -152,7 +134,6 @@ extension Cpu65c02 on Cpu {
         final addr = zeropage();
         write(addr, read(addr) | (1 << (op & 0x70).shr4));
         cycle += 7;
-        break;
 
       // INC
       case 0x1a:
@@ -160,7 +141,6 @@ extension Cpu65c02 on Cpu {
         flagsNZ(regs.a);
         regs.a &= 0xff;
         cycle += 2;
-        break;
 
       // DEC
       case 0x3a:
@@ -168,33 +148,28 @@ extension Cpu65c02 on Cpu {
         flagsNZ(regs.a);
         regs.a &= 0xff;
         cycle += 2;
-        break;
 
       // PHX
       case 0xda:
         push(regs.x);
         cycle += 3;
-        break;
 
       // PLX
       case 0xfa:
         regs.x = pop();
         flagsNZ(regs.x);
         cycle += 4;
-        break;
 
       // PHY
       case 0x5a:
         push(regs.y);
         cycle += 3;
-        break;
 
       // PLY
       case 0x7a:
         regs.y = pop();
         flagsNZ(regs.y);
         cycle += 4;
-        break;
 
       // BBR : Branch if bit n is Reset (also some 65c02)
       case 0x0f:
@@ -208,7 +183,6 @@ extension Cpu65c02 on Cpu {
         int value = read(zeropage());
         branch(!(value >> op.shr4).bit0);
         cycle += 5;
-        break;
 
       // BBS : Branch if bit n is Set (also some 65c02)
       case 0x8f:
@@ -222,7 +196,6 @@ extension Cpu65c02 on Cpu {
         int value = read(zeropage());
         branch((value >> (op & 0x70).shr4).bit0);
         cycle += 5;
-        break;
 
       default:
         return false;

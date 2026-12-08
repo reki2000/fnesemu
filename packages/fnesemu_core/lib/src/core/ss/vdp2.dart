@@ -394,24 +394,20 @@ class Vdp2 {
         cfg.char16 = chctla.bit0;
         _setBitmapSize(cfg, chctla.shr2.mask2);
         cfg.bitmapPalette = reg(0x2c).mask3;
-        break;
       case 1:
         cfg.colorMode = chctla.shr12.mask2;
         cfg.bitmap = chctla.bit9;
         cfg.char16 = chctla.bit8;
         _setBitmapSize(cfg, chctla.shr10.mask2);
         cfg.bitmapPalette = reg(0x2c).shr8.mask3;
-        break;
       case 2:
         cfg.colorMode = chctlb.bit1 ? 1 : 0;
         cfg.bitmap = false;
         cfg.char16 = chctlb.bit0;
-        break;
       default:
         cfg.colorMode = chctlb.bit5 ? 1 : 0;
         cfg.bitmap = false;
         cfg.char16 = chctlb.bit4;
-        break;
     }
 
     cfg.pncn = reg(0x30 + n * 2);
@@ -761,28 +757,23 @@ class Vdp2 {
         final d = x.bit0 ? b.mask4 : b.shr4;
         if (d == 0 && cfg.transparentEnabled) return 0;
         color = _color(cfg.craOffset + palette * 16 + d);
-        break;
       case 1:
         final d = vram[(base + y * stride + x) & 0x7ffff];
         if (d == 0 && cfg.transparentEnabled) return 0;
         color = _color(cfg.craOffset + (palette & 0x70) * 16 + d);
-        break;
       case 2:
         final d =
             vramData.getUint16((base + (y * stride + x) * 2) & 0x7fffe).mask11;
         if (d == 0 && cfg.transparentEnabled) return 0;
         color = _color(cfg.craOffset + d);
-        break;
       case 3:
         final d = vramData.getUint16((base + (y * stride + x) * 2) & 0x7fffe);
         if (!d.bit15 && cfg.transparentEnabled) return 0;
         color = _rgb555(d);
-        break;
       default:
         final d = vramData.getUint32((base + (y * stride + x) * 4) & 0x7fffc);
         if (!d.bit31 && cfg.transparentEnabled) return 0;
         color = d.mask24;
-        break;
     }
 
     return pri.shl24 | (cfg.ccEnabled ? _ccBit : 0) | color;
@@ -862,76 +853,60 @@ class Vdp2 {
           prIndex = d.shr14.mask2;
           ccIndex = d.shr11.mask3;
           dc = d.mask11;
-          break;
         case 1:
           prIndex = d.shr13.mask3;
           ccIndex = d.shr11.mask2;
           dc = d.mask11;
-          break;
         case 2:
           prIndex = d.shr14.mask1;
           ccIndex = d.shr11.mask3;
           dc = d.mask11;
-          break;
         case 3:
           prIndex = d.shr13.mask2;
           ccIndex = d.shr11.mask2;
           dc = d.mask11;
-          break;
         case 4:
           prIndex = d.shr13.mask2;
           ccIndex = d.shr10.mask3;
           dc = d.mask10;
-          break;
         case 5:
           prIndex = d.shr12.mask3;
           ccIndex = d.shr11.mask1;
           dc = d.mask11;
-          break;
         case 6:
           prIndex = d.shr12.mask3;
           ccIndex = d.shr10.mask2;
           dc = d.mask10;
-          break;
         case 7:
           prIndex = d.shr12.mask3;
           ccIndex = d.shr9.mask3;
           dc = d.mask9;
-          break;
         case 8:
           prIndex = d.shr7.mask1;
           dc = d.mask7;
-          break;
         case 9:
           prIndex = d.shr7.mask1;
           ccIndex = d.shr6.mask1;
           dc = d.mask6;
-          break;
         case 10:
           prIndex = d.shr6.mask2;
           dc = d.mask6;
-          break;
         case 11:
           ccIndex = d.shr6.mask2;
           dc = d.mask6;
-          break;
         case 12:
           prIndex = d.shr7.mask1;
           dc = d.mask8;
-          break;
         case 13:
           prIndex = d.shr7.mask1;
           ccIndex = d.shr6.mask1;
           dc = d.mask8;
-          break;
         case 14:
           prIndex = d.shr6.mask2;
           dc = d.mask8;
-          break;
         default:
           ccIndex = d.shr6.mask2;
           dc = d.mask8;
-          break;
       }
 
       if (type >= 8 && d.mask8 == 0) {

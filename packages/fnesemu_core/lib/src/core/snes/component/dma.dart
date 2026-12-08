@@ -105,37 +105,26 @@ class Dma {
     switch (addr.mask4) {
       case 0x0:
         c.dmap = val;
-        break;
       case 0x1:
         c.bbad = val;
-        break;
       case 0x2:
         c.a1tAddr = c.a1tAddr.setL8(val);
-        break;
       case 0x3:
         c.a1tAddr = c.a1tAddr.setH8(val);
-        break;
       case 0x4:
         c.a1bBank = val;
-        break;
       case 0x5:
         c.dasLen = c.dasLen.setL8(val);
-        break;
       case 0x6:
         c.dasLen = c.dasLen.setH8(val);
-        break;
       case 0x7:
         c.dasbBank = val;
-        break;
       case 0x8:
         c.a2aAddr = c.a2aAddr.setL8(val);
-        break;
       case 0x9:
         c.a2aAddr = c.a2aAddr.setH8(val);
-        break;
       case 0xa:
         c.ntrl = val;
-        break;
       default:
         break; // $43nb-$43nf: unused
     }

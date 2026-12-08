@@ -295,16 +295,12 @@ extension Vdp2VideoDebug on Vdp2 {
         case 0:
           kx = k;
           ky = k;
-          break;
         case 1:
           kx = k;
-          break;
         case 2:
           ky = k;
-          break;
         default:
           xp = k * 1024.0; // viewpoint Xp (14.10)
-          break;
       }
     }
 

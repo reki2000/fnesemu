@@ -52,15 +52,12 @@ class MapperVrc1 extends Mapper {
       case 0x8000:
         final bank = data.mask4;
         _prgBank[0] = bank;
-        break;
       case 0xa000:
         final bank = data.mask4;
         _prgBank[1] = bank;
-        break;
       case 0xc000:
         final bank = data.mask4;
         _prgBank[2] = bank;
-        break;
 
       case 0x9000:
         mirror(data.bit0 ? Mirror.horizontal : Mirror.vertical);
@@ -68,17 +65,14 @@ class MapperVrc1 extends Mapper {
         _chrBit1 = data.bit2 ? 0x10 : 0;
         _chrBank[0] = _chrBank[0].mask4 | _chrBit0;
         _chrBank[1] = _chrBank[1].mask4 | _chrBit1;
-        break;
 
       case 0xe000:
         final bank = data.mask4;
         _chrBank[0] = bank | _chrBit0;
-        break;
 
       case 0xf000:
         final bank = data.mask4;
         _chrBank[1] = bank | _chrBit1;
-        break;
     }
   }
 

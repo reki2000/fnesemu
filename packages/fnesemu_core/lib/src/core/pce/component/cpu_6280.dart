@@ -13,7 +13,6 @@ extension Cpu6280 on Cpu {
         regs.x = regs.y;
         regs.y = temp;
         cycle += 3;
-        break;
 
       // SAX : swap A and X
       case 0x22:
@@ -21,7 +20,6 @@ extension Cpu6280 on Cpu {
         regs.a = regs.x;
         regs.x = temp;
         cycle += 3;
-        break;
 
       // SAY : swap A and Y
       case 0x42:
@@ -29,43 +27,36 @@ extension Cpu6280 on Cpu {
         regs.a = regs.y;
         regs.y = temp;
         cycle += 3;
-        break;
 
       // CLA
       case 0x62:
         regs.a = 0;
         cycle += 2;
-        break;
 
       // CLX
       case 0x82:
         regs.x = 0;
         cycle += 2;
-        break;
 
       // CLY
       case 0xC2:
         regs.y = 0;
         cycle += 2;
-        break;
 
       // ST0
       case 0x03:
         bus.stVdc.writeReg(immediate());
         cycle += 5;
-        break;
 
       // ST1
       case 0x13:
         bus.stVdc.writeLsb(immediate());
         cycle += 5;
-        break;
 
       // ST2
       case 0x23:
         bus.stVdc.writeMsb(immediate());
         cycle += 5;
-        break;
 
       // TMA
       case 0x43:
@@ -82,7 +73,6 @@ extension Cpu6280 on Cpu {
           regs.a = value;
         }
         cycle += 5;
-        break;
 
       // TAM
       case 0x53:
@@ -95,7 +85,6 @@ extension Cpu6280 on Cpu {
           reg >>= 1;
         }
         cycle += 4;
-        break;
 
       // TII
       case 0x73:
@@ -114,7 +103,6 @@ extension Cpu6280 on Cpu {
         }
         _restoreRegs();
         cycle += 17;
-        break;
 
       // TST
       case 0x83:
@@ -133,7 +121,6 @@ extension Cpu6280 on Cpu {
         // N and V come from the memory, Z from the immediate AND the memory
         regs.p = (m & 0xc0) | ((n & m == 0) ? Flags.Z : 0) | (regs.p & 0x3d);
         cycle += 6;
-        break;
 
       // TDD
       case 0xc3:
@@ -152,7 +139,6 @@ extension Cpu6280 on Cpu {
         }
         _restoreRegs();
         cycle += 17;
-        break;
 
       // TIN
       case 0xd3:
@@ -170,7 +156,6 @@ extension Cpu6280 on Cpu {
         }
         _restoreRegs();
         cycle += 17;
-        break;
 
       // TIA
       case 0xe3:
@@ -190,7 +175,6 @@ extension Cpu6280 on Cpu {
         }
         _restoreRegs();
         cycle += 17;
-        break;
 
       // TAI
       case 0xf3:
@@ -210,7 +194,6 @@ extension Cpu6280 on Cpu {
         }
         _restoreRegs();
         cycle += 17;
-        break;
 
       // BSR
       case 0x44:
@@ -218,25 +201,21 @@ extension Cpu6280 on Cpu {
         push(regs.pc.mask8);
         branch(true);
         cycle += 5;
-        break;
 
       // CSL
       case 0x54:
         isHighSpeed = false;
         cycle += 3;
-        break;
 
       // CSH
       case 0xD4:
         isHighSpeed = true;
         cycle += 3;
-        break;
 
       // SET : set T flag
       case 0xf4:
         tFlagOn = true;
         cycle += 2;
-        break;
 
       // NOP
       default:

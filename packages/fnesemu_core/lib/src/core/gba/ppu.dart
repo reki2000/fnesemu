@@ -144,21 +144,17 @@ class Ppu {
         for (int bg = 0; bg < 4; bg++) {
           if (dispcnt.bit(8 + bg)) _renderTextBg(bg, line);
         }
-        break;
       case 1:
         if (dispcnt.bit8) _renderTextBg(0, line);
         if (dispcnt.bit9) _renderTextBg(1, line);
         if (dispcnt.bit10) _renderAffineBg(2, line);
-        break;
       case 2:
         if (dispcnt.bit10) _renderAffineBg(2, line);
         if (dispcnt.bit11) _renderAffineBg(3, line);
-        break;
       case 3:
       case 4:
       case 5:
         if (dispcnt.bit10) _renderBitmapBg(mode, dispcnt, line);
-        break;
     }
   }
 

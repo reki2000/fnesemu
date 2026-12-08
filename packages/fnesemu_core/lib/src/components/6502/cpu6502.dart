@@ -374,7 +374,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         regs.a = readAddressing(op);
         cycle += 2;
         flagsNZ(regs.a);
-        break;
 
       // LDX
       case 0xa2: // immediate 101 000 10
@@ -383,17 +382,14 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         regs.x = readAddressing(op);
         cycle += 2;
         flagsNZ(regs.x);
-        break;
       case 0xb6: // zeropage, Y 101 101 10
         regs.x = read(zeropageXY(regs.y));
         cycle += 2;
         flagsNZ(regs.x);
-        break;
       case 0xbe: // absolute, Y 101 111 10
         regs.x = read(absoluteXY(regs.y));
         cycle += 2;
         flagsNZ(regs.x);
-        break;
 
       // LDY
       case 0xa0: // immediate 101 000 00
@@ -404,7 +400,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         regs.y = readAddressing(op);
         cycle += 2;
         flagsNZ(regs.y);
-        break;
 
       // STA
       case 0x85: // zero page
@@ -416,18 +411,15 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
       case 0x91: // (indirect), Y
         write(address(op, st: true), regs.a);
         cycle += 2;
-        break;
 
       // STX
       case 0x86: // zero page 100 001 10
       case 0x8e: // absolute 100 011 10
         write(address(op, st: true), regs.x);
         cycle += 2;
-        break;
       case 0x96: // zeropage, Y 100 101 10
         write(zeropageXY(regs.y), regs.x);
         cycle += 2;
-        break;
 
       // STY
       case 0x84: // zero page 100 001 00
@@ -435,48 +427,41 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
       case 0x8c: // absolute 100 011 00
         write(address(op, st: true), regs.y);
         cycle += 2;
-        break;
 
       // TAX
       case 0xaa:
         regs.x = regs.a;
         flagsNZ(regs.x);
         cycle += 2;
-        break;
 
       // TAY
       case 0xa8:
         regs.y = regs.a;
         flagsNZ(regs.y);
         cycle += 2;
-        break;
 
       // TSX
       case 0xba:
         regs.x = regs.s;
         flagsNZ(regs.x);
         cycle += 2;
-        break;
 
       // TXA
       case 0x8a:
         regs.a = regs.x;
         flagsNZ(regs.a);
         cycle += 2;
-        break;
 
       // TXS
       case 0x9a:
         regs.s = regs.x;
         cycle += 2;
-        break;
 
       // TYA
       case 0x98:
         regs.a = regs.y;
         flagsNZ(regs.a);
         cycle += 2;
-        break;
 
       // ADC
       case 0x69:
@@ -488,7 +473,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
       case 0x61:
       case 0x71:
         execAdc(op);
-        break;
 
       // SBC
       case 0xe9:
@@ -500,7 +484,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
       case 0xe1:
       case 0xf1:
         execSbc(op);
-        break;
 
       // AND
       case 0x29:
@@ -512,7 +495,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
       case 0x21:
       case 0x31:
         execAnd(op);
-        break;
 
       // EOR
       case 0x49:
@@ -524,7 +506,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
       case 0x41:
       case 0x51:
         execEor(op);
-        break;
 
       // ORA
       case 0x09:
@@ -536,7 +517,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
       case 0x01:
       case 0x11:
         execOra(op);
-        break;
 
       // ASL
       case 0x0a:
@@ -544,7 +524,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         cycle += 2;
         flags(regs.a);
         regs.a &= 0xff;
-        break;
       case 0x06:
       case 0x16:
       case 0x0e:
@@ -554,7 +533,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         flags(acm);
         write(addr, acm.mask8);
         cycle += 4;
-        break;
 
       // LSR
       case 0x4a:
@@ -563,7 +541,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         flags(regs.a);
         regs.p |= mlb;
         cycle += 2;
-        break;
       case 0x46:
       case 0x56:
       case 0x4e:
@@ -576,7 +553,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         regs.p |= mlb;
         write(addr, acm);
         cycle += 4;
-        break;
 
       // ROL
       case 0x2a:
@@ -587,7 +563,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         flags(regs.a);
         regs.p |= msb;
         regs.a &= 0xff;
-        break;
       case 0x26:
       case 0x36:
       case 0x2e:
@@ -600,7 +575,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         regs.p |= msb;
         write(addr, acm.mask8);
         cycle += 4;
-        break;
 
       // ROR
       case 0x6a:
@@ -610,7 +584,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         regs.a &= 0xff;
         regs.p = (regs.p & ~Cpu6502Flags.C) | bit0;
         cycle += 2;
-        break;
       case 0x66:
       case 0x76:
       case 0x6e:
@@ -623,7 +596,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         regs.p = (regs.p & ~Cpu6502Flags.C) | bit0;
         write(addr, acm);
         cycle += 4;
-        break;
 
       // BIT
       case 0x24: // 001 001 00
@@ -634,7 +606,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         final zero = ((regs.a & acm) == 0) ? Cpu6502Flags.Z : 0;
         regs.p = (regs.p & 0x3d) | negative | overflow | zero;
         cycle += 2;
-        break;
 
       // CMP
       case 0xc9: // 110 010 01
@@ -648,7 +619,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         final cmp = regs.a - readAddressing(op);
         cycle += 2;
         flags(cmp, sub: true);
-        break;
 
       // CPX
       case 0xe0: // immediate 111 000 00
@@ -657,7 +627,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         final cmp = regs.x - readAddressing(op);
         cycle += 2;
         flags(cmp, sub: true);
-        break;
 
       // CPY
       case 0xc0: // immediate 110 000 00
@@ -666,7 +635,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         final cmp = regs.y - readAddressing(op);
         cycle += 2;
         flags(cmp, sub: true);
-        break;
 
       // INC
       case 0xe6:
@@ -678,7 +646,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         flagsNZ(acm);
         write(addr, acm);
         cycle += 4;
-        break;
 
       // INX
       case 0xe8:
@@ -686,7 +653,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         flagsNZ(regs.x);
         regs.x &= 0xff;
         cycle += 2;
-        break;
 
       // INY
       case 0xc8:
@@ -694,7 +660,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         flagsNZ(regs.y);
         regs.y &= 0xff;
         cycle += 2;
-        break;
 
       // DEC
       case 0xc6:
@@ -706,7 +671,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         flagsNZ(acm);
         write(addr, acm);
         cycle += 4;
-        break;
 
       // DEX
       case 0xca:
@@ -714,7 +678,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         flagsNZ(regs.x);
         regs.x &= 0xff;
         cycle += 2;
-        break;
 
       // DEY
       case 0x88:
@@ -722,38 +685,32 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         flagsNZ(regs.y);
         regs.y &= 0xff;
         cycle += 2;
-        break;
 
       // PHA
       case 0x48:
         push(regs.a);
         cycle += 3;
-        break;
 
       // PHP
       case 0x08:
         push(statusForPhp());
         cycle += 3;
-        break;
 
       // PLA
       case 0x68:
         regs.a = pop();
         cycle += 4;
         flagsNZ(regs.a);
-        break;
 
       // PLP
       case 0x28:
         pullFlags(pop());
         cycle += 4;
-        break;
 
       // JMP
       case 0x4c:
         regs.pc = absolute();
         cycle += 1;
-        break;
 
       // JSR
       case 0x20:
@@ -764,7 +721,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         push(regs.pc.mask8);
         regs.pc = addr;
         cycle += 4;
-        break;
 
       // RTS
       case 0x60:
@@ -772,7 +728,6 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         regs.pc = addr + 1;
         regs.pc &= 0xffff;
         cycle += 6;
-        break;
 
       // RTI
       case 0x40:
@@ -781,100 +736,82 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
         regs.pc = addr;
         cycle += 6;
         onRti();
-        break;
 
       // BCC
       case 0x90:
         branch(carry() == 0);
-        break;
 
       // BCS
       case 0xb0:
         branch(carry() != 0);
-        break;
 
       // BEQ
       case 0xf0:
         branch((regs.p & Cpu6502Flags.Z) != 0);
-        break;
 
       // BMI
       case 0x30:
         branch((regs.p & Cpu6502Flags.N) != 0);
-        break;
 
       // BNE
       case 0xd0:
         branch((regs.p & Cpu6502Flags.Z) == 0);
-        break;
 
       // BPL
       case 0x10:
         branch((regs.p & Cpu6502Flags.N) == 0);
-        break;
 
       // BVC
       case 0x50:
         branch((regs.p & Cpu6502Flags.V) == 0);
-        break;
 
       // BVS
       case 0x70:
         branch((regs.p & Cpu6502Flags.V) != 0);
-        break;
 
       // CLC
       case 0x18:
         regs.p &= ~Cpu6502Flags.C;
         cycle += 2;
-        break;
 
       // CLD
       case 0xd8:
         regs.p &= ~Cpu6502Flags.D;
         cycle += 2;
-        break;
 
       // CLI
       case 0x58:
         regs.p &= ~Cpu6502Flags.I;
         cycle += 2;
-        break;
 
       // CLV
       case 0xb8:
         regs.p &= ~Cpu6502Flags.V;
         cycle += 2;
-        break;
 
       // SEC
       case 0x38:
         regs.p |= Cpu6502Flags.C;
         cycle += 2;
-        break;
 
       // SED
       case 0xf8:
         regs.p |= Cpu6502Flags.D;
         cycle += 2;
-        break;
 
       // SEI
       case 0x78:
         regs.p |= Cpu6502Flags.I;
         cycle += 2;
-        break;
 
       // BRK
       case 0x00:
         interrupt(brk: true);
         cycle += 7;
-        break;
 
       // NOP
       case 0xea:
         cycle += 2;
-        break;
 
       default:
         return false;

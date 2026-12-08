@@ -110,17 +110,14 @@ class Mdec {
         bit15Set = value.bit23;
         command = Mdec.commandDecode;
         //_log.debugc(() => "decode command ${value.x8} ${dump()}");
-        break;
 
       case 0x02: // SetQuant
         paramCount = value.bit0 ? 32 : 16;
         command = Mdec.commandSetQuant;
-        break;
 
       case 0x03: // SetScale
         paramCount = 32;
         command = Mdec.commandSetScale;
-        break;
 
       default:
         _log.debugc(() => "got unknown command ${value.x8}");

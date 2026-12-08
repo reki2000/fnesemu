@@ -171,36 +171,26 @@ class ArcadeCard {
         case 0:
         case 1:
           writeData((reg >> 4) & 3, value);
-          break;
         case 2:
           port.base = (port.base & 0xffff00) | value;
-          break;
         case 3:
           port.base = (port.base & 0xff00ff) | (value << 8);
-          break;
         case 4:
           port.base = (port.base & 0x00ffff) | (value << 16);
-          break;
         case 5:
           port.offset = (port.offset & 0xff00) | value;
           if ((port.control & 0x60) == 0x20) _addOffset(port);
-          break;
         case 6:
           port.offset = (port.offset & 0x00ff) | (value << 8);
           if ((port.control & 0x60) == 0x40) _addOffset(port);
-          break;
         case 7:
           port.increment = (port.increment & 0xff00) | value;
-          break;
         case 8:
           port.increment = (port.increment & 0x00ff) | (value << 8);
-          break;
         case 9:
           port.control = value & 0x7f;
-          break;
         case 10:
           if ((port.control & 0x60) == 0x60) _addOffset(port);
-          break;
       }
     } else if (reg >= 0xe0) {
       if (reg <= 0xe3) {

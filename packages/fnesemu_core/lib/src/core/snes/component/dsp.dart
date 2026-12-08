@@ -283,25 +283,18 @@ class Dsp {
     switch (addr) {
       case 0x0c:
         mainVolL = val;
-        break;
       case 0x1c:
         mainVolR = val;
-        break;
       case 0x2c:
         evolL = val;
-        break;
       case 0x3c:
         evolR = val;
-        break;
       case 0x0d:
         efb = val;
-        break;
       case 0x3d:
         nonMask = val;
-        break;
       case 0x4d:
         eonMask = val;
-        break;
       case 0x4c: // KON
         for (int i = 0; i < 8; i++) {
           if (val.bit(i)) {
@@ -309,22 +302,17 @@ class Dsp {
             endx &= ~(1 << i);
           }
         }
-        break;
       case 0x5c: // KOFF
         for (int i = 0; i < 8; i++) {
           if (val.bit(i)) voices[i].envMode = EnvMode.release;
         }
-        break;
       case 0x5d:
         dir = (val).shl8;
-        break;
       case 0x6d:
         esa = val;
-        break;
       case 0x7d:
         edl = val.mask4;
         _echoPos = 0;
-        break;
       case 0x6c:
         flg = val;
         if (val.bit7) {
@@ -337,10 +325,8 @@ class Dsp {
           }
           endx = 0;
         }
-        break;
       case 0x7c:
         endx = 0; // any write clears ENDX
-        break;
       default:
         break; // echo/noise/PMON/FIR: stored above, not applied
     }
@@ -394,13 +380,10 @@ class Dsp {
     switch (v.envMode) {
       case EnvMode.attack:
         rate = v.adsr1.mask4 * 2 + 1;
-        break;
       case EnvMode.decay:
         rate = v.adsr1.shr4.mask3 * 2 + 16;
-        break;
       case EnvMode.sustain:
         rate = v.adsr2.mask5;
-        break;
       case EnvMode.release:
       case EnvMode.off:
         return;
@@ -419,7 +402,6 @@ class Dsp {
           v.env = 0x7ff;
           v.envMode = EnvMode.decay;
         }
-        break;
       case EnvMode.decay:
         {
           final sustainLevel = (v.adsr2.shr5.mask3 + 1) * 0x100;
@@ -427,11 +409,9 @@ class Dsp {
           if (v.env < 0) v.env = 0;
           if (v.env <= sustainLevel) v.envMode = EnvMode.sustain;
         }
-        break;
       case EnvMode.sustain:
         v.env -= (v.env - 1).shr8 + 1;
         if (v.env < 0) v.env = 0;
-        break;
       case EnvMode.release:
       case EnvMode.off:
         break;
@@ -464,13 +444,10 @@ class Dsp {
         switch (filter) {
           case 0:
             pred = 0;
-            break;
           case 1:
             pred = v.hist1 + (-v.hist1).shr4;
-            break;
           case 2:
             pred = v.hist1 * 2 + (-(v.hist1 * 3)).shr5 - v.hist2 + v.hist2.shr4;
-            break;
           default:
             pred = v.hist1 * 2 +
                 (-(v.hist1 * 13)).shr6 -

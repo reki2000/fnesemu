@@ -20,7 +20,6 @@ extension OpCb on Z80 {
           0x38 => srl8(val),
           _ => throw ("unreachable"),
         };
-        break;
 
       case 0x40: // bit
         final bit = op38.shr3;
@@ -35,11 +34,9 @@ extension OpCb on Z80 {
 
       case 0x80: // res
         val &= ~(1 << op38.shr3);
-        break;
 
       case 0xc0: // set
         val |= 1 << op38.shr3;
-        break;
     }
 
     writeReg(src, val);

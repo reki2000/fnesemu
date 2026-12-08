@@ -211,13 +211,10 @@ class Vdc {
     switch (reg) {
       case 0x00:
         mawr = mawr.setL8(val);
-        break;
       case 0x01:
         marr = marr.setL8(val);
-        break;
       case 0x02:
         writeLatch = writeLatch.setL8(val);
-        break;
 
       case 0x05:
         enalbeSpriteCollision = val.bit0;
@@ -227,18 +224,14 @@ class Vdc {
 
         enableSprite = val.bit6;
         enableBg = val.bit7;
-        break;
 
       case 0x06:
         rasterCompareRegister = rasterCompareRegister.setL8(val);
-        break;
       case 0x07:
         scrollX = scrollX.setL8(val);
-        break;
       case 0x08:
         scrollY = scrollY.setL8(val);
         bgRenderLine = scrollY & bgScrollMaskY;
-        break;
 
       case 0x09:
         vramDotWidth = val.mask2;
@@ -263,7 +256,6 @@ class Vdc {
         bgTreatPlane23Zero = !val.bit7;
         // _log.debugc(() =>
         //     "bgTreatPlane23Zero: $bgTreatPlane23Zero, vramDotWidth:$vramDotWidth, bg: ${bgWidthMask + 1} x ${bgHeightMask + 1}");
-        break;
 
       // Horizontal Sync Register
       case 0x0a:
@@ -276,7 +268,6 @@ class Vdc {
         final w = (val.mask6 + 1).shl3;
         hdrWidth = w;
         if (w > pendingHSize) pendingHSize = w;
-        break;
       // Vertical Sync Register
       case 0x0c:
         break;
@@ -293,20 +284,15 @@ class Vdc {
         dmaSrcDir = val.bit2 ? -1 : 1;
         dmaDstDir = val.bit3 ? -1 : 1;
         dmaSatbAlways = val.bit4;
-        break;
 
       case 0x10:
         dmaSrc = dmaSrc.setL8(val);
-        break;
       case 0x11:
         dmaDst = dmaDst.setL8(val);
-        break;
       case 0x12:
         dmaLen = dmaLen.setL8(val);
-        break;
       case 0x13:
         dmaSrcSatb = dmaSrcSatb.setL8(val);
-        break;
     }
   }
 
@@ -315,11 +301,9 @@ class Vdc {
     switch (reg) {
       case 0x00:
         mawr = mawr.setH8(val);
-        break;
       case 0x01:
         marr = marr.setH8(val);
         readLatch = vram[marr];
-        break;
       case 0x02:
         writeLatch = writeLatch.setH8(val);
         vram[mawr] = writeLatch;
@@ -328,7 +312,6 @@ class Vdc {
         //   _log.debugc(() =>
         //       "frame:${VdcRenderer.frames} write vram: ${mawr.x4}\n${bus.cpu.dump(showRegs: true, showIRQVector: true, showStack: true)}");
         // }
-        break;
 
       case 0x05:
         addrInc = switch (val & 0x18) {
@@ -338,18 +321,14 @@ class Vdc {
           0x18 => 128,
           int() => throw UnimplementedError(),
         };
-        break;
 
       case 0x06:
         rasterCompareRegister = rasterCompareRegister.setH8(val.mask2);
-        break;
       case 0x07:
         scrollX = scrollX.setH8(val.mask2);
-        break;
       case 0x08:
         scrollY = scrollY.setH8(val.mask1);
         bgRenderLine = scrollY & bgScrollMaskY;
-        break;
 
       case 0x09:
         break;
@@ -374,18 +353,14 @@ class Vdc {
         break;
       case 0x10:
         dmaSrc = dmaSrc.setH8(val);
-        break;
       case 0x11:
         dmaDst = dmaDst.setH8(val);
-        break;
       case 0x12:
         dmaLen = dmaLen.setH8(val);
         dma = true;
-        break;
       case 0x13:
         dmaSrcSatb = dmaSrcSatb.setH8(val);
         dmaSatb = true;
-        break;
     }
   }
 

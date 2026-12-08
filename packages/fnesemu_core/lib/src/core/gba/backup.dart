@@ -55,23 +55,18 @@ class Backup {
     switch (type) {
       case BackupType.none:
         storage.init(id, Uint8List(0));
-        break;
       case BackupType.sram:
         // 32KB; a blank part reads 0xFF
         storage.init(id, Uint8List(0x8000)..fillRange(0, 0x8000, 0xff));
-        break;
       case BackupType.flash512:
         storage.init("$id.fl", Uint8List(0x10000)..fillRange(0, 0x10000, 0xff));
         _flash = _Flash(storage, banks: 1);
-        break;
       case BackupType.flash1m:
         storage.init("$id.fl", Uint8List(0x20000)..fillRange(0, 0x20000, 0xff));
         _flash = _Flash(storage, banks: 2);
-        break;
       case BackupType.eeprom:
         storage.init("$id.ee", Uint8List(0x2000)); // 8KB covers both sizes
         _eeprom = _Eeprom(storage);
-        break;
     }
   }
 

@@ -108,19 +108,16 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
       case 0xE2:
         pc();
         cycle += 2;
-        break;
       // SKB
       case 0x04:
       case 0x44:
       case 0x64:
         zeropage();
         cycle += 2;
-        break;
       // SKW
       case 0x0C:
         absolute();
         cycle += 2;
-        break;
       // SKB
       case 0x14:
       case 0x34:
@@ -130,7 +127,6 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
       case 0xF4:
         zeropageXY(regs.x);
         cycle += 2;
-        break;
       // LAX
       case 0xA3:
       case 0xA7:
@@ -139,17 +135,14 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
         regs.a = regs.x = readAddressing(op);
         cycle += 2;
         flagsNZ(regs.a);
-        break;
       case 0xBF:
         regs.a = regs.x = read(absoluteXY(regs.y));
         cycle += 2;
         flagsNZ(regs.a);
-        break;
       case 0xB7:
         regs.a = regs.x = read(zeropageXY(regs.y));
         cycle += 2;
         flagsNZ(regs.a);
-        break;
 
       // SAX
       case 0x83:
@@ -157,11 +150,9 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
       case 0x8F:
         write(address(op, st: true), regs.a & regs.x);
         cycle += 2;
-        break;
       case 0x97:
         write(zeropageXY(regs.y), regs.a & regs.x);
         cycle += 2;
-        break;
 
       // DCP
       case 0xC3:
@@ -178,7 +169,6 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
           flags(regs.a - value, sub: true);
           cycle += 4;
         }
-        break;
 
       // ISC
       case 0xE3:
@@ -197,7 +187,6 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
           regs.a = acm.mask8;
           cycle += 4;
         }
-        break;
 
       // SLO
       case 0x03:
@@ -217,7 +206,6 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
           flagsNZ(regs.a);
           cycle += 4;
         }
-        break;
 
       // RLA
       case 0x23:
@@ -238,7 +226,6 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
           flagsNZ(regs.a);
           cycle += 4;
         }
-        break;
 
       // SRE
       case 0x43:
@@ -258,7 +245,6 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
           flagsNZ(regs.a);
           cycle += 4;
         }
-        break;
 
       // RRA
       case 0x63:
@@ -280,7 +266,6 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
           regs.a = acm.mask8;
           cycle += 4;
         }
-        break;
 
       // ANC
       case 0x0B:
@@ -292,7 +277,6 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
           flagsNZ(regs.a);
           cycle += 2;
         }
-        break;
 
       // ALR
       case 0x4B:
@@ -304,7 +288,6 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
           flagsNZ(regs.a);
           cycle += 2;
         }
-        break;
 
       // ARR
       case 0x6B:
@@ -317,7 +300,6 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
           flagsNZ(regs.a);
           cycle += 2;
         }
-        break;
 
       // SBC
       case 0xeb:
@@ -327,7 +309,6 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
         cycle += 2;
         flagsV(a, b, regs.a, sub: true);
         regs.a &= 0xff;
-        break;
 
       // NOP
       case 0x1a:
@@ -337,7 +318,6 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
       case 0xda:
       case 0xfa:
         cycle += 2;
-        break;
 
       case 0x1c:
       case 0x3c:
@@ -347,7 +327,6 @@ class Cpu extends Cpu6502<Cpu6502Regs> {
       case 0xfc:
         absoluteXY(regs.x);
         cycle += 2;
-        break;
 
       default:
         _log.warnc(() => "unimplemented opcode: ${op.x2} at ${regs.pc.x4}\n");

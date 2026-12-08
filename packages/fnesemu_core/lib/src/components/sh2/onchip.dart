@@ -474,45 +474,34 @@ class Sh2OnChip {
     switch (a) {
       case 0x10:
         tier = d | 0x01;
-        break;
       case 0x11:
         // flags are cleared by writing 0, CCLRA is writable
         ftcsr = ftcsr & (d | 0x01) & 0x8e | d.mask1;
-        break;
       case 0x12:
         _frtTemp = d;
-        break;
       case 0x13:
         frc = _frtTemp.shl8 | d;
-        break;
       case 0x14:
         _frtTemp = d;
-        break;
       case 0x15:
         if (tocr.bit4) {
           ocrb = _frtTemp.shl8 | d;
         } else {
           ocra = _frtTemp.shl8 | d;
         }
-        break;
       case 0x16:
         tcr = d;
-        break;
       case 0x17:
         tocr = d | 0xe0;
-        break;
       case 0x71:
         drcr[0] = d.mask2;
-        break;
       case 0x72:
         drcr[1] = d.mask2;
-        break;
       case 0x92:
         ccr = d & ~0x10; // CP (cache purge) always reads 0
         if (d.bit4) {
           cacheData.fillRange(0, cacheData.length, 0);
         }
-        break;
       default:
         _raw[a] = d;
     }
@@ -536,28 +525,20 @@ class Sh2OnChip {
     switch (a) {
       case 0x60:
         iprb = d & 0xff00;
-        break;
       case 0x62:
         vcra = d & 0x7f7f;
-        break;
       case 0x64:
         vcrb = d & 0x7f7f;
-        break;
       case 0x66:
         vcrc = d & 0x7f7f;
-        break;
       case 0x68:
         vcrd = d & 0x7f00;
-        break;
       case 0xe0:
         icr = d & 0x0101;
-        break;
       case 0xe2:
         ipra = d & 0xfff0;
-        break;
       case 0xe4:
         vcrwdt = d & 0x7f7f;
-        break;
       case 0x80:
         // WDT: 0xa5xx writes WTCSR, 0x5axx writes WTCNT
         if (d.shr8 == 0xa5) {
@@ -565,12 +546,10 @@ class Sh2OnChip {
         } else if (d.shr8 == 0x5a) {
           wtcnt = d.mask8;
         }
-        break;
       case 0x82:
         if (d.shr8 == 0xa5) {
           rstcsr = rstcsr & (d | 0x7f) & 0x80 | d & 0x60 | 0x1f;
         }
-        break;
     }
   }
 
@@ -615,22 +594,16 @@ class Sh2OnChip {
       switch (a & 0x11c) {
         case 0x100:
           dvsr = d;
-          break;
         case 0x104:
           _div32(d);
-          break;
         case 0x108:
           dvcr = d.mask2;
-          break;
         case 0x10c:
           vcrdiv = d.mask7;
-          break;
         case 0x110 || 0x118:
           dvdnth = d;
-          break;
         case 0x114 || 0x11c:
           _div64(d);
-          break;
       }
       return;
     }
@@ -638,64 +611,46 @@ class Sh2OnChip {
     switch (a) {
       case 0x180:
         sar[0] = d;
-        break;
       case 0x184:
         dar[0] = d;
-        break;
       case 0x188:
         tcrDma[0] = d.mask24;
-        break;
       case 0x18c:
         chcr[0] = _chcrWrite(chcr[0], d);
         _dmaStart(0);
-        break;
       case 0x190:
         sar[1] = d;
-        break;
       case 0x194:
         dar[1] = d;
-        break;
       case 0x198:
         tcrDma[1] = d.mask24;
-        break;
       case 0x19c:
         chcr[1] = _chcrWrite(chcr[1], d);
         _dmaStart(1);
-        break;
       case 0x1a0:
         vcrdma[0] = d.mask7;
-        break;
       case 0x1a8:
         vcrdma[1] = d.mask7;
-        break;
       case 0x1b0:
         // NMIF and AE are cleared by writing 0
         dmaor = d & 0x9 | dmaor & d & 0x6;
         _dmaStart(0);
         _dmaStart(1);
-        break;
       // BSC registers are written with 0xa55a in the upper half
       case 0x1e0:
         if (d.shr16 == 0xa55a) bcr1 = d & 0x1ff7;
-        break;
       case 0x1e4:
         if (d.shr16 == 0xa55a) bcr2 = d & 0xfc;
-        break;
       case 0x1e8:
         if (d.shr16 == 0xa55a) wcr = d.mask16;
-        break;
       case 0x1ec:
         if (d.shr16 == 0xa55a) mcr = d & 0xfefc;
-        break;
       case 0x1f0:
         if (d.shr16 == 0xa55a) rtcsr = d & 0xf8;
-        break;
       case 0x1f4:
         if (d.shr16 == 0xa55a) rtcnt = d.mask8;
-        break;
       case 0x1f8:
         if (d.shr16 == 0xa55a) rtcor = d.mask8;
-        break;
     }
   }
 
@@ -776,21 +731,17 @@ class Sh2OnChip {
         case 0:
           bus.write8(dst, bus.read8(src));
           count--;
-          break;
         case 1:
           bus.write16(dst, bus.read16(src));
           count--;
-          break;
         case 2:
           bus.write32(dst, bus.read32(src));
           count--;
-          break;
         default:
           for (int i = 0; i < 16; i += 4) {
             bus.write32(dst + i, bus.read32(src + i));
           }
           count -= 4;
-          break;
       }
       src = (src + ss).mask32;
       dst = (dst + ds).mask32;

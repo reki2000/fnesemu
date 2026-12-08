@@ -251,14 +251,12 @@ class Op {
           _egInvert = false; // TBD: based on ssg-eg inv flag
           _egRate = rate(dr);
         }
-        break;
       case _egStateDecay:
         if (_egAttenuation.shr4 == sl.shl1) {
           _egState = _egStateSustain;
           _egInvert = false; // TBD: based on ssg-eg inv flag
           _egRate = rate(sr);
         }
-        break;
       case _egStateSustain:
         // TBD: ssg-eg mode repetition / alternate
         break;
@@ -556,56 +554,48 @@ class Channel {
           op3 = op3o.generateOutput(op2.shr1);
           op4 = op4o.generateOutput(op3.shr1);
           out = op4 / Op.outMask;
-          break;
         case 1:
           // 1: 1->3 2->3->4->out
           op2 = op2o.generateOutput(0);
           op3 = op3o.generateOutput((op1 + op2).shr2);
           op4 = op4o.generateOutput(op3.shr1);
           out = op4 / Op.outMask;
-          break;
         case 2:
           // 2: 1->4 2->3->4->out
           op2 = op2o.generateOutput(0);
           op3 = op3o.generateOutput(op2.shr1);
           op4 = op4o.generateOutput((op1 + op3).shr2);
           out = op4 / Op.outMask;
-          break;
         case 3:
           // 3: 1->2->4->out 3->4->out
           op2 = op2o.generateOutput(op1.shr1);
           op3 = op3o.generateOutput(0);
           op4 = op4o.generateOutput((op2 + op3).shr2);
           out = op4 / Op.outMask;
-          break;
         case 4:
           // 4: 1->2->out 3->4->out
           op2 = op2o.generateOutput(op1.shr1);
           op3 = op3o.generateOutput(0);
           op4 = op4o.generateOutput(op3.shr1);
           out = (op2 + op4) / 2 / Op.outMask;
-          break;
         case 5:
           // 5: 1->2->out 1->3->out 1->4->out
           op2 = op2o.generateOutput(op1.shr1);
           op3 = op3o.generateOutput(op1.shr1);
           op4 = op4o.generateOutput(op1.shr1);
           out = (op2 + op3 + op4) / 3 / Op.outMask;
-          break;
         case 6:
           // 6: 1->2->out 3->out 4->out
           op2 = op2o.generateOutput(op1.shr1);
           op3 = op3o.generateOutput(0);
           op4 = op4o.generateOutput(0);
           out = (op2 + op3 + op4) / 3 / Op.outMask;
-          break;
         case 7:
           // 7: 1->out 2->out 3->out 4->out
           op2 = op2o.generateOutput(0);
           op3 = op3o.generateOutput(0);
           op4 = op4o.generateOutput(0);
           out = (op1 + op2 + op3 + op4) / 4 / Op.outMask;
-          break;
       }
 
       ob0[i] = op1;
@@ -794,19 +784,15 @@ class Ym2612 {
           ch.lfoFreq = _lfoFreq;
           ch.lfoEnabled = value.bit3;
         }
-        break;
 
       case 0x24: // Timer A Low
         _timerA = _timerA.mask2 | value.shl2;
-        break;
 
       case 0x25: // Timer A High
         _timerA = _timerA & 0x3fc | value.mask2;
-        break;
 
       case 0x26: // Timer B
         _timerB = value;
-        break;
 
       case 0x27: // Timer Control
         _ch3Mode = value.shr6.mask2;
@@ -833,7 +819,6 @@ class Ym2612 {
           _timerCountA = 1024 - _timerA;
         }
         _enableTimerA = value.bit0;
-        break;
 
       case 0x28: // Operator Control
         if (value.mask2 == 0x03) {
@@ -846,11 +831,9 @@ class Ym2612 {
               ? ch.op[op].keyOn()
               : ch.op[op].keyOff();
         }
-        break;
 
       case 0x2a: // dac data
         _dacData = value.mask8;
-        break;
 
       case 0x2b: // dac control
         _dacEnabled = value.bit7;
@@ -871,28 +854,21 @@ class Ym2612 {
           if (op.mul == 0) {
             op.mul = 1;
           }
-          break;
         case 0x40: // TL
           op.tl = value.mask7;
-          break;
         case 0x50: // RS(KS), AR
           op.ar = value.mask5;
           op.rs = value.shr6.mask2;
-          break;
         case 0x60: // AM, DR(D1R)
           op.am = value.bit7;
           op.dr = value.mask5;
-          break;
         case 0x70: // SR(D2R)
           op.sr = value.mask5;
-          break;
         case 0x80: // SL(D1L), RR
           op.sl = value.shr4.mask4;
           op.rr = value.mask4;
-          break;
         case 0x90: // SSG-EG
           op.ssgEg = value.mask4;
-          break;
       }
       return;
     }
@@ -920,21 +896,17 @@ class Ym2612 {
         case 0xa0: // FNUM
           ch.freq = ch.freq.setL8(value);
           ch.setFreq();
-          break;
         case 0xa4: // FNUM
           ch.freq = ch.freq.setH8(value.mask3);
           ch.block = value.shr3.mask3;
-          break;
         case 0xb0: // FB & ALGO
           ch.feedback = value.shr3.mask3;
           ch.algo = value.mask3;
-          break;
         case 0xb4: // L, R and LFO
           ch.outLeft = value.bit7;
           ch.outRight = value.bit6;
           ch.lfoAms = value.shr4.mask2;
           ch.lfoFms = value.mask3;
-          break;
       }
       return;
     }

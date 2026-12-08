@@ -60,7 +60,6 @@ extension Op003f on Z80 {
                 r.sp = pc16();
                 return true;
             }
-            break;
 
           case 0x09: // add16
             switch (op) {

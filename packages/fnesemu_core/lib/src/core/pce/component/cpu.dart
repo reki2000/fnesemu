@@ -164,16 +164,12 @@ class Cpu extends Cpu6502<Regs> {
     switch (int) {
       case Interrupt.irq1:
         holdIrq1 = true;
-        break;
       case Interrupt.irq2:
         holdIrq2 = true;
-        break;
       case Interrupt.tirq:
         holdTirq = true;
-        break;
       case Interrupt.nmi:
         holdNmi = true;
-        break;
     }
   }
 
@@ -181,16 +177,12 @@ class Cpu extends Cpu6502<Regs> {
     switch (int) {
       case Interrupt.irq1:
         holdIrq1 = false;
-        break;
       case Interrupt.irq2:
         holdIrq2 = false;
-        break;
       case Interrupt.tirq:
         holdTirq = false;
-        break;
       case Interrupt.nmi:
         holdNmi = false;
-        break;
     }
   }
 

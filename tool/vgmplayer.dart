@@ -62,13 +62,11 @@ class VgmPlayer {
     switch (cmd) {
       case 0x50: // PSG write
         psg.write8(fetch());
-        break;
       case 0x52:
       case 0x53: // YM2612 write
         final port = cmd & 1;
         fm.writePort8(port, fetch());
         fm.writeData8(port, fetch());
-        break;
       case 0x61:
         // wait n samples
         return vgm.fetch16();
@@ -78,11 +76,9 @@ class VgmPlayer {
         return 882;
       case 0x66: // end of sound data
         running = false;
-        break;
 
       case 0x4f: // GG stereo
         fetch();
-        break;
 
       case 0x67: // data block
         fetch(); // skip 66h
@@ -95,11 +91,9 @@ class VgmPlayer {
         log("data block type: ${type.x2} len: ${len.x8}");
 
         dataBlock = List.generate(len, (i) => fetch());
-        break;
 
       case 0xe0: // data block index seek
         dataBlockIndex = vgm.fetch32();
-        break;
 
       default:
         throw 'Unknown command: ${cmd.x2}';
