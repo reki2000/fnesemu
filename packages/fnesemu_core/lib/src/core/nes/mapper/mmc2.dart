@@ -5,7 +5,12 @@ import 'mirror.dart';
 
 // https://www.nesdev.org/wiki/MMC2
 class MapperMMC2 extends Mapper {
-  final _prgBanks = [0, 0, 0, 0];
+  MapperMMC2() : this._('mmc2', 4);
+  MapperMMC2._(this._section, int prgBanks)
+      : _prgBanks = List.filled(prgBanks, 0);
+
+  final String _section;
+  final List<int> _prgBanks; // the last ones are fixed
   final _chrBanks = [0, 0, 0, 0]; // 0,1: 0xFD  2,3: 0xFE
   final _latch = [0, 0]; // latch = fd: 0,   fe: 2
 
@@ -14,16 +19,20 @@ class MapperMMC2 extends Mapper {
   @override
   int get prgRomSizeK => 8;
 
+  /// The address that a PPU read must match to switch a latch. The MMC2
+  /// switches the first latch only at 0x0fd8 and 0x0fe8.
+  int latchAddress(int addr) => addr & 0x1000 == 0 ? addr : addr & 0x1ff8;
+
   @override
   void init() {
-    _prgBanks[1] = prgRoms.length - 3;
-    _prgBanks[2] = prgRoms.length - 2;
-    _prgBanks[3] = prgRoms.length - 1;
+    for (var i = 1; i < _prgBanks.length; i++) {
+      _prgBanks[i] = prgRoms.length - _prgBanks.length + i;
+    }
   }
 
   @override
   void saveMapperState(StateWriter w) {
-    w.section('mmc2');
+    w.section(_section);
     w.ints(_prgBanks);
     w.ints(_chrBanks);
     w.ints(_latch);
@@ -31,7 +40,7 @@ class MapperMMC2 extends Mapper {
 
   @override
   void loadMapperState(StateReader s) {
-    s.section('mmc2');
+    s.section(_section);
     s.intsInto(_prgBanks);
     s.intsInto(_chrBanks);
     s.intsInto(_latch);
@@ -39,64 +48,46 @@ class MapperMMC2 extends Mapper {
 
   @override
   void write(int addr, int data) {
-    final bank = addr & 0xf000;
-    switch (bank) {
+    switch (addr & 0xf000) {
       case 0x6000:
       case 0x7000:
         writeSram(addr - 0x6000, data);
-        break;
-
       case 0xa000:
         _prgBanks[0] = data.mask4;
-        break;
-
       case 0xb000:
         _chrBanks[0] = data.mask5;
-        break;
       case 0xc000:
         _chrBanks[2] = data.mask5;
-        break;
-
       case 0xd000:
         _chrBanks[1] = data.mask5;
-        break;
       case 0xe000:
         _chrBanks[3] = data.mask5;
-        break;
-
       case 0xf000:
         mirror(data.bit0 ? Mirror.horizontal : Mirror.vertical);
-        break;
     }
   }
 
   @override
   int read(int addr) {
-    final offset = addr.mask13;
-
     if (addr & 0xe000 == 0x6000) {
-      return readSram(offset);
+      return readSram(addr.mask13);
     }
-
-    final bank = (addr - 0x8000).shr13; // 0-3
-    return prgRoms[_prgBanks[bank]][offset];
+    return prgRoms[_prgBanks[(addr - 0x8000).shr13]][addr.mask13];
   }
 
   @override
   int readVram(int addr) {
-    if (addr == 0x0FD8) {
-      _latch[0] = 0;
-    } else if (addr == 0x0fe8) {
-      _latch[0] = 2;
-    } else if (addr & 0x1ff8 == 0x1fd8) {
-      _latch[1] = 0;
-    } else if (addr & 0x1ff8 == 0x1fe8) {
-      _latch[1] = 2;
+    switch (latchAddress(addr)) {
+      case 0x0fd8:
+        _latch[0] = 0;
+      case 0x0fe8:
+        _latch[0] = 2;
+      case 0x1fd8:
+        _latch[1] = 0;
+      case 0x1fe8:
+        _latch[1] = 2;
     }
-
-    final bank = addr.shr12.mask1;
-
-    return chrRoms[_chrBanks[bank + _latch[bank]]][addr.mask12];
+    return peekVram(addr);
   }
 
   @override
@@ -107,11 +98,27 @@ class MapperMMC2 extends Mapper {
 
   @override
   String dump() {
-    final chrBanks = range(0, 4).map((i) => _chrBanks[i].x2).toList().join(" ");
-    final prgBanks = range(0, 4).map((i) => _prgBanks[i].x2).toList().join(" ");
+    final chrBanks = _chrBanks.map((i) => i.x2).join(" ");
+    final prgBanks = _prgBanks.map((i) => i.x2).join(" ");
+    return "rom: chr: $chrBanks prg: $prgBanks \n";
+  }
+}
 
-    return "rom: "
-        "chr: $chrBanks prg: $prgBanks "
-        "\n";
+// https://www.nesdev.org/wiki/MMC4
+class MapperMMC4 extends MapperMMC2 {
+  MapperMMC4() : super._('mmc4', 2);
+
+  @override
+  int get prgRomSizeK => 16;
+
+  @override
+  int latchAddress(int addr) => addr & 0x1ff8;
+
+  @override
+  int read(int addr) {
+    if (addr & 0xe000 == 0x6000) {
+      return readSram(addr.mask13);
+    }
+    return prgRoms[_prgBanks[(addr - 0x8000).shr14]][addr.mask14];
   }
 }
