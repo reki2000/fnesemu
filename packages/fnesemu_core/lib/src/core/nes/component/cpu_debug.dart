@@ -29,13 +29,13 @@ extension CpuDebugger on Cpu {
     final b = read(addr + 2);
     result += _formattedDisasm(addr, op, a, b).toUpperCase();
 
-    return (result, Disasm.nextPC(op));
+    return (result, nesDisasm.length(op));
   }
 
   String _formattedDisasm(int pc, int op, int a, int b) => formatDisasm(
       pc.x4,
-      [op, a, b].take(Disasm.nextPC(op)).map((value) => value.x2).join(' '),
-      Disasm.disasm(pc, op, a, b).substring(16),
+      [op, a, b].take(nesDisasm.length(op)).map((value) => value.x2).join(' '),
+      nesDisasm.disasm(pc, op, a, b).substring(16),
       codeWidth: 8);
 
   String dumpNesTest() {
@@ -43,7 +43,7 @@ extension CpuDebugger on Cpu {
     final a = read(regs.pc + 1);
     final b = read(regs.pc + 2);
 
-    final asm = Disasm.disasm(regs.pc, op, a, b).padRight(47, " ");
+    final asm = nesDisasm.disasm(regs.pc, op, a, b).padRight(47, " ");
     final reg =
         "A:${regs.a.x2} X:${regs.x.x2} Y:${regs.y.x2} P:${regs.p.x2} SP:${regs.s.x2}";
 
