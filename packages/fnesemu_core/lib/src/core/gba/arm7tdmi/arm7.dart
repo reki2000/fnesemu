@@ -119,10 +119,6 @@ class Arm7 extends Arm7Core {
       enterException(_vectorUndefined, CpuMode.und, regs.r[15] - _opSize);
   void raiseSwi() =>
       enterException(_vectorSwi, CpuMode.svc, regs.r[15] - _opSize);
-  void raisePrefetchAbort() => enterException(
-      _vectorAbortPrefetch, CpuMode.abt, regs.r[15] - _opSize + 4);
-  void raiseDataAbort() =>
-      enterException(_vectorAbortData, CpuMode.abt, regs.r[15] - _opSize + 8);
 
   /// Hardware IRQ line. Called by the bus IRQ controller when IF & IE
   /// != 0 and IME is set; returns true if taken. Taken between

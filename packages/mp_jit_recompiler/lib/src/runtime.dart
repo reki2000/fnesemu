@@ -466,15 +466,6 @@ mixin CompiledRuntimeHelpers on JitRuntime {
     }
   }
 
-  /// Refreshes the direct-mapped dynamic table entry for the current exit target, which a miss may have evicted, through the runtime's own table accessors.
-  void refreshExitTarget(int? Function(int pc, int tag) lookup,
-      void Function(int pc, int tag, int target) write) {
-    final pc = exitPc, tag = exitTag;
-    final target = lookup(pc, tag);
-    if (target == null) return;
-    write(pc, tag, target);
-  }
-
   /// Enters compiled code for (pc, tag) through [enter], refreshes the dynamic table on a miss through [refresh], reports the exit to [onNativeExit] when one is registered, and closes the block profile when [profiled].
   int enterCompiled(int pc, int Function() enter, void Function() refresh,
       {required bool profiled}) {

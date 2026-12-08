@@ -141,8 +141,6 @@ class DcSystemBus {
 
   /// HOLLY drives IRL1/IRL2; IRL0/IRL3 remain high.
   int get irlPins => 15 - interruptLevel;
-  bool get gpuDmaRequest =>
-      (_normal & _triggers[0]) != 0 || (_external & _triggers[1]) != 0;
   bool get g2DmaRequest =>
       (_normal & _triggers[2]) != 0 || (_external & _triggers[3]) != 0;
   int get g2NormalMask => _triggers[2];

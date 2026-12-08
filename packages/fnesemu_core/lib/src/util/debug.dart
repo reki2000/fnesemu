@@ -44,11 +44,6 @@ class DebugLogs {
   final _disabled = <(String, String), bool>{};
   final _repeats = <(String, String?), _Repeat>{};
 
-  void setLevel(String name, LogLevel level) {
-    _levels[name] = level;
-    _repeats.clear();
-  }
-
   void disable(String name, {required String id}) {
     _disabled[(name, id)] = true;
     _repeats.clear();

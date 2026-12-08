@@ -105,17 +105,6 @@ class DcFlash {
     _failed = flags[3];
   }
 
-  bool get arrayMode =>
-      !_autoselect &&
-      !_failed &&
-      _programRemaining == 0 &&
-      _eraseRemaining == 0;
-  int get clocksToCompletion => _programRemaining != 0
-      ? _programRemaining
-      : _suspended
-          ? 0
-          : _selectionRemaining + _eraseRemaining;
-
   int _sector(int address) {
     for (var i = 0; i < 5; i++) {
       if (address < sectorStarts[i + 1]) return i;

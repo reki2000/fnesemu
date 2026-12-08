@@ -39,21 +39,9 @@ extension Uint8ListEx on Uint8List {
         this[index + 0];
   }
 
-  void setUint16BE(int index, int value) {
-    this[index] = value.shr8 & 0xff;
-    this[index + 1] = value & 0xff;
-  }
-
   void setUint16LE(int index, int value) {
     this[index] = value & 0xff;
     this[index + 1] = value.shr8 & 0xff;
-  }
-
-  void setUint32BE(int index, int value) {
-    this[index] = value.shr24 & 0xff;
-    this[index + 1] = value.shr16 & 0xff;
-    this[index + 2] = value.shr8 & 0xff;
-    this[index + 3] = value & 0xff;
   }
 
   void setUint32LE(int index, int value) {

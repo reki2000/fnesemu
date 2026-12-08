@@ -101,8 +101,6 @@ class Cpu extends Cpu6502<Regs> {
 
   int readzp(int addr, {int cycle = 0}) => readZeroPage(addr, cycle: cycle);
 
-  int readsp(int addr) => bus.read(regs.mprAddress[1] | 0x100 | addr.mask8);
-
   @override
   void write(int addr, int data) {
     bus.write(regs.mprAddress[(addr & 0xe000).shr13] | addr.mask13, data);
@@ -311,5 +309,4 @@ class Cpu extends Cpu6502<Regs> {
     const addr = 0xfffe;
     regs.pc = read(addr) | read(addr + 1).shl8;
   }
-
 }

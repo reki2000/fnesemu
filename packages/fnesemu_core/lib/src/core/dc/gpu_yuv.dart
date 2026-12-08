@@ -14,7 +14,6 @@ class DcGpuYuv {
   final _input = Uint8List(512);
   int _base = 0, _control = 0, _count = 0, _position = 0;
   bool _frameComplete = false;
-  int get inputBytes => _position;
   int get completedBlocks => _count;
   int get _columns => (_control & 63) + 1;
   int get _rows => ((_control >> 8) & 63) + 1;

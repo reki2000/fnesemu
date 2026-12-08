@@ -32,7 +32,6 @@ class _MapCfg {
   int get pageBytes =>
       pnSize == 2 ? (char16 ? 0x800 : 0x2000) : (char16 ? 0x1000 : 0x4000);
 
-  int get pageDots => 512;
   @pragma('vm:prefer-inline')
   int get planeDotsW => planeW * 512;
   @pragma('vm:prefer-inline')

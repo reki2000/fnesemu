@@ -207,10 +207,6 @@ class Vr4300 {
     return !(cop0[12].mask3 == 1 && cop0[12] & cop0[13] & 0xff00 != 0);
   }
 
-  void setDelaySlot() {
-    _delay = true;
-  }
-
   void _pollInterrupts() {
     final c = count;
     if (c != _lastCount) {

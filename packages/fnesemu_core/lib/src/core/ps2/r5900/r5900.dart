@@ -252,12 +252,6 @@ class R5900 {
   bool prepareCompiled() =>
       !_branchPending && nextPc == pc + 4 && !_interruptReady();
 
-  /// Whether COP1 is usable (Status.CU1). The JIT keys its blocks on
-  /// this: a block translated while it is clear contains no COP1
-  /// instructions, so the coprocessor unusable exception is never
-  /// skipped.
-  bool get cop1Usable => cop0[cop0Status] & (1 << 29) != 0;
-
   /// the instructions left before Count reaches Compare, or 0 when that is
   /// a full turn of the counter away
   int get instructionsUntilCompare =>

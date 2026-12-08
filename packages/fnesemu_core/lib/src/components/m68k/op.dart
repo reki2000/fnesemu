@@ -371,9 +371,6 @@ extension Op on M68 {
     return true;
   }
 
-  bool exec1(int op) => false;
-  bool exec2(int op) => false;
-
   bool execA(int op) => false;
 
   bool execF(int op) => false;

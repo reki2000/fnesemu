@@ -30,11 +30,9 @@ class DcG1 {
 
   /// Diagnostic bring-up only; this does not implement the HOLLY checksum.
   bool bypassBiosVerification = false;
-  int? get biosVerificationRequest => _biosVerificationRequest;
   bool _busy = false, _rootReady = false, _pendingDdt = false;
   bool get busy => _busy;
   bool get hasDirectRootRequest => _rootReady;
-  bool get pioReadyEnabled => _readyControl != 0;
   int get clocksToEvent => _remaining;
 
   void saveState(StateWriter writer) {

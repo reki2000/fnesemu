@@ -22,9 +22,6 @@ class DcMemoryCardLcd {
     _pixels.setAll(0, pixels);
   }
 
-  /// A copy of horizontal-1 panel data.
-  Uint8List exportPixels() => Uint8List.fromList(_pixels);
-
   /// FT2 figures 2.5 and 2.9, memory card peripheral specification figure 4.6: row-major bytes, MSB on the left.
   ImageBuffer image() {
     final pixels = Uint32List(width * height);

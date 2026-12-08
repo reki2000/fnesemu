@@ -530,10 +530,6 @@ final class Assembler {
 
   void vmovdqaRR(int dst, int src, {bool y = true}) =>
       vexRR(1, 1, 0x6f, dst, 0, src, y: y);
-  void vmovdqaRM(int dst, Mem m, {bool y = true}) =>
-      vexRM(1, 1, 0x6f, dst, 0, m, y: y);
-  void vmovdqaMR(Mem m, int src, {bool y = true}) =>
-      vexRM(1, 1, 0x7f, src, 0, m, y: y);
   void vmovdqaRL(int dst, Label l, {bool y = true}) =>
       vexRL(1, 1, 0x6f, dst, 0, l, y: y);
   void vmovdquRM(int dst, Mem m, {bool y = true}) =>
@@ -545,12 +541,9 @@ final class Assembler {
 
   void vpmovzxdqRR(int dst, int src, {bool y = true}) =>
       vexRR(1, 2, 0x35, dst, 0, src, y: y);
-  void vpmovzxdqRM(int dst, Mem m, {bool y = true}) =>
-      vexRM(1, 2, 0x35, dst, 0, m, y: y);
   void vpbroadcastdRR(int dst, int src, {bool y = true}) =>
       vexRR(1, 2, 0x58, dst, 0, src, y: y);
   void vbroadcastsdRR(int dst, int src) => vexRR(1, 2, 0x19, dst, 0, src);
-  void vbroadcastsdRL(int dst, Label l) => vexRL(1, 2, 0x19, dst, 0, l);
 
   void vextracti128RR(int dstXmm, int srcYmm, int imm) {
     vexRR(1, 3, 0x39, srcYmm, 0, dstXmm);
@@ -564,28 +557,18 @@ final class Assembler {
 
   void vaddpdRR(int dst, int a, int b, {bool y = true}) =>
       vexRR(1, 1, 0x58, dst, a, b, y: y);
-  void vaddpdRM(int dst, int a, Mem m, {bool y = true}) =>
-      vexRM(1, 1, 0x58, dst, a, m, y: y);
   void vsubpdRR(int dst, int a, int b, {bool y = true}) =>
       vexRR(1, 1, 0x5c, dst, a, b, y: y);
-  void vsubpdRM(int dst, int a, Mem m, {bool y = true}) =>
-      vexRM(1, 1, 0x5c, dst, a, m, y: y);
   void vmulpdRR(int dst, int a, int b, {bool y = true}) =>
       vexRR(1, 1, 0x59, dst, a, b, y: y);
-  void vmulpdRM(int dst, int a, Mem m, {bool y = true}) =>
-      vexRM(1, 1, 0x59, dst, a, m, y: y);
 
   /// `dst = a * b + dst`
   void vfmadd231pdRR(int dst, int a, int b, {bool y = true}) =>
       vexRR(1, 2, 0xb8, dst, a, b, y: y, w: true);
-  void vfmadd231pdRM(int dst, int a, Mem m, {bool y = true}) =>
-      vexRM(1, 2, 0xb8, dst, a, m, y: y, w: true);
 
   /// `dst = -(a * b) + dst`
   void vfnmadd231pdRR(int dst, int a, int b, {bool y = true}) =>
       vexRR(1, 2, 0xbc, dst, a, b, y: y, w: true);
-  void vfnmadd231pdRM(int dst, int a, Mem m, {bool y = true}) =>
-      vexRM(1, 2, 0xbc, dst, a, m, y: y, w: true);
 
   void vcmppdRR(int dst, int a, int b, int imm, {bool y = true}) {
     vexRR(1, 1, 0xc2, dst, a, b, y: y);
@@ -596,8 +579,6 @@ final class Assembler {
       vexRR(2, 1, 0xe6, dst, 0, src, y: y);
   void vcvttpd2dqRR(int dst, int src, {bool y = true}) =>
       vexRR(1, 1, 0xe6, dst, 0, src, y: y);
-  void vmovmskpd(int dstGpr, int src, {bool y = true}) =>
-      vexRR(1, 1, 0x50, dstGpr, 0, src, y: y);
   void vmovmskps(int dstGpr, int src, {bool y = false}) =>
       vexRR(0, 1, 0x50, dstGpr, 0, src, y: y);
   void vpmovmskb(int dstGpr, int src, {bool y = false}) =>
@@ -606,29 +587,6 @@ final class Assembler {
       vexRR(1, 1, 0x6e, x, 0, src, y: false, w: wide);
   void vmovdRX(int dst, int x, {bool wide = false}) =>
       vexRR(1, 1, 0x7e, x, 0, dst, y: false, w: wide);
-  void vmovssRR(int dst, int a, int b) => vexRR(2, 1, 0x10, dst, a, b, y: false);
-  void vpunpcklqdqRR(int dst, int a, int b, {bool y = false}) =>
-      vexRR(1, 1, 0x6c, dst, a, b, y: y);
-
-  void vpshuflwRR(int dst, int src, int imm, {bool y = false}) {
-    vexRR(3, 1, 0x70, dst, 0, src, y: y);
-    u8(imm);
-  }
-
-  void vpshufhwRR(int dst, int src, int imm, {bool y = false}) {
-    vexRR(2, 1, 0x70, dst, 0, src, y: y);
-    u8(imm);
-  }
-
-  void vshufpdRR(int dst, int a, int b, int imm, {bool y = false}) {
-    vexRR(1, 1, 0xc6, dst, a, b, y: y);
-    u8(imm);
-  }
-
-  void vshufpdRM(int dst, int a, Mem m, int imm, {bool y = false}) {
-    vexRM(1, 1, 0xc6, dst, a, m, y: y);
-    u8(imm);
-  }
 
   void vpermqRR(int dst, int src, int imm) {
     vexRR(1, 3, 0x00, dst, 0, src, w: true);
@@ -679,14 +637,8 @@ final class Assembler {
   void vptestRR(int a, int b, {bool y = true}) =>
       vexRR(1, 2, 0x17, a, 0, b, y: y);
 
-  void vpaddqRR(int dst, int a, int b, {bool y = true}) =>
-      vexRR(1, 1, 0xd4, dst, a, b, y: y);
   void vpaddqRL(int dst, int a, Label l, {bool y = true}) =>
       vexRL(1, 1, 0xd4, dst, a, l, y: y);
-  void vpadddRR(int dst, int a, int b, {bool y = true}) =>
-      vexRR(1, 1, 0xfe, dst, a, b, y: y);
-  void vpsubdRR(int dst, int a, int b, {bool y = true}) =>
-      vexRR(1, 1, 0xfa, dst, a, b, y: y);
   void vpsubdRL(int dst, int a, Label l, {bool y = true}) =>
       vexRL(1, 1, 0xfa, dst, a, l, y: y);
   void vpcmpeqdRR(int dst, int a, int b, {bool y = true}) =>

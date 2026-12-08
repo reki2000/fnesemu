@@ -260,8 +260,6 @@ class Md32x {
     }
   }
 
-  void requestResetInterrupt() => _raise(4);
-
   /// the FIFO asserts DREQ while it holds data: a DMA channel 0 waiting for an
   /// external request moves the words to the SH-2 memory
   void _dreq() {

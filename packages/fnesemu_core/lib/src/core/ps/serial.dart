@@ -54,8 +54,6 @@ class Serial {
   bool isRxFifoEmpty() => rxFifo.isEmpty;
 
   int ctrl = 0; // control register
-  bool get txen => ctrl.bit0; // tx enable (0: disable, 1: enable)
-  bool get rxen => ctrl.bit2; // rx enable (0: disable, 1: enable)
   bool get irqEnabled => ctrl.bit12; // dsr interrupt enable
   bool get port1Selected => !ctrl.bit13; // port 1 or 2
 

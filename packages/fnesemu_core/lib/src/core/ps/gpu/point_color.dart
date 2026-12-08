@@ -78,11 +78,4 @@ class Point {
     final total = abs(p.y - this.y);
     return mix(p, part, total);
   }
-
-  @pragma('vm:prefer-inline')
-  Point mixX(Point p, int x) {
-    final part = abs(x - this.x);
-    final total = abs(p.x - this.x);
-    return mix(p, part, total);
-  }
 }
