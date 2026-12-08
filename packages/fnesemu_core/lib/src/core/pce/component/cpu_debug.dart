@@ -17,9 +17,9 @@ extension CpuDebugger on Cpu {
     final d34 = d4.shl8 | d3;
     final d56 = read(pc + 6).shl8 | read(pc + 5);
 
-    final disasm = Disasm.disasm(pc, op, d1, d2, d34: d34, d56: d56);
+    final disasm = pceDisasm.disasm(pc, op, d1, d2, d34: d34, d56: d56);
 
-    final operand = Disasm.operand(op);
+    final operand = pceDisasm.operand(op);
 
     final addr = switch (operand) {
       Operand.im || Operand.im16 || Operand.none => -1,
@@ -58,7 +58,7 @@ extension CpuDebugger on Cpu {
       _ => 16,
     };
     final bytes = [op, d1, d2, d3, d4, d56.mask8, d56.shr8]
-        .take(Disasm.nextPC(op))
+        .take(pceDisasm.length(op))
         .map((value) => value.x2)
         .join(' ');
     return formatDisasm('${_mprAddr(pc).x2}${pc.x4}', bytes,

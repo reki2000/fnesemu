@@ -329,7 +329,7 @@ class Pce extends Core {
   // debug: returns dis-assembled 6502 instruction in [String nmemonic, int nextAddr]
   @override
   (String, int) disasm(int _, int addr) =>
-      (cpu.dumpDisasm(addr), Disasm.nextPC(cpu.read(addr)));
+      (cpu.dumpDisasm(addr), pceDisasm.length(cpu.read(addr)));
 
   // debug: returns PC register
   @override
