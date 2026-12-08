@@ -64,7 +64,7 @@ dart build cli -t tool/core_headless.dart -o /tmp/core-headless
 
 Pass `--gpu-metrics` to `scene` or `bench` to include the optional `gpuMetrics` JSON object.
 For GPU case measurements use `bench --gpu --frame-runner --gpu-metrics`.
-The URL-driven app benchmark (`?bench=`) includes the same object.
+The URL-driven app benchmark (`?bench=`) includes the same object when the address also has `metrics`, as in `?bench=FILE&metrics=1`. It is off by default because the timers of the stages slow the cores that time them, most of all DC on Wasm.
 A build with `--dart-define=GPU_METRICS=true` also enables it for the interactive app benchmark.
 
 Each element of `frames` covers one measured frame after warmup, in order.
