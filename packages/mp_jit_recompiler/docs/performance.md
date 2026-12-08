@@ -48,7 +48,7 @@ Keep speculative optimizations independently selectable and remove prototypes wh
 
 This is a historical record of the backend work that added immediate operands, block-local register allocation and i32 IR simplification. It was measured with Dart 3.13 AOT on Linux x64 under WSL2. Timed processes were pinned to one logical CPU and serialized with the shared benchmark lock. GUI FPS is not used.
 
-The instruction sequence comes from `packages/fnesemu_core/tool/ps_jit_bench.dart`, with 30,000 outer iterations. Only the native backend is measured, with compile threshold 1. Each process executes four identical runs without clearing the compiled cache and the first is excluded. Five process pairs alternate version order, giving 15 warm observations per version and slice. The times are elapsed wall times of the whole loop, not frame times.
+The instruction sequence was a synthetic R3000 loop with 30,000 outer iterations. Only the native backend is measured, with compile threshold 1. Each process executes four identical runs without clearing the compiled cache and the first is excluded. Five process pairs alternate version order, giving 15 warm observations per version and slice. The times are elapsed wall times of the whole loop, not frame times.
 
 | CPU slice (guest clocks) | Before (ms) | After (ms) | Time reduction |
 | ---: | ---: | ---: | ---: |
@@ -60,7 +60,7 @@ Checksums and emulated clocks match between versions. Slice lengths change block
 
 A 31-instruction IR fixture that chains eight add, xor and shift triples reduces to 29 IR instructions, and its x64 code shrinks from 470 to 202 bytes. This is one fixture, not an aggregate code size. Median generation time rose from 3.3 to 17.4 microseconds per block, so the demonstrated benefit is faster repeated execution and smaller code. Revisit this tradeoff for workloads dominated by cold or frequently replaced code.
 
-Later changes sped up the compile path and replaced generic maps in the driver and native block table with `IntMap`; see `packages/fnesemu_core/tool/jit_compile_bench.dart` for the compile-path benchmark.
+Later changes sped up the compile path and replaced generic maps in the driver and native block table with `IntMap`.
 
 ## JIT comparison/branch fusion: pre- and post-PR #175
 
