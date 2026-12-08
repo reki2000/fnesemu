@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../cdrom_drive.dart';
+import '../../components/mips/r3000_disasm.dart';
 import '../../compute_sink.dart';
 import '../../core.dart';
 import '../../pad_button.dart';
@@ -711,7 +712,7 @@ class Ps2 extends Core {
     if (cpuNo == 1) {
       final op = iopMemory.read32(addr);
       return (
-        formatDisasm(addr.x8, op.x8, Ps2Disasm.iop(op, addr), codeWidth: 8),
+        formatDisasm(addr.x8, op.x8, R3000Disasm.disasm(op, addr), codeWidth: 8),
         4
       );
     }

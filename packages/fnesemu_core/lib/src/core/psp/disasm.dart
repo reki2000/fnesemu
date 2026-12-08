@@ -6,18 +6,11 @@ library;
 
 import 'dart:math' as math;
 
-class AllegrexDisasm {
-  static const regs = [
-    'zero', 'at', 'v0', 'v1', 'a0', 'a1', 'a2', 'a3', //
-    't0', 't1', 't2', 't3', 't4', 't5', 't6', 't7', //
-    's0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', //
-    't8', 't9', 'k0', 'k1', 'gp', 'sp', 'fp', 'ra', //
-  ];
+import '../../components/mips/disasm.dart';
 
-  static const _fpuCompare = [
-    'f', 'un', 'eq', 'ueq', 'olt', 'ult', 'ole', 'ule', //
-    'sf', 'ngle', 'seq', 'ngl', 'lt', 'nge', 'le', 'ngt', //
-  ];
+class AllegrexDisasm {
+  static const regs = MipsDisasm.gpr;
+  static final _cop0 = [for (var i = 0; i < 32; i++) '\$$i'];
 
   static const _vfpuCompare = [
     'fl', 'eq', 'lt', 'le', 'tr', 'ne', 'ge', 'gt', //
@@ -109,14 +102,13 @@ class AllegrexDisasm {
     '0', '1', '2', '1/2', '3', '1/3', '1/4', '1/6', //
   ];
 
-  static String _hex(int value) =>
-      '0x${(value & 0xffffffff).toRadixString(16).padLeft(8, '0')}';
+  static String _hex(int value) => MipsDisasm.hex(value);
 
   static String _imm(int value) => value < 0
       ? '-0x${(-value).toRadixString(16)}'
       : '0x${value.toRadixString(16)}';
 
-  static String _unknown(int word) => 'unknown ${_hex(word)}';
+  static String _unknown(int word) => '.word ${_hex(word)}';
 
   /// A single element: S, the matrix, the column and the row.
   static String single(int o) => 'S${(o >> 2) & 7}${o & 3}${(o >> 5) & 3}';
@@ -150,66 +142,33 @@ class AllegrexDisasm {
 
   /// Formats [word] fetched at [pc].
   static String disasm(int word, int pc) {
-    word &= 0xffffffff;
-    final op = word >>> 26;
-    final rs = (word >> 21) & 31, rt = (word >> 16) & 31;
-    final rd = (word >> 11) & 31, sa = (word >> 6) & 31;
-    final s = regs[rs], t = regs[rt], d = regs[rd];
-    final offset = (word & 0xffff).toSigned(16);
-    final branch = _hex(pc + 4 + offset * 4);
-    final memory = '${_imm(offset)}($s)';
-    return switch (op) {
-      0x00 => _special(word),
-      0x01 => switch (rt) {
-          0x00 => 'bltz $s, $branch',
-          0x01 => 'bgez $s, $branch',
-          0x02 => 'bltzl $s, $branch',
-          0x03 => 'bgezl $s, $branch',
-          0x10 => 'bltzal $s, $branch',
-          0x11 => 'bgezal $s, $branch',
-          0x12 => 'bltzall $s, $branch',
-          0x13 => 'bgezall $s, $branch',
-          0x1f => 'synci $memory',
-          _ => _unknown(word),
+    final m = MipsDisasm(word, pc);
+    final s = m.s, t = m.t, d = m.d, rd = m.rd, sa = m.sa;
+    final own = switch (m.op) {
+      0 => switch (m.fn) {
+          2 when m.rs == 1 => 'rotr $d, $t, $sa',
+          6 when sa & 1 != 0 => 'rotrv $d, $t, $s',
+          10 || 11 => '${m.fn == 10 ? 'movz' : 'movn'} $d, $s, $t',
+          22 || 23 => '${m.fn == 22 ? 'clz' : 'clo'} $d, $s',
+          28 || 29 || 46 || 47 =>
+            '${const {28: 'madd', 29: 'maddu', 46: 'msub', 47: 'msubu'}[m.fn]} $s, $t',
+          44 || 45 => '${m.fn == 44 ? 'max' : 'min'} $d, $s, $t',
+          _ => null,
         },
-      0x02 => 'j ${_hex((pc + 4) & 0xf0000000 | (word & 0x3ffffff) << 2)}',
-      0x03 => 'jal ${_hex((pc + 4) & 0xf0000000 | (word & 0x3ffffff) << 2)}',
-      0x04 => rs == 0 && rt == 0 ? 'b $branch' : 'beq $s, $t, $branch',
-      0x05 => 'bne $s, $t, $branch',
-      0x06 => 'blez $s, $branch',
-      0x07 => 'bgtz $s, $branch',
-      0x14 => 'beql $s, $t, $branch',
-      0x15 => 'bnel $s, $t, $branch',
-      0x16 => 'blezl $s, $branch',
-      0x17 => 'bgtzl $s, $branch',
-      0x08 => 'addi $t, $s, ${_imm(offset)}',
-      0x09 =>
-        rs == 0 ? 'li $t, ${_imm(offset)}' : 'addiu $t, $s, ${_imm(offset)}',
-      0x0a => 'slti $t, $s, ${_imm(offset)}',
-      0x0b => 'sltiu $t, $s, ${_imm(offset)}',
-      0x0c => 'andi $t, $s, ${_imm(word & 0xffff)}',
-      0x0d => 'ori $t, $s, ${_imm(word & 0xffff)}',
-      0x0e => 'xori $t, $s, ${_imm(word & 0xffff)}',
-      0x0f => 'lui $t, ${_imm(word & 0xffff)}',
-      0x10 => switch (rs) {
-          0x00 => 'mfc0 $t, \$$rd',
-          0x04 => 'mtc0 $t, \$$rd',
+      1 when m.rt == 0x1f => 'synci ${m.address}',
+      0x10 => switch (m.rs) {
           0x0b => '${word & 0x20 != 0 ? 'ei' : 'di'} $t',
-          0x10 when word & 0x3f == 0x18 => 'eret',
-          _ => _unknown(word),
+          0x10 when m.fn == 0x18 => 'eret',
+          _ => m.cop0(_cop0),
         },
-      0x11 => _fpu(word, pc),
-      0x1c => switch (word & 0x3f) {
-          0x00 => 'madd $s, $t',
-          0x01 => 'maddu $s, $t',
+      0x1c => switch (m.fn) {
+          0x00 || 0x01 || 0x04 || 0x05 =>
+            '${const {0: 'madd', 1: 'maddu', 4: 'msub', 5: 'msubu'}[m.fn]} $s, $t',
           0x02 => 'mul $d, $s, $t',
-          0x04 => 'msub $s, $t',
-          0x05 => 'msubu $s, $t',
-          0x20 => 'clz $d, $s',
-          0x21 => 'clo $d, $s',
-          _ => _unknown(word),
+          0x20 || 0x21 => '${m.fn == 0x20 ? 'clz' : 'clo'} $d, $s',
+          _ => null,
         },
-      0x1f => switch (word & 0x3f) {
+      0x1f => switch (m.fn) {
           0x00 => 'ext $t, $s, $sa, ${rd + 1}',
           0x04 => 'ins $t, $s, $sa, ${rd - sa + 1}',
           0x20 => switch (sa) {
@@ -218,153 +177,27 @@ class AllegrexDisasm {
               0x10 => 'seb $d, $t',
               0x14 => 'bitrev $d, $t',
               0x18 => 'seh $d, $t',
-              _ => _unknown(word),
+              _ => null,
             },
-          _ => _unknown(word),
+          _ => null,
         },
-      0x20 => 'lb $t, $memory',
-      0x21 => 'lh $t, $memory',
-      0x22 => 'lwl $t, $memory',
-      0x23 => 'lw $t, $memory',
-      0x24 => 'lbu $t, $memory',
-      0x25 => 'lhu $t, $memory',
-      0x26 => 'lwr $t, $memory',
-      0x28 => 'sb $t, $memory',
-      0x29 => 'sh $t, $memory',
-      0x2a => 'swl $t, $memory',
-      0x2b => 'sw $t, $memory',
-      0x2e => 'swr $t, $memory',
-      0x2f => 'cache 0x${rt.toRadixString(16)}, $memory',
-      0x30 => 'll $t, $memory',
-      0x31 => 'lwc1 f$rt, $memory',
-      0x33 => 'pref $rt, $memory',
-      0x38 => 'sc $t, $memory',
-      0x39 => 'swc1 f$rt, $memory',
-      0x12 => _cop2(word, pc),
-      0x18 || 0x19 || 0x1b => _vfpuArith(word),
-      0x32 || 0x35 || 0x36 || 0x3a || 0x3d || 0x3e => _vfpuMemory(word),
-      0x34 => _vfpu4(word),
-      0x37 => _vfpu5(word),
-      0x3c => _vfpu6(word),
-      0x3f => switch (word) {
+      0x33 => 'pref ${m.rt}, ${m.address}',
+      0x12 => _cop2(m.word, pc),
+      0x18 || 0x19 || 0x1b => _vfpuArith(m.word),
+      0x32 || 0x35 || 0x36 || 0x3a || 0x3d || 0x3e => _vfpuMemory(m.word),
+      0x34 => _vfpu4(m.word),
+      0x37 => _vfpu5(m.word),
+      0x3c => _vfpu6(m.word),
+      0x3f => switch (m.word) {
           0xffff0000 => 'vnop',
           0xffff0320 => 'vsync',
           0xffff040d => 'vflush',
-          _ when word >>> 16 == 0xffff =>
-            'vsync 0x${(word & 0xffff).toRadixString(16)}',
-          _ => _unknown(word),
-        },
-      _ => _unknown(word),
-    };
-  }
-
-  static String _special(int word) {
-    final rs = (word >> 21) & 31, rt = (word >> 16) & 31;
-    final rd = (word >> 11) & 31, sa = (word >> 6) & 31;
-    final s = regs[rs], t = regs[rt], d = regs[rd];
-    if (word == 0) return 'nop';
-    return switch (word & 0x3f) {
-      0x00 => 'sll $d, $t, $sa',
-      0x02 => rs == 1 ? 'rotr $d, $t, $sa' : 'srl $d, $t, $sa',
-      0x03 => 'sra $d, $t, $sa',
-      0x04 => 'sllv $d, $t, $s',
-      0x06 => sa & 1 != 0 ? 'rotrv $d, $t, $s' : 'srlv $d, $t, $s',
-      0x07 => 'srav $d, $t, $s',
-      0x08 => 'jr $s',
-      0x09 => rd == 31 ? 'jalr $s' : 'jalr $d, $s',
-      0x0a => 'movz $d, $s, $t',
-      0x0b => 'movn $d, $s, $t',
-      0x0c => 'syscall 0x${((word >> 6) & 0xfffff).toRadixString(16)}',
-      0x0d => 'break 0x${((word >> 6) & 0xfffff).toRadixString(16)}',
-      0x0f => 'sync',
-      0x10 => 'mfhi $d',
-      0x11 => 'mthi $s',
-      0x12 => 'mflo $d',
-      0x13 => 'mtlo $s',
-      0x16 => 'clz $d, $s',
-      0x17 => 'clo $d, $s',
-      0x18 => 'mult $s, $t',
-      0x19 => 'multu $s, $t',
-      0x1a => 'div $s, $t',
-      0x1b => 'divu $s, $t',
-      0x1c => 'madd $s, $t',
-      0x1d => 'maddu $s, $t',
-      0x20 => 'add $d, $s, $t',
-      0x21 => rt == 0 ? 'move $d, $s' : 'addu $d, $s, $t',
-      0x22 => 'sub $d, $s, $t',
-      0x23 => 'subu $d, $s, $t',
-      0x24 => 'and $d, $s, $t',
-      0x25 => rt == 0 ? 'move $d, $s' : 'or $d, $s, $t',
-      0x26 => 'xor $d, $s, $t',
-      0x27 => 'nor $d, $s, $t',
-      0x2a => 'slt $d, $s, $t',
-      0x2b => 'sltu $d, $s, $t',
-      0x2c => 'max $d, $s, $t',
-      0x2d => 'min $d, $s, $t',
-      0x2e => 'msub $s, $t',
-      0x2f => 'msubu $s, $t',
-      _ => _unknown(word),
-    };
-  }
-
-  static String _fpu(int word, int pc) {
-    final rs = (word >> 21) & 31, rt = (word >> 16) & 31;
-    final fs = (word >> 11) & 31, fd = (word >> 6) & 31, fn = word & 0x3f;
-    final t = regs[rt];
-    switch (rs) {
-      case 0x00:
-        return 'mfc1 $t, f$fs';
-      case 0x01:
-        return 'dmfc1 $t, f$fs';
-      case 0x02:
-        return 'cfc1 $t, fcr$fs';
-      case 0x04:
-        return 'mtc1 $t, f$fs';
-      case 0x05:
-        return 'dmtc1 $t, f$fs';
-      case 0x06:
-        return 'ctc1 $t, fcr$fs';
-      case 0x08:
-        final cc = (rt >> 2) & 7;
-        final target = _hex(pc + 4 + (word & 0xffff).toSigned(16) * 4);
-        return 'bc1${rt & 1 != 0 ? 't' : 'f'}${rt & 2 != 0 ? 'l' : ''} '
-            '${cc == 0 ? '' : '\$fcc$cc, '}$target';
-      case 0x14:
-        return switch (fn) {
-          0x20 => 'cvt.s.w f$fd, f$fs',
-          0x21 => 'cvt.d.w f$fd, f$fs',
-          _ => _unknown(word),
-        };
-      case 0x10 || 0x11:
-        final f = rs == 0x10 ? 's' : 'd';
-        if (fn >= 0x30) {
-          final cc = (fd >> 2) & 7;
-          return 'c.${_fpuCompare[fn & 0xf]}.$f '
-              '${cc == 0 ? '' : '\$fcc$cc, '}f$fs, f$rt';
-        }
-        final name = switch (fn) {
-          0x00 => 'add',
-          0x01 => 'sub',
-          0x02 => 'mul',
-          0x03 => 'div',
-          0x04 => 'sqrt',
-          0x05 => 'abs',
-          0x06 => 'mov',
-          0x07 => 'neg',
-          0x0c => 'round.w',
-          0x0d => 'trunc.w',
-          0x0e => 'ceil.w',
-          0x0f => 'floor.w',
-          0x20 => 'cvt.s',
-          0x21 => 'cvt.d',
-          0x24 => 'cvt.w',
+          _ when m.word >>> 16 == 0xffff => 'vsync 0x${m.imm.toRadixString(16)}',
           _ => null,
-        };
-        if (name == null) return _unknown(word);
-        return fn <= 0x03 ? '$name.$f f$fd, f$fs, f$rt' : '$name.$f f$fd, f$fs';
-      default:
-        return _unknown(word);
-    }
+        },
+      _ => null,
+    };
+    return own ?? m.common(mips2: true) ?? m.cop1() ?? m.unknown;
   }
 
   static String _cop2(int word, int pc) {

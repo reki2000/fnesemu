@@ -60,7 +60,7 @@ void main() {
 
     // addiu v0, zero, 1: 0x24020001
     core.bus.write32(0x1004, 0x24020001);
-    expect(core.disasm(0, 0x1004).$1, contains('li v0, 1'));
+    expect(core.disasm(0, 0x1004).$1, contains('addiu v0, zero, 1'));
 
     // lui a0, 0x1234: 0x3c041234
     core.bus.write32(0x1008, 0x3c041234);
@@ -101,7 +101,7 @@ void main() {
 
     // addiu v0, zero, 1
     core.iopMemory.write32(0x1004, 0x24020001);
-    expect(core.disasm(1, 0x1004).$1, contains('li v0, 1'));
+    expect(core.disasm(1, 0x1004).$1, contains('addiu v0, zero, 1'));
 
     // rfe (0x42000010)
     core.iopMemory.write32(0x1008, 0x42000010);
