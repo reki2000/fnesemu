@@ -5,10 +5,10 @@ String _dis(int word, [int pc = 0x08804000]) => AllegrexDisasm.disasm(word, pc);
 
 void main() {
   test('integer instructions and their extensions', () {
-    expect(_dis(0x27bdfff0), 'addiu sp, sp, -0x10');
+    expect(_dis(0x27bdfff0), 'addiu sp, sp, -16');
     expect(_dis(0x03e00008), 'jr ra');
     expect(_dis(0x0c000010), 'jal 0x00000040');
-    expect(_dis(0x1000ffff), 'b 0x08804000');
+    expect(_dis(0x1000ffff), 'beq zero, zero, 0x08804000');
     expect(_dis(0x7c823a00), 'ext v0, a0, 8, 8');
     expect(_dis(0x7c021c20), 'seb v1, v0');
     expect(_dis(0x0085102c), 'max v0, a0, a1');
