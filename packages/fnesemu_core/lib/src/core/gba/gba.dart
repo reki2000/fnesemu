@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../cdrom_drive.dart';
+import '../../components/arm7/disasm.dart';
 import '../../core.dart';
 import '../../pad_button.dart';
 import '../../sram.dart';
@@ -12,7 +13,6 @@ import '../../util/jit_adapter.dart';
 import '../../util/state.dart';
 import '../../video_debug.dart';
 import 'arm7tdmi/arm7.dart';
-import 'arm7tdmi/arm_disasm.dart';
 import 'arm_jit.dart';
 import 'bus.dart';
 import 'irq.dart';
