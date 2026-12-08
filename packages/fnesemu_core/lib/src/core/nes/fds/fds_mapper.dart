@@ -72,8 +72,7 @@ class FdsMapper extends Mapper {
     s.bytesInto(chr);
     final side = s.int32();
     selectedSide = side < 0 ? null : side;
-    final v = s.ints();
-    if (v.length != 13) throw const StateMismatch('fds state layout');
+    final v = s.fields(13, 'fds');
     _cycle = v[0];
     _reload = v[1];
     _counter = v[2];

@@ -64,8 +64,7 @@ class Smpc {
     for (final list in [ireg, oreg, pdr, ddr, smem]) {
       s.intsInto(list);
     }
-    final v = s.ints();
-    if (v.length != 7) throw const StateMismatch('smpc state layout');
+    final v = s.fields(7, 'smpc');
     areaCode = v[0];
     comreg = v[1];
     sr = v[2];

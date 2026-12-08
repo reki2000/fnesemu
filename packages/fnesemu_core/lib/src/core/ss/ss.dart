@@ -420,8 +420,7 @@ class Ss extends Core {
 
   void loadDeviceState(StateReader s) {
     s.section('ss');
-    final v = s.ints();
-    if (v.length != 5) throw const StateMismatch('ss scheduler state layout');
+    final v = s.fields(5, 'ss scheduler');
     _lastClocks = v[0];
     _nextLineClock = v[1];
     _line = v[2];

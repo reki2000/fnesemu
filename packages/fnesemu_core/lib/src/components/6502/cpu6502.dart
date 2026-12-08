@@ -51,8 +51,7 @@ abstract class Cpu6502<R extends Cpu6502Regs> {
   /// Restores the state written by [saveState] into the existing registers.
   void loadState(StateReader s) {
     s.section('6502');
-    final v = s.ints();
-    if (v.length != 6) throw const StateMismatch('6502 state layout');
+    final v = s.fields(6, '6502');
     regs.a = v[0];
     regs.x = v[1];
     regs.y = v[2];

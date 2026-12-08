@@ -80,8 +80,7 @@ class Spc700 {
   void loadState(StateReader s) {
     s.section('snes-spc');
     ram.setAll(0, s.bytes());
-    final v = s.ints();
-    if (v.length != 30) throw const StateMismatch('snes spc state layout');
+    final v = s.fields(30, 'snes spc');
     a = v[0];
     x = v[1];
     y = v[2];

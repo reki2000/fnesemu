@@ -86,8 +86,7 @@ class SuperFx {
       throw const StateMismatch('snes superfx state layout');
     }
     r.setAll(0, regs);
-    final v = s.ints();
-    if (v.length != 18) throw const StateMismatch('snes superfx state layout');
+    final v = s.fields(18, 'snes superfx');
     _pipeline = v[0];
     _il = v[1];
     _ih = v[2];

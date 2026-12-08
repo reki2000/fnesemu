@@ -232,6 +232,13 @@ class StateReader {
 
   List<int> ints() => List.generate(int32(), (_) => int64());
 
+  /// Reads an integer list of exactly [count] values, the fields of [what].
+  List<int> fields(int count, String what) {
+    final v = ints();
+    if (v.length != count) throw StateMismatch('$what state layout');
+    return v;
+  }
+
   /// Copies an integer array of exactly the length of [into].
   void intsInto(List<int> into) {
     final v = ints();

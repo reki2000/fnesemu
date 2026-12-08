@@ -37,8 +37,7 @@ class MapperVrc1 extends Mapper {
   void loadMapperState(StateReader s) {
     s.section('vrc1');
     s.intsInto(_chrBank);
-    final v = s.ints();
-    if (v.length != 2) throw const StateMismatch('vrc1 state layout');
+    final v = s.fields(2, 'vrc1');
     _chrBit0 = v[0];
     _chrBit1 = v[1];
     s.intsInto(_prgBank);

@@ -80,8 +80,7 @@ class Dsp {
   /// Restores the state written by [saveState].
   void loadState(StateReader s) {
     s.section('snes-dsp');
-    final g = s.ints();
-    if (g.length != 16) throw const StateMismatch('snes dsp state layout');
+    final g = s.fields(16, 'snes dsp');
     mainVolL = g[0];
     mainVolR = g[1];
     dir = g[2];
@@ -104,8 +103,7 @@ class Dsp {
     }
     _scratch.setAll(0, scratch);
     for (final v in voices) {
-      final t = s.ints();
-      if (t.length != 33) throw const StateMismatch('snes dsp state layout');
+      final t = s.fields(33, 'snes dsp');
       v.volL = t[0];
       v.volR = t[1];
       v.pitch = t[2];

@@ -83,8 +83,7 @@ class V30mz {
     s.section('v30mz');
     s.intsInto(r);
     s.intsInto(this.s);
-    final v = s.ints();
-    if (v.length != 11) throw const StateMismatch('v30mz state layout');
+    final v = s.fields(11, 'v30mz');
     ip = v[0];
     flags = v[1];
     cycles = v[2];

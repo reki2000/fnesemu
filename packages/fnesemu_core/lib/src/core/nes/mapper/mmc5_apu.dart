@@ -73,8 +73,7 @@ class _Pulse {
   }
 
   void loadState(StateReader s) {
-    final v = s.ints();
-    if (v.length != 8) throw const StateMismatch('mmc5 pulse state layout');
+    final v = s.fields(8, 'mmc5 pulse');
     dutyType = v[0];
     volumeOrPeriod = v[1];
     freq = v[2];

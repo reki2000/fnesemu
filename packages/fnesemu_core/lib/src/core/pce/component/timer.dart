@@ -31,8 +31,7 @@ class Timer {
   /// Restores the state written by [saveState].
   void loadState(StateReader s) {
     s.section('pce-timer');
-    final v = s.ints();
-    if (v.length != 3) throw const StateMismatch('timer state layout');
+    final v = s.fields(3, 'timer');
     prescaler = v[0];
     size = v[1];
     counter = v[2];

@@ -135,8 +135,7 @@ class MapperMMC3 extends Mapper {
   @override
   void loadMapperState(StateReader s) {
     s.section('mmc3');
-    final v = s.ints();
-    if (v.length != 10) throw const StateMismatch('mmc3 state layout');
+    final v = s.fields(10, 'mmc3');
     _r = v[0];
     _a12 = v[1];
     _irqLatch = v[2];
@@ -156,8 +155,7 @@ class MapperMMC3 extends Mapper {
     s.intsInto(_chrBankR2_5);
     _chrBank[0] = inverted ? _chrBankR2_5 : _chrBankR0_1;
     _chrBank[1] = inverted ? _chrBankR0_1 : _chrBankR2_5;
-    final slots = s.ints();
-    if (slots.length != 3) throw const StateMismatch('mmc3 bank layout');
+    final slots = s.fields(3, 'mmc3 bank');
     for (var i = 0; i < 3; i++) {
       _prgBank[i] = _prgSlot(slots[i]);
     }

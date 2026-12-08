@@ -63,8 +63,7 @@ class Apu {
 
   void loadState(StateReader s) {
     s.section('gba-apu');
-    final v = s.ints();
-    if (v.length != 7) throw const StateMismatch('gba apu state layout');
+    final v = s.fields(7, 'gba apu');
     sampleHz = v[0];
     elapsedSamples = v[1];
     _cntL = v[2];
@@ -295,8 +294,7 @@ class _Fifo {
 
   void loadState(StateReader s) {
     s.bytesInto(_buf);
-    final v = s.ints();
-    if (v.length != 2) throw const StateMismatch('gba apu fifo state layout');
+    final v = s.fields(2, 'gba apu fifo');
     _head = v[0];
     _len = v[1];
   }
@@ -564,8 +562,7 @@ class _Wave {
   }
 
   void loadState(StateReader s) {
-    final v = s.ints();
-    if (v.length != 5) throw const StateMismatch('gba apu wave state layout');
+    final v = s.fields(5, 'gba apu wave');
     enableReg = v[0];
     lenVol = v[1];
     freqCtrl = v[2];
@@ -653,8 +650,7 @@ class _Noise {
   }
 
   void loadState(StateReader s) {
-    final v = s.ints();
-    if (v.length != 4) throw const StateMismatch('gba apu noise state layout');
+    final v = s.fields(4, 'gba apu noise');
     lenEnv = v[0];
     freqCtrl = v[1];
     _lfsr = v[2];

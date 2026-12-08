@@ -224,8 +224,7 @@ class Cpu extends Cpu6502<Regs> {
     for (var i = 0; i < 8; i++) {
       regs.mprAddress[i] = regs.mpr[i].shl13;
     }
-    final v = s.ints();
-    if (v.length != 3) throw const StateMismatch('pce cpu state layout');
+    final v = s.fields(3, 'pce cpu');
     clock = v[0];
     cycles = v[1];
     clocks = v[2];

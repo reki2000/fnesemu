@@ -98,8 +98,7 @@ class Bus {
 
   void loadState(StateReader s) {
     s.section('gb-bus');
-    final v = s.ints();
-    if (v.length != 12) throw const StateMismatch('gb bus state layout');
+    final v = s.fields(12, 'gb bus');
     clocks = v[0];
     dotClocks = v[1];
     ie = v[2];

@@ -404,8 +404,7 @@ class Ppu {
   /// Restores the state written by [saveState] into the existing buffers.
   void loadState(StateReader s) {
     s.section('snes-ppu');
-    final v = s.ints();
-    if (v.length != 51) throw const StateMismatch('snes ppu state layout');
+    final v = s.fields(51, 'snes ppu');
     width = v[0];
     setini = v[1];
     brightness = v[2];
@@ -468,8 +467,7 @@ class Ppu {
     _lineHigh = s.boolean();
     _latched = s.boolean();
     for (final bg in bgs) {
-      final bv = s.ints();
-      if (bv.length != 4) throw const StateMismatch('snes ppu state layout');
+      final bv = s.fields(4, 'snes ppu');
       bg.tilemapAddr = bv[0];
       bg.charBase = bv[1];
       bg.hofs = bv[2];

@@ -217,8 +217,7 @@ class Sms extends Core {
   void _loadDirect(Uint8List state) {
     final s = StateReader(state, 'sms', _stateVersion, _stateMedia);
     s.section('sms');
-    final v = s.ints();
-    if (v.length != 4) throw const StateMismatch('sms core state layout');
+    final v = s.fields(4, 'sms core');
     _nextLineCycles = v[0];
     _frames = v[1];
     _psgFrames = v[2];

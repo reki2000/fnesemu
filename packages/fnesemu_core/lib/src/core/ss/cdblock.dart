@@ -262,8 +262,7 @@ class CdBlock {
       }
     }
     for (final f in _filters) {
-      final c = s.ints();
-      if (c.length != 11) throw const StateMismatch('cd filter state layout');
+      final c = s.fields(11, 'cd filter');
       f.fad = c[0];
       f.range = c[1];
       f.mode = c[2];
@@ -279,8 +278,7 @@ class CdBlock {
     _xfer = Uint8List.fromList(s.bytes());
     _dirEntries.clear();
     for (var n = s.int32(); n > 0; n--) {
-      final e = s.ints();
-      if (e.length != 6) throw const StateMismatch('cd file state layout');
+      final e = s.fields(6, 'cd file');
       _dirEntries
           .add(_FileEntry(e[0], e[1], e[2], e[3], e[4], e[5], s.string()));
     }

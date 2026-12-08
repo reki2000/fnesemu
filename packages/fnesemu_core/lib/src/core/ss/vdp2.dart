@@ -108,8 +108,7 @@ class Vdp2 {
     s.bytesInto(vram);
     s.bytesInto(cram);
     s.intsInto(regs);
-    final v = s.ints();
-    if (v.length != 4) throw const StateMismatch('vdp2 state layout');
+    final v = s.fields(4, 'vdp2');
     line = v[0];
     frame = v[1];
     _fbWidth = v[2];

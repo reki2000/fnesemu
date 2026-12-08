@@ -36,12 +36,10 @@ class Sdd1 {
   /// Restores the state written by [saveState].
   void loadState(StateReader s) {
     s.section('snes-sdd1');
-    final v = s.ints();
-    if (v.length != 2) throw const StateMismatch('snes sdd1 state layout');
+    final v = s.fields(2, 'snes sdd1');
     _dmaEnable = v[0];
     _dmaReady = v[1];
-    final mmc = s.ints();
-    if (mmc.length != 4) throw const StateMismatch('snes sdd1 state layout');
+    final mmc = s.fields(4, 'snes sdd1');
     _mmc.setAll(0, mmc);
     _decompressor.loadState(s);
   }
@@ -149,8 +147,7 @@ class _Decompressor {
   /// Restores the state written by [saveState].
   void loadState(StateReader s) {
     s.section('snes-sdd1-dec');
-    final v = s.ints();
-    if (v.length != 9) throw const StateMismatch('snes sdd1 state layout');
+    final v = s.fields(9, 'snes sdd1');
     _src = v[0];
     _input = v[1];
     _validBits = v[2];

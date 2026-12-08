@@ -92,8 +92,7 @@ class Bus {
     s.bytesInto(paletteRam);
     s.bytesInto(vram);
     s.bytesInto(oam);
-    final v = s.ints();
-    if (v.length != 1) throw const StateMismatch('gba bus state layout');
+    final v = s.fields(1, 'gba bus');
     final flags = [for (var i = 0; i < 5; i++) s.boolean()];
     vcount = v[0];
     hblank = flags[0];
