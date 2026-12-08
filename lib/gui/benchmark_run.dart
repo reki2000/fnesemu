@@ -29,7 +29,7 @@ class _BenchmarkRun {
 
   Future<List<BenchResult>> run(List<BenchScene> scenes) async {
     final measured = const bool.fromEnvironment('GPU_METRICS') ||
-        Uri.base.queryParameters.containsKey('bench');
+        Uri.base.queryParameters.containsKey('metrics');
     final sink = _controller.computeSink;
     final source = sink is ComputeMetricsSource ? sink as ComputeMetricsSource : null;
     final previous = source?.metricsEnabled;
