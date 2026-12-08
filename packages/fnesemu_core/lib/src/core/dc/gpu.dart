@@ -86,15 +86,16 @@ class DcGpu {
 
   /// Whether the core must stop for [render.computeWait] before continuing:
   /// either a CPU/DMA reader touched the deferred tiles, strip-buffer mode
-  /// is active, or a full frame has passed since the render completed so the
-  /// next frame must flush the tiles before scanning out or rendering again.
+  /// is active, a render dropped the results of the one before, or a full
+  /// frame has passed since the render completed so the next frame must
+  /// flush the tiles before scanning out or rendering again.
   bool get waitsForCompute {
     if (!render.deferred || render.computeWait == null) {
       _deferredEpoch = -1;
       return false;
     }
     if (render.waitRequested) return true;
-    if (_stripLines != 0) return !render.busy;
+    if (_stripLines != 0 || render.waitsAfterRender) return !render.busy;
     if (render.busy) return false;
     if (_deferredEpoch < 0) _deferredEpoch = _vblankEpoch;
     return _vblankEpoch - _deferredEpoch >= 2;

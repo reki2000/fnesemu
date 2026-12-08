@@ -3582,6 +3582,16 @@ class DcGpuRender {
 
   bool _waitRequested = false;
 
+  /// The renders for which the core waits as soon as they end, because the
+  /// results of an earlier render had not come when the next render started
+  /// and were dropped. Overlapping the GPU with the CPU is tried again when
+  /// they are written.
+  int _waitingRenders = 0;
+  static const _waitAfterDrop = 60;
+
+  /// Whether the core waits for the results of a render as soon as it ends.
+  bool get waitsAfterRender => _waitingRenders > 0;
+
   /// Whether a CPU/DMA access or scanout hit deferred tiles whose GPU
   /// results had not arrived yet.
   bool get waitRequested => _waitRequested;
@@ -3600,6 +3610,7 @@ class DcGpuRender {
       return;
     }
     _waitRequested = false;
+    if (_waitingRenders > 0) _waitingRenders--;
     _pages.unwatch();
     _flushing = true;
     try {
@@ -3620,6 +3631,7 @@ class DcGpuRender {
   /// come, as the next render or a new program reuses the buffers.
   void settleTiles() {
     if (computeWait != null) {
+      _waitingRenders = _waitAfterDrop;
       _dropTiles();
     } else {
       flushTiles();
