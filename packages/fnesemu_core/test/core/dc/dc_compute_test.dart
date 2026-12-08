@@ -257,6 +257,20 @@ void main() {
       expect(stored(0, 0), 0);
       expect(bus.gpu.render.deferred, isTrue);
     });
+
+    test('after a drop the core waits for each render as soon as it ends',
+        () async {
+      render();
+      expect(bus.gpu.waitsForCompute, isFalse);
+      render();
+      expect(bus.gpu.render.waitsAfterRender, isTrue);
+      expect(bus.gpu.waitsForCompute, isTrue);
+      final wait = bus.gpu.render.computeWait!;
+      sink.made!.arriving!.complete();
+      await wait;
+      expect(bus.gpu.waitsForCompute, isFalse);
+      expect(bus.read32(0xa5000000 + frame), _Program.color);
+    });
   });
 
   test('the tiles are written at once without a program', () {
