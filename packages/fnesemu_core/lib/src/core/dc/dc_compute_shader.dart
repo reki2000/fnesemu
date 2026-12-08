@@ -935,10 +935,10 @@ fn modifierArea(first: u32, count: u32, depth: f32) -> u32 {
 
 const MAX_FRAGMENTS = 16u;
 
-// the sorted fragments of each thread of a workgroup: depth, order and
-// record, MAX_FRAGMENTS per thread from slot * MAX_FRAGMENTS
+// the sorted fragments of each thread of a workgroup: depth and record,
+// MAX_FRAGMENTS per thread from slot * MAX_FRAGMENTS. The order is read
+// from the record: less workgroup memory lets more workgroups run at once.
 var<workgroup> fz: array<f32, 1024>;
-var<workgroup> fo: array<i32, 1024>;
 var<workgroup> fr: array<u32, 1024>;
 var<private> slot: u32;
 
@@ -964,6 +964,9 @@ fn chooses(r: u32, mask: u32) -> bool {
   return tag == 0u || tag == mask + 1u;
 }
 
+// the order of the record at r among the translucent records
+fn order(r: u32) -> i32 { return bitcast<i32>(rec[r + 3u]); }
+
 // Auto-sorted translucent fragments, composited in ascending depth and
 // order. With [modified], the modifier area of each layer chooses its
 // material. The fragments of a pixel are sorted in registers; a pixel with
@@ -985,20 +988,18 @@ fn sorted(e: u32, modified: bool) {
     }
     // Stable insertion: a fragment goes after those with an equal key.
     // Indexed as k * 64 + slot so adjacent threads access contiguous words.
-    let o = bitcast<i32>(rec[r + 3u]);
+    let o = order(r);
     var k = n;
     while (k > 0u) {
       let prev = (k - 1u) * 64u + s;
-      if (!(fz[prev] > z || (fz[prev] == z && fo[prev] > o))) { break; }
+      if (!(fz[prev] > z || (fz[prev] == z && order(fr[prev]) > o))) { break; }
       let cur = k * 64u + s;
       fz[cur] = fz[prev];
-      fo[cur] = fo[prev];
       fr[cur] = fr[prev];
       k--;
     }
     let idx = k * 64u + s;
     fz[idx] = z;
-    fo[idx] = o;
     fr[idx] = r;
     n++;
   }
@@ -1010,7 +1011,7 @@ fn sorted(e: u32, modified: bool) {
   while (k < n) {
     let ki = k * 64u + s;
     let z = fz[ki];
-    let o = fo[ki];
+    let o = order(fr[ki]);
     var chosen = fr[ki];
     var any = true;
     if (modified) {
@@ -1018,7 +1019,7 @@ fn sorted(e: u32, modified: bool) {
       any = false;
       for (var j = k; j < n; j++) {
         let ji = j * 64u + s;
-        if (fz[ji] != z || fo[ji] != o) { break; }
+        if (fz[ji] != z || order(fr[ji]) != o) { break; }
         if (chooses(fr[ji], mask)) {
           chosen = fr[ji];
           any = true;
@@ -1030,7 +1031,7 @@ fn sorted(e: u32, modified: bool) {
     var next = k + 1u;
     while (next < n) {
       let ni = next * 64u + s;
-      if (fz[ni] != z || fo[ni] != o) { break; }
+      if (fz[ni] != z || order(fr[ni]) != o) { break; }
       next++;
     }
     k = next;
