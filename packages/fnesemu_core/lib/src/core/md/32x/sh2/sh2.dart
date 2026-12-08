@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../../../components/sh2/bus.dart';
+import '../../../../components/sh2/disasm.dart';
 import '../../../../components/sh2/interpreter.dart';
 import '../../../../components/sh2/jit/idle.dart';
 import '../../../../components/sh2/jit/jit.dart';
@@ -332,21 +333,7 @@ class Sh2 with Sh2Interpreter {
     clocks += 2;
   }
 
-  static String disasm(int op, int address) {
-    final n = op.shr8.mask4, m = op.shr4.mask4;
-    if (op == 9) return 'nop';
-    if (op == 0xb) return 'rts';
-    if (op == 0x2b) return 'rte';
-    if (op == 0x1b) return 'sleep';
-    if (op.shr12 == 0xe) return 'mov #${op.rel8},r$n';
-    if (op.shr12 == 7) return 'add #${op.rel8},r$n';
-    if ((op & 0xf00f) == 0x6003) return 'mov r$m,r$n';
-    if (op.shr12 == 0xa || op.shr12 == 0xb) {
-      final target = (address + 4 + op.rel12 * 2).mask32;
-      return '${op.shr12 == 0xa ? 'bra' : 'bsr'} 0x${target.toRadixString(16)}';
-    }
-    return '.word 0x${op.toRadixString(16).padLeft(4, '0')}';
-  }
+  static String disasm(int op, int address) => Sh2Disasm.disasm(op, address);
 
   String dump() => '${registerRows([
             ('pc', pc),

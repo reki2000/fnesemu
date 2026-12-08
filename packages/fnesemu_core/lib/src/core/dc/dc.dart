@@ -4,6 +4,7 @@ import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../benchmark_metrics.dart';
 import '../../cdrom_drive.dart';
+import '../../components/arm7/disasm.dart';
 import '../../compute_sink.dart';
 import '../../core.dart';
 import '../../pad_button.dart';
@@ -17,7 +18,6 @@ import '../../util/jit_adapter.dart';
 import '../../util/register_dump.dart';
 import '../../video_debug.dart';
 import 'aica.dart';
-import 'arm7di_disasm.dart';
 import 'arm_jit.dart';
 import 'bus.dart';
 import 'dc_compute.dart';
@@ -749,7 +749,7 @@ class Dc extends Core {
           op |= bus.aica.peekArmByte(addr + i) << (8 * i);
         }
         return (
-          formatDisasm(addr.x8, op.x8, dcArm7diDisasm(op, addr), codeWidth: 8),
+          formatDisasm(addr.x8, op.x8, Arm7Disasm.armV3(op, addr), codeWidth: 8),
           4
         );
       } on DcUnsupported {

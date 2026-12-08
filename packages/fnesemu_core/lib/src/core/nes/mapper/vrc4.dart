@@ -3,17 +3,13 @@ import '../../../util/int.dart';
 import '../../../util/state.dart';
 import 'mapper.dart';
 import 'mirror.dart';
+import 'vrc_irq.dart';
 
 final _log = DebugLog('nes.mapper.vrc4');
 
 // https://www.nesdev.org/wiki/VRC2_and_VRC4
 class MapperVrc4 extends Mapper {
-  // IRQ related counters, flags etc.
-  int _irqLatch = 0;
-  int _irqCounter = 0;
-  bool _irqEnabled = false;
-  bool _irqEnabledAfterAcknoledge = false;
-  bool _irqModeCycle = false;
+  late final _irq = VrcIrq(holdIrq);
 
   // ram 8k
   bool _ramEnabled = true;
@@ -63,13 +59,13 @@ class MapperVrc4 extends Mapper {
   void saveMapperState(StateWriter w) {
     w.section('vrc4');
     w.ints([
-      _irqLatch, _irqCounter, _chrBankMask, _prgBankMask, _prescaledClock, //
-      _prevCycle, _prgBank0[0], _prgBankA000[0], _prgBank2ndLast[0], _prgBank[3][0]
+      _irq.latch, _irq.counter, _chrBankMask, _prgBankMask, _irq.prescaledClock, //
+      _irq.prevCycle, _prgBank0[0], _prgBankA000[0], _prgBank2ndLast[0], _prgBank[3][0]
     ]);
     w.ints(_chrBank);
-    w.boolean(_irqEnabled);
-    w.boolean(_irqEnabledAfterAcknoledge);
-    w.boolean(_irqModeCycle);
+    w.boolean(_irq.enabled);
+    w.boolean(_irq.enabledAfterAcknowledge);
+    w.boolean(_irq.modeCycle);
     w.boolean(_ramEnabled);
     w.boolean(identical(_prgBank[0], _prgBank2ndLast));
   }
@@ -78,19 +74,19 @@ class MapperVrc4 extends Mapper {
   void loadMapperState(StateReader s) {
     s.section('vrc4');
     final v = s.fields(10, 'vrc4');
-    _irqLatch = v[0];
-    _irqCounter = v[1];
+    _irq.latch = v[0];
+    _irq.counter = v[1];
     _chrBankMask = v[2];
     _prgBankMask = v[3];
-    _prescaledClock = v[4];
-    _prevCycle = v[5];
+    _irq.prescaledClock = v[4];
+    _irq.prevCycle = v[5];
     _prgBank0[0] = v[6];
     _prgBankA000[0] = v[7];
     _prgBank2ndLast[0] = v[8];
     s.intsInto(_chrBank);
-    _irqEnabled = s.boolean();
-    _irqEnabledAfterAcknoledge = s.boolean();
-    _irqModeCycle = s.boolean();
+    _irq.enabled = s.boolean();
+    _irq.enabledAfterAcknowledge = s.boolean();
+    _irq.modeCycle = s.boolean();
     _ramEnabled = s.boolean();
     final swapped = s.boolean();
     _prgBank[0] = swapped ? _prgBank2ndLast : _prgBank0;
@@ -149,13 +145,13 @@ class MapperVrc4 extends Mapper {
       case 0xf000:
         switch (reg) {
           case 0:
-            return _setIrqLatchLow(data);
+            return _irq.setLatch(_irq.latch.set4Bit(data));
           case 1:
-            return _setIrqLatchHigh(data);
+            return _irq.setLatch(_irq.latch.set4Bit(data, lsbPosition: 4));
           case 2:
-            return _setIrqControl(data);
+            return _irq.control(data);
           case 3:
-            return _setIrqAcknoledge();
+            return _irq.acknowledge();
         }
         break;
     }
@@ -214,53 +210,11 @@ class MapperVrc4 extends Mapper {
     _chrBank[bank] = _chrBank[bank].mask4 | data.mask5.shl4;
   }
 
-  void _setIrqLatchLow(int data) {
-    _irqLatch = _irqLatch.set4Bit(data);
-    holdIrq(false);
-  }
 
-  void _setIrqLatchHigh(int data) {
-    _irqLatch = _irqLatch.set4Bit(data, lsbPosition: 4);
-    holdIrq(false);
-  }
 
-  void _setIrqControl(int data) {
-    _irqEnabledAfterAcknoledge = data.bit0;
-    _irqEnabled = data.bit1;
-    if (_irqEnabled) {
-      _irqCounter = _irqLatch;
-    }
-    _prescaledClock = 0;
-    _irqModeCycle = data.bit2;
-    holdIrq(false);
-  }
-
-  void _setIrqAcknoledge() {
-    _irqEnabled = _irqEnabledAfterAcknoledge;
-    holdIrq(false);
-  }
-
-  static const cyclesToTickIrq = 341;
-  int _prescaledClock = 0;
-  int _prevCycle = 0;
 
   @override
-  void handleClock(int cycles) {
-    if (_irqEnabled && !_irqModeCycle) {
-      _prescaledClock += (cycles - _prevCycle) * 3;
-
-      while (_prescaledClock >= cyclesToTickIrq) {
-        _prescaledClock -= cyclesToTickIrq;
-        _irqCounter += 1;
-
-        if (_irqCounter == 0x100) {
-          _irqCounter = _irqLatch;
-          holdIrq(true);
-        }
-      }
-    }
-    _prevCycle = cycles;
-  }
+  void handleClock(int cycles) => _irq.clock(cycles);
 
   @override
   String dump() {
@@ -268,9 +222,7 @@ class MapperVrc4 extends Mapper {
     final prgBanks =
         range(0, 4).map((i) => _prgBank[i][0].x2).toList().join(" ");
 
-    return "rom: irq:${_irqEnabled ? '*' : '-'}${_irqModeCycle ? 'c' : 's'} "
-        "@${_irqCounter.d3z}"
-        "/${_irqLatch.d3z} "
+    return "rom: ${_irq.dump()}"
         "chr: $chrBanks prg: $prgBanks "
         "ram:${_ramEnabled ? '*' : ' '}"
         "\n";

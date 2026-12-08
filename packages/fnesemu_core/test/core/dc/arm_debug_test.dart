@@ -25,7 +25,7 @@ void main() {
     expect(core.programCounter(1), 0);
     expect(core.programCounter(0), Dc.programAddress);
     expect(List.generate(4, (i) => core.read(1, i)), [1, 0, 0xa0, 0xe3]);
-    expect(core.disasm(1, 0).$1, contains('mov r0,#0x1'));
+    expect(core.disasm(1, 0).$1, contains('mov r0, #0x00000001'));
     expect(core.disasm(1, 0).$2, 4);
     expect(core.disasm(0, Dc.programAddress).$2, 2);
     expect(core.disasm(1, 0x400000).$1, contains('<unmapped>'));

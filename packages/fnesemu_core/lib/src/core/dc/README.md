@@ -1906,7 +1906,7 @@ These register and interrupt tests do not establish BIOS or game boot compatibil
 
 ## ARM7DI instruction inspection
 
-The AICA debugger and trace formatter use `dcArm7diDisasm`, based on ARM7DI Data Sheet DDI 0027D chapter 4 and this core's independent ARM7DI interpreter.
+The AICA debugger and trace formatter use `Arm7Disasm.armV3` in `components/arm7/disasm.dart`, which shows the ARMv4 encodings that the ARM7DI lacks (BX, halfword transfers, long multiplies and coprocessor instructions) as `.word`.
 It covers integer data processing, immediate/register shifters, branches, multiply/accumulate, swap, PSR transfers, single/block transfers and software interrupts.
 Branch targets use PC+8 with signed word offsets and 32-bit wrapping; operand immediates retain the ARM rotated-eight-bit encoding.
 Addressing displays pre/post indexing, writeback, byte/translated transfers and block transfer user-bank/PSR suffixes.

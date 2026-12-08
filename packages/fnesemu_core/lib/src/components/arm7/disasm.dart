@@ -1,6 +1,6 @@
-import '../../../util/int.dart';
+import '../../util/int.dart';
 
-/// Compact ARM7TDMI disassembler used by the debugger view.
+/// Compact ARM7TDMI and ARM7DI disassembler used by the debugger views.
 /// Covers the common instruction classes; rare/edge encodings fall back to a
 /// raw word rendering.
 class Arm7Disasm {
@@ -63,6 +63,16 @@ class Arm7Disasm {
       return _armHalf(op, c);
     }
     return _armDataProc(op, c);
+  }
+
+  /// [arm] for the ARMv3 of the ARM7DI, which has no BX, halfword
+  /// transfers, long multiplies or coprocessors.
+  static String armV3(int op, int pc) {
+    final v4Only = op & 0x0ffffff0 == 0x012fff10 ||
+        (op & 0x0e000090 == 0x90 && op & 0x60 != 0) ||
+        op & 0x0f8000f0 == 0x00800090 ||
+        (op & 0x0c000000 == 0x0c000000 && op & 0x0f000000 != 0x0f000000);
+    return v4Only ? '.word 0x${op.mask32.x8}' : arm(op, pc);
   }
 
   static String _armDataProc(int op, String c) {

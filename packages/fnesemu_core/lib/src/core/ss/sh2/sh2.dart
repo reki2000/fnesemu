@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../../components/sh2/bus.dart';
+import '../../../components/sh2/disasm.dart';
 import '../../../components/sh2/interpreter.dart';
 import '../../../components/sh2/jit/idle.dart';
 import '../../../components/sh2/jit/jit.dart';
@@ -12,7 +13,6 @@ import '../../../util/disasm.dart';
 import '../../../util/int.dart';
 import '../../../util/register_dump.dart';
 import '../cpu.dart';
-import 'disasm.dart';
 
 // SH-2 address space: cache areas and on-chip modules in front of the external bus
 class _Sh2Memory implements SsCpuBus {
