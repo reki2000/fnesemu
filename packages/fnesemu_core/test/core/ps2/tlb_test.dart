@@ -1,7 +1,8 @@
-import 'dart:async';
 import 'package:fnesemu_core/src/core/ps2/bus.dart';
 import 'package:fnesemu_core/src/core/ps2/r5900/r5900.dart';
 import 'package:test/test.dart';
+
+import '../../support/aggregated_cases.dart';
 
 const _code = 0x80100000;
 const _tlbr = 0x42000001, _tlbwi = 0x42000002, _tlbwr = 0x42000006;
@@ -49,43 +50,18 @@ void _write(R5900 cpu, int index, int vaddr, int lo0, int lo1,
   _run(cpu, [_tlbwi]);
 }
 
-class _CaseSkip implements Exception {
-  const _CaseSkip();
-}
-
 void main() {
-  // Aggregated cases: the per-case tests of this file are collected
-  // in this table and executed by the aggregated test(s) at the end of
-  // main; every case name stays visible here and in the run output.
-  final aggCases = <(String, FutureOr<void> Function())>[];
-  final aggTeardowns = <void Function()>[];
-  void aggCase(String name, FutureOr<void> Function() body) =>
-      aggCases.add((name, body));
-  Future<void> runAggCases(
-      Iterable<(String, FutureOr<void> Function())> cases) async {
-    for (final (name, body) in cases) {
-      print('case: $name');
-      try {
-        await body();
-      } on _CaseSkip {
-        print('skipped: $name');
-      } finally {
-        for (final teardown in aggTeardowns) {
-          teardown();
-        }
-        aggTeardowns.clear();
-      }
-    }
-  }
+  final agg = AggregatedCases();
 
-  aggCase('mapped segments translate to themselves until an entry is written', () {
+
+  agg.add('mapped segments translate to themselves until an entry is written', () {
     final cpu = _cpu();
     cpu.bus.write32(0x4000, 0x1234);
     expect(cpu.bus.read32(0x4000), 0x1234);
     expect(cpu.tlb.active, isFalse);
   });
 
-  aggCase('a written entry maps its even and odd pages', () {
+  agg.add('a written entry maps its even and odd pages', () {
     final cpu = _cpu();
     cpu.bus.write32(0x200010, 0xaaaa);
     cpu.bus.write32(0x301010, 0xbbbb);
@@ -96,7 +72,7 @@ void main() {
     expect(cpu.bus.read32(0x80200020), 0xcccc);
   });
 
-  aggCase('a miss raises a refill exception with the BadVAddr fields', () {
+  agg.add('a miss raises a refill exception with the BadVAddr fields', () {
     final cpu = _cpu();
     _write(cpu, 0, 0x00400000, _lo(0x200), _lo(0x201));
     // lw r2, 0(r1) with r1 = 0x00800004 (not mapped)
@@ -110,7 +86,7 @@ void main() {
     expect(cpu.cop0[R5900.cop0Context] >> 4 & 0x7ffff, 0x00800004 >> 13);
   });
 
-  aggCase('a store miss reports a store exception', () {
+  agg.add('a store miss reports a store exception', () {
     final cpu = _cpu();
     _write(cpu, 0, 0x00400000, _lo(0x200), _lo(0x201));
     cpu.setReg(1, 0x00900000);
@@ -119,7 +95,7 @@ void main() {
     expect(cpu.pc, 0x80000000);
   });
 
-  aggCase('an invalid page uses the general vector', () {
+  agg.add('an invalid page uses the general vector', () {
     final cpu = _cpu();
     _write(cpu, 0, 0x00400000, _lo(0x200, valid: false), _lo(0x201));
     cpu.setReg(1, 0x00400000);
@@ -128,7 +104,7 @@ void main() {
     expect(cpu.cop0[R5900.cop0Cause] >> 2 & 31, 2);
   });
 
-  aggCase('a store to a clean page raises TLB modified', () {
+  agg.add('a store to a clean page raises TLB modified', () {
     final cpu = _cpu();
     _write(cpu, 0, 0x00400000, _lo(0x200, dirty: false), _lo(0x201));
     cpu.setReg(1, 0x00400000);
@@ -137,7 +113,7 @@ void main() {
     expect(cpu.pc, 0x80000180);
   });
 
-  aggCase('ASIDs separate non-global entries', () {
+  agg.add('ASIDs separate non-global entries', () {
     final cpu = _cpu();
     cpu.bus.write32(0x200000, 0x11);
     cpu.bus.write32(0x300000, 0x22);
@@ -154,7 +130,7 @@ void main() {
     expect(cpu.bus.read32(0x00400000), 0x22);
   });
 
-  aggCase('page masks select larger pages', () {
+  agg.add('page masks select larger pages', () {
     final cpu = _cpu();
     cpu.bus.write32(0x100100, 0x77);
     // 64 KiB pages (mask 0x1e000): even page at 0x00400000 -> 0x00100000
@@ -164,7 +140,7 @@ void main() {
     expect(cpu.bus.read32(0x0040fffc), 0x55);
   });
 
-  aggCase('TLBR and TLBP read back and find an entry', () {
+  agg.add('TLBR and TLBP read back and find an entry', () {
     final cpu = _cpu();
     _write(cpu, 5, 0x00600000, _lo(0x210), _lo(0x211));
     cpu.cop0[R5900.cop0Index] = 5;
@@ -182,7 +158,7 @@ void main() {
     expect(cpu.cop0[R5900.cop0Index], 0x80000000);
   });
 
-  aggCase('TLBWR picks an index at or above Wired', () {
+  agg.add('TLBWR picks an index at or above Wired', () {
     final cpu = _cpu();
     cpu.cop0[R5900.cop0Wired] = 40;
     for (var i = 0; i < 20; i++) {
@@ -199,7 +175,7 @@ void main() {
     expect(used.every((i) => i >= 40), isTrue);
   });
 
-  aggCase('misaligned accesses raise address errors', () {
+  agg.add('misaligned accesses raise address errors', () {
     final cpu = _cpu();
     cpu.setReg(1, 0x1001);
     _run(cpu, [_i(35, 1, 2, 0)]);
@@ -215,7 +191,7 @@ void main() {
     expect(half.cop0[R5900.cop0Cause] >> 2 & 31, 0, reason: 'aligned halfword');
   });
 
-  aggCase('LQ ignores the low address bits', () {
+  agg.add('LQ ignores the low address bits', () {
     final cpu = _cpu();
     cpu.bus.write64(0x2000, 5);
     cpu.setReg(1, 0x2007);
@@ -223,7 +199,7 @@ void main() {
     expect(cpu.reg(2), 5);
   });
 
-  aggCase('trap instructions raise code 13', () {
+  agg.add('trap instructions raise code 13', () {
     final cpu = _cpu();
     cpu.setReg(1, 3);
     cpu.setReg(2, 3);
@@ -240,21 +216,12 @@ void main() {
     expect(imm.cop0[R5900.cop0Cause] >> 2 & 31, 13);
   });
 
-  aggCase('DMA reaches memory without the TLB', () {
+  agg.add('DMA reaches memory without the TLB', () {
     final cpu = _cpu();
     _write(cpu, 0, 0x00000000, 0x2, 0x2, mask: 0);
     cpu.bus.write32(0x80003000, 0x99);
     expect(cpu.bus.readPhysical64(0x3000), 0x99);
   });
 
-  const chunkCount = 2;
-  final chunkSize = (aggCases.length + chunkCount - 1) ~/ chunkCount;
-  for (var part = 0; part < chunkCount; part++) {
-    final partCases =
-        aggCases.skip(part * chunkSize).take(chunkSize).toList();
-    if (partCases.isEmpty) continue;
-    test('aggregated cases ${part + 1} of $chunkCount', () async {
-      await runAggCases(partCases);
-    }, timeout: const Timeout(Duration(minutes: 10)));
-  }
+  agg.run(chunks: 2);
 }

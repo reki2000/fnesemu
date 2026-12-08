@@ -1,8 +1,9 @@
-import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/ps2/ipu/ipu.dart';
 import 'package:test/test.dart';
+
+import '../../support/aggregated_cases.dart';
 
 const _cmd = 0x10002000, _ctrl = 0x10002010;
 
@@ -37,37 +38,12 @@ List<int> _drain(Ipu ipu) {
   return out;
 }
 
-class _CaseSkip implements Exception {
-  const _CaseSkip();
-}
-
 void main() {
-  // Aggregated cases: the per-case tests of this file are collected
-  // in this table and executed by the aggregated test(s) at the end of
-  // main; every case name stays visible here and in the run output.
-  final aggCases = <(String, FutureOr<void> Function())>[];
-  final aggTeardowns = <void Function()>[];
-  void aggCase(String name, FutureOr<void> Function() body) =>
-      aggCases.add((name, body));
-  Future<void> runAggCases(
-      Iterable<(String, FutureOr<void> Function())> cases) async {
-    for (final (name, body) in cases) {
-      print('case: $name');
-      try {
-        await body();
-      } on _CaseSkip {
-        print('skipped: $name');
-      } finally {
-        for (final teardown in aggTeardowns) {
-          teardown();
-        }
-        aggTeardowns.clear();
-      }
-    }
-  }
+  final agg = AggregatedCases();
 
 
-  aggCase('VDEC returns the code length and the value', () {
+
+  agg.add('VDEC returns the code length and the value', () {
     final ipu = Ipu();
     _feed(ipu, '011' '00000001000' '00011' '11');
     ipu.write(_cmd, 4, 0x30000000); // macroblock address increment
@@ -80,7 +56,7 @@ void main() {
     expect(ipu.read(_cmd, 4), 2 << 16 | 0xffff);
   });
 
-  aggCase('VDEC decodes macroblock_type with the table of the picture type', () {
+  agg.add('VDEC decodes macroblock_type with the table of the picture type', () {
     final ipu = Ipu();
     _feed(ipu, '001' '01');
     ipu.write(_ctrl, 4, 2 << 24); // P picture
@@ -91,7 +67,7 @@ void main() {
     expect(ipu.read(_cmd, 4), 2 << 16 | 17); // intra with quantiser
   });
 
-  aggCase('a command without enough data waits for it', () {
+  agg.add('a command without enough data waits for it', () {
     final ipu = Ipu();
     ipu.write(_cmd, 4, 0x40000000);
     expect(ipu.read(_ctrl, 4) >>> 31, 1);
@@ -100,7 +76,7 @@ void main() {
     expect(ipu.read(_cmd, 4), 0x80000000);
   });
 
-  aggCase('a reset during a command raises the interrupt', () {
+  agg.add('a reset during a command raises the interrupt', () {
     var raised = 0;
     final ipu = Ipu()..onInterrupt = () => raised++;
     ipu.write(_cmd, 4, 0x40000000);
@@ -111,7 +87,7 @@ void main() {
     expect(raised, 1);
   });
 
-  aggCase('BDEC of an intra macroblock with only DC coefficients', () {
+  agg.add('BDEC of an intra macroblock with only DC coefficients', () {
     final ipu = Ipu();
     // luminance: DC size 0, end of block; chrominance: the same
     _feed(ipu, '10010' * 4 + '0010' * 2);
@@ -128,14 +104,5 @@ void main() {
   });
 
 
-  const chunkCount = 1;
-  final chunkSize = (aggCases.length + chunkCount - 1) ~/ chunkCount;
-  for (var part = 0; part < chunkCount; part++) {
-    final partCases =
-        aggCases.skip(part * chunkSize).take(chunkSize).toList();
-    if (partCases.isEmpty) continue;
-    test('aggregated cases ${part + 1} of $chunkCount', () async {
-      await runAggCases(partCases);
-    }, timeout: const Timeout(Duration(minutes: 10)));
-  }
+  agg.run();
 }

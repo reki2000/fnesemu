@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -8,6 +7,7 @@ import 'package:fnesemu_core/src/core/ps/r3000/r3000.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 
+import '../../support/aggregated_cases.dart';
 import '../../support/rounds.dart';
 
 const _code = 0x80010000;
@@ -230,38 +230,12 @@ final class _Generator {
   }
 }
 
-class _CaseSkip implements Exception {
-  const _CaseSkip();
-}
-
 void main() {
-  // Aggregated cases: the per-case tests of this file are collected
-  // in this table and executed by the aggregated test(s) at the end of
-  // main; every case name stays visible here and in the run output.
-  final aggCases = <(String, FutureOr<void> Function())>[];
-  final aggTeardowns = <void Function()>[];
-  void addTearDown(void Function() teardown) => aggTeardowns.add(teardown);
-  void aggCase(String name, FutureOr<void> Function() body) =>
-      aggCases.add((name, body));
-  void aggSkipCase(String reason) => throw const _CaseSkip();
-  Future<void> runAggCases(
-      Iterable<(String, FutureOr<void> Function())> cases) async {
-    for (final (name, body) in cases) {
-      print('case: $name');
-      try {
-        await body();
-      } on _CaseSkip {
-        print('skipped: $name');
-      } finally {
-        for (final teardown in aggTeardowns) {
-          teardown();
-        }
-        aggTeardowns.clear();
-      }
-    }
-  }
+  final agg = AggregatedCases();
+  void addTearDown(void Function() tearDown) => agg.addTearDown(tearDown);
 
-  aggCase('CPU profiling preserves load delays, registers, memory and clocks', () {
+
+  agg.add('CPU profiling preserves load delays, registers, memory and clocks', () {
     final expected = _Machine.interpreter();
     final actual = _Machine.jit(PsJit.create(native: false)!);
     addTearDown(actual.jit!.dispose);
@@ -294,11 +268,10 @@ void main() {
   });
   for (final native in [false, true]) {
     final name = native ? 'native' : 'interpreted';
-    aggCase('$name clock counter excludes CPU and IR interpreter execution', () {
+    agg.add('$name clock counter excludes CPU and IR interpreter execution', () {
       final jit = PsJit.create(native: native, compileThreshold: 1);
       if (jit == null) {
-        aggSkipCase('no native recompiler on this host');
-        return;
+        agg.skip('no native recompiler on this host');
       }
       addTearDown(jit.dispose);
       expect(jit.native, native);
@@ -320,11 +293,10 @@ void main() {
       expect(jit.compiledClocks, 0);
     });
 
-    aggCase('$name cold CPU blocks do not count as compiled execution', () {
+    agg.add('$name cold CPU blocks do not count as compiled execution', () {
       final jit = PsJit.create(native: native, compileThreshold: 1000);
       if (jit == null) {
-        aggSkipCase('no native recompiler on this host');
-        return;
+        agg.skip('no native recompiler on this host');
       }
       addTearDown(jit.dispose);
       final m = _Machine.jit(jit);
@@ -336,17 +308,15 @@ void main() {
 
     // 1 translates every block; the default interprets cold blocks first
     for (final threshold in [1, null]) {
-      aggCase('$name blocks run random programs like the interpreter'
+      agg.add('$name blocks run random programs like the interpreter'
           '${threshold == null ? ' after warming up' : ''}', () {
         if (identical(0, 0.0)) {
           // R3000.mult and multu lose the upper bits with the numbers of JS
-          aggSkipCase('the interpreter multiplies inexactly on dart2js');
-          return;
+          agg.skip('the interpreter multiplies inexactly on dart2js');
         }
         final jit = PsJit.create(native: native, compileThreshold: threshold);
         if (jit == null) {
-          aggSkipCase('no native recompiler on this host');
-          return;
+          agg.skip('no native recompiler on this host');
         }
         addTearDown(jit.dispose);
         final a = _Machine.interpreter(), b = _Machine.jit(jit);
@@ -373,11 +343,10 @@ void main() {
       });
     }
 
-    aggCase('$name blocks keep the load delay of the interpreter', () {
+    agg.add('$name blocks keep the load delay of the interpreter', () {
       final jit = PsJit.create(native: native, compileThreshold: 1);
       if (jit == null) {
-        aggSkipCase('no native recompiler on this host');
-        return;
+        agg.skip('no native recompiler on this host');
       }
       addTearDown(jit.dispose);
       final a = _Machine.interpreter(), b = _Machine.jit(jit);
@@ -416,11 +385,10 @@ void main() {
       }
     });
 
-    aggCase('$name COP0 reads preserve load delays and branch slots', () {
+    agg.add('$name COP0 reads preserve load delays and branch slots', () {
       final jit = PsJit.create(native: native, compileThreshold: 1);
       if (jit == null) {
-        aggSkipCase('no native recompiler on this host');
-        return;
+        agg.skip('no native recompiler on this host');
       }
       addTearDown(jit.dispose);
       final a = _Machine.interpreter(), b = _Machine.jit(jit);
@@ -454,11 +422,10 @@ void main() {
       }
     });
 
-    aggCase('$name compiled low vectors retain BIOS hooks', () {
+    agg.add('$name compiled low vectors retain BIOS hooks', () {
       final jit = PsJit.create(native: native, compileThreshold: 1);
       if (jit == null) {
-        aggSkipCase('no native recompiler on this host');
-        return;
+        agg.skip('no native recompiler on this host');
       }
       addTearDown(jit.dispose);
       final m = _Machine.jit(jit);
@@ -480,11 +447,10 @@ void main() {
       expect(m.cpu.console.toString(), 'X');
     });
 
-    aggCase('$name scratchpad loads and stores stay in compiled blocks', () {
+    agg.add('$name scratchpad loads and stores stay in compiled blocks', () {
       final jit = PsJit.create(native: native, compileThreshold: 1);
       if (jit == null) {
-        aggSkipCase('no native recompiler on this host');
-        return;
+        agg.skip('no native recompiler on this host');
       }
       addTearDown(jit.dispose);
       final m = _Machine.jit(jit);
@@ -513,11 +479,10 @@ void main() {
               'scratchpad accesses must not leave through memory side exits');
     });
 
-    aggCase('$name scratchpad excludes invalid virtual aliases', () {
+    agg.add('$name scratchpad excludes invalid virtual aliases', () {
       final jit = PsJit.create(native: native, compileThreshold: 1);
       if (jit == null) {
-        aggSkipCase('no native recompiler on this host');
-        return;
+        agg.skip('no native recompiler on this host');
       }
       addTearDown(jit.dispose);
       final m = _Machine.jit(jit);
@@ -540,11 +505,10 @@ void main() {
       }
     });
 
-    aggCase('$name scratchpad mapping follows cache control changes', () {
+    agg.add('$name scratchpad mapping follows cache control changes', () {
       final jit = PsJit.create(native: native, compileThreshold: 1);
       if (jit == null) {
-        aggSkipCase('no native recompiler on this host');
-        return;
+        agg.skip('no native recompiler on this host');
       }
       addTearDown(jit.dispose);
       final m = _Machine.jit(jit);
@@ -571,11 +535,10 @@ void main() {
       expect(m.bus.read32(0x1f800000), 0x1234);
     });
 
-    aggCase('$name blocks respect unmapped memory ranges', () {
+    agg.add('$name blocks respect unmapped memory ranges', () {
       final jit = PsJit.create(native: native, compileThreshold: 1);
       if (jit == null) {
-        aggSkipCase('no native recompiler on this host');
-        return;
+        agg.skip('no native recompiler on this host');
       }
       addTearDown(jit.dispose);
       final m = _Machine.jit(jit);
@@ -605,11 +568,10 @@ void main() {
       expect(m.bus.read32(0x1f800000), 0x5678);
     });
 
-    aggCase('$name variable shifts mask the amount to five bits', () {
+    agg.add('$name variable shifts mask the amount to five bits', () {
       final jit = PsJit.create(native: native, compileThreshold: 1);
       if (jit == null) {
-        aggSkipCase('no native recompiler on this host');
-        return;
+        agg.skip('no native recompiler on this host');
       }
       addTearDown(jit.dispose);
       final m = _Machine.jit(jit);
@@ -634,11 +596,10 @@ void main() {
       expect(m.cpu.r[8], 0x80010000);
     });
 
-    aggCase('$name blocks see code written by the program', () {
+    agg.add('$name blocks see code written by the program', () {
       final jit = PsJit.create(native: native, compileThreshold: 1);
       if (jit == null) {
-        aggSkipCase('no native recompiler on this host');
-        return;
+        agg.skip('no native recompiler on this host');
       }
       addTearDown(jit.dispose);
       final m = _Machine.jit(jit);
@@ -672,14 +633,5 @@ void main() {
     });
   }
 
-  const chunkCount = 4;
-  final chunkSize = (aggCases.length + chunkCount - 1) ~/ chunkCount;
-  for (var part = 0; part < chunkCount; part++) {
-    final partCases =
-        aggCases.skip(part * chunkSize).take(chunkSize).toList();
-    if (partCases.isEmpty) continue;
-    test('aggregated cases ${part + 1} of $chunkCount', () async {
-      await runAggCases(partCases);
-    }, timeout: const Timeout(Duration(minutes: 10)));
-  }
+  agg.run(chunks: 4);
 }

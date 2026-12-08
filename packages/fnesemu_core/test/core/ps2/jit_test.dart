@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:fnesemu_core/src/core/ps2/bus.dart';
 import 'package:fnesemu_core/src/core/ps2/jit/ps2_jit.dart';
 import 'package:fnesemu_core/src/core/ps2/jit/r5900_translator.dart';
@@ -6,6 +5,8 @@ import 'package:fnesemu_core/src/core/ps2/r5900/r5900.dart';
 import 'package:fnesemu_core/src/core/ps2/vu.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
+
+import '../../support/aggregated_cases.dart';
 
 int _r(int fn, {int rs = 0, int rt = 0, int rd = 0, int sa = 0}) =>
     rs << 21 | rt << 16 | rd << 11 | sa << 6 | fn;
@@ -408,64 +409,38 @@ final _mixProgram = [
   _r(0), // nop
 ];
 
-class _CaseSkip implements Exception {
-  const _CaseSkip();
-}
-
 void main() {
-  // Aggregated cases: the per-case tests of this file are collected
-  // in this table and executed by the aggregated test(s) at the end of
-  // main; every case name stays visible here and in the run output.
-  final aggCases = <(String, FutureOr<void> Function())>[];
-  final aggTeardowns = <void Function()>[];
-  void addTearDown(void Function() teardown) => aggTeardowns.add(teardown);
-  void aggCase(String name, FutureOr<void> Function() body) =>
-      aggCases.add((name, body));
-  void aggSkipCase(String reason) => throw const _CaseSkip();
-  Future<void> runAggCases(
-      Iterable<(String, FutureOr<void> Function())> cases) async {
-    for (final (name, body) in cases) {
-      print('case: $name');
-      try {
-        await body();
-      } on _CaseSkip {
-        print('skipped: $name');
-      } finally {
-        for (final teardown in aggTeardowns) {
-          teardown();
-        }
-        aggTeardowns.clear();
-      }
-    }
-  }
+  final agg = AggregatedCases();
+  void addTearDown(void Function() tearDown) => agg.addTearDown(tearDown);
 
-  aggCase('compiled code matches the interpreter', () {
+
+  agg.add('compiled code matches the interpreter', () {
     final jit = Ps2Jit.create(compileThreshold: 1);
     if (jit == null) return; // no little-endian host
     addTearDown(jit.dispose);
     _compare(jit, 'native');
   });
 
-  aggCase('the reference IR matches the interpreter', () {
+  agg.add('the reference IR matches the interpreter', () {
     final jit = Ps2Jit.create(native: false, compileThreshold: 1)!;
     addTearDown(jit.dispose);
     _compare(jit, 'reference');
   });
 
-  aggCase('compiled COP1 matches the interpreter', () {
+  agg.add('compiled COP1 matches the interpreter', () {
     final jit = Ps2Jit.create(compileThreshold: 1);
     if (jit == null) return; // no little-endian host
     addTearDown(jit.dispose);
     _compare(jit, 'native cop1', _cop1Program, _cop1Data);
   });
 
-  aggCase('reference IR COP1 matches the interpreter', () {
+  agg.add('reference IR COP1 matches the interpreter', () {
     final jit = Ps2Jit.create(native: false, compileThreshold: 1)!;
     addTearDown(jit.dispose);
     _compare(jit, 'reference cop1', _cop1Program, _cop1Data);
   });
 
-  aggCase('EE translation preserves the tag at each continuation', () {
+  agg.add('EE translation preserves the tag at each continuation', () {
     const tag = 7; // COP1, COP2 and UCAB
     IrBlock translate(int instruction, {int limit = 2}) =>
         R5900Translator(
@@ -491,7 +466,7 @@ void main() {
     expect((direct.tag, indirect.tag, limit.tag), (tag, tag, tag));
   });
 
-  aggCase('EE links warm COP1 blocks through an annulled delay slot', () {
+  agg.add('EE links warm COP1 blocks through an annulled delay slot', () {
     final jit = Ps2Jit.create(compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
@@ -523,7 +498,7 @@ void main() {
     expect(cpu.pc, _base);
   });
 
-  aggCase('EE releases a hot code-and-data page after repeated store exits and guards SMC', () {
+  agg.add('EE releases a hot code-and-data page after repeated store exits and guards SMC', () {
     final jit = Ps2Jit.create(compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
@@ -555,7 +530,7 @@ void main() {
     expect(cpu.reg(2), 7);
   });
 
-  aggCase('EE splits before a released page after a store in a protected page', () {
+  agg.add('EE splits before a released page after a store in a protected page', () {
     final jit = Ps2Jit.create(compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
@@ -598,13 +573,13 @@ void main() {
   });
 
   for (final native in [false, true]) {
-    aggCase('compiled BC1 matches the interpreter (native: $native)', () {
+    agg.add('compiled BC1 matches the interpreter (native: $native)', () {
       final jit = Ps2Jit.create(native: native, compileThreshold: 1);
       if (jit == null) return; // no little-endian host
       addTearDown(jit.dispose);
       _compare(jit, 'bc1 $native', _bc1Program, _cop1Data);
     });
-    aggCase('compiled unaligned accesses, multiplies and CVT.S.W match the interpreter (native: $native)', () {
+    agg.add('compiled unaligned accesses, multiplies and CVT.S.W match the interpreter (native: $native)', () {
       final jit = Ps2Jit.create(native: native, compileThreshold: 1);
       if (jit == null) return; // no little-endian host
       addTearDown(jit.dispose);
@@ -613,7 +588,7 @@ void main() {
         for (var i = 0; i < 20; i++) 0x11111111 * (i & 15) ^ 0x5a5a5a5a,
       ]);
     });
-    aggCase('compiled COP2 matches the interpreter (native: $native)', () {
+    agg.add('compiled COP2 matches the interpreter (native: $native)', () {
       final jit = Ps2Jit.create(native: native, compileThreshold: 1);
       if (jit == null) return; // no little-endian host
       addTearDown(jit.dispose);
@@ -623,11 +598,10 @@ void main() {
 
 
   for (final native in [false, true]) {
-    aggCase('${native ? 'native' : 'reference'} EE DIV/DIVU and MMI DIV1/DIVU1 preserve HI/LO', () {
+    agg.add('${native ? 'native' : 'reference'} EE DIV/DIVU and MMI DIV1/DIVU1 preserve HI/LO', () {
       final jit = Ps2Jit.create(native: native, compileThreshold: 1);
       if (jit == null) {
-        aggSkipCase('Native JIT unsupported on this host');
-        return;
+        agg.skip('Native JIT unsupported on this host');
       }
       addTearDown(jit.dispose);
       final (expected, expectedBus) = _load(null);
@@ -706,7 +680,7 @@ void main() {
     });
   }
 
-  aggCase('unmapped LW skips repeated empty native entries but still reads IO', () {
+  agg.add('unmapped LW skips repeated empty native entries but still reads IO', () {
     final jit = Ps2Jit.create(compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
@@ -741,7 +715,7 @@ void main() {
     expect(cpu.reg(2), 0x76543210);
   });
 
-  aggCase('reference IR preserves IO reads and a later RAM load', () {
+  agg.add('reference IR preserves IO reads and a later RAM load', () {
     final jit = Ps2Jit.create(native: false, compileThreshold: 1)!;
     addTearDown(jit.dispose);
     final io = _CountingIo();
@@ -766,7 +740,7 @@ void main() {
     expect(cpu.reg(2), 0x76543210);
   });
 
-  aggCase('rewritten code invalidates the unmapped LW fast path', () {
+  agg.add('rewritten code invalidates the unmapped LW fast path', () {
     final jit = Ps2Jit.create(compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
@@ -788,7 +762,7 @@ void main() {
     expect(cpu.reg(2), 123);
   });
 
-  aggCase('an interrupt is taken before a cached unmapped load', () {
+  agg.add('an interrupt is taken before a cached unmapped load', () {
     final jit = Ps2Jit.create(compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
@@ -814,7 +788,7 @@ void main() {
     expect(io.reads, 1);
   });
 
-  aggCase('a cached unmapped load still executes as a branch delay slot', () {
+  agg.add('a cached unmapped load still executes as a branch delay slot', () {
     final jit = Ps2Jit.create(compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
@@ -841,7 +815,7 @@ void main() {
     expect(io.reads, 2);
   });
 
-  aggCase('a remapped TLB address uses the interpreter and the new mapping', () {
+  agg.add('a remapped TLB address uses the interpreter and the new mapping', () {
     final jit = Ps2Jit.create(compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
@@ -870,7 +844,7 @@ void main() {
     expect(io.reads, 1);
   });
 
-  aggCase('a misaligned cached load still raises an address exception', () {
+  agg.add('a misaligned cached load still raises an address exception', () {
     final jit = Ps2Jit.create(compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
@@ -896,7 +870,7 @@ void main() {
     expect(io.reads, 1);
   });
 
-  aggCase('reset clears the cached unmapped load', () {
+  agg.add('reset clears the cached unmapped load', () {
     final jit = Ps2Jit.create(compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
@@ -917,7 +891,7 @@ void main() {
     expect(jit.rt.nativeEntries, greaterThan(entries));
   });
 
-  aggCase('an overflowing ADD leaves to the interpreter for the exception', () {
+  agg.add('an overflowing ADD leaves to the interpreter for the exception', () {
     final jit = Ps2Jit.create(native: false, compileThreshold: 1)!;
     addTearDown(jit.dispose);
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
@@ -943,7 +917,7 @@ void main() {
     expect(cpu.reg(2), 0);
   });
 
-  aggCase('compiled code shares the scratchpad but not its alias', () {
+  agg.add('compiled code shares the scratchpad but not its alias', () {
     final jit = Ps2Jit.create(native: false, compileThreshold: 1)!;
     addTearDown(jit.dispose);
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
@@ -971,7 +945,7 @@ void main() {
     expect(cpu.reg(5), 0);
   });
 
-  aggCase('cached base checks still reject RAM and scratchpad boundary crossings',
+  agg.add('cached base checks still reject RAM and scratchpad boundary crossings',
       () {
     for (final native in [false, true]) {
       final jit = Ps2Jit.create(native: native, compileThreshold: 1);
@@ -1048,7 +1022,7 @@ void main() {
     }
   });
 
-  aggCase('128-bit LQ and SQ fast paths preserve all four words', () {
+  agg.add('128-bit LQ and SQ fast paths preserve all four words', () {
     for (final native in [false, true]) {
       final jit = Ps2Jit.create(native: native, compileThreshold: 1);
       if (jit == null) continue;
@@ -1097,7 +1071,7 @@ void main() {
     }
   });
 
-  aggCase('compiled 128-bit MMI bitwise, copy and HI/LO transfers match interpreter',
+  agg.add('compiled 128-bit MMI bitwise, copy and HI/LO transfers match interpreter',
       () {
     int mmi(int fn, {int rs = 0, int rt = 0, int rd = 0, int sa = 0}) =>
         (28 << 26) | (rs << 21) | (rt << 16) | (rd << 11) | (sa << 6) | fn;
@@ -1176,14 +1150,5 @@ void main() {
     }
   });
 
-  const chunkCount = 2;
-  final chunkSize = (aggCases.length + chunkCount - 1) ~/ chunkCount;
-  for (var part = 0; part < chunkCount; part++) {
-    final partCases =
-        aggCases.skip(part * chunkSize).take(chunkSize).toList();
-    if (partCases.isEmpty) continue;
-    test('aggregated cases ${part + 1} of $chunkCount', () async {
-      await runAggCases(partCases);
-    }, timeout: const Timeout(Duration(minutes: 10)));
-  }
+  agg.run(chunks: 2);
 }

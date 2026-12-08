@@ -1,9 +1,10 @@
-import 'dart:async';
 import 'dart:typed_data';
 import 'package:fnesemu_core/src/core/ps2/bus.dart';
 import 'package:fnesemu_core/src/core/ps2/ee_io.dart';
 import 'package:fnesemu_core/src/core/ps2/r5900/r5900.dart';
 import 'package:test/test.dart';
+
+import '../../support/aggregated_cases.dart';
 
 const _upperNop = 0x000002ff, _lowerNop = 0x8000033c;
 
@@ -26,38 +27,13 @@ void _send(Ps2Bus bus, int fifo, List<int> words) {
   }
 }
 
-class _CaseSkip implements Exception {
-  const _CaseSkip();
-}
-
 void main() {
-  // Aggregated cases: the per-case tests of this file are collected
-  // in this table and executed by the aggregated test(s) at the end of
-  // main; every case name stays visible here and in the run output.
-  final aggCases = <(String, FutureOr<void> Function())>[];
-  final aggTeardowns = <void Function()>[];
-  void aggCase(String name, FutureOr<void> Function() body) =>
-      aggCases.add((name, body));
-  Future<void> runAggCases(
-      Iterable<(String, FutureOr<void> Function())> cases) async {
-    for (final (name, body) in cases) {
-      print('case: $name');
-      try {
-        await body();
-      } on _CaseSkip {
-        print('skipped: $name');
-      } finally {
-        for (final teardown in aggTeardowns) {
-          teardown();
-        }
-        aggTeardowns.clear();
-      }
-    }
-  }
+  final agg = AggregatedCases();
+
 
   const fifo1 = 0x10005000;
 
-  aggCase('UNPACK V4-32 writes vectors to VU1 data memory', () {
+  agg.add('UNPACK V4-32 writes vectors to VU1 data memory', () {
     final (bus, io) = _setup();
     _send(bus, fifo1, [
       0x6c000000 | (2 << 16), // UNPACK V4-32, num 2, address 0
@@ -66,13 +42,13 @@ void main() {
     expect(io.vu1.data.sublist(0, 8), [1, 2, 3, 4, 5, 6, 7, 8]);
   });
 
-  aggCase('UNPACK S-8 signed replicates a byte', () {
+  agg.add('UNPACK S-8 signed replicates a byte', () {
     final (bus, io) = _setup();
     _send(bus, fifo1, [0x62000000 | (1 << 16) | 4, 0xff]);
     expect(io.vu1.data.sublist(16, 20), List.filled(4, 0xffffffff));
   });
 
-  aggCase('UNPACK formats, modes and skipping writes match a model', () {
+  agg.add('UNPACK formats, modes and skipping writes match a model', () {
     const rowInit = [0x10, 0xfffffff0, 0x7fffffff, 3];
     for (final fmt in [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14]) {
       for (final unsigned in [false, true]) {
@@ -122,7 +98,7 @@ void main() {
     }
   });
 
-  aggCase('a filling write reads CL of WL vectors and fills the rest', () {
+  agg.add('a filling write reads CL of WL vectors and fills the rest', () {
     final (bus, io) = _setup();
     _send(bus, fifo1, [
       0x30000000, 9, 9, 9, 9, // STROW 9
@@ -139,7 +115,7 @@ void main() {
     expect(io.vif1.mark, 3);
   });
 
-  aggCase('an interrupt bit raises VIF1 and stalls the next code until STC', () {
+  agg.add('an interrupt bit raises VIF1 and stalls the next code until STC', () {
     final (bus, io) = _setup();
     _send(bus, fifo1, [
       0x81000101, // STCYCL 1, 1 with the interrupt bit
@@ -155,7 +131,7 @@ void main() {
     expect(bus.read32(0x10003c00) & 0xc00, 0);
   });
 
-  aggCase('STP stalls after the current code and FBK at once', () {
+  agg.add('STP stalls after the current code and FBK at once', () {
     final (bus, io) = _setup();
     bus.write32(0x10003c10, 4); // STP while idle
     _send(bus, fifo1, [0x07000001]);
@@ -171,7 +147,7 @@ void main() {
     expect(io.vif1.mark, 2);
   });
 
-  aggCase('an undefined code stalls with ER1 unless ME1 is set', () {
+  agg.add('an undefined code stalls with ER1 unless ME1 is set', () {
     final (bus, io) = _setup();
     _send(bus, fifo1, [0x08000000, 0x07000003]);
     expect(io.vif1.mark, 0);
@@ -184,7 +160,7 @@ void main() {
   });
 
 
-  aggCase('MSKPATH3 sets the PATH3 mask of the GIF', () {
+  agg.add('MSKPATH3 sets the PATH3 mask of the GIF', () {
     final (bus, io) = _setup();
     _send(bus, fifo1, [0x06008000]);
     expect(bus.read32(0x10003020) & 2, 2);
@@ -193,7 +169,7 @@ void main() {
   });
 
 
-  aggCase('MPG loads microcode and MSCAL runs it', () {
+  agg.add('MPG loads microcode and MSCAL runs it', () {
     final (bus, io) = _setup();
     // program: ADDx vf1 = vf0 + vf0 (upper, E bit) is overkill; use a plain
     // pair that terminates immediately via the E bit
@@ -207,7 +183,7 @@ void main() {
     expect(io.vu1.readMicro(1), _upperNop | (1 << 30));
   });
 
-  aggCase('COP2 moves between GPRs, VU0 registers and control registers', () {
+  agg.add('COP2 moves between GPRs, VU0 registers and control registers', () {
     final bus = Ps2Bus();
     final io = EeIo(bus);
     bus.io = io;
@@ -238,7 +214,7 @@ void main() {
     expect(cpu.gpr[2 * 10], 0x2222);
   });
 
-  aggCase('VIF putQuads matches quad-by-quad put across UNPACK formats and stalls', () {
+  agg.add('VIF putQuads matches quad-by-quad put across UNPACK formats and stalls', () {
     final (_, refIo) = _setup();
     final (_, bulkIo) = _setup();
     final words = Uint32List.fromList([
@@ -289,7 +265,7 @@ void main() {
     expect(bulkIo.vif1.mark, refIo.vif1.mark);
   });
 
-  aggCase('uniform masked UNPACK fast path matches quad-by-quad put', () {
+  agg.add('uniform masked UNPACK fast path matches quad-by-quad put', () {
     final refIo = EeIo(Ps2Bus());
     final bulkIo = EeIo(Ps2Bus());
     for (final io in [refIo, bulkIo]) {
@@ -328,14 +304,5 @@ void main() {
     expect(bulkIo.vu1.data[19], 0x55aa0013);
   });
 
-  const chunkCount = 1;
-  final chunkSize = (aggCases.length + chunkCount - 1) ~/ chunkCount;
-  for (var part = 0; part < chunkCount; part++) {
-    final partCases =
-        aggCases.skip(part * chunkSize).take(chunkSize).toList();
-    if (partCases.isEmpty) continue;
-    test('aggregated cases ${part + 1} of $chunkCount', () async {
-      await runAggCases(partCases);
-    }, timeout: const Timeout(Duration(minutes: 10)));
-  }
+  agg.run();
 }
