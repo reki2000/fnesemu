@@ -390,8 +390,10 @@ class _Program {
   factory _Program(ComputeSink sink) {
     final program = sink.program(dcComputeShader, const ['tile'], _bindings,
         paramStride: 256, maxDispatches: 1);
-    final timer = sink is ComputeMetricsSource && (sink as ComputeMetricsSource).metricsEnabled
-        ? (Stopwatch()..start()) : null;
+    final timer =
+        sink is ComputeMetricsSource && (sink as ComputeMetricsSource).metricsEnabled
+            ? (Stopwatch()..start())
+            : null;
     final shared = _Program._(program, sink.waits);
     if (timer != null) shared.hostAllocationUs = timer.elapsedMicroseconds;
     return shared;
@@ -504,6 +506,11 @@ class DcCompute {
   /// Runs the program on the recorded frame without waiting.
   void submit() {
     final f = frame, shared = _shared;
+    final codes = f.slotCount * 1024;
+    if (f.jobCount == 0) {
+      shared.output.fillRange(codes, codes + f.entryCount, 0);
+      return;
+    }
     final metrics = RenderMetrics.active;
     if (metrics == null) {
       _upload();
@@ -513,11 +520,6 @@ class DcCompute {
       metrics.count('entries', f.entryCount);
       metrics.count('jobs', f.jobCount);
       metrics.count('slots', f.slotCount);
-    }
-    final codes = f.slotCount * 1024;
-    if (f.jobCount == 0) {
-      shared.output.fillRange(codes, codes + f.entryCount, 0);
-      return;
     }
     _write(_outputBinding, codes * 4, shared.zeros, 0, f.entryCount);
     shared.dispatch

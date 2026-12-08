@@ -165,6 +165,7 @@ class _LifecycleModule extends CoreModule {
 class _LifecycleCore extends Core {
   bool retired = false;
   bool disposed = false;
+  bool prepared = false;
   late Sram sram;
 
   @override
@@ -176,6 +177,14 @@ class _LifecycleCore extends Core {
 
   @override
   void reset() {}
+
+  @override
+  void prepareComputeSink(ComputeSink? sink) => prepared = true;
+
+  @override
+  void setBiosFiles(List<Uint8List> files) {
+    expect(prepared, isTrue, reason: 'compute preparation must precede media loading');
+  }
 
   @override
   void setSram(Sram sram) => this.sram = sram;

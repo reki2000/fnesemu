@@ -71,6 +71,10 @@ class Core extends CoreDebug {
   /// null draws in the core. other cores ignore it
   set computeSink(ComputeSink? sink) {}
 
+  /// Prepares reusable compute resources before BIOS and media loading.
+  /// Cores that need loaded media defer attachment to [computeSink].
+  void prepareComputeSink(ComputeSink? sink) {}
+
   /// decodes the movies and the music of the media in the cores that play
   /// them; null plays them without a picture or sound. other cores ignore
   /// it

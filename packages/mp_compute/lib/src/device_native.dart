@@ -208,6 +208,9 @@ class ComputeDevice {
     }
   }
 
+  /// Number of pipelines compiled on this device, excluding cache hits.
+  int get pipelineCompilations => mpc_pipeline_compilations(_device);
+
   void close() => mpc_device_close(_device);
 }
 

@@ -100,6 +100,9 @@ external int mpc_prefetch(
 @Native<Void Function(Pointer<MpcProgram>)>()
 external void mpc_program_destroy(Pointer<MpcProgram> program);
 
+@Native<Uint32 Function(Pointer<MpcDevice>)>(isLeaf: true)
+external int mpc_pipeline_compilations(Pointer<MpcDevice> device);
+
 @Native<Void Function(Pointer<MpcDevice>)>()
 external void mpc_device_close(Pointer<MpcDevice> device);
 

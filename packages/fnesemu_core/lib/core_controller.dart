@@ -115,6 +115,7 @@ class CoreController {
     final Core core;
     try {
       core = created = CoreFactory.of(system);
+      core.prepareComputeSink(_computeSink);
       // Load factory BIOS data before attaching persistent backup storage.
       // Saved contents must take precedence over bundled initial images.
       core
