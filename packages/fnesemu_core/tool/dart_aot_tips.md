@@ -54,7 +54,7 @@ objdump -d -M intel --no-show-raw-insn \
 1. `double.clamp(a, b)` returns `num`. It allocates a boxed double, calls `compareTo` twice and converts back with a dynamic dispatch. One clamp costs over 30 instructions plus an allocation.
 2. Indexing a `List<double>` parameter whose concrete type is unknown is an indirect call dispatched on the class id. A declared `Float64List` is one `movsd`.
 3. A growable `List<double>` needs two pointer loads and a boxed double read per element. Use `Float64List` for numeric arrays.
-4. `switch` and `if` chains are compare chains, not jump tables. Inlining them with `prefer-inline` duplicates the chain at every use.
+4. A `switch` statement on an `int` compiles to a binary search over the case values. A switch expression and an `if` chain compile to a compare chain, so keep the switches of hot paths, such as the I/O reads of a bus, as statements: turning those of the WS bus into a switch expression made the core 3.6% slower. Inlining any of them with `prefer-inline` duplicates the code at every use.
 5. Every index is bounds checked. A constant index still gets `cmp` and `jae` unless the length is a known constant.
 6. Each loop back-edge has a stack overflow check. Values live across calls are spilled to the stack.
 7. `setAll` and `fillRange` are not inlined and cost a call. Assign small fixed counts by hand.
