@@ -514,8 +514,7 @@ class Vdc {
   /// Restores the state written by [saveState]; the decoded sprites are rebuilt from the restored attribute table before their fetch state and the line buffer selection are applied.
   void loadState(StateReader s) {
     s.section('pce-vdc');
-    final v = s.ints();
-    if (v.length != 37) throw const StateMismatch('vdc state layout');
+    final v = s.fields(37, 'vdc');
     scanLine = v[0];
     scanX = v[1];
     hSize = v[2];
@@ -583,8 +582,7 @@ class Vdc {
     }
     fetchSatb();
     for (final sprite in sprites) {
-      final f = s.ints();
-      if (f.length != 5) throw const StateMismatch('vdc sprite layout');
+      final f = s.fields(5, 'vdc sprite');
       sprite.p0 = f[0];
       sprite.p1 = f[1];
       sprite.p2 = f[2];

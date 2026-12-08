@@ -209,8 +209,7 @@ class VdpLineState {
 
   void loadState(StateReader s) {
     s.section('md-vdp-line');
-    final v = s.ints();
-    if (v.length != 9) throw const StateMismatch('md vdp line state layout');
+    final v = s.fields(9, 'md vdp line');
     bitsBgWidth = v[0];
     maskBgWidth = v[1];
     maskScrollH = v[2];
@@ -226,8 +225,7 @@ class VdpLineState {
     }
     s.intsInto(spLine);
     for (final p in [a, b, window]) {
-      final c = s.ints();
-      if (c.length != 8) throw const StateMismatch('md vdp plane state layout');
+      final c = s.fields(8, 'md vdp plane');
       p.nameAddrBase = c[0];
       p.hScroll = c[1];
       p.yOffsetInTile = c[2];

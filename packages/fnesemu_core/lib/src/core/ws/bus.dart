@@ -57,8 +57,7 @@ class Eeprom {
 
   void loadState(StateReader s) {
     s.section('ws-eeprom');
-    final v = s.ints();
-    if (v.length != 2) throw const StateMismatch('ws eeprom state layout');
+    final v = s.fields(2, 'ws eeprom');
     data = v[0];
     address = v[1];
   }
@@ -309,8 +308,7 @@ class Bus implements V30Bus {
     s.section('ws-bus');
     s.bytesInto(io);
     s.bytesInto(ram);
-    final v = s.ints();
-    if (v.length != 6) throw const StateMismatch('ws bus state layout');
+    final v = s.fields(6, 'ws bus');
     _romBankMask = v[0];
     _sramMask = v[1];
     _hblankCounter = v[2];

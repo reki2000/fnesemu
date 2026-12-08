@@ -51,8 +51,7 @@ class Vpc {
   /// Restores the state written by [saveState].
   void loadState(StateReader s) {
     s.section('pce-vpc');
-    final v = s.ints();
-    if (v.length != 5) throw const StateMismatch('vpc state layout');
+    final v = s.fields(5, 'vpc');
     priority0 = v[0];
     priority1 = v[1];
     window1 = v[2];

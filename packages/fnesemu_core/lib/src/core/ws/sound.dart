@@ -51,8 +51,7 @@ class Sound {
     s.section('ws-sound');
     s.intsInto(_counter);
     s.intsInto(_position);
-    final v = s.ints();
-    if (v.length != 5) throw const StateMismatch('ws sound state layout');
+    final v = s.fields(5, 'ws sound');
     _sweepCounter = v[0];
     _lfsr = v[1];
     _noiseOut = v[2];

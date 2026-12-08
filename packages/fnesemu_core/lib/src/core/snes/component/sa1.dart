@@ -130,8 +130,7 @@ class Sa1 {
     cpu.loadState(s);
     s.bytesInto(iram);
     s.bytesInto(_brf);
-    final v = s.ints();
-    if (v.length != 36) throw const StateMismatch('snes sa1 state layout');
+    final v = s.fields(36, 'snes sa1');
     _smeg = v[0];
     _cmeg = v[1];
     _crv = v[2];

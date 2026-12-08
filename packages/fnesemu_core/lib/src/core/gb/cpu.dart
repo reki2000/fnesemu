@@ -61,8 +61,7 @@ class Cpu {
 
   void loadState(StateReader s) {
     s.section('gb-cpu');
-    final v = s.ints();
-    if (v.length != 11) throw const StateMismatch('gb cpu state layout');
+    final v = s.fields(11, 'gb cpu');
     a = v[0];
     f = v[1];
     b = v[2];

@@ -36,8 +36,7 @@ class Irq {
 
   void loadState(StateReader s) {
     s.section('gba-irq');
-    final v = s.ints();
-    if (v.length != 3) throw const StateMismatch('gba irq state layout');
+    final v = s.fields(3, 'gba irq');
     ie = v[0];
     if_ = v[1];
     ime = v[2];

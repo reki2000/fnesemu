@@ -354,8 +354,7 @@ class Cpu {
   /// Restores the state written by [saveState].
   void loadState(StateReader s) {
     s.section('snes-cpu');
-    final v = s.ints();
-    if (v.length != 12) throw const StateMismatch('snes cpu state layout');
+    final v = s.fields(12, 'snes cpu');
     regs.a = v[0];
     regs.x = v[1];
     regs.y = v[2];

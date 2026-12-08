@@ -444,8 +444,7 @@ class Cop2 implements R3000Cop2 {
 
   void loadState(StateReader s) {
     s.section('ps-gte');
-    final v = s.ints();
-    if (v.length != 81) throw const StateMismatch('ps gte state layout');
+    final v = s.fields(81, 'ps gte');
     var i = 0;
     rt11 = v[i++];
     rt12 = v[i++];

@@ -78,8 +78,7 @@ class DcRtc {
 
   void loadState(StateReader reader) {
     reader.section('dc.sh4.rtc');
-    final values = reader.ints();
-    if (values.length != 16) throw const StateMismatch('SH7750 RTC layout');
+    final values = reader.fields(16, 'SH7750 RTC');
     for (var i = 0; i < 16; i++) {
       if (values[i] < 0 ||
           values[i] & ~_masks[i] != 0 ||

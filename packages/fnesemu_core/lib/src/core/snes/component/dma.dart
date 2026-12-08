@@ -64,8 +64,7 @@ class Dma {
     s.section('snes-dma');
     hdmaEnableMask = s.int32();
     for (final c in channels) {
-      final v = s.ints();
-      if (v.length != 13) throw const StateMismatch('snes dma state layout');
+      final v = s.fields(13, 'snes dma');
       c.dmap = v[0];
       c.bbad = v[1];
       c.a1tAddr = v[2];

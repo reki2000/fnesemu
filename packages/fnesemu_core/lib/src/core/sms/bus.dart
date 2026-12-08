@@ -154,8 +154,7 @@ class Bus implements Z80Bus {
     if (s.int32() != mapper.index) {
       throw const StateMismatch('sms mapper state');
     }
-    final v = s.ints();
-    if (v.length != 4) throw const StateMismatch('sms bus state layout');
+    final v = s.fields(4, 'sms bus');
     audioControl = v[0];
     ramControl = v[1];
     lineStartCycles = v[2];

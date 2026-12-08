@@ -73,8 +73,7 @@ class MapperVrc4 extends Mapper {
   @override
   void loadMapperState(StateReader s) {
     s.section('vrc4');
-    final v = s.ints();
-    if (v.length != 10) throw const StateMismatch('vrc4 state layout');
+    final v = s.fields(10, 'vrc4');
     _irq.latch = v[0];
     _irq.counter = v[1];
     _chrBankMask = v[2];

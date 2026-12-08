@@ -81,8 +81,7 @@ class Scu {
 
   void loadState(StateReader s) {
     s.section('scu');
-    final v = s.ints();
-    if (v.length != 10) throw const StateMismatch('scu state layout');
+    final v = s.fields(10, 'scu');
     ist = v[0];
     ims = v[1];
     t0c = v[2];
@@ -96,8 +95,7 @@ class Scu {
     _slaveVBlank = s.boolean();
     _slaveHBlank = s.boolean();
     for (final d in dma) {
-      final c = s.ints();
-      if (c.length != 6) throw const StateMismatch('scu dma state layout');
+      final c = s.fields(6, 'scu dma');
       d.readAddr = c[0];
       d.writeAddr = c[1];
       d.count = c[2];

@@ -217,8 +217,7 @@ class _Mbc1 extends Cartridge {
 
   @override
   void loadMapper(StateReader s) {
-    final v = s.ints();
-    if (v.length != 3) throw const StateMismatch('gb mbc1 state layout');
+    final v = s.fields(3, 'gb mbc1');
     _bank1 = v[0];
     _bank2 = v[1];
     _mode = v[2];
@@ -269,8 +268,7 @@ class _Mbc2 extends Cartridge {
 
   @override
   void loadMapper(StateReader s) {
-    final v = s.ints();
-    if (v.length != 1) throw const StateMismatch('gb mbc2 state layout');
+    final v = s.fields(1, 'gb mbc2');
     _bank = v[0];
   }
 
@@ -362,8 +360,7 @@ class _Mbc3 extends Cartridge {
 
   @override
   void loadMapper(StateReader s) {
-    final v = s.ints();
-    if (v.length != 5) throw const StateMismatch('gb mbc3 state layout');
+    final v = s.fields(5, 'gb mbc3');
     _romBank = v[0];
     _ramBank = v[1];
     _latch = v[2];
@@ -432,8 +429,7 @@ class _Mbc5 extends Cartridge {
 
   @override
   void loadMapper(StateReader s) {
-    final v = s.ints();
-    if (v.length != 2) throw const StateMismatch('gb mbc5 state layout');
+    final v = s.fields(2, 'gb mbc5');
     _romBank = v[0];
     _ramBank = v[1];
   }

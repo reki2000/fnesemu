@@ -27,8 +27,7 @@ class _EnvelopeUnit {
   }
 
   void loadState(StateReader s) {
-    final v = s.ints();
-    if (v.length != 3) throw const StateMismatch('envelope state layout');
+    final v = s.fields(3, 'envelope');
     _n = v[0];
     _decay = v[1];
     _divider = v[2];
@@ -89,8 +88,7 @@ mixin _LengthCounter {
   }
 
   void loadLengthState(StateReader s) {
-    final v = s.ints();
-    if (v.length != 2) throw const StateMismatch('length state layout');
+    final v = s.fields(2, 'length');
     length = v[0];
     lengthCounter = v[1];
     halt = s.boolean();
@@ -138,8 +136,7 @@ class _SweepUnit {
   }
 
   void loadState(StateReader s) {
-    final v = s.ints();
-    if (v.length != 4) throw const StateMismatch('sweep state layout');
+    final v = s.fields(4, 'sweep');
     freq = v[0];
     _period = v[1];
     _shift = v[2];
@@ -222,8 +219,7 @@ class _PulseWave with _LengthCounter {
     s.section('nes-apu-pulse');
     loadLengthState(s);
     dutyType = s.int32();
-    final v = s.ints();
-    if (v.length != 2) throw const StateMismatch('pulse state layout');
+    final v = s.fields(2, 'pulse');
     _timer = v[0];
     _index = v[1];
     envelope.loadState(s);
@@ -278,8 +274,7 @@ class TriangleWave with _LengthCounter {
   void loadState(StateReader s) {
     s.section('nes-apu-triangle');
     loadLengthState(s);
-    final v = s.ints();
-    if (v.length != 5) throw const StateMismatch('triangle state layout');
+    final v = s.fields(5, 'triangle');
     freq = v[0];
     _timer = v[1];
     _index = v[2];
@@ -364,8 +359,7 @@ class NoiseWave with _LengthCounter {
   void loadState(StateReader s) {
     s.section('nes-apu-noise');
     loadLengthState(s);
-    final v = s.ints();
-    if (v.length != 3) throw const StateMismatch('noise state layout');
+    final v = s.fields(3, 'noise');
     counter = v[0];
     timer = v[1];
     reg = v[2];
@@ -445,8 +439,7 @@ class DPCMWave {
 
   void loadState(StateReader s) {
     s.section('nes-apu-dpcm');
-    final v = s.ints();
-    if (v.length != 9) throw const StateMismatch('dpcm state layout');
+    final v = s.fields(9, 'dpcm');
     _initAddress = v[0];
     _initLength = v[1];
     _initTimer = v[2];
@@ -620,8 +613,7 @@ class Apu {
   /// Restores the state written by [saveState].
   void loadState(StateReader s) {
     s.section('nes-apu');
-    final v = s.ints();
-    if (v.length != 2) throw const StateMismatch('apu state layout');
+    final v = s.fields(2, 'apu');
     frameCountTick = v[0];
     apuFrameCounter = v[1];
     frameIrqHold = s.boolean();

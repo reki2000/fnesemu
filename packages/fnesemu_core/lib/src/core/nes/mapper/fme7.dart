@@ -54,8 +54,7 @@ class MapperFme7 extends Mapper {
   @override
   void loadMapperState(StateReader s) {
     s.section('fme7');
-    final v = s.ints();
-    if (v.length != 5) throw const StateMismatch('fme7 state layout');
+    final v = s.fields(5, 'fme7');
     _command = v[0];
     _audioReg = v[1];
     _bank6000 = v[2];

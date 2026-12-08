@@ -41,8 +41,7 @@ class Apu {
   /// Restores the state written by [saveState].
   void loadState(StateReader s) {
     s.section('snes-apu');
-    final v = s.ints();
-    if (v.length != 2) throw const StateMismatch('snes apu state layout');
+    final v = s.fields(2, 'snes apu');
     _spcCycleBudget = v[0];
     _dspCycleAccum = v[1];
     final left = s.floats();

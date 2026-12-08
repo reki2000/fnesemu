@@ -382,8 +382,7 @@ class Apu {
   }
 
   void _loadChannel(StateReader s, _Channel ch) {
-    final v = s.ints();
-    if (v.length != 5) throw const StateMismatch('gb apu channel state layout');
+    final v = s.fields(5, 'gb apu channel');
     ch.length = v[0];
     ch.initialVolume = v[1];
     ch.envelopePeriod = v[2];
@@ -428,8 +427,7 @@ class Apu {
     s.section('gb-apu');
     s.bytesInto(_regs);
     _power = s.boolean();
-    final v = s.ints();
-    if (v.length != 4) throw const StateMismatch('gb apu state layout');
+    final v = s.fields(4, 'gb apu');
     _frameStep = v[0];
     bufferIndex = v[1];
     _sampleClocks = v[2];
@@ -447,8 +445,7 @@ class Apu {
     buffer.setAll(0, savedBuffer);
     s.section('gb-apu-square1');
     _loadChannel(s, _ch1);
-    final sq1 = s.ints();
-    if (sq1.length != 8) throw const StateMismatch('gb apu square state layout');
+    final sq1 = s.fields(8, 'gb apu square');
     _ch1.duty = sq1[0];
     _ch1.frequency = sq1[1];
     _ch1._dutyPos = sq1[2];
@@ -462,8 +459,7 @@ class Apu {
     _ch1._negateUsed = s.boolean();
     s.section('gb-apu-square2');
     _loadChannel(s, _ch2);
-    final sq2 = s.ints();
-    if (sq2.length != 4) throw const StateMismatch('gb apu square state layout');
+    final sq2 = s.fields(4, 'gb apu square');
     _ch2.duty = sq2[0];
     _ch2.frequency = sq2[1];
     _ch2._dutyPos = sq2[2];
@@ -471,8 +467,7 @@ class Apu {
     s.section('gb-apu-wave');
     _loadChannel(s, _ch3);
     s.bytesInto(_ch3.ram);
-    final wave = s.ints();
-    if (wave.length != 5) throw const StateMismatch('gb apu wave state layout');
+    final wave = s.fields(5, 'gb apu wave');
     _ch3.level = wave[0];
     _ch3.frequency = wave[1];
     _ch3._position = wave[2];
@@ -480,8 +475,7 @@ class Apu {
     _ch3._sample = wave[4];
     s.section('gb-apu-noise');
     _loadChannel(s, _ch4);
-    final noise = s.ints();
-    if (noise.length != 4) throw const StateMismatch('gb apu noise state layout');
+    final noise = s.fields(4, 'gb apu noise');
     _ch4.clockShift = noise[0];
     _ch4.divisorCode = noise[1];
     _ch4._lfsr = noise[2];

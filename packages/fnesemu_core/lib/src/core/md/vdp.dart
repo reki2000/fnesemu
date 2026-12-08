@@ -127,8 +127,7 @@ class Vdp {
     s.intsInto(cram);
     s.intsInto(vsram);
     s.intsInto(reg);
-    final v = s.ints();
-    if (v.length != 14) throw const StateMismatch('md vdp state layout');
+    final v = s.fields(14, 'md vdp');
     ram = v[0];
     ramSize = v[1];
     status = v[2];

@@ -23,8 +23,7 @@ class Hdma {
 
   void loadState(StateReader s) {
     s.section('gb-hdma');
-    final v = s.ints();
-    if (v.length != 3) throw const StateMismatch('gb hdma state layout');
+    final v = s.fields(3, 'gb hdma');
     _source = v[0];
     _dest = v[1];
     _blocksLeft = v[2];

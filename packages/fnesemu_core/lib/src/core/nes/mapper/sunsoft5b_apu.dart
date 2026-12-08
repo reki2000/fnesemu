@@ -51,8 +51,7 @@ class Sunsoft5bApu {
     for (var i = 0; i < _toneOut.length; i++) {
       _toneOut[i] = s.boolean();
     }
-    final v = s.ints();
-    if (v.length != 4) throw const StateMismatch('sunsoft5b state layout');
+    final v = s.fields(4, 'sunsoft5b');
     _noiseTimer = v[0];
     _lfsr = v[1];
     _envTimer = v[2];

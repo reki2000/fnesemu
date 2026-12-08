@@ -91,8 +91,7 @@ class PceCdrom {
     s.bytesInto(_ports);
     final command = s.ints();
     _data = s.bytes();
-    final v = s.ints();
-    if (v.length != 25) throw const StateMismatch('cdrom state layout');
+    final v = s.fields(25, 'cdrom');
     _dataIndex = v[0];
     _status = v[1];
     _sense = v[2];

@@ -43,8 +43,7 @@ class Pad {
 
   void loadState(StateReader s) {
     s.section('gb-pad');
-    final v = s.ints();
-    if (v.length != 2) throw const StateMismatch('gb pad state layout');
+    final v = s.fields(2, 'gb pad');
     _select = v[0];
     _sampled = v[1];
   }

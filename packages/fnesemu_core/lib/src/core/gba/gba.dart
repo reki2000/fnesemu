@@ -348,8 +348,7 @@ class Gba extends Core {
   void _restore(StateReader s, Arm7 cpu, Bus bus, Ppu ppu, Float32List audio) {
     final live = identical(bus, this.bus);
     s.section('gba');
-    final v = s.ints();
-    if (v.length != 4) throw const StateMismatch('gba core state layout');
+    final v = s.fields(4, 'gba core');
     final inHblank = s.boolean();
     final rendered = s.boolean();
     s.bytesInto(audio.buffer.asUint8List(audio.offsetInBytes, audio.lengthInBytes));

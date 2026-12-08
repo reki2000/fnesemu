@@ -128,8 +128,7 @@ final class Opll {
     s.section(variant == OpllVariant.vrc7 ? 'vrc7-apu' : 'opll');
     s.bytesInto(_user);
     _patches[0].set(_user);
-    final v = s.ints();
-    if (v.length != 4) throw const StateMismatch('opll state layout');
+    final v = s.fields(4, 'opll');
     _address = v[0];
     _amCounter = v[1];
     _pmCounter = v[2];
@@ -140,8 +139,7 @@ final class Opll {
       c.loadState(s);
     }
     if (_hasRhythm) {
-      final r = s.ints();
-      if (r.length != 2) throw const StateMismatch('opll rhythm layout');
+      final r = s.fields(2, 'opll rhythm');
       _rhythmRegister = r[0];
       _noise = r[1];
     }
@@ -669,8 +667,7 @@ final class _Channel {
   }
 
   void loadState(StateReader s) {
-    final v = s.ints();
-    if (v.length != 7) throw const StateMismatch('opll channel state layout');
+    final v = s.fields(7, 'opll channel');
     fnum = v[0] & 0x1ff;
     block = v[1] & 7;
     inst = v[2] & 15;
