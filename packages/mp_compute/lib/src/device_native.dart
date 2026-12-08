@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:typed_data';
 
+import 'metrics.dart';
 import 'native.dart';
 import 'types.dart';
 
@@ -38,6 +39,34 @@ class ComputeDevice {
   ComputeDevice._(this._device, this.adapters);
 
   final Pointer<MpcDevice> _device;
+  final _metrics = ComputeMetrics();
+  Map<String, int> get startupMetrics => _metrics.startup;
+
+  Map<String, int> takeMetrics() {
+    final result = _metrics.take();
+    if (!measureCompute) return result;
+    // Layout of the counters returned by mpc_take_metrics.
+    final values = malloc<Uint64>(41 * 8);
+    try {
+      mpc_take_metrics(_device, values);
+      const names = ['submits', 'workerQueueUs', 'mappingWaitUs', 'mappedCopyUs'];
+      for (var i = 0; i < names.length; i++) {
+        if (values[i] != 0) result[names[i]] = values[i];
+      }
+      for (var b = 0; b < 16; b++) {
+        if (values[4 + b] == 0) continue;
+        result['readback.$b.calls'] = values[4 + b];
+        result['readback.$b.bytes'] = values[20 + b];
+      }
+      const stages = ['shaderModuleUs', 'buffersUs', 'pipelineUs', 'devicePollUs', 'firstDispatchUs'];
+      for (var i = 0; i < stages.length; i++) {
+        if (values[36 + i] != 0) _metrics.startup[stages[i]] = values[36 + i];
+      }
+    } finally {
+      free(values.cast());
+    }
+    return result;
+  }
 
   /// the adapters that the device chose from, one per line, the chosen one
   /// marked with '*'
@@ -111,6 +140,7 @@ class ComputeDevice {
       mpc_device_close(device);
       return null;
     }
+    if (measureCompute) mpc_enable_metrics(device);
     return ComputeDevice._(device, adapters);
   }
 
@@ -149,7 +179,9 @@ class ComputeDevice {
         maxDispatches,
       );
       if (p == nullptr) throw ComputeException(_string(mpc_error(_device)));
-      return ComputeProgram._(this, p, paramStride, maxDispatches);
+      if (measureCompute) _metrics.startup.clear();
+      return ComputeProgram._(this, p, paramStride, maxDispatches, entryPoints,
+          bindings.indexWhere((b) => b.kind == ComputeBindingKind.params));
     } finally {
       for (final n in names) {
         free(n.cast());
@@ -175,11 +207,15 @@ class ComputeProgram {
     this._program,
     this.paramStride,
     this.maxDispatches,
+    this._entries,
+    this._params,
   );
 
   final ComputeDevice device;
   final Pointer<MpcProgram> _program;
   final int paramStride, maxDispatches;
+  final List<String> _entries;
+  final int _params;
 
   /// Writes [words] from [start] to [end] at [byteOffset] of [binding], in
   /// queue order before the next run.
@@ -201,6 +237,7 @@ class ComputeProgram {
       ),
       'write',
     );
+    if (measureCompute) device._metrics.transfer('upload', binding, view.lengthInBytes);
   }
 
   /// Runs [count] dispatches of 4 words in [dispatches] (entry point index
@@ -223,6 +260,10 @@ class ComputeProgram {
       ),
       'run',
     );
+    if (measureCompute) {
+      device._metrics.run(_entries, dispatches, count);
+      if (_params >= 0) device._metrics.transfer('upload', _params, count * paramStride);
+    }
   }
 
   /// Copies [bytes] at [byteOffset] of [binding] after the runs so far and
