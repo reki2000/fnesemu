@@ -368,7 +368,6 @@ class DcG1 {
   }
 
   void tickMasterClocks(int clocks) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     if (!_busy || _remaining == 0) return;
     if (clocks > _remaining) {
       throw StateError('G1 deadline was crossed without scheduling');
@@ -392,7 +391,6 @@ class DcG1 {
 
   /// VRAM/G2 commits are root-bus units; RAM commits use DMAC arbitration.
   void tickRootUnits(int units) {
-    if (units < 0) throw ArgumentError.value(units, 'units');
     if (!_busy || !_rootReady || units == 0) return;
     if (_epoch != device.dmaEpoch) {
       _abort();

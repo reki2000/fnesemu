@@ -613,7 +613,6 @@ class DcBus {
   }
 
   void _tickDevicesMeasured(int clocks) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     deviceEpoch++;
     while (clocks > 0) {
       opticalDrive.prepare();

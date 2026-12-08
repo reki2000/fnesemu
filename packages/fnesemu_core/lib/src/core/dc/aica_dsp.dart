@@ -265,16 +265,6 @@ class DcAicaDsp {
       bool latchY = false,
       bool latchFraction = false,
       bool latchAddress = false}) {
-    if (coefficientAddress < 0 ||
-        coefficientAddress >= 128 ||
-        temporaryReadAddress < 0 ||
-        temporaryReadAddress >= 128 ||
-        (temporaryWriteAddress != null &&
-            (temporaryWriteAddress < 0 || temporaryWriteAddress >= 128)) ||
-        (effectWriteAddress != null &&
-            (effectWriteAddress < 0 || effectWriteAddress >= 16))) {
-      throw ArgumentError('AICA DSP physical register address is out of range');
-    }
     final input = inputAddress >= 0 && inputAddress < 32
         ? _memory[inputAddress].toSigned(24)
         : inputAddress >= 32 && inputAddress < 48
@@ -306,16 +296,12 @@ class DcAicaDsp {
 
   /// Complete samples without introducing an idle per-sample DSP poll.
   void advanceSamples(int samples) {
-    if (samples < 0) throw ArgumentError.value(samples, 'samples');
     _ringCounter = (_ringCounter - samples % ringLengthWords) % ringLengthWords;
   }
 
   /// Decoded relative word address, AICA manual pages 36 and 39.
   int relativeWordAddress(int addressIndex,
       {bool table = false, bool addressEnabled = false, bool next = false}) {
-    if (addressIndex < 0 || addressIndex >= 64) {
-      throw ArgumentError.value(addressIndex, 'addressIndex');
-    }
     // The documented address gate is 12 bits wide; provisionally zero-extend it.
     // Signed extension into the 16-bit adder has not been established on hardware.
     final sum = _addresses[addressIndex] +
@@ -328,11 +314,7 @@ class DcAicaDsp {
   int _waveAddress(Uint8List wave, int addressIndex,
       {required bool table,
       required bool addressEnabled,
-      required bool next,
-      required bool inhibited}) {
-    if (inhibited) {
-      throw const DcUnsupported('AICA DSP wave-memory access is inhibited');
-    }
+      required bool next}) {
     // Retain the existing functional RBP byte-base policy pending board validation.
     final address = ringBaseBytes +
         relativeWordAddress(addressIndex,
@@ -417,8 +399,7 @@ class DcAicaDsp {
           : _waveAddress(wave, (d >> 8) & 63,
               table: c & 0x8000 != 0,
               addressEnabled: d & 0x80 != 0,
-              next: d & 0x40 != 0,
-              inhibited: false);
+              next: d & 0x40 != 0);
       final output = executeArithmetic(
           coefficientAddress: step,
           temporaryReadAddress: ((a >> 9) + rotation) & 127,

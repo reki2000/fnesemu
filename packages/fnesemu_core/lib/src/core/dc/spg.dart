@@ -250,7 +250,6 @@ class DcSpg {
           : advance;
 
   void tickMasterClocks(int clocks) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     if (!running || clocks == 0) return;
     final total = _phase + clocks * 27;
     var pixels = total ~/ _denominator;

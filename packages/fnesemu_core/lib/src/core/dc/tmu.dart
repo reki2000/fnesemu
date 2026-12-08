@@ -109,7 +109,6 @@ class DcTmu {
   }
 
   void tickPeripheralClocks(int clocks) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     const divisors = [4, 16, 64, 256, 1024];
     for (var channel = 0; channel < 3; channel++) {
       if (_start & (1 << channel) == 0) continue;

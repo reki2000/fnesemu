@@ -37,7 +37,6 @@ void main() {
     expect(dsp.ringCounter, 65535);
     dsp.write(0x2804, 0);
     expect(dsp.ringCounter, 8191);
-    expect(() => dsp.advanceSamples(-1), throwsArgumentError);
     expect(dsp.ringCounter, 8191);
   });
 }

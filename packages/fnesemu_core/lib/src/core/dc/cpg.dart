@@ -200,7 +200,6 @@ class DcCpg {
 
   /// Returns peripheral and bus clock edges while advancing fixed master time.
   (int, int) advance(int clocks) {
-    if (clocks < 0) throw ArgumentError.value(clocks, 'clocks');
     while (stabilizing && clocks > 0) {
       final untilOverflow = (256 - _counter) * watchdogPeriod - _watchdogPhase;
       if (clocks < untilOverflow) {
