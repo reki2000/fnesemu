@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -8,6 +7,7 @@ import 'package:fnesemu_core/src/core/ps/gpu/point_color.dart';
 import 'package:fnesemu_core/src/util/int.dart';
 import 'package:test/test.dart';
 
+import '../../../support/aggregated_cases.dart';
 import '../../../support/rounds.dart';
 
 /// the straightforward polygon renderer (Point/Color per pixel), as the
@@ -151,36 +151,11 @@ extension _Reference on Gpu {
   }
 }
 
-class _CaseSkip implements Exception {
-  const _CaseSkip();
-}
-
 void main() {
-  // Aggregated cases: the per-case tests of this file are collected
-  // in this table and executed by the aggregated test(s) at the end of
-  // main; every case name stays visible here and in the run output.
-  final aggCases = <(String, FutureOr<void> Function())>[];
-  final aggTeardowns = <void Function()>[];
-  void aggCase(String name, FutureOr<void> Function() body) =>
-      aggCases.add((name, body));
-  Future<void> runAggCases(
-      Iterable<(String, FutureOr<void> Function())> cases) async {
-    for (final (name, body) in cases) {
-      print('case: $name');
-      try {
-        await body();
-      } on _CaseSkip {
-        print('skipped: $name');
-      } finally {
-        for (final teardown in aggTeardowns) {
-          teardown();
-        }
-        aggTeardowns.clear();
-      }
-    }
-  }
+  final agg = AggregatedCases();
 
-  aggCase('rectangle clipping preserves texture coordinates and drawing offsets', () {
+
+  agg.add('rectangle clipping preserves texture coordinates and drawing offsets', () {
     final full = Gpu(Bus());
     final clipped = Gpu(Bus());
     final initial = Uint16List(full.frameBuffer16.length);
@@ -238,7 +213,7 @@ void main() {
     }
   });
 
-  aggCase('optimized polygon renderer matches the reference', () {
+  agg.add('optimized polygon renderer matches the reference', () {
     final random = Random(1);
     final a = Gpu(Bus());
     final b = Gpu(Bus());
@@ -312,14 +287,5 @@ void main() {
     }
   });
 
-  const chunkCount = 1;
-  final chunkSize = (aggCases.length + chunkCount - 1) ~/ chunkCount;
-  for (var part = 0; part < chunkCount; part++) {
-    final partCases =
-        aggCases.skip(part * chunkSize).take(chunkSize).toList();
-    if (partCases.isEmpty) continue;
-    test('aggregated cases ${part + 1} of $chunkCount', () async {
-      await runAggCases(partCases);
-    }, timeout: const Timeout(Duration(minutes: 10)));
-  }
+  agg.run();
 }

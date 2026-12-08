@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -7,6 +6,7 @@ import 'package:fnesemu_core/src/core/ps2/iop/cdvd.dart';
 import 'package:fnesemu_core/src/core/ps2/ps2.dart';
 import 'package:test/test.dart';
 
+import '../../support/aggregated_cases.dart';
 import '../../support/fake_cdrom_drive.dart';
 
 Uint8List _sector(int fill) {
@@ -81,37 +81,12 @@ void _write(Cdvd cdvd, int command, List<int> params) {
   cdvd.write(0x1f402004, command);
 }
 
-class _CaseSkip implements Exception {
-  const _CaseSkip();
-}
-
 void main() {
-  // Aggregated cases: the per-case tests of this file are collected
-  // in this table and executed by the aggregated test(s) at the end of
-  // main; every case name stays visible here and in the run output.
-  final aggCases = <(String, FutureOr<void> Function())>[];
-  final aggTeardowns = <void Function()>[];
-  void addTearDown(void Function() teardown) => aggTeardowns.add(teardown);
-  void aggCase(String name, FutureOr<void> Function() body) =>
-      aggCases.add((name, body));
-  Future<void> runAggCases(
-      Iterable<(String, FutureOr<void> Function())> cases) async {
-    for (final (name, body) in cases) {
-      print('case: $name');
-      try {
-        await body();
-      } on _CaseSkip {
-        print('skipped: $name');
-      } finally {
-        for (final teardown in aggTeardowns) {
-          teardown();
-        }
-        aggTeardowns.clear();
-      }
-    }
-  }
+  final agg = AggregatedCases();
+  void addTearDown(void Function() tearDown) => agg.addTearDown(tearDown);
 
-  aggCase('ReadCd delivers sectors and raises the interrupt when done', () {
+
+  agg.add('ReadCd delivers sectors and raises the interrupt when done', () {
     final cdvd = Cdvd()
       ..drive = FakeCdromDrive([
         for (var i = 0; i < 12; i++) _sector(0),
@@ -140,7 +115,7 @@ void main() {
     expect(cdvd.istat, 0);
   });
 
-  aggCase('ReadDvd delivers blocks with the sector ID of a DVD', () {
+  agg.add('ReadDvd delivers blocks with the sector ID of a DVD', () {
     final cdvd = Cdvd()
       ..drive = FakeCdromDrive([
         for (var i = 0; i < 12; i++) _sector(1),
@@ -161,7 +136,7 @@ void main() {
     expect(data[2060], 0);
   });
 
-  aggCase('the logo sectors are delivered decrypted', () {
+  agg.add('the logo sectors are delivered decrypted', () {
     // a logo of black pixels then 0x81, stored as ROR3(byte) ^ key
     const key = 0x5a;
     int stored(int v) => ((v >> 3 | v << 5) & 0xff) ^ key;
@@ -179,7 +154,7 @@ void main() {
     expect(data[2048], 0x81);
   });
 
-  aggCase('GetToc delivers the physical format of a DVD', () {
+  agg.add('GetToc delivers the physical format of a DVD', () {
     final cdvd = Cdvd()
       ..drive = FakeCdromDrive([_sector(1), _sector(2)])
       ..dvd = true;
@@ -193,7 +168,7 @@ void main() {
     expect(cdvd.istat & 2, 2);
   });
 
-  aggCase('ReadCdda delivers raw sectors', () {
+  agg.add('ReadCdda delivers raw sectors', () {
     final cdvd = Cdvd()..drive = FakeCdromDrive([_sector(1), _sector(2)]);
     _write(cdvd, 0x07, [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
     final data = <int>[];
@@ -206,7 +181,7 @@ void main() {
     expect(data[16], 2);
   });
 
-  aggCase('S commands answer with config, clock and sticky status', () {
+  agg.add('S commands answer with config, clock and sticky status', () {
     final cdvd = Cdvd()..drive = FakeCdromDrive([_sector(0)]);
     cdvd.write(0x1f402016, 0x41);
     expect(cdvd.read(0x1f402017), 0);
@@ -219,7 +194,7 @@ void main() {
   });
 
 
-  aggCase('the EE reads the disc type through its own CDVD window', () {
+  agg.add('the EE reads the disc type through its own CDVD window', () {
     final ps2 = Ps2();
     addTearDown(ps2.dispose);
     expect(ps2.bus.read8(0xbf40200f), Cdvd.noDisc);
@@ -229,7 +204,7 @@ void main() {
     expect(ps2.bus.read8(0xbf40200f), Cdvd.ps2Cd);
   });
 
-  aggCase('a disc changed through the tray is looked up again', () async {
+  agg.add('a disc changed through the tray is looked up again', () async {
     final ps2 = Ps2();
     addTearDown(ps2.dispose);
     final drive = _TrayDrive(_discOf('ABCD_123.45'));
@@ -255,7 +230,7 @@ void main() {
     return clocks;
   }
 
-  aggCase('a seek spins the drive up, then nearby seeks are short', () {
+  agg.add('a seek spins the drive up, then nearby seeks are short', () {
     final cdvd = Cdvd()..drive = FakeCdromDrive([_sector(0)]);
     expect(cdvd.read(0x1f40200a), 0);
     _write(cdvd, 0x05, [100, 0, 0, 0]);
@@ -269,7 +244,7 @@ void main() {
     expect(busyClocks(cdvd), closeTo(36864000 * 0.1, 1000));
   });
 
-  aggCase('Stop stops the drive and the sticky status keeps the spinning bit', () {
+  agg.add('Stop stops the drive and the sticky status keeps the spinning bit', () {
     final cdvd = Cdvd()..drive = FakeCdromDrive([_sector(0)]);
     _write(cdvd, 0x05, [1, 0, 0, 0]);
     busyClocks(cdvd);
@@ -279,7 +254,7 @@ void main() {
     expect(cdvd.read(0x1f40200b) & 2, 2);
   });
 
-  aggCase('the PS2 RTC follows host time in JST, independent of host time zone', () {
+  agg.add('the PS2 RTC follows host time in JST, independent of host time zone', () {
     var now = DateTime.utc(2026, 11, 1, 0, 34, 56);
     final cdvd = Cdvd()..clock = () => now;
 
@@ -296,7 +271,7 @@ void main() {
   });
 
 
-  aggCase('ReadKey encodes the game ID the way the BIOS browser decodes it', () {
+  agg.add('ReadKey encodes the game ID the way the BIOS browser decodes it', () {
     final cdvd = Cdvd()
       ..drive = FakeCdromDrive([_sector(0)])
       ..discId = 'ABCD_123.45';
@@ -318,14 +293,5 @@ void main() {
     expect(number, 12345);
   });
 
-  const chunkCount = 2;
-  final chunkSize = (aggCases.length + chunkCount - 1) ~/ chunkCount;
-  for (var part = 0; part < chunkCount; part++) {
-    final partCases =
-        aggCases.skip(part * chunkSize).take(chunkSize).toList();
-    if (partCases.isEmpty) continue;
-    test('aggregated cases ${part + 1} of $chunkCount', () async {
-      await runAggCases(partCases);
-    }, timeout: const Timeout(Duration(minutes: 10)));
-  }
+  agg.run(chunks: 2);
 }

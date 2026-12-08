@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/ps2/bus.dart';
@@ -6,6 +5,8 @@ import 'package:fnesemu_core/src/core/ps2/ee_io.dart';
 import 'package:fnesemu_core/src/core/ps2/iop/iop_io.dart';
 import 'package:fnesemu_core/src/core/ps2/iop/iop_memory.dart';
 import 'package:test/test.dart';
+
+import '../../support/aggregated_cases.dart';
 
 const _d1 = 0x1000e000;
 const _sif0 = 0x1000c000, _sif1 = 0x1000c400;
@@ -26,37 +27,12 @@ class _System {
   }
 }
 
-class _CaseSkip implements Exception {
-  const _CaseSkip();
-}
-
 void main() {
-  // Aggregated cases: the per-case tests of this file are collected
-  // in this table and executed by the aggregated test(s) at the end of
-  // main; every case name stays visible here and in the run output.
-  final aggCases = <(String, FutureOr<void> Function())>[];
-  final aggTeardowns = <void Function()>[];
-  void aggCase(String name, FutureOr<void> Function() body) =>
-      aggCases.add((name, body));
-  Future<void> runAggCases(
-      Iterable<(String, FutureOr<void> Function())> cases) async {
-    for (final (name, body) in cases) {
-      print('case: $name');
-      try {
-        await body();
-      } on _CaseSkip {
-        print('skipped: $name');
-      } finally {
-        for (final teardown in aggTeardowns) {
-          teardown();
-        }
-        aggTeardowns.clear();
-      }
-    }
-  }
+  final agg = AggregatedCases();
+
 
   cdvdTests();
-  aggCase('IOP DMA retries all waiting channels in order', () {
+  agg.add('IOP DMA retries all waiting channels in order', () {
     final iop = _System().iop;
     final seen = <int>[];
     for (var ch = 0; ch < iop.channels.length; ch++) {
@@ -74,7 +50,7 @@ void main() {
     expect(seen, List.generate(iop.channels.length, (i) => i));
   });
 
-  aggCase('IOP DMA retries observe changes to later channels immediately', () {
+  agg.add('IOP DMA retries observe changes to later channels immediately', () {
     final iop = _System().iop;
     final seen = <int>[];
     iop.dmaHandlers[1] = (_) {
@@ -99,7 +75,7 @@ void main() {
     expect(seen, [1, 2, 6]);
   });
 
-  aggCase('SIF1 delivers an EE packet to IOP memory', () {
+  agg.add('SIF1 delivers an EE packet to IOP memory', () {
     final s = _System();
     // EE chain tag at 0x1000: end tag with 3 quads. The first is the IOP tag
     // (address 0x4000, end, 6 words), followed by two quads of data.
@@ -120,7 +96,7 @@ void main() {
     expect(s.ee.sif.sif1Fifo, isEmpty);
   });
 
-  aggCase('SIF0 delivers IOP data to EE memory', () {
+  agg.add('SIF0 delivers IOP data to EE memory', () {
     final s = _System();
     // IOP chain tag at 0x100: data at 0x200, 5 words, end; EE tag: end tag,
     // 2 quads to EE address 0x3000
@@ -143,7 +119,7 @@ void main() {
     expect(s.bus.read32(_sif0) & 0x100, 0);
   });
 
-  aggCase('mailbox flags are set by one side and cleared by the other', () {
+  agg.add('mailbox flags are set by one side and cleared by the other', () {
     final s = _System();
     s.iop.write(0x1d000030, 4, 0x30000); // IOP sets SMFLG
     expect(s.bus.read32(0x1000f230), 0x30000);
@@ -156,7 +132,7 @@ void main() {
   });
 
 
-  aggCase('IOP timers interrupt once unless repeat is set', () {
+  agg.add('IOP timers interrupt once unless repeat is set', () {
     final s = _System();
     final iop = s.iop;
     iop.write(0x1f801108, 4, 10); // target
@@ -172,7 +148,7 @@ void main() {
     expect(iop.read(0x1f801104, 4) & 0x400, 0x400);
   });
 
-  aggCase('timers 4 and 5 divide by their prescaler', () {
+  agg.add('timers 4 and 5 divide by their prescaler', () {
     final s = _System();
     final iop = s.iop;
     iop.write(0x1f8014a4, 4, 2 << 13); // timer 5, 1/16
@@ -181,7 +157,7 @@ void main() {
   });
 
 
-  aggCase('byte and halfword accesses reach a part of an IOP register', () {
+  agg.add('byte and halfword accesses reach a part of an IOP register', () {
     final s = _System();
     final iop = s.iop;
     iop.write(0x1f8010f4, 4, 0x00ff0000); // DICR enables
@@ -196,7 +172,7 @@ void main() {
     expect(iop.read(0x1f8010a6, 2), 3);
   });
 
-  aggCase('IOP interrupts need I_MASK and I_CTRL', () {
+  agg.add('IOP interrupts need I_MASK and I_CTRL', () {
     final s = _System();
     s.iop.raise(IopIrq.dma);
     expect(s.iop.asserted, false);
@@ -207,7 +183,7 @@ void main() {
     expect(s.iop.asserted, false);
   });
 
-  aggCase('IOP timer reaches its target and raises an interrupt', () {
+  agg.add('IOP timer reaches its target and raises an interrupt', () {
     final s = _System();
     s.iop.write(0x1f801108, 4, 100); // timer 0 target... base 0x1f801100
     s.iop.write(0x1f801100 + 8, 4, 100);
@@ -217,16 +193,7 @@ void main() {
     expect(s.iop.read(0x1f801100, 4), 50);
   });
 
-  const chunkCount = 1;
-  final chunkSize = (aggCases.length + chunkCount - 1) ~/ chunkCount;
-  for (var part = 0; part < chunkCount; part++) {
-    final partCases =
-        aggCases.skip(part * chunkSize).take(chunkSize).toList();
-    if (partCases.isEmpty) continue;
-    test('aggregated cases ${part + 1} of $chunkCount', () async {
-      await runAggCases(partCases);
-    }, timeout: const Timeout(Duration(minutes: 10)));
-  }
+  agg.run();
 }
 
 void cdvdTests() {

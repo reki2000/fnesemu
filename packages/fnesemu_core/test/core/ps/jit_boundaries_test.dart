@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:fnesemu_core/src/core/ps/bus.dart';
 import 'package:fnesemu_core/src/core/ps/interrupt.dart';
 import 'package:fnesemu_core/src/core/ps/jit/ps_jit.dart';
@@ -6,6 +5,8 @@ import 'package:fnesemu_core/src/core/ps/r3000/r3000.dart';
 import 'package:fnesemu_core/src/core/ps/timer.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
+
+import '../../support/aggregated_cases.dart';
 
 const _code = 0x80010000, _device = 0x1f801810;
 int _i(int op, int rs, int rt, int imm) =>
@@ -86,38 +87,9 @@ final class _Machine {
   }
 }
 
-class _CaseSkip implements Exception {
-  const _CaseSkip();
-}
-
 void main() {
-  // Aggregated cases: the per-case tests of this file are collected
-  // in this table and executed by the aggregated test(s) at the end of
-  // main; every case name stays visible here and in the run output.
-  final aggCases = <(String, FutureOr<void> Function())>[];
-  final aggTeardowns = <void Function()>[];
-  void aggCase(String name, FutureOr<void> Function() body) =>
-      aggCases.add((name, body));
-  void aggGroup(String name, void Function() body, {Object? skip}) {
-    if (skip == null || skip == false) body();
-  }
-  Future<void> runAggCases(
-      Iterable<(String, FutureOr<void> Function())> cases) async {
-    for (final (name, body) in cases) {
-      print('case: $name');
-      try {
-        await body();
-      } on _CaseSkip {
-        print('skipped: $name');
-      } finally {
-        for (final teardown in aggTeardowns) {
-          teardown();
-        }
-        aggTeardowns.clear();
-        _disposeLiveMachines();
-      }
-    }
-  }
+  final agg = AggregatedCases(after: _disposeLiveMachines);
+
 
   for (final native in <bool?>[null, false, true]) {
     final name = native == null
@@ -125,9 +97,9 @@ void main() {
         : native
             ? 'native'
             : 'IR';
-    aggGroup(name, () {
+    agg.group(name, () {
       for (final (op, taken) in [(0x05, false), (0x04, true)]) {
-        aggCase('compiled delay slots clear interpreter branch state before interrupts ($taken)', () {
+        agg.add('compiled delay slots clear interpreter branch state before interrupts ($taken)', () {
           // Both branches leave nextPc sequential, so JIT can run the slot after cpu.step().
           final m = _Machine(native, [
             _i(op, 0, 0, 1),
@@ -157,7 +129,7 @@ void main() {
         });
       }
 
-      aggCase('resumes a branch stepped by the debugger', () {
+      agg.add('resumes a branch stepped by the debugger', () {
         final m = _Machine(native, [
           _j(_code + 16),
           _i(9, 0, 2, 7),
@@ -179,7 +151,7 @@ void main() {
         (0x2a, 7, _i(9, 0, 1, 2)), // swl: all four bytes
         (0x2e, 4, _i(9, 0, 1, 2)), // swr: all four bytes
       ]) {
-        aggCase('store $op sees upcoming code changed through a RAM alias', () {
+        agg.add('store $op sees upcoming code changed through a RAM alias', () {
           final m = _Machine(native, [
             _i(op, 2, 3, offset),
             _i(9, 0, 1, 1),
@@ -191,7 +163,7 @@ void main() {
         });
       }
 
-      aggCase('a code page written by a loop still sees changed code', () {
+      agg.add('a code page written by a loop still sees changed code', () {
         // the loop stores data next to its code more often than a code page
         // stays protected, then changes the instruction after a store
         final m = _Machine(native, [
@@ -212,7 +184,7 @@ void main() {
         expect(m.cpu.r[1], 2);
       });
 
-      aggCase('timer reads observe elapsed instructions', () {
+      agg.add('timer reads observe elapsed instructions', () {
         final m = _Machine(native, [
           _i(0x25, 2, 1, 0),
           0,
@@ -227,7 +199,7 @@ void main() {
         expect(m.cpu.r[3], 8);
       });
 
-      aggCase('timer writes reset at their instruction clock', () {
+      agg.add('timer writes reset at their instruction clock', () {
         final m = _Machine(native, [
           0,
           0,
@@ -244,7 +216,7 @@ void main() {
         expect(m.cpu.r[3], 6);
       });
 
-      aggCase('a device write takes an interrupt before a following ack', () {
+      agg.add('a device write takes an interrupt before a following ack', () {
         final m = _Machine(native, [
           _i(0x29, 2, 1, 4), // enable I_MASK
           _i(0x29, 2, 0, 0), // acknowledge I_STAT
@@ -261,7 +233,7 @@ void main() {
       });
 
       for (final (op, offset) in [(0x2a, 3), (0x2e, 0)]) {
-        aggCase('store $op does not read a fully overwritten device word', () {
+        agg.add('store $op does not read a fully overwritten device word', () {
           final m = _Machine(native, [_i(op, 2, 1, offset)]);
           m.cpu.r[2] = _device;
           m.cpu.r[1] = 99;
@@ -270,7 +242,7 @@ void main() {
         });
       }
 
-      aggCase('a delay-slot device access observes a pending load', () {
+      agg.add('a delay-slot device access observes a pending load', () {
         final m = _Machine(native, [
           _i(0x23, 4, 2, 0),
           _j(_code + 16),
@@ -286,7 +258,7 @@ void main() {
         expect(m.cpu.r[3], 0);
       });
 
-      aggCase('a delay-slot address observes the branch link register', () {
+      agg.add('a delay-slot address observes the branch link register', () {
         final m = _Machine(native, [
           3 << 26 | ((_code + 16) >> 2) & 0x3ffffff, // jal
           _i(0x2b, 31, 1, 0),
@@ -302,7 +274,7 @@ void main() {
         expect(m.cpu.r[3], 9);
       });
 
-      aggCase('a device load in a delay slot retains its load delay', () {
+      agg.add('a device load in a delay slot retains its load delay', () {
         final m = _Machine(native, [
           _j(_code + 12),
           _i(0x23, 2, 1, 0),
@@ -324,14 +296,5 @@ void main() {
             : false);
   }
 
-  const chunkCount = 6;
-  final chunkSize = (aggCases.length + chunkCount - 1) ~/ chunkCount;
-  for (var part = 0; part < chunkCount; part++) {
-    final partCases =
-        aggCases.skip(part * chunkSize).take(chunkSize).toList();
-    if (partCases.isEmpty) continue;
-    test('aggregated cases ${part + 1} of $chunkCount', () async {
-      await runAggCases(partCases);
-    }, timeout: const Timeout(Duration(minutes: 10)));
-  }
+  agg.run(chunks: 6);
 }

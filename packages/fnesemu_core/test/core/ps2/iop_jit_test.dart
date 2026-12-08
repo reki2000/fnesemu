@@ -1,10 +1,11 @@
-import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/ps2/iop/iop.dart';
 import 'package:fnesemu_core/src/core/ps2/iop/iop_memory.dart';
 import 'package:fnesemu_core/src/core/ps2/jit/iop_jit.dart';
 import 'package:test/test.dart';
+
+import '../../support/aggregated_cases.dart';
 
 int _i(int op, int rs, int rt, int imm) =>
     (op << 26) | (rs << 21) | (rt << 16) | (imm & 0xffff);
@@ -148,50 +149,25 @@ void _compare(IopJit? jit, String name, {int clocks = 300}) {
   _expectSame(cpu, memory, expected, expectedMemory, name);
 }
 
-class _CaseSkip implements Exception {
-  const _CaseSkip();
-}
-
 void main() {
-  // Aggregated cases: the per-case tests of this file are collected
-  // in this table and executed by the aggregated test(s) at the end of
-  // main; every case name stays visible here and in the run output.
-  final aggCases = <(String, FutureOr<void> Function())>[];
-  final aggTeardowns = <void Function()>[];
-  void addTearDown(void Function() teardown) => aggTeardowns.add(teardown);
-  void aggCase(String name, FutureOr<void> Function() body) =>
-      aggCases.add((name, body));
-  Future<void> runAggCases(
-      Iterable<(String, FutureOr<void> Function())> cases) async {
-    for (final (name, body) in cases) {
-      print('case: $name');
-      try {
-        await body();
-      } on _CaseSkip {
-        print('skipped: $name');
-      } finally {
-        for (final teardown in aggTeardowns) {
-          teardown();
-        }
-        aggTeardowns.clear();
-      }
-    }
-  }
+  final agg = AggregatedCases();
+  void addTearDown(void Function() tearDown) => agg.addTearDown(tearDown);
 
-  aggCase('compiled IOP code matches the interpreter', () {
+
+  agg.add('compiled IOP code matches the interpreter', () {
     final jit = IopJit.create(compileThreshold: 1);
     if (jit == null) return; // no little-endian host
     addTearDown(jit.dispose);
     _compare(jit, 'native');
   });
 
-  aggCase('reference IR IOP code matches the interpreter', () {
+  agg.add('reference IR IOP code matches the interpreter', () {
     final jit = IopJit.create(native: false, compileThreshold: 1)!;
     addTearDown(jit.dispose);
     _compare(jit, 'reference');
   });
 
-  aggCase('an overflowing add hands its state to the interpreter', () {
+  agg.add('an overflowing add hands its state to the interpreter', () {
     for (final jit in [
       IopJit.create(compileThreshold: 1),
       IopJit.create(native: false, compileThreshold: 1),
@@ -221,7 +197,7 @@ void main() {
     }
   });
 
-  aggCase('a write in the load delay slot wins over the load', () {
+  agg.add('a write in the load delay slot wins over the load', () {
     for (final jit in [
       IopJit.create(compileThreshold: 1),
       IopJit.create(native: false, compileThreshold: 1),
@@ -249,7 +225,7 @@ void main() {
     }
   });
 
-  aggCase('a misaligned load hands its state to the interpreter', () {
+  agg.add('a misaligned load hands its state to the interpreter', () {
     final jit = IopJit.create(compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
@@ -273,7 +249,7 @@ void main() {
     expect(cpu.r[6], 0);
   });
 
-  aggCase('MFC0 of Cause sees the interrupt line mirror', () {
+  agg.add('MFC0 of Cause sees the interrupt line mirror', () {
     final jit = IopJit.create(compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
@@ -297,14 +273,5 @@ void main() {
     expect(cpu.r[5] & 0x400, isNonZero);
   });
 
-  const chunkCount = 1;
-  final chunkSize = (aggCases.length + chunkCount - 1) ~/ chunkCount;
-  for (var part = 0; part < chunkCount; part++) {
-    final partCases =
-        aggCases.skip(part * chunkSize).take(chunkSize).toList();
-    if (partCases.isEmpty) continue;
-    test('aggregated cases ${part + 1} of $chunkCount', () async {
-      await runAggCases(partCases);
-    }, timeout: const Timeout(Duration(minutes: 10)));
-  }
+  agg.run();
 }
