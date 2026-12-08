@@ -195,7 +195,6 @@ class Vdp1 {
     switch (addr & 0x1e) {
       case 0x00:
         tvmr = data.mask4;
-        break;
       case 0x02:
         fbcr = data.mask5;
         if (fbcr.bit1) {
@@ -205,22 +204,17 @@ class Vdp1 {
             _manualErase = true;
           }
         }
-        break;
       case 0x04:
         ptmr = data.mask2;
         if (ptmr == 1) {
           _draw();
         }
-        break;
       case 0x06:
         ewdr = data;
-        break;
       case 0x08:
         ewlr = data;
-        break;
       case 0x0a:
         ewrr = data;
-        break;
       case 0x0c:
         // ENDR: force end of drawing
         break;
@@ -333,16 +327,13 @@ class Vdp1 {
       switch (ctrl.shr12.mask2) {
         case 0:
           addr += 0x20;
-          break;
         case 1:
           addr = link;
-          break;
         case 2:
           if (returnAddr < 0) {
             returnAddr = addr + 0x20;
           }
           addr = link;
-          break;
         case 3:
           if (returnAddr >= 0) {
             addr = returnAddr;
@@ -350,7 +341,6 @@ class Vdp1 {
           } else {
             addr += 0x20;
           }
-          break;
       }
       addr &= 0x7ffff;
     }
@@ -402,18 +392,14 @@ class Vdp1 {
         final x0 = xa + _localX;
         final y0 = ya + _localY;
         _drawRect(x0, y0, x0 + _texW - 1, y0 + _texH - 1);
-        break;
       case 0x1: // scaled sprite
         _scaledSprite(ctrl, xa, ya, xb, yb, xc, yc);
-        break;
       case 0x2 || 0x3: // distorted sprite
         _drawQuad(xa + _localX, ya + _localY, xb + _localX, yb + _localY,
             xc + _localX, yc + _localY, xd + _localX, yd + _localY, true);
-        break;
       case 0x4: // polygon
         _drawQuad(xa + _localX, ya + _localY, xb + _localX, yb + _localY,
             xc + _localX, yc + _localY, xd + _localX, yd + _localY, false);
-        break;
       case 0x5 || 0x7: // polyline
         final xs = [xa, xb, xc, xd];
         final ys = [ya, yb, yc, yd];
@@ -423,24 +409,19 @@ class Vdp1 {
           _drawLine(xs[i] + _localX, ys[i] + _localY, xs[j] + _localX,
               ys[j] + _localY, gi[i], gi[j]);
         }
-        break;
       case 0x6: // line
         _drawLine(xa + _localX, ya + _localY, xb + _localX, yb + _localY, 0, 1);
-        break;
       case 0x8 || 0xb: // user clipping
         _userX1 = _r16(addr + 0x0c).mask10;
         _userY1 = _r16(addr + 0x0e).mask9;
         _userX2 = _r16(addr + 0x14).mask10;
         _userY2 = _r16(addr + 0x16).mask9;
-        break;
       case 0x9: // system clipping
         _sysClipX = _r16(addr + 0x14).mask10;
         _sysClipY = _r16(addr + 0x16).mask9;
-        break;
       case 0xa: // local coordinate
         _localX = _r16(addr + 0x0c).rel11;
         _localY = _r16(addr + 0x0e).rel11;
-        break;
     }
   }
 

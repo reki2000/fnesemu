@@ -52,7 +52,6 @@ extension Gpu1 on Gpu {
       case 0x07: // set drawing range y
         displayY1 = value.mask10;
         displayY2 = value.shr10.mask10;
-        break;
 
       case 0x08: // display mode
         displayMode = value.mask7;

@@ -182,29 +182,21 @@ class ScuDsp {
       case 0 || 1 || 2 || 3:
         data[dst][ct[dst]] = val;
         _inc[dst] = true;
-        break;
       case 4:
         rx = val.rel32;
-        break;
       case 5:
         p = val.rel32;
-        break;
       case 6:
         ra0 = val & 0x1ffffff;
-        break;
       case 7:
         wa0 = val & 0x1ffffff;
-        break;
       case 10:
         lop = val.mask12;
-        break;
       case 11:
         top = val.mask8;
-        break;
       case 12 || 13 || 14 || 15:
         ct[dst - 12] = val.mask6;
         _ctWritten[dst - 12] = true;
-        break;
     }
   }
 
@@ -286,25 +278,20 @@ class ScuDsp {
         break;
       case 0x1: // AND
         _logic(acl & pl);
-        break;
       case 0x2: // OR
         _logic(acl | pl);
-        break;
       case 0x3: // XOR
         _logic(acl ^ pl);
-        break;
       case 0x4: // ADD
         final r = acl + pl;
         c = r > 0xffffffff;
         v = v || (~(acl ^ pl) & (acl ^ r)).bit31;
         _set32(r);
-        break;
       case 0x5: // SUB
         final r = acl - pl;
         c = r < 0;
         v = v || ((acl ^ pl) & (acl ^ r)).bit31;
         _set32(r);
-        break;
       case 0x6: // AD2
         final a48 = a & _mask48;
         final p48 = p & _mask48;
@@ -314,27 +301,21 @@ class ScuDsp {
         alu = r.rel48;
         s = alu < 0;
         z = alu == 0;
-        break;
       case 0x8: // SR
         c = acl.bit0;
         _set32(acl.rel32.shr1);
-        break;
       case 0x9: // RR
         c = acl.bit0;
         _set32(acl.shr1 | acl.mask1.shl31);
-        break;
       case 0xa: // SL
         c = acl.bit31;
         _set32(acl.shl1);
-        break;
       case 0xb: // RL
         c = acl.bit31;
         _set32(acl.shl1 | acl.shr31);
-        break;
       case 0xf: // RL8
         c = acl.bit24;
         _set32(acl.shl8 | acl.shr24);
-        break;
     }
 
     // X-bus
@@ -366,13 +347,10 @@ class ScuDsp {
     switch (yop.mask2) {
       case 1:
         a = 0;
-        break;
       case 2:
         a = alu;
-        break;
       case 3:
         a = yval!.rel32;
-        break;
     }
 
     // D1-bus
@@ -380,7 +358,6 @@ class ScuDsp {
     switch (op.shr12.mask2) {
       case 1:
         _writeDst(dst, op.rel8);
-        break;
       case 3:
         final src = op.mask4;
         final val = switch (src) {
@@ -390,7 +367,6 @@ class ScuDsp {
           _ => 0,
         };
         _writeDst(dst, val);
-        break;
     }
   }
 

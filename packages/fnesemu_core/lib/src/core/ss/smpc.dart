@@ -111,36 +111,26 @@ class Smpc {
         if (reg == 0 && _intbackPeripheralPending) {
           _intbackContinue(data);
         }
-        break;
       case 0x0f:
         comreg = data;
         _pendingCommand = data;
         _commandWait = 200; // execution time in SH-2 clocks (approx.)
-        break;
       case 0x30:
         sr = data;
-        break;
       case 0x31:
         sf = data;
-        break;
       case 0x3a:
         pdr[0] = data;
-        break;
       case 0x3b:
         pdr[1] = data;
-        break;
       case 0x3c:
         ddr[0] = data;
-        break;
       case 0x3d:
         ddr[1] = data;
-        break;
       case 0x3e:
         iosel = data;
-        break;
       case 0x3f:
         exle = data;
-        break;
     }
   }
 
@@ -166,29 +156,23 @@ class Smpc {
         break;
       case 0x02: // SSHON
         onSlaveCpu(true);
-        break;
       case 0x03: // SSHOFF
         onSlaveCpu(false);
-        break;
       case 0x06: // SNDON
         onSoundCpu(true);
-        break;
       case 0x07: // SNDOFF
         onSoundCpu(false);
-        break;
       case 0x08: // CDON
       case 0x09: // CDOFF
         break;
       case 0x0d: // SYSRES
         onSystemReset();
-        break;
       case 0x0e: // CKCHG352
       case 0x0f: // CKCHG320
         is352 = command == 0x0e;
         onSlaveCpu(false);
         onClockChange(is352);
         onNmi();
-        break;
       case 0x10: // INTBACK
         _intback();
         oreg[31] = command;
@@ -200,16 +184,12 @@ class Smpc {
         for (int i = 0; i < 4; i++) {
           smem[i] = ireg[i];
         }
-        break;
       case 0x18: // NMIREQ
         onNmi();
-        break;
       case 0x19: // RESENAB
         resetDisabled = false;
-        break;
       case 0x1a: // RESDISA
         resetDisabled = true;
-        break;
       default:
         _log.warnc(() => "unknown command ${command.x2}");
     }

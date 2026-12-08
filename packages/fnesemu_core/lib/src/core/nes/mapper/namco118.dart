@@ -66,30 +66,24 @@ class MapperNamco118 extends Mapper {
               final bank = data & 0x3e;
               _chrBanks[0] = bank;
               _chrBanks[1] = bank + 1;
-              break;
             case 1:
               final bank = data & 0x3e;
               _chrBanks[2] = bank;
               _chrBanks[3] = bank + 1;
-              break;
             case 2:
             case 3:
             case 4:
             case 5:
               final bank = data.mask6 | chrRomA16;
               _chrBanks[_r + 2] = bank;
-              break;
             case 6:
               _prgBanks[0] = data.mask4;
-              break;
             case 7:
               _prgBanks[1] = data.mask4;
-              break;
           }
         } else {
           _r = data.mask3;
         }
-        break;
     }
   }
 

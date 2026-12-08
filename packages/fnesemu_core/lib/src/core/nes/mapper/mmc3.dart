@@ -179,7 +179,6 @@ class MapperMMC3 extends Mapper {
         if (_ramEnabled && _ramWriteEnabled) {
           writeSram(addr.mask13, data);
         }
-        break;
 
       case 0x8000:
         if (isOdd) {
@@ -188,25 +187,20 @@ class MapperMMC3 extends Mapper {
               final bank = (data & _chrBankMask) & 0xfe;
               _chrBankR0_1[0] = bank;
               _chrBankR0_1[1] = bank + 1;
-              break;
             case 1:
               final bank = (data & _chrBankMask) & 0xfe;
               _chrBankR0_1[2] = bank;
               _chrBankR0_1[3] = bank + 1;
-              break;
             case 2:
             case 3:
             case 4:
             case 5:
               final bank = data & _chrBankMask;
               _chrBankR2_5[_r - 2] = bank;
-              break;
             case 6:
               _prgBank0[0] = data & _prgBankMask;
-              break;
             case 7:
               _prgBankA000[0] = data & _prgBankMask;
-              break;
           }
         } else {
           // chr A12 Inversion
@@ -229,7 +223,6 @@ class MapperMMC3 extends Mapper {
 
           _r = data.mask3;
         }
-        break;
 
       case 0xa000:
         if (isOdd) {
@@ -238,7 +231,6 @@ class MapperMMC3 extends Mapper {
         } else {
           mirror(data.bit0 ? Mirror.horizontal : Mirror.vertical);
         }
-        break;
 
       case 0xc000:
         if (isOdd) {
@@ -246,14 +238,12 @@ class MapperMMC3 extends Mapper {
         } else {
           _irqLatch = data;
         }
-        break;
 
       case 0xe000:
         _irqEnabled = isOdd;
         if (!_irqEnabled) {
           holdIrq(false); // acknowledge
         }
-        break;
     }
   }
 

@@ -274,10 +274,8 @@ class PceCdrom {
           _ack = _ports[2].bit7;
           _ports[3] &= ~0x60;
         }
-        break;
       case 1:
         _ports[1] = value;
-        break;
       case 2:
         final nextAck = value.bit7;
         if (nextAck && !_ack && _request) {
@@ -285,23 +283,19 @@ class PceCdrom {
         }
         _ack = nextAck;
         _ports[2] = value;
-        break;
       case 3:
       case 12:
         break;
       case 4:
         _ports[4] = value;
         if (value.bit1) _resetDrive();
-        break;
       case 5:
       case 6:
         for (var i = 0; i < 2; i++) {
           _latchedPcm[i] = _pcm[i].abs();
         }
-        break;
       case 7:
         if (value.bit7) backupEnabled = true;
-        break;
       case 8:
       case 9:
         if (!_adpcmControl.bit7) {
@@ -310,13 +304,10 @@ class PceCdrom {
               : _address.mask8 | value.shl8;
           if (_adpcmControl.bit4) _length = _address;
         }
-        break;
       case 10:
         _writeAdpcm(value);
-        break;
       case 11:
         _ports[11] = value;
-        break;
       case 13:
         if (value.bit7) {
           _resetAdpcm();
@@ -340,14 +331,11 @@ class PceCdrom {
           _adpcmPlaying = value.bit5;
           _adpcmControl = value;
         }
-        break;
       case 14:
         _frequency = value.mask4;
-        break;
       case 15:
         _fade = value;
         if (!value.bit3) _cdVolume = _adpcmVolume = 1;
-        break;
     }
     _irq();
   }
@@ -358,7 +346,6 @@ class PceCdrom {
         _command.add(_ports[1]);
         final length = _command.first < 0x20 ? 6 : 10;
         if (_command.length == length) _executeCommand();
-        break;
       case CdPhase.data:
         _dataIndex++;
         if (_dataIndex >= _data.length) {
@@ -370,15 +357,12 @@ class PceCdrom {
             _finish();
           }
         }
-        break;
       case CdPhase.status:
         phase = CdPhase.message;
-        break;
       case CdPhase.message:
         phase = CdPhase.idle;
         _request = false;
         _ports[3] &= ~0x20;
-        break;
       case CdPhase.idle:
         break;
     }
@@ -436,7 +420,6 @@ class PceCdrom {
     switch (_command[0]) {
       case 0: // TEST UNIT READY
         _finish();
-        break;
       case 3: // REQUEST SENSE
         final sense = Uint8List(18)..[0] = 0x70;
         sense[2] = _sense;
@@ -449,7 +432,6 @@ class PceCdrom {
         } else {
           _send(sense.sublist(0, length));
         }
-        break;
       case 8: // READ(6)
         _audioPlaying = _audioPaused = false;
         _readLba = _command[1].mask5.shl16 | _command[2].shl8 | _command[3];
@@ -461,7 +443,6 @@ class PceCdrom {
         phase = CdPhase.data;
         _request = false;
         _readClocks = _sectorClocks;
-        break;
       case 0xd8:
         _audioStart = _audioLba = _position();
         _audioEnd = disc.totalSectors;
@@ -476,7 +457,6 @@ class PceCdrom {
         _audioPlaying = _command[1] != 0;
         _audioPaused = !_audioPlaying;
         _finish();
-        break;
       case 0xd9:
         _audioEnd = _position();
         if (_audioEnd <= _audioStart || _audioEnd > disc.totalSectors) {
@@ -487,7 +467,6 @@ class PceCdrom {
         _audioPlaying = _audioMode != 0;
         _audioPaused = false;
         _finish();
-        break;
       case 0xda:
         if (!_audioPlaying && !_audioPaused) {
           _error(5, 0x2c);
@@ -496,7 +475,6 @@ class PceCdrom {
         _audioPaused = true;
         _audioPlaying = false;
         _finish();
-        break;
       case 0xdd:
         var track = 1;
         while (
@@ -512,15 +490,12 @@ class PceCdrom {
               Msf.ofFrames(math.max(0, _audioLba - disc.startLba(track)))),
           ..._bcdTime(Msf.ofLba(_audioLba))
         ]);
-        break;
       case 0xde:
         switch (_command[1]) {
           case 0:
             _send([1, Msf.encodeBcd(disc.trackCount)]);
-            break;
           case 1:
             _send(_bcdTime(Msf.ofLba(disc.totalSectors)));
-            break;
           case 2:
             final track = _command[2] == 0xaa
                 ? disc.trackCount + 1
@@ -535,11 +510,9 @@ class PceCdrom {
                   Msf.ofLba(end ? disc.totalSectors : disc.startLba(track))),
               end || disc.isAudio(track) ? 0 : 4
             ]);
-            break;
           default:
             _error(5, 0x22);
         }
-        break;
       default:
         _error(5, 0x20);
     }

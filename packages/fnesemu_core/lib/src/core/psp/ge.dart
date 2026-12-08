@@ -243,13 +243,10 @@ class PspGe {
             callbackRunner?.call(cpu, finishFunc, arg & 0xffff, finishArg);
             compute?.invalidateRam();
           }
-          break;
         case 0x0e: // SIGNAL
           _signal(cpu, arg);
-          break;
         case 0x08: // JUMP
           pc = _effective(arg);
-          break;
         case 0x09: // BJUMP: jumps past an object when the preceding
           // bounding box (BBOX) test fails. The test is not evaluated and
           // every box counts as visible, so the jump is never taken.
@@ -258,7 +255,6 @@ class PspGe {
           _stack.add(pc);
           _offsetStack.add(_offset);
           pc = _effective(arg);
-          break;
         case 0x0b: // RET
           if (_stack.isEmpty) {
             entry.pc = pc;
@@ -267,61 +263,45 @@ class PspGe {
           }
           pc = _stack.removeLast();
           _offset = _offsetStack.removeLast();
-          break;
         case 0x10: // BASE: the argument is the base address shifted by 8
           _base = arg << 8;
-          break;
         case 0x01: // VADDR
           _vertexAt = _effective(arg);
-          break;
         case 0x02: // IADDR
           _indexAt = _effective(arg);
-          break;
         case 0x13: // OFFSETADDR
           _offset = arg << 8;
-          break;
         case 0x14: // ORIGIN: the offset becomes the command's own address
           _offset = pc - 4;
-          break;
         case 0x04: // PRIM
           regs[op] = arg;
           _prim(arg);
-          break;
         case 0x2a: // bone matrix number: 12 elements per bone
           _boneIndex = arg & 0x7f;
-          break;
         case 0x2b:
           if (_boneIndex < 96) {
             final bone = _boneIndex ~/ 12, i = _boneIndex % 12;
             bones[bone * 16 + (i ~/ 3) * 4 + (i % 3)] = _floatArg(arg);
           }
           _boneIndex++;
-          break;
         case 0x3a:
         case 0x3c:
         case 0x3e:
         case 0x40:
           _matrixIndex[op] = arg & 0xf;
-          break;
         case 0x3b:
           _matrixData(world, 0x3a, arg, packed: true);
-          break;
         case 0x3d:
           _matrixData(view, 0x3c, arg, packed: true);
-          break;
         case 0x3f:
           _matrixData(proj, 0x3e, arg);
-          break;
         case 0x41:
           _matrixData(tgen, 0x40, arg, packed: true);
-          break;
         case 0xc4: // LOADCLUT
           _loadClut(arg);
-          break;
         case 0xea: // TRANSFERSTART
           _transfer(arg);
           compute?.invalidateRam();
-          break;
         default:
           break; // state commands live in the register file alone
       }
@@ -366,7 +346,6 @@ class PspGe {
           callbackRunner?.call(cpu, signalFunc, value, signalArg);
           compute?.invalidateRam();
         }
-        break;
     }
   }
 
@@ -555,25 +534,21 @@ extension PspGeDrawing on PspGe {
           _plot(v,
               pointSample: true, useGpu: useGpu, useGpuDepth: useGpuDepth);
         }
-        break;
       case 1: // lines
         for (var i = 0; i + 1 < vertices.length; i += 2) {
           _line(vertices[i], vertices[i + 1],
               useGpu: useGpu, useGpuDepth: useGpuDepth);
         }
-        break;
       case 2: // line strip
         for (var i = 0; i + 1 < vertices.length; i++) {
           _line(vertices[i], vertices[i + 1],
               useGpu: useGpu, useGpuDepth: useGpuDepth);
         }
-        break;
       case 3: // triangles
         for (var i = 0; i + 2 < vertices.length; i += 3) {
           _triangle(vertices[i], vertices[i + 1], vertices[i + 2],
               useGpu: useGpu, useGpuDepth: useGpuDepth);
         }
-        break;
       case 4: // triangle strip
         for (var i = 0; i + 2 < vertices.length; i++) {
           if (i.isEven) {
@@ -584,19 +559,16 @@ extension PspGeDrawing on PspGe {
                 useGpu: useGpu, useGpuDepth: useGpuDepth);
           }
         }
-        break;
       case 5: // triangle fan
         for (var i = 1; i + 1 < vertices.length; i++) {
           _triangle(vertices[0], vertices[i], vertices[i + 1],
               useGpu: useGpu, useGpuDepth: useGpuDepth);
         }
-        break;
       case 6: // sprites: pairs of opposite corners
         for (var i = 0; i + 1 < vertices.length; i += 2) {
           _sprite(vertices[i], vertices[i + 1],
               useGpu: useGpu, useGpuDepth: useGpuDepth);
         }
-        break;
     }
   }
 
@@ -1366,7 +1338,6 @@ extension PspGeRaster on PspGe {
           g *= tex[1];
           b *= tex[2];
           if (rgba) a *= tex[3];
-          break;
         case 1: // decal
           if (rgba) {
             r = r * (1 - tex[3]) + tex[0] * tex[3];
@@ -1377,25 +1348,21 @@ extension PspGeRaster on PspGe {
             g = tex[1];
             b = tex[2];
           }
-          break;
         case 2: // blend
           r = r * (1 - tex[0]) + er * tex[0];
           g = g * (1 - tex[1]) + eg * tex[1];
           b = b * (1 - tex[2]) + eb * tex[2];
           if (rgba) a *= tex[3];
-          break;
         case 3: // replace
           r = tex[0];
           g = tex[1];
           b = tex[2];
           if (rgba) a = tex[3];
-          break;
         case 4: // add
           r = math.min(1.0, r + tex[0]);
           g = math.min(1.0, g + tex[1]);
           b = math.min(1.0, b + tex[2]);
           if (rgba) a *= tex[3];
-          break;
       }
     }
     final x = v.x.floor(), y = v.y.floor();

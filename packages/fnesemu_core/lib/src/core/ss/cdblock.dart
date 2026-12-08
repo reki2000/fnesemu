@@ -385,24 +385,18 @@ class CdBlock {
     switch (addr.mask6) {
       case 0x08:
         hirq &= data;
-        break;
       case 0x0c:
         hirqMask = data;
-        break;
       case 0x18:
         _cmd[0] = data;
-        break;
       case 0x1c:
         _cmd[1] = data;
-        break;
       case 0x20:
         _cmd[2] = data;
-        break;
       case 0x24:
         _cmd[3] = data;
         _started = true;
         _runCommand();
-        break;
     }
   }
 
@@ -587,15 +581,12 @@ class CdBlock {
     switch (op) {
       case 0x00: // get status
         _report();
-        break;
       case 0x01: // get hardware info
         _respond(_status.shl8, 0x0201, 0x0000, 0x0400);
-        break;
       case 0x02: // get TOC
         _startTransfer(_toc());
         _respond(_status.shl8, 0xcc, 0, 0);
         _setIrq(_drdy);
-        break;
       case 0x03: // get session info
         final leadout = disc.isEmpty ? 0 : disc.totalSectors + 150;
         if (c[0].mask8 == 0) {
@@ -604,7 +595,6 @@ class CdBlock {
         } else {
           _respond(_status.shl8, 0, 0x0100, 0x0000);
         }
-        break;
       case 0x04: // initialize CD system
         _standardSpeed = c[0].bit4;
         if (c[0].bit0) {
@@ -615,50 +605,39 @@ class CdBlock {
         _fad = 150;
         _report();
         _setIrq(_esel | _ehst | _ecpy | _efls);
-        break;
       case 0x05: // open tray
         _status = _stOpen;
         _report();
-        break;
       case 0x06: // end data transfer
         final words = _xferActive ? _xferPos.shr1 : _lastXferWords;
         _xferActive = false;
         _lastXferWords = 0xffffff;
         _respond(_status.shl8 | words.shr16.mask8, words.mask16, 0, 0);
         _setIrq(_ehst);
-        break;
       case 0x10: // play disc
         _play(c);
-        break;
       case 0x11: // seek
         _seek(c);
-        break;
       case 0x20: // get subcode
         _subcode(c);
-        break;
       case 0x30: // set CD device connection
         _cdConn = c[2].shr8;
         _report();
         _setIrq(_esel);
-        break;
       case 0x31: // get CD device connection
         _respond(_status.shl8, 0, _cdConn.shl8, 0);
-        break;
       case 0x32: // get last buffer destination
         _respond(_status.shl8, 0, _lastDest.shl8, 0);
-        break;
       case 0x40: // set filter range
         final f = _filters[c[2].shr8 % 24];
         f.fad = c[0].mask8.shl16 | c[1];
         f.range = c[2].mask8.shl16 | c[3];
         _report();
         _setIrq(_esel);
-        break;
       case 0x41: // get filter range
         final f = _filters[c[2].shr8 % 24];
         _respond(_status.shl8 | f.fad.shr16.mask8, f.fad.mask16,
             (c[2] & 0xff00) | f.range.shr16.mask8, f.range.mask16);
-        break;
       case 0x42: // set filter subheader conditions
         final f = _filters[c[2].shr8 % 24];
         f.cn = c[0].mask8;
@@ -669,12 +648,10 @@ class CdBlock {
         f.ciVal = c[3].mask8;
         _report();
         _setIrq(_esel);
-        break;
       case 0x43: // get filter subheader conditions
         final f = _filters[c[2].shr8 % 24];
         _respond(_status.shl8 | f.cn, f.smMask.shl8 | f.ciMask,
             (c[2] & 0xff00) | f.fn, f.smVal.shl8 | f.ciVal);
-        break;
       case 0x44: // set filter mode
         final f = _filters[c[2].shr8 % 24];
         final mode = c[0].mask8;
@@ -685,44 +662,35 @@ class CdBlock {
         }
         _report();
         _setIrq(_esel);
-        break;
       case 0x45: // get filter mode
         final f = _filters[c[2].shr8 % 24];
         _respond(_status.shl8 | f.mode, 0, c[2] & 0xff00, 0);
-        break;
       case 0x46: // set filter connection
         final f = _filters[c[2].shr8 % 24];
         if (c[0].bit0) f.trueConn = c[1].shr8;
         if (c[0].bit1) f.falseConn = c[1].mask8;
         _report();
         _setIrq(_esel);
-        break;
       case 0x47: // get filter connection
         final f = _filters[c[2].shr8 % 24];
         _respond(_status.shl8, f.trueConn.shl8 | f.falseConn, 0, 0);
-        break;
       case 0x48: // reset selector
         _resetSelector(c[0].mask8, c[2].shr8);
         _report();
         _setIrq(_esel);
-        break;
       case 0x50: // get buffer size
         _respond(_status.shl8, _maxBlocks - _usedBlocks, 0x1800, _maxBlocks);
-        break;
       case 0x51: // get sector number
         final p = _partitions[c[2].shr8 % 24];
         _respond(_status.shl8, 0, 0, p.length);
-        break;
       case 0x52: // calculate actual size
         final blocks = _selectBlocks(c[1], c[2].shr8, c[3]);
         _actualSize = blocks.length * _getLength ~/ 2;
         _report();
         _setIrq(_esel);
-        break;
       case 0x53: // get actual size
         _respond(
             _status.shl8 | _actualSize.shr16.mask8, _actualSize.mask16, 0, 0);
-        break;
       case 0x54: // get sector info
         final p = _partitions[c[2].shr8 % 24];
         final i = c[1].mask8;
@@ -733,52 +701,40 @@ class CdBlock {
         } else {
           _respond(_stReject.shl8, 0, 0, 0);
         }
-        break;
       case 0x60: // set sector length
         const lengths = [2048, 2336, 2340, 2352];
         if (c[0].mask8 != 0xff) _getLength = lengths[c[0].mask2];
         _report();
         _setIrq(_esel);
-        break;
       case 0x61: // get sector data
       case 0x62: // delete sector data
       case 0x63: // get then delete sector data
         _getDeleteSectors(op, c);
-        break;
       case 0x67: // get copy error
         _respond(_status.shl8, 0, 0, 0);
-        break;
       case 0x70: // change directory
       case 0x71: // read directory
         _changeDir(c);
-        break;
       case 0x72: // get file system scope
         _respond(_status.shl8, _dirEntries.length - 2, 0x0100, 0x0002);
-        break;
       case 0x73: // get file info
         _fileInfo(c);
-        break;
       case 0x74: // read file
         _readFile(c);
-        break;
       case 0x75: // abort file
         _playing = false;
         _readingFile = false;
         _status = _stPause;
         _report();
         _setIrq(_efls);
-        break;
       case 0xe0: // authenticate device
         _report();
         _setIrq(_efls | _csct);
-        break;
       case 0xe1: // is device authenticated
         _respond(_status.shl8, disc.isEmpty ? 0 : 4, 0, 0);
-        break;
       case 0xe2: // get MPEG ROM
         _report();
         _setIrq(0x800 /* MPED */);
-        break;
       default:
         _log.warnc(() => "unsupported command ${op.x2}");
         _report();

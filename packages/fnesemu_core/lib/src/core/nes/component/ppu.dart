@@ -153,25 +153,21 @@ class Ppu {
         // t: ...GH.. ........ <- d: ......GH
         //    <used elsewhere> <- d: ABCDEF..
         tmpVramAddr = (tmpVramAddr & ~0x0c00) | val.mask2.shl10;
-        break;
 
       case 0x2001: // ppu control 2
         ctl2 = val;
         bus.mapper.ppuMask = val;
-        break;
 
       case 0x2002: // status
         break;
 
       case 0x2003: // sprite address
         objAddr = val;
-        break;
 
       case 0x2004: // sprite access
         objRam[objAddr] = val;
         objAddr++;
         objAddr &= 0xff;
-        break;
 
       case 0x2005: // scroll
         if (first) {
@@ -188,7 +184,6 @@ class Ppu {
               (tmpVramAddr & ~0x73e0) | val.shr3.shl5 | val.mask3.shl12;
           first = true;
         }
-        break;
 
       case 0x2006: // vram address
         if (first) {
@@ -205,7 +200,6 @@ class Ppu {
           bus.mapper.ppuAddressBus(vramAddr.mask14);
           first = true;
         }
-        break;
 
       case 0x2007: // vram access
         bus.mapper.fetchPhase = Mapper.fetchCpu;
@@ -214,7 +208,6 @@ class Ppu {
         bus.mapper.fetchPhase = Mapper.fetchBg;
         vramAddr = (vramAddr + (vramIncrement() ? 32 : 1)).mask15;
         bus.mapper.ppuAddressBus(vramAddr.mask14);
-        break;
 
       default:
         _log.warnc(() => "Unsupported ppu write at 0x${reg.x4}");

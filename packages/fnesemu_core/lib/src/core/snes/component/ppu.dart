@@ -500,23 +500,18 @@ class Ppu {
       case 0x2100: // INIDISP
         brightness = val.mask4;
         forcedBlank = val.bit7;
-        break;
       case 0x2101: // OBSEL
         objSizeSel = val.shr5.mask3;
         objGap = val.shr3.mask2;
         objBase = val.mask3;
-        break;
       case 0x2102:
         oamAddr = (oamAddr & 0x100) | val;
         _oamByte = oamAddr.shl1;
-        break;
       case 0x2103:
         oamAddr = oamAddr.mask8 | val.mask1.shl8;
         _oamByte = oamAddr.shl1;
-        break;
       case 0x2104:
         _oamWrite(val);
-        break;
       case 0x2105: // BGMODE
         bgMode = val.mask3;
         bg3Priority = val.bit3;
@@ -524,7 +519,6 @@ class Ppu {
         bgs[1].bigChar = val.bit5;
         bgs[2].bigChar = val.bit6;
         bgs[3].bigChar = val.bit7;
-        break;
       case 0x2107:
       case 0x2108:
       case 0x2109:
@@ -535,170 +529,128 @@ class Ppu {
           bg.wideX = val.bit0;
           bg.wideY = val.bit1;
         }
-        break;
       case 0x210b: // BG12NBA
         bgs[0].charBase = val.mask4.shl12;
         bgs[1].charBase = val.shr4.mask4.shl12;
-        break;
       case 0x210c: // BG34NBA
         bgs[2].charBase = val.mask4.shl12;
         bgs[3].charBase = val.shr4.mask4.shl12;
-        break;
       case 0x210d:
         _writeHofs(bgs[0], val);
         m7hofs = _writeM7(val);
-        break;
       case 0x210e:
         _writeVofs(bgs[0], val);
         m7vofs = _writeM7(val);
-        break;
       case 0x210f:
         _writeHofs(bgs[1], val);
-        break;
       case 0x2110:
         _writeVofs(bgs[1], val);
-        break;
       case 0x2111:
         _writeHofs(bgs[2], val);
-        break;
       case 0x2112:
         _writeVofs(bgs[2], val);
-        break;
       case 0x2113:
         _writeHofs(bgs[3], val);
-        break;
       case 0x2114:
         _writeVofs(bgs[3], val);
-        break;
       case 0x2115: // VMAIN
         vramIncHigh = val.bit7;
         vramIncAmount = const [1, 32, 128, 128][val.mask2];
-        break;
       case 0x2116: // VMADDL
         vramAddr = (vramAddr & 0x7f00) | val;
         _refreshVramReadBuf();
-        break;
       case 0x2117: // VMADDH
         vramAddr = vramAddr.mask8 | val.mask7.shl8;
         _refreshVramReadBuf();
-        break;
       case 0x2118: // VMDATAL
         _vramWrite(0, val);
-        break;
       case 0x2119: // VMDATAH
         _vramWrite(1, val);
-        break;
       case 0x2121: // CGADD
         cgramAddr = val;
         cgramLatchHigh = false;
-        break;
       case 0x2122: // CGDATA
         _cgramWrite(val);
-        break;
       case 0x211a: // M7SEL
         m7sel = val;
-        break;
       case 0x211b: // M7A (also the 16-bit MPY operand)
         m7a = _writeM7(val);
         _updateMpy();
-        break;
       case 0x211c: // M7B (also the 8-bit MPY operand)
         m7b = _writeM7(val);
         _m7bByte = val;
         _updateMpy();
-        break;
       case 0x211d: // M7C
         m7c = _writeM7(val);
-        break;
       case 0x211e: // M7D
         m7d = _writeM7(val);
-        break;
       case 0x211f: // M7X
         m7x = _writeM7(val);
-        break;
       case 0x2120: // M7Y
         m7y = _writeM7(val);
-        break;
       case 0x212c: // TM
         mainScreenEnable = val.mask5;
-        break;
       case 0x212d: // TS
         subScreenEnable = val.mask5;
-        break;
       case 0x2106: // MOSAIC
         mosaicSize = val.shr4.mask4;
         mosaicEnable = val.mask4;
-        break;
       case 0x2123: // W12SEL
         if (w12sel != val) {
           w12sel = val;
           windowLineReady = 0;
         }
-        break;
       case 0x2124: // W34SEL
         if (w34sel != val) {
           w34sel = val;
           windowLineReady = 0;
         }
-        break;
       case 0x2125: // WOBJSEL
         if (wobjsel != val) {
           wobjsel = val;
           windowLineReady = 0;
         }
-        break;
       case 0x2126: // WH0 (window1 left)
         if (w1Left != val) {
           w1Left = val;
           windowLineReady = 0;
         }
-        break;
       case 0x2127: // WH1 (window1 right)
         if (w1Right != val) {
           w1Right = val;
           windowLineReady = 0;
         }
-        break;
       case 0x2128: // WH2 (window2 left)
         if (w2Left != val) {
           w2Left = val;
           windowLineReady = 0;
         }
-        break;
       case 0x2129: // WH3 (window2 right)
         if (w2Right != val) {
           w2Right = val;
           windowLineReady = 0;
         }
-        break;
       case 0x212a: // WBGLOG
         if (wbglog != val) {
           wbglog = val;
           windowLineReady = 0;
         }
-        break;
       case 0x212b: // WOBJLOG
         if (wobjlog != val) {
           wobjlog = val;
           windowLineReady = 0;
         }
-        break;
       case 0x212e: // TMW
         tmw = val.mask5;
-        break;
       case 0x212f: // TSW
         tsw = val.mask5;
-        break;
       case 0x2130: // CGWSEL
         cgwsel = val;
-        break;
       case 0x2131: // CGADSUB
         cgadsub = val;
-        break;
       case 0x2133: // SETINI
         setini = val;
         resizeOutput();
-        break;
       case 0x2132: // COLDATA
         {
           final c = val.mask5;
@@ -706,7 +658,6 @@ class Ppu {
           if (val.bit6) fixedColorG = c;
           if (val.bit7) fixedColorB = c;
         }
-        break;
       default:
         break; // unmodeled write-only registers: ignored (reads are open
       // bus on real hardware; read() returns 0 as an approximation)

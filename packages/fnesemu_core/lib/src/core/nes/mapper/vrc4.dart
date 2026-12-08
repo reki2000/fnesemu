@@ -121,10 +121,8 @@ class MapperVrc4 extends Mapper {
 
       case 0x8000:
         _prgBank0[0] = data & _prgBankMask;
-        break;
       case 0xa000:
         _prgBankA000[0] = data & _prgBankMask;
-        break;
 
       case 0xb000:
       case 0xc000:
@@ -141,7 +139,6 @@ class MapperVrc4 extends Mapper {
           case 3:
             return _setChrHigh(bank + 1, data);
         }
-        break;
 
       case 0xf000:
         switch (reg) {
@@ -154,7 +151,6 @@ class MapperVrc4 extends Mapper {
           case 3:
             return _irq.acknowledge();
         }
-        break;
     }
   }
 

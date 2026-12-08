@@ -305,7 +305,6 @@ class Vdp {
           width = h32 ? 256 : 320;
           interlaceMode = value.shr1.mask2;
           resizeOutput();
-          break;
         case 0x17:
           if (!reg[0x17].bit7) {
             _dmaMode = _dmaModeM2V;
@@ -314,7 +313,6 @@ class Vdp {
           } else {
             _dmaMode = _dmaModeV2V;
           }
-          break;
         // case 0x0a:
         //   _log.debugc(() =>
         //       "vdp[0x0a]:${value.x2} ${bus.cpu.clocks} ${bus.cpu.pc.x6} vcounter:${vCounter.x4}"); // debug
@@ -340,19 +338,16 @@ class Vdp {
       case 0x01:
         ram = ramVram;
         ramSize = vram.length;
-        break;
       case 0x03:
       case 0x08:
         ram = ramCram;
         ramSize = 128;
         _addr &= 0x7f;
-        break;
       case 0x05:
       case 0x04:
         ram = ramVsram;
         ramSize = 80;
         _addr &= 0x7f;
-        break;
       // default:
       //   _log.debugc(() => "ignored access cd=${cd.x2} addr=${_addr.x4}");
     }

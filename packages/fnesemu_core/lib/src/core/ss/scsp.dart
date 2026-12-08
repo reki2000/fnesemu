@@ -454,17 +454,14 @@ class Scsp {
           s.egFrac = 0;
           s.egState = _Slot._decay1;
         }
-        break;
       case _Slot._decay1:
         final dl = r5.shr5.mask5.shl5;
         _decay(s, _effRate(r4.shr6.mask5, n));
         if (s.eg >= dl) {
           s.egState = _Slot._decay2;
         }
-        break;
       case _Slot._decay2:
         _decay(s, _effRate(r4.shr11.mask5, n));
-        break;
       default:
         _decay(s, _effRate(r5.mask5, n));
         if (s.eg >= 0x3ff) {
@@ -530,11 +527,9 @@ class Scsp {
           } else {
             smp = ramData.getUint16((sa + idx * 2) & 0x7fffe).rel16;
           }
-          break;
         case 1:
           s.lfsr = s.lfsr.shr1 ^ (-s.lfsr.mask1 & 0xb400);
           smp = s.lfsr.rel16;
-          break;
         default:
           smp = 0;
       }

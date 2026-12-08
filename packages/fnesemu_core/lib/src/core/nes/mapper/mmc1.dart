@@ -152,13 +152,11 @@ class MapperMMC1 extends Mapper {
           _setPrgBank();
 
           mirror(_mirrors[_shiftReg.mask2]);
-          break;
 
         case 0xa000:
           _chrReg[0] = _shiftReg;
           _setChrBank();
           _setOuterBank(_shiftReg);
-          break;
 
         case 0xc000:
           _chrReg[1] = _shiftReg;
@@ -166,7 +164,6 @@ class MapperMMC1 extends Mapper {
           if (_chrBank4k) {
             _setOuterBank(_shiftReg);
           }
-          break;
 
         case 0xe000:
           _ramEnabled = !_shiftReg.bit4;
@@ -176,15 +173,12 @@ class MapperMMC1 extends Mapper {
             case 1:
               _prgBank0 = _shiftReg & 0x0e;
               _setPrgBank();
-              break;
             case 2:
             case 3:
               _prgBank0 = _shiftReg.mask4;
               _setPrgBank();
-              break;
           }
 
-          break;
       }
       //_log.debugc(() => "${addr.x4} <= ${_shiftReg.x2} ${dump()}");
 
@@ -231,15 +225,12 @@ class MapperMMC1 extends Mapper {
       case 1:
         _prgBank[0] = _prgBank0 | a18;
         _prgBank[1] = (_prgBank0 + 1) | a18;
-        break;
       case 2:
         _prgBank[0] = 0 | a18;
         _prgBank[1] = _prgBank0 | a18;
-        break;
       case 3:
         _prgBank[0] = _prgBank0 | a18;
         _prgBank[1] = (prgRoms.length - 1).mask4 | a18;
-        break;
     }
 
     _prgBank[0] %= prgRoms.length;

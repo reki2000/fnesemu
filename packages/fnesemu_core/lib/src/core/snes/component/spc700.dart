@@ -179,7 +179,6 @@ class Spc700 {
     switch (r) {
       case 0x0:
         test = val;
-        break;
       case 0x1:
         {
           final wasEnabled = List<bool>.from(_timerEnabled);
@@ -201,24 +200,19 @@ class Spc700 {
           }
           control = val;
         }
-        break;
       case 0x2:
         dspAddr = val;
-        break;
       case 0x3:
         if (!dspAddr.bit7) dsp.write(dspAddr.mask7, val);
-        break;
       case 0x4:
       case 0x5:
       case 0x6:
       case 0x7:
         portOut[r - 4] = val;
-        break;
       case 0xa:
       case 0xb:
       case 0xc:
         timerTarget[r - 0xa] = val;
-        break;
       default:
         break; // $FD-FF (timer out) are read-only
     }
@@ -400,37 +394,29 @@ class Spc700 {
       case 0xef: // SLEEP
       case 0xff: // STOP
         pc = pc.dec.mask16; // stall: keep re-fetching the same opcode
-        break;
 
       // ---------------------------------------------------------- MOV A,*
       case 0xe8:
         a = _fetch8();
         _setNZ(a);
-        break;
       case 0xe4:
         a = read(_dp());
         _setNZ(a);
-        break;
       case 0xf4:
         a = read(_dpX());
         _setNZ(a);
-        break;
       case 0xe5:
         a = read(_abs());
         _setNZ(a);
-        break;
       case 0xf5:
         a = read(_absX());
         _setNZ(a);
-        break;
       case 0xf6:
         a = read(_absY());
         _setNZ(a);
-        break;
       case 0xe6:
         a = read(_indX());
         _setNZ(a);
-        break;
       case 0xbf:
         {
           final p = _indX();
@@ -438,99 +424,73 @@ class Spc700 {
           x = (x + 1).mask8;
           _setNZ(a);
         }
-        break;
       case 0xe7:
         a = read(_indDpX());
         _setNZ(a);
-        break;
       case 0xf7:
         a = read(_indDpY());
         _setNZ(a);
-        break;
 
       // ---------------------------------------------------------- MOV X,*/Y,*
       case 0xcd:
         x = _fetch8();
         _setNZ(x);
-        break;
       case 0xf8:
         x = read(_dp());
         _setNZ(x);
-        break;
       case 0xf9:
         x = read(_dpY());
         _setNZ(x);
-        break;
       case 0xe9:
         x = read(_abs());
         _setNZ(x);
-        break;
       case 0x8d:
         y = _fetch8();
         _setNZ(y);
-        break;
       case 0xeb:
         y = read(_dp());
         _setNZ(y);
-        break;
       case 0xfb:
         y = read(_dpX());
         _setNZ(y);
-        break;
       case 0xec:
         y = read(_abs());
         _setNZ(y);
-        break;
 
       // ---------------------------------------------------------- MOV *,A
       case 0xc4:
         write(_dp(), a);
-        break;
       case 0xd4:
         write(_dpX(), a);
-        break;
       case 0xc5:
         write(_abs(), a);
-        break;
       case 0xd5:
         write(_absX(), a);
-        break;
       case 0xd6:
         write(_absY(), a);
-        break;
       case 0xc6:
         write(_indX(), a);
-        break;
       case 0xaf:
         write(_indX(), a);
         x = (x + 1).mask8;
-        break;
       case 0xc7:
         write(_indDpX(), a);
-        break;
       case 0xd7:
         write(_indDpY(), a);
-        break;
 
       // ---------------------------------------------------------- MOV *,X/Y
       case 0xd8:
         write(_dp(), x);
-        break;
       case 0xd9:
         write(_dpY(), x);
-        break;
       case 0xc9:
         write(_abs(), x);
-        break;
       case 0xcb:
         write(_dp(), y);
-        break;
       case 0xdb:
         write(_dpX(), y);
-        break;
       case 0xcc:
         write(_abs(), y);
-        break;
 
       // ---------------------------------------------------------- MOV d,d / d,#i
       case 0xfa:
@@ -538,38 +498,30 @@ class Spc700 {
           final src = read(_dp());
           write(_dp(), src);
         }
-        break;
       case 0x8f:
         {
           final imm = _fetch8();
           write(_dp(), imm);
         }
-        break;
 
       // ---------------------------------------------------------- MOV reg,reg
       case 0x7d:
         a = x;
         _setNZ(a);
-        break;
       case 0xdd:
         a = y;
         _setNZ(a);
-        break;
       case 0x5d:
         x = a;
         _setNZ(x);
-        break;
       case 0xfd:
         y = a;
         _setNZ(y);
-        break;
       case 0x9d:
         x = sp;
         _setNZ(x);
-        break;
       case 0xbd:
         sp = x;
-        break;
 
       // ---------------------------------------------------------- 16-bit MOVW
       case 0xba:
@@ -581,84 +533,64 @@ class Spc700 {
           y = hi;
           _setNZ16(hi.shl8 | lo);
         }
-        break;
       case 0xda:
         {
           final p = _dp();
           write(p, a);
           write(_dpBase() + (p - _dpBase() + 1).mask8, y);
         }
-        break;
 
       // ---------------------------------------------------------- PUSH/POP
       case 0x2d:
         _push8(a);
         cycle += 2;
-        break;
       case 0x4d:
         _push8(x);
         cycle += 2;
-        break;
       case 0x6d:
         _push8(y);
         cycle += 2;
-        break;
       case 0x0d:
         _push8(psw);
         cycle += 2;
-        break;
       case 0xae:
         a = _pull8();
         cycle += 2;
-        break;
       case 0xce:
         x = _pull8();
         cycle += 2;
-        break;
       case 0xee:
         y = _pull8();
         cycle += 2;
-        break;
       case 0x8e:
         psw = _pull8();
         cycle += 2;
-        break;
 
       // ---------------------------------------------------------- ALU: OR
       case 0x08:
         _or(_fetch8());
-        break;
       case 0x04:
         _or(read(_dp()));
-        break;
       case 0x14:
         _or(read(_dpX()));
-        break;
       case 0x05:
         _or(read(_abs()));
-        break;
       case 0x15:
         _or(read(_absX()));
-        break;
       case 0x16:
         _or(read(_absY()));
-        break;
       case 0x06:
         _or(read(_indX()));
-        break;
       case 0x07:
         _or(read(_indDpX()));
-        break;
       case 0x17:
         _or(read(_indDpY()));
-        break;
       case 0x19:
         {
           final v = read(_indX()) | read(_indY());
           write(_indX(), v);
           _setNZ(v);
         }
-        break;
       case 0x09:
         {
           final src = read(_dp());
@@ -667,7 +599,6 @@ class Spc700 {
           write(dst, v);
           _setNZ(v);
         }
-        break;
       case 0x18:
         {
           final imm = _fetch8();
@@ -676,43 +607,32 @@ class Spc700 {
           write(p, v);
           _setNZ(v);
         }
-        break;
 
       // ---------------------------------------------------------- ALU: AND
       case 0x28:
         _and(_fetch8());
-        break;
       case 0x24:
         _and(read(_dp()));
-        break;
       case 0x34:
         _and(read(_dpX()));
-        break;
       case 0x25:
         _and(read(_abs()));
-        break;
       case 0x35:
         _and(read(_absX()));
-        break;
       case 0x36:
         _and(read(_absY()));
-        break;
       case 0x26:
         _and(read(_indX()));
-        break;
       case 0x27:
         _and(read(_indDpX()));
-        break;
       case 0x37:
         _and(read(_indDpY()));
-        break;
       case 0x39:
         {
           final v = read(_indX()) & read(_indY());
           write(_indX(), v);
           _setNZ(v);
         }
-        break;
       case 0x29:
         {
           final src = read(_dp());
@@ -721,7 +641,6 @@ class Spc700 {
           write(dst, v);
           _setNZ(v);
         }
-        break;
       case 0x38:
         {
           final imm = _fetch8();
@@ -730,43 +649,32 @@ class Spc700 {
           write(p, v);
           _setNZ(v);
         }
-        break;
 
       // ---------------------------------------------------------- ALU: EOR
       case 0x48:
         _eor(_fetch8());
-        break;
       case 0x44:
         _eor(read(_dp()));
-        break;
       case 0x54:
         _eor(read(_dpX()));
-        break;
       case 0x45:
         _eor(read(_abs()));
-        break;
       case 0x55:
         _eor(read(_absX()));
-        break;
       case 0x56:
         _eor(read(_absY()));
-        break;
       case 0x46:
         _eor(read(_indX()));
-        break;
       case 0x47:
         _eor(read(_indDpX()));
-        break;
       case 0x57:
         _eor(read(_indDpY()));
-        break;
       case 0x59:
         {
           final v = read(_indX()) ^ read(_indY());
           write(_indX(), v);
           _setNZ(v);
         }
-        break;
       case 0x49:
         {
           final src = read(_dp());
@@ -775,7 +683,6 @@ class Spc700 {
           write(dst, v);
           _setNZ(v);
         }
-        break;
       case 0x58:
         {
           final imm = _fetch8();
@@ -784,36 +691,26 @@ class Spc700 {
           write(p, v);
           _setNZ(v);
         }
-        break;
 
       // ---------------------------------------------------------- ALU: ADC
       case 0x88:
         _adc(_fetch8());
-        break;
       case 0x84:
         _adc(read(_dp()));
-        break;
       case 0x94:
         _adc(read(_dpX()));
-        break;
       case 0x85:
         _adc(read(_abs()));
-        break;
       case 0x95:
         _adc(read(_absX()));
-        break;
       case 0x96:
         _adc(read(_absY()));
-        break;
       case 0x86:
         _adc(read(_indX()));
-        break;
       case 0x87:
         _adc(read(_indDpX()));
-        break;
       case 0x97:
         _adc(read(_indDpY()));
-        break;
       case 0x99: // ADC (X),(Y): result goes to (X)
         {
           final d = _indX();
@@ -823,7 +720,6 @@ class Spc700 {
           write(d, a);
           a = vs;
         }
-        break;
       case 0x89:
         {
           final s = read(_dp());
@@ -834,7 +730,6 @@ class Spc700 {
           write(dst, a);
           a = vs;
         }
-        break;
       case 0x98:
         {
           final imm = _fetch8();
@@ -845,36 +740,26 @@ class Spc700 {
           write(p, a);
           a = vs;
         }
-        break;
 
       // ---------------------------------------------------------- ALU: SBC
       case 0xa8:
         _sbc(_fetch8());
-        break;
       case 0xa4:
         _sbc(read(_dp()));
-        break;
       case 0xb4:
         _sbc(read(_dpX()));
-        break;
       case 0xa5:
         _sbc(read(_abs()));
-        break;
       case 0xb5:
         _sbc(read(_absX()));
-        break;
       case 0xb6:
         _sbc(read(_absY()));
-        break;
       case 0xa6:
         _sbc(read(_indX()));
-        break;
       case 0xa7:
         _sbc(read(_indDpX()));
-        break;
       case 0xb7:
         _sbc(read(_indDpY()));
-        break;
       case 0xb9: // SBC (X),(Y): result goes to (X)
         {
           final d = _indX();
@@ -884,7 +769,6 @@ class Spc700 {
           write(d, a);
           a = vs;
         }
-        break;
       case 0xa9:
         {
           final s = read(_dp());
@@ -895,7 +779,6 @@ class Spc700 {
           write(dst, a);
           a = vs;
         }
-        break;
       case 0xb8:
         {
           final imm = _fetch8();
@@ -906,181 +789,140 @@ class Spc700 {
           write(p, a);
           a = vs;
         }
-        break;
 
       // ---------------------------------------------------------- CMP A
       case 0x68:
         _cmp(a, _fetch8());
-        break;
       case 0x64:
         _cmp(a, read(_dp()));
-        break;
       case 0x74:
         _cmp(a, read(_dpX()));
-        break;
       case 0x65:
         _cmp(a, read(_abs()));
-        break;
       case 0x75:
         _cmp(a, read(_absX()));
-        break;
       case 0x76:
         _cmp(a, read(_absY()));
-        break;
       case 0x66:
         _cmp(a, read(_indX()));
-        break;
       case 0x67:
         _cmp(a, read(_indDpX()));
-        break;
       case 0x77:
         _cmp(a, read(_indDpY()));
-        break;
       case 0x79:
         _cmp(read(_indX()), read(_indY()));
-        break;
       case 0x69:
         {
           final s = read(_dp());
           _cmp(read(_dp()), s);
         }
-        break;
       case 0x78:
         {
           final imm = _fetch8();
           _cmp(read(_dp()), imm);
         }
-        break;
       case 0xc8:
         _cmp(x, _fetch8());
-        break;
       case 0x3e:
         _cmp(x, read(_dp()));
-        break;
       case 0x1e:
         _cmp(x, read(_abs()));
-        break;
       case 0xad:
         _cmp(y, _fetch8());
-        break;
       case 0x7e:
         _cmp(y, read(_dp()));
-        break;
       case 0x5e:
         _cmp(y, read(_abs()));
-        break;
 
       // ---------------------------------------------------------- shifts (A)
       case 0x1c:
         a = _asl(a);
-        break;
       case 0x0b:
         {
           final p = _dp();
           write(p, _asl(read(p)));
         }
-        break;
       case 0x1b:
         {
           final p = _dpX();
           write(p, _asl(read(p)));
         }
-        break;
       case 0x0c:
         {
           final p = _abs();
           write(p, _asl(read(p)));
         }
-        break;
       case 0x5c:
         a = _lsr(a);
-        break;
       case 0x4b:
         {
           final p = _dp();
           write(p, _lsr(read(p)));
         }
-        break;
       case 0x5b:
         {
           final p = _dpX();
           write(p, _lsr(read(p)));
         }
-        break;
       case 0x4c:
         {
           final p = _abs();
           write(p, _lsr(read(p)));
         }
-        break;
       case 0x3c:
         a = _rol(a);
-        break;
       case 0x2b:
         {
           final p = _dp();
           write(p, _rol(read(p)));
         }
-        break;
       case 0x3b:
         {
           final p = _dpX();
           write(p, _rol(read(p)));
         }
-        break;
       case 0x2c:
         {
           final p = _abs();
           write(p, _rol(read(p)));
         }
-        break;
       case 0x7c:
         a = _ror(a);
-        break;
       case 0x6b:
         {
           final p = _dp();
           write(p, _ror(read(p)));
         }
-        break;
       case 0x7b:
         {
           final p = _dpX();
           write(p, _ror(read(p)));
         }
-        break;
       case 0x6c:
         {
           final p = _abs();
           write(p, _ror(read(p)));
         }
-        break;
 
       // ---------------------------------------------------------- INC/DEC
       case 0xbc:
         a = (a + 1).mask8;
         _setNZ(a);
-        break;
       case 0x9c:
         a = (a - 1).mask8;
         _setNZ(a);
-        break;
       case 0x3d:
         x = (x + 1).mask8;
         _setNZ(x);
-        break;
       case 0x1d:
         x = (x - 1).mask8;
         _setNZ(x);
-        break;
       case 0xfc:
         y = (y + 1).mask8;
         _setNZ(y);
-        break;
       case 0xdc:
         y = (y - 1).mask8;
         _setNZ(y);
-        break;
       case 0xab:
         {
           final p = _dp();
@@ -1088,7 +930,6 @@ class Spc700 {
           write(p, v);
           _setNZ(v);
         }
-        break;
       case 0xbb:
         {
           final p = _dpX();
@@ -1096,7 +937,6 @@ class Spc700 {
           write(p, v);
           _setNZ(v);
         }
-        break;
       case 0xac:
         {
           final p = _abs();
@@ -1104,7 +944,6 @@ class Spc700 {
           write(p, v);
           _setNZ(v);
         }
-        break;
       case 0x8b:
         {
           final p = _dp();
@@ -1112,7 +951,6 @@ class Spc700 {
           write(p, v);
           _setNZ(v);
         }
-        break;
       case 0x9b:
         {
           final p = _dpX();
@@ -1120,7 +958,6 @@ class Spc700 {
           write(p, v);
           _setNZ(v);
         }
-        break;
       case 0x8c:
         {
           final p = _abs();
@@ -1128,7 +965,6 @@ class Spc700 {
           write(p, v);
           _setNZ(v);
         }
-        break;
 
       // ---------------------------------------------------------- 16-bit INCW/DECW/ADDW/SUBW/CMPW
       case 0x3a:
@@ -1140,7 +976,6 @@ class Spc700 {
           write(hiAddr, v.shr8);
           _setNZ16(v);
         }
-        break;
       case 0x1a:
         {
           final p = _dp();
@@ -1150,7 +985,6 @@ class Spc700 {
           write(hiAddr, v.shr8);
           _setNZ16(v);
         }
-        break;
       case 0x7a:
         {
           final p = _dp();
@@ -1165,7 +999,6 @@ class Spc700 {
           y = r.shr8.mask8;
           _setNZ16(r.mask16);
         }
-        break;
       case 0x9a:
         {
           final p = _dp();
@@ -1181,7 +1014,6 @@ class Spc700 {
           y = r.shr8.mask8;
           _setNZ16(r.mask16);
         }
-        break;
       case 0x5a:
         {
           final p = _dp();
@@ -1192,7 +1024,6 @@ class Spc700 {
           _setFlag(Flags.c, ya >= operand);
           _setNZ16(r);
         }
-        break;
 
       // ---------------------------------------------------------- MUL/DIV
       case 0xcf:
@@ -1202,7 +1033,6 @@ class Spc700 {
           a = r.mask8;
           _setNZ(y);
         }
-        break;
       case 0x9e:
         {
           // the hardware divides by repeated shifts; a quotient that does
@@ -1220,7 +1050,6 @@ class Spc700 {
           }
           _setNZ(a);
         }
-        break;
 
       // ---------------------------------------------------------- DAA/DAS
       case 0xdf:
@@ -1234,7 +1063,6 @@ class Spc700 {
           }
           _setNZ(a);
         }
-        break;
       case 0xbe:
         {
           if (!psw.bit0 || a > 0x99) {
@@ -1246,40 +1074,30 @@ class Spc700 {
           }
           _setNZ(a);
         }
-        break;
 
       // ---------------------------------------------------------- XCN
       case 0x9f:
         a = (a.shr4 | a.shl4).mask8;
         _setNZ(a);
-        break;
 
       // ---------------------------------------------------------- flags
       case 0x60:
         _setFlag(Flags.c, false);
-        break;
       case 0x80:
         _setFlag(Flags.c, true);
-        break;
       case 0xed:
         _setFlag(Flags.c, _carry == 0);
-        break;
       case 0x20:
         _setFlag(Flags.p, false);
-        break;
       case 0x40:
         _setFlag(Flags.p, true);
-        break;
       case 0xa0:
         _setFlag(Flags.i, true);
-        break;
       case 0xc0:
         _setFlag(Flags.i, false);
-        break;
       case 0xe0:
         _setFlag(Flags.v, false);
         _setFlag(Flags.h, false);
-        break;
 
       // ---------------------------------------------------------- bit ops
       case 0x02:
@@ -1295,7 +1113,6 @@ class Spc700 {
           final p = _dp();
           write(p, read(p) | (1 << bit));
         }
-        break;
       case 0x12:
       case 0x32:
       case 0x52:
@@ -1309,7 +1126,6 @@ class Spc700 {
           final p = _dp();
           write(p, read(p) & ~(1 << bit));
         }
-        break;
       case 0x03:
       case 0x23:
       case 0x43:
@@ -1323,7 +1139,6 @@ class Spc700 {
           final p = _dp();
           _branch(read(p).bit(bit));
         }
-        break;
       case 0x13:
       case 0x33:
       case 0x53:
@@ -1337,7 +1152,6 @@ class Spc700 {
           final p = _dp();
           _branch(!read(p).bit(bit));
         }
-        break;
       case 0x0e: // TSET1
         {
           final p = _abs();
@@ -1345,7 +1159,6 @@ class Spc700 {
           _setNZ((a - v).mask8);
           write(p, v | a);
         }
-        break;
       case 0x4e: // TCLR1
         {
           final p = _abs();
@@ -1353,13 +1166,11 @@ class Spc700 {
           _setNZ((a - v).mask8);
           write(p, v & ~a);
         }
-        break;
       case 0xaa: // MOV1 C,m.b
         {
           final (addr, bit) = _memBit();
           _setFlag(Flags.c, read(addr).bit(bit));
         }
-        break;
       case 0xca: // MOV1 m.b,C
         {
           final (addr, bit) = _memBit();
@@ -1367,86 +1178,68 @@ class Spc700 {
               _carry != 0 ? read(addr) | (1 << bit) : read(addr) & ~(1 << bit);
           write(addr, v);
         }
-        break;
       case 0x0a: // OR1 C,m.b
         {
           final (addr, bit) = _memBit();
           _setFlag(Flags.c, _carry != 0 || read(addr).bit(bit));
         }
-        break;
       case 0x2a: // OR1 C,/m.b
         {
           final (addr, bit) = _memBit();
           _setFlag(Flags.c, _carry != 0 || !read(addr).bit(bit));
         }
-        break;
       case 0x4a: // AND1 C,m.b
         {
           final (addr, bit) = _memBit();
           _setFlag(Flags.c, _carry != 0 && read(addr).bit(bit));
         }
-        break;
       case 0x6a: // AND1 C,/m.b
         {
           final (addr, bit) = _memBit();
           _setFlag(Flags.c, _carry != 0 && !read(addr).bit(bit));
         }
-        break;
       case 0x8a: // EOR1 C,m.b
         {
           final (addr, bit) = _memBit();
           _setFlag(Flags.c, (_carry != 0) != read(addr).bit(bit));
         }
-        break;
       case 0xea: // NOT1 m.b
         {
           final (addr, bit) = _memBit();
           write(addr, read(addr) ^ (1 << bit));
         }
-        break;
 
       // ---------------------------------------------------------- branches
       case 0x2f:
         _branch(true);
-        break;
       case 0xf0:
         _branch(psw.bit1);
-        break;
       case 0xd0:
         _branch(!psw.bit1);
-        break;
       case 0xb0:
         _branch(psw.bit0);
-        break;
       case 0x90:
         _branch(!psw.bit0);
-        break;
       case 0x70:
         _branch(psw.bit6);
-        break;
       case 0x50:
         _branch(!psw.bit6);
-        break;
       case 0x30:
         _branch(psw.bit7);
-        break;
       case 0x10:
         _branch(!psw.bit7);
-        break;
       case 0x2e: // CBNE d,r
         {
           final p = _dp();
           final v = read(p);
           _branch(a != v);
         }
-        break;
       case 0xde: // CBNE d+X,r
         {
           final p = _dpX();
           final v = read(p);
           _branch(a != v);
         }
-        break;
       case 0x6e: // DBNZ d,r
         {
           final p = _dp();
@@ -1454,22 +1247,18 @@ class Spc700 {
           write(p, v);
           _branch(v != 0);
         }
-        break;
       case 0xfe: // DBNZ Y,r
         y = (y - 1).mask8;
         _branch(y != 0);
-        break;
 
       // ---------------------------------------------------------- jumps/calls
       case 0x5f:
         pc = _abs();
-        break;
       case 0x1f:
         {
           final p = (_abs() + x).mask16;
           pc = read(p) | read((p + 1).mask16).shl8;
         }
-        break;
       case 0x3f:
         {
           final target = _abs();
@@ -1478,7 +1267,6 @@ class Spc700 {
           pc = target;
           cycle += 3;
         }
-        break;
       case 0x4f: // PCALL u
         {
           final u = _fetch8();
@@ -1487,7 +1275,6 @@ class Spc700 {
           pc = 0xff00 | u;
           cycle += 2;
         }
-        break;
       case 0x6f: // RET
         {
           final lo = _pull8();
@@ -1495,7 +1282,6 @@ class Spc700 {
           pc = lo | hi.shl8;
           cycle += 3;
         }
-        break;
       case 0x7f: // RET1
         {
           psw = _pull8();
@@ -1504,7 +1290,6 @@ class Spc700 {
           pc = lo | hi.shl8;
           cycle += 3;
         }
-        break;
       case 0x0f: // BRK
         {
           _push8(pc.shr8);
@@ -1515,7 +1300,6 @@ class Spc700 {
           pc = read(0xffde) | read(0xffdf).shl8;
           cycle += 6;
         }
-        break;
 
       default:
         if (op.mask4 == 0x01) {

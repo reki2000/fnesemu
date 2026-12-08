@@ -47,19 +47,14 @@ class Dma {
     switch (within) {
       case 0:
         _src[ch] = _src[ch].setL16(data);
-        break;
       case 2:
         _src[ch] = _src[ch].setH16(data);
-        break;
       case 4:
         _dst[ch] = _dst[ch].setL16(data);
-        break;
       case 6:
         _dst[ch] = _dst[ch].setH16(data);
-        break;
       case 8:
         _count[ch] = data;
-        break;
       case 10:
         final wasEnabled = _control[ch].bit15;
         _control[ch] = data;
@@ -67,7 +62,6 @@ class Dma {
           _latch(ch);
           if (_timing(ch) == _timingImmediate) _transfer(ch);
         }
-        break;
     }
   }
 
