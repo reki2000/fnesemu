@@ -611,13 +611,27 @@ class Dc extends Core {
     computeSink = null;
   }
 
+  ComputeSink? _computeSink;
+
+  /// Makes the program before the BIOS and the media load, so that its
+  /// compilation does not stop the first frames.
+  @override
+  void prepareComputeSink(ComputeSink? sink) => computeSink = sink;
+
   /// Shades the tiles of the renderer on [sink], or on the CPU when null or
-  /// when the program cannot be made.
+  /// when the program cannot be made. The program of the same sink is kept.
   @override
   set computeSink(ComputeSink? sink) {
-    final render = bus.gpu.render..settleTiles();
+    final render = bus.gpu.render;
+    if (sink != null &&
+        identical(sink, _computeSink) &&
+        render.compute != null) {
+      return;
+    }
+    render.settleTiles();
     render.compute?.dispose();
     render.compute = null;
+    _computeSink = sink;
     if (sink == null) return;
     try {
       render.compute = DcCompute(sink, render.memory);

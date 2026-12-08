@@ -114,6 +114,18 @@ typedef struct ReadRequest {
   int status, done;
 } ReadRequest;
 
+// Immutable pipelines and their explicit layout, retained until eviction or
+// close. Program buffers and readback state are never shared by cache hits.
+typedef struct PipelineSet {
+  struct PipelineSet *next;
+  char *wgsl, *names[MPC_MAX_ENTRIES];
+  uint32_t entryCount, bindingCount, paramStride, maxDispatches;
+  uint32_t kinds[MPC_MAX_BINDINGS];
+  uint64_t sizes[MPC_MAX_BINDINGS];
+  WGPUBindGroupLayout layout;
+  WGPUComputePipeline pipes[MPC_MAX_ENTRIES];
+} PipelineSet;
+
 typedef struct MpcDevice {
   WGPUInstance instance;
   WGPUAdapter adapter;
@@ -134,6 +146,8 @@ typedef struct MpcDevice {
   ReadRequest *request;
   Block *cache;
   int cached;
+  PipelineSet *pipelines;
+  uint32_t pipelineSets, pipelineCompilations;
 } MpcDevice;
 
 struct MpcProgram {
@@ -690,6 +704,70 @@ EXPORT MpcDevice *mpc_device_open(const char *name, uint32_t backends,
   return d;
 }
 
+static void release_pipelines(PipelineSet *set) {
+  for (uint32_t i = 0; i < set->entryCount; i++) {
+    free(set->names[i]);
+    if (set->pipes[i]) wgpuComputePipelineRelease(set->pipes[i]);
+  }
+  if (set->layout) wgpuBindGroupLayoutRelease(set->layout);
+  free(set->wgsl);
+  free(set);
+}
+
+static PipelineSet *find_pipelines(MpcDevice *d, const char *wgsl,
+    const char *const *entries, uint32_t entryCount, const uint32_t *kinds,
+    const uint64_t *sizes, uint32_t bindingCount, uint32_t paramStride,
+    uint32_t maxDispatches) {
+  for (PipelineSet *set = d->pipelines; set; set = set->next) {
+    if (set->entryCount != entryCount || set->bindingCount != bindingCount ||
+        set->paramStride != paramStride ||
+        set->maxDispatches != maxDispatches ||
+        strcmp(set->wgsl, wgsl) ||
+        memcmp(set->kinds, kinds, bindingCount * sizeof *kinds) ||
+        memcmp(set->sizes, sizes, bindingCount * sizeof *sizes)) continue;
+    uint32_t i = 0;
+    while (i < entryCount && !strcmp(set->names[i], entries[i])) i++;
+    if (i == entryCount) return set;
+  }
+  return NULL;
+}
+
+static void keep_pipelines(MpcProgram *p, const char *wgsl,
+    const uint32_t *kinds, const uint64_t *sizes, WGPUBindGroupLayout layout) {
+  PipelineSet *set = calloc(1, sizeof *set);
+  if (!set) return;
+  set->entryCount = p->entryCount;
+  set->wgsl = strdup(wgsl);
+  if (!set->wgsl) { release_pipelines(set); return; }
+  for (uint32_t i = 0; i < p->entryCount; i++) {
+    set->names[i] = strdup(p->names[i]);
+    if (!set->names[i]) { release_pipelines(set); return; }
+    set->pipes[i] = p->pipes[i];
+    wgpuComputePipelineAddRef(set->pipes[i]);
+  }
+  set->bindingCount = p->bindingCount;
+  set->paramStride = p->paramStride;
+  set->maxDispatches = p->maxDispatches;
+  memcpy(set->kinds, kinds, p->bindingCount * sizeof *kinds);
+  memcpy(set->sizes, sizes, p->bindingCount * sizeof *sizes);
+  set->layout = layout;
+  wgpuBindGroupLayoutAddRef(layout);
+  MpcDevice *d = p->d;
+  set->next = d->pipelines;
+  d->pipelines = set;
+  if (++d->pipelineSets > 8) {
+    PipelineSet **last = &d->pipelines;
+    while ((*last)->next) last = &(*last)->next;
+    release_pipelines(*last);
+    *last = NULL;
+    d->pipelineSets--;
+  }
+}
+
+EXPORT uint32_t mpc_pipeline_compilations(MpcDevice *d) {
+  return d->pipelineCompilations;
+}
+
 // Creates a program of the [entryCount] entry points [entries] of [wgsl],
 // with [bindingCount] buffers of [sizes] bytes at bindings 0, 1, ... of group
 // 0, of the MPC_* [kinds]. A MPC_PARAMS binding is a block of [paramStride]
@@ -720,11 +798,14 @@ EXPORT MpcProgram *mpc_program_create(MpcDevice *d, const char *wgsl,
   p->paramStride = paramStride;
   p->maxDispatches = maxDispatches;
 
+  PipelineSet *cached = find_pipelines(d, wgsl, entries, entryCount, kinds,
+      sizes, bindingCount, paramStride, maxDispatches);
   WGPUShaderSourceWGSL src = WGPU_SHADER_SOURCE_WGSL_INIT;
   src.code = sv(wgsl);
   WGPUShaderModuleDescriptor sd = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
   sd.nextInChain = &src.chain;
-  WGPUShaderModule module = wgpuDeviceCreateShaderModule(d->device, &sd);
+  WGPUShaderModule module = cached ? NULL :
+      wgpuDeviceCreateShaderModule(d->device, &sd);
 
   WGPUBindGroupLayoutEntry le[MPC_MAX_BINDINGS];
   WGPUBindGroupEntry ge[MPC_MAX_BINDINGS];
@@ -761,28 +842,35 @@ EXPORT MpcProgram *mpc_program_create(MpcDevice *d, const char *wgsl,
   WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
   ld.entryCount = bindingCount;
   ld.entries = le;
-  WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(d->device, &ld);
+  WGPUBindGroupLayout layout = cached ? cached->layout :
+      wgpuDeviceCreateBindGroupLayout(d->device, &ld);
+  if (cached) wgpuBindGroupLayoutAddRef(layout);
   WGPUPipelineLayoutDescriptor pd = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
   pd.bindGroupLayoutCount = 1;
   pd.bindGroupLayouts = &layout;
   WGPUPipelineLayout pipelineLayout =
-      wgpuDeviceCreatePipelineLayout(d->device, &pd);
+      cached ? NULL : wgpuDeviceCreatePipelineLayout(d->device, &pd);
   for (uint32_t i = 0; i < entryCount; i++) {
     p->names[i] = strdup(entries[i]);
     WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
     cd.layout = pipelineLayout;
     cd.compute.module = module;
     cd.compute.entryPoint = sv(entries[i]);
-    p->pipes[i] = wgpuDeviceCreateComputePipeline(d->device, &cd);
+    if (cached) {
+      p->pipes[i] = cached->pipes[i];
+      wgpuComputePipelineAddRef(p->pipes[i]);
+    } else {
+      p->pipes[i] = wgpuDeviceCreateComputePipeline(d->device, &cd);
+      d->pipelineCompilations++;
+    }
   }
   WGPUBindGroupDescriptor gd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
   gd.layout = layout;
   gd.entryCount = bindingCount;
   gd.entries = ge;
   p->group = wgpuDeviceCreateBindGroup(d->device, &gd);
-  wgpuPipelineLayoutRelease(pipelineLayout);
-  wgpuBindGroupLayoutRelease(layout);
-  wgpuShaderModuleRelease(module);
+  if (pipelineLayout) wgpuPipelineLayoutRelease(pipelineLayout);
+  if (module) wgpuShaderModuleRelease(module);
   if (d->profile) {
     WGPUQuerySetDescriptor qd = WGPU_QUERY_SET_DESCRIPTOR_INIT;
     qd.type = WGPUQueryType_Timestamp;
@@ -795,6 +883,8 @@ EXPORT MpcProgram *mpc_program_create(MpcDevice *d, const char *wgsl,
                             WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
   }
   poll_device(d, 1, NULL, NULL, NULL);
+  if (!cached && !has_error(d)) keep_pipelines(p, wgsl, kinds, sizes, layout);
+  wgpuBindGroupLayoutRelease(layout);
   if (has_error(d)) {
     // the program stays allocated: its objects may be referenced by wgpu
     return NULL;
@@ -1183,6 +1273,11 @@ EXPORT void mpc_device_close(MpcDevice *d) {
     free(b);
   }
 
+  while (d->pipelines) {
+    PipelineSet *set = d->pipelines;
+    d->pipelines = set->next;
+    release_pipelines(set);
+  }
   if (d->queue) wgpuQueueRelease(d->queue);
   if (d->device) wgpuDeviceRelease(d->device);
   if (d->adapter) wgpuAdapterRelease(d->adapter);

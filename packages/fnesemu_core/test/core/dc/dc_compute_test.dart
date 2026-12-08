@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:fnesemu_core/app_api.dart';
 import 'package:fnesemu_core/src/core/dc/bus.dart';
+import 'package:fnesemu_core/src/core/dc/dc.dart';
 import 'package:fnesemu_core/src/core/dc/dc_compute.dart';
 import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
@@ -17,7 +18,9 @@ class _Program implements ComputeProgram {
   final List<ComputeBinding> bindings;
   final bool waits;
   final buffers = <int, Uint32List>{};
-  var runs = 0;
+  var runs = 0, reads = 0, prefetches = 0;
+  bool disposed = false;
+  final writes = <(int, int)>[];
 
   /// the results of the last prefetch on a sink that does not wait
   Completer<void>? arriving;
@@ -28,6 +31,7 @@ class _Program implements ComputeProgram {
   @override
   void write(int binding, int byteOffset, Uint32List words,
       [int start = 0, int? end]) {
+    writes.add((binding, (end ?? words.length) - start));
     _buffer(binding).setRange(byteOffset ~/ 4,
         byteOffset ~/ 4 + (end ?? words.length) - start, words, start);
   }
@@ -41,6 +45,7 @@ class _Program implements ComputeProgram {
 
   @override
   void prefetch(int binding, int byteOffset, int bytes) {
+    prefetches++;
     if (!waits) arriving = Completer();
   }
 
@@ -50,12 +55,13 @@ class _Program implements ComputeProgram {
 
   @override
   void read(int binding, int byteOffset, Uint32List target) {
+    reads++;
     if (fetching != null) throw StateError('read before the results came');
     target.setRange(0, target.length, _buffer(binding), byteOffset ~/ 4);
   }
 
   @override
-  void dispose() {}
+  void dispose() => disposed = true;
 }
 
 class _Sink implements ComputeSink {
@@ -64,6 +70,7 @@ class _Sink implements ComputeSink {
   @override
   final bool waits;
   _Program? made;
+  int creations = 0;
 
   @override
   String get name => 'test GPU';
@@ -71,8 +78,10 @@ class _Sink implements ComputeSink {
   @override
   ComputeProgram program(
           String wgsl, List<String> entryPoints, List<ComputeBinding> bindings,
-          {required int paramStride, required int maxDispatches}) =>
-      made = _Program(bindings, waits: waits);
+          {required int paramStride, required int maxDispatches}) {
+    creations++;
+    return made = _Program(bindings, waits: waits);
+  }
 }
 
 void main() {
@@ -131,6 +140,45 @@ void main() {
     bus.write32(reg + 0x80, 0);
     sink = _Sink();
     bus.gpu.render.compute = DcCompute(sink, bus.gpu.render.memory);
+  });
+
+  test('empty renders clear entry errors without any GPU traffic', () {
+    final compute = bus.gpu.render.compute!;
+    compute.frame.entryCount = 2;
+    compute.output[0] = 7;
+    compute.output[1] = 9;
+    compute.submit();
+    compute.finish();
+    final program = sink.made!;
+    expect(compute.output.take(2), [0, 0]);
+    expect(program.writes, isEmpty);
+    expect(program.runs, 0);
+    expect(program.reads, 0);
+    expect(program.prefetches, 0);
+    expect(compute.fetching, isNull);
+    // Skipping the empty render must not mark VRAM as already uploaded.
+    render();
+    expect(program.writes.where((w) => w.$1 == 0).single.$2, 8 << 18);
+    expect(program.runs, 1);
+  });
+
+  test('reattaching the same sink keeps its program across resets', () {
+    final core = Dc(jit: false);
+    addTearDown(core.dispose);
+    final first = _Sink(), second = _Sink();
+    core.prepareComputeSink(first);
+    final compute = core.bus.gpu.render.compute;
+    core.computeSink = first;
+    core.reset();
+    core.computeSink = first;
+    expect(first.creations, 1);
+    expect(core.bus.gpu.render.compute, same(compute));
+    expect(first.made!.disposed, isFalse);
+    core.computeSink = second;
+    expect(first.made!.disposed, isTrue);
+    expect(second.creations, 1);
+    core.computeSink = null;
+    expect(second.made!.disposed, isTrue);
   });
 
   test('the tiles of a render wait until the CPU reads them', () {

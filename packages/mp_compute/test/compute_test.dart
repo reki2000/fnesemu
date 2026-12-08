@@ -24,6 +24,30 @@ void main() {
   String? reason;
   final device = ComputeDevice.open(onError: (r) => reason = r);
 
+  test('identical programs reuse pipelines with independent zeroed buffers', () {
+    final source = '$_wgsl\n// pipeline reuse test';
+    ComputeProgram make([int bytes = 1024]) => device!.program(
+      source, ['add', 'twice'], [
+        ComputeBinding(ComputeBindingKind.storage, bytes),
+        const ComputeBinding(ComputeBindingKind.readOnlyStorage, 1024),
+        const ComputeBinding(ComputeBindingKind.params, 16),
+      ], maxDispatches: 4);
+    final before = device!.pipelineCompilations;
+    final first = make();
+    expect(device.pipelineCompilations, before + 2);
+    first.write(0, 0, Uint32List.fromList([7]));
+    first.dispose();
+    final second = make();
+    expect(device.pipelineCompilations, before + 2);
+    final words = Uint32List(1);
+    second.read(0, 0, words);
+    expect(words.single, 0);
+    second.dispose();
+    final different = make(2048);
+    expect(device.pipelineCompilations, before + 4);
+    different.dispose();
+  }, skip: device == null ? 'no compute device: $reason' : false);
+
   test('runs dispatches in order with their own parameters', () {
     final program = device!.program(
       _wgsl,
