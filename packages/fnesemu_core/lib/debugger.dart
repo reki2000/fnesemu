@@ -166,13 +166,6 @@ class Debugger {
     pushStream();
   }
 
-  void selectNextCpu() {
-    final cpus = _core.cpuInfos;
-    if (cpus.isEmpty) return;
-    final index = cpus.indexWhere((cpu) => cpu.no == _targetCpuNo);
-    selectCpu(cpus[(index + 1) % cpus.length].no);
-  }
-
   void setMemoryAddress(int address) {
     if (_core.cpuInfos.isEmpty) return;
     _memAddress = address & ((1 << cpuInfo(_targetCpuNo).pcBitWidth) - 1);
@@ -209,23 +202,11 @@ class Debugger {
     pushStream();
   }
 
-  void toggleDisasm() => setDisasmVisible(!_showDisasm);
-  void toggleMem() => setMemoryVisible(!_showMem);
-  void toggleVdc() => setVideoVisible(!_showVdc);
   void startTrace() => setLogEnabled(true);
   String traceText() {
     _tracer?.finish();
     pushStream();
     return _log.join("\n");
-  }
-
-  void toggleLog() => setLogEnabled(!_logging);
-
-  void clearLog() {
-    _traceLimitReached = false;
-    _log.clear();
-    _restartTrace();
-    pushStream();
   }
 
   void selectView(DebugView view) {

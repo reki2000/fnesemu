@@ -109,7 +109,6 @@ class Ppu {
 
   // ppu control 1
   bool nmiOnVBlank() => ctl1.bit7;
-  bool ppuMasterSlave() => ctl1.bit6;
   bool objSize16() => ctl1.bit5;
   bool bgTable() => ctl1.bit4;
   bool objTable() => ctl1.bit3;
@@ -117,9 +116,6 @@ class Ppu {
   int baseNameAddr() => ctl1.mask2;
 
   // ppu control 2
-  bool strongRed() => ctl2.bit7;
-  bool strongGreen() => ctl2.bit6;
-  bool strongBlue() => ctl2.bit5;
   bool showSprite() => ctl2.bit4;
   bool showBg() => ctl2.bit3;
   bool clipLeftEdgeSprite() => !ctl2.bit2;

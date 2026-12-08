@@ -105,7 +105,6 @@ class DcAica {
   bool get systemInterrupt => _mcEnable & _mcPending != 0;
   int get armInterruptLevel => _armInterruptLevel;
   int get memoryInhibit => _memoryControl & 15;
-  bool get readProtected => _readProtected;
 
   void _captureArmInterrupt() {
     if (_armInterruptLevel != 0 || _armRearm) return;

@@ -117,10 +117,6 @@ class Cx4 {
     _r.fillRange(0, 16, 0);
   }
 
-  /// true if [page] ($6000-$7FFF in banks $00-$3F/$80-$BF) is the chip's
-  static bool isMapped(int bank, int page) =>
-      !bank.bit6 && page >= 0x6000 && page < 0x8000;
-
   int read(int page) {
     if (page < 0x6c00) return ram[page - 0x6000];
     if (page >= 0x7f80 && page < 0x7fb0) {

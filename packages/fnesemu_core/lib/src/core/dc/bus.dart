@@ -606,8 +606,6 @@ class DcBus {
     return true;
   }
 
-  void tickCpuClocks(int clocks) => tickMasterClocks(clocks * cpg.cpuPeriod);
-
   void tickMasterClocks(int clocks) {
     final metrics = RenderMetrics.active;
     if (metrics == null) return _tickDevicesMeasured(clocks);

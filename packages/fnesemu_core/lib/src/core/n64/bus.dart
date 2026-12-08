@@ -38,12 +38,6 @@ class N64Bus {
   void Function(int, int)? onRdramWatch;
   void Function()? onRdramUnwatch;
 
-  bool get hasRdramWatch => _watchedStart < _watchedEnd;
-
-  @pragma('vm:prefer-inline')
-  bool isWatched(int start, int size) =>
-      start < _watchedEnd && start + size > _watchedStart;
-
   void watchRdram(int start, int end, void Function() settle,
       {void Function(int, int)? settleRange}) {
     _watchedStart = start;

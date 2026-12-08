@@ -30,16 +30,11 @@ class Vdp {
 
   List<int> reg = List<int>.filled(32, 0);
 
-  bool get fillLeft8 => reg[0].bit5;
   bool get enableHInt => reg[0].bit4;
-  bool get stopHCounter => reg[0].bit1;
-  bool get disableDisplay => reg[0].bit0;
   bool get enableDisplay => reg[1].bit6;
   bool get enableVInt => reg[1].bit5;
   bool get enableDma => reg[1].bit4;
-  bool get v30Mode => reg[1].bit3;
 
-  bool get enableExtInt => reg[11].bit3;
   bool get vScr2Cell => reg[11].bit2;
   int get vScrMode => reg[11].mask2;
 

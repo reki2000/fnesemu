@@ -73,14 +73,6 @@ class DcMemoryCardTimer {
     alarmDuty = v[3];
   }
 
-  void setButton(PadButton button, bool pressed) {
-    for (final (key, bit, opposite) in _buttons) {
-      if (button == key) {
-        _keys = pressed ? (_keys & ~bit) | opposite : _keys | bit;
-      }
-    }
-  }
-
   /// Protocol reset silences alarms; the battery-backed calendar keeps running.
   void reset() {
     alarmPeriod = alarmDuty = 0;

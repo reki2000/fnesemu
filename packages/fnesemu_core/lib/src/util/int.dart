@@ -29,7 +29,6 @@ extension IntFormat on int {
   String get d4 => toString().padLeft(4, " ");
   String get d2z => toString().padLeft(2, "0");
   String get d3z => toString().padLeft(3, "0");
-  String get d4z => toString().padLeft(4, "0");
 }
 
 extension IntBit on int {
@@ -72,8 +71,6 @@ extension IntBit on int {
   int get mask26 => this & 0x3ffffff;
   @pragma('vm:prefer-inline')
   int get mask32 => this & 0xffffffff;
-  @pragma('vm:prefer-inline')
-  int get mask44 => this & 0xfffffffffff;
 
   /// mask a number but zero means the max value (mask + 1)
   @pragma('vm:prefer-inline')
@@ -135,15 +132,11 @@ extension IntBit on int {
   @pragma('vm:prefer-inline')
   int get inc2 => this + 2;
   @pragma('vm:prefer-inline')
-  int get inc3 => this + 3;
-  @pragma('vm:prefer-inline')
   int get inc4 => this + 4;
   @pragma('vm:prefer-inline')
   int get dec => this - 1;
   @pragma('vm:prefer-inline')
   int get dec2 => this - 2;
-  @pragma('vm:prefer-inline')
-  int get dec3 => this - 3;
   @pragma('vm:prefer-inline')
   int get dec4 => this - 4;
 
@@ -153,11 +146,6 @@ extension IntBit on int {
   @pragma('vm:prefer-inline')
   int get rel4 => (this & 0x7) - (this & 0x8);
   @pragma('vm:prefer-inline')
-  int get rel5 => (this & 0xf) - (this & 0x10);
-  @pragma('vm:prefer-inline')
-  int get rel6 => (this & 0x1f) - (this & 0x20);
-  @pragma('vm:prefer-inline')
-  int get rel7 => (this & 0x3f) - (this & 0x40);
   @pragma('vm:prefer-inline')
   int get rel8 => (this & 0x7f) - (this & 0x80);
   @pragma('vm:prefer-inline')
@@ -178,8 +166,6 @@ extension IntBit on int {
   int get rel16 => (this & 0x7fff) - (this & 0x8000);
   @pragma('vm:prefer-inline')
   int get rel24 => (this & 0x7fffff) - (this & 0x800000);
-  @pragma('vm:prefer-inline')
-  int get rel26 => (this & 0x1ffffff) - (this & 0x2000000);
   @pragma('vm:prefer-inline')
   int get rel28 => (this & 0x7ffffff) - (this & 0x8000000);
   @pragma('vm:prefer-inline')
@@ -299,8 +285,6 @@ extension IntBit on int {
   bool get bit30 => this & 0x40000000 != 0;
   @pragma('vm:prefer-inline')
   bool get bit31 => this & 0x80000000 != 0;
-  @pragma('vm:prefer-inline')
-  bool get bit43 => this & 0x80000000000 != 0; // '<<' doesnt work over 32 bits
 
   @pragma('vm:prefer-inline')
   int get shl1 => this << 1;
@@ -337,8 +321,6 @@ extension IntBit on int {
   @pragma('vm:prefer-inline')
   int get shl17 => this << 17;
   @pragma('vm:prefer-inline')
-  int get shl18 => this << 18;
-  @pragma('vm:prefer-inline')
   int get shl19 => this << 19;
   @pragma('vm:prefer-inline')
   int get shl20 => this << 20;
@@ -353,15 +335,10 @@ extension IntBit on int {
   @pragma('vm:prefer-inline')
   int get shl25 => this << 25;
   @pragma('vm:prefer-inline')
-  int get shl26 => this << 26;
-  @pragma('vm:prefer-inline')
-  int get shl27 => this << 27;
   @pragma('vm:prefer-inline')
   int get shl28 => this << 28;
   @pragma('vm:prefer-inline')
   int get shl29 => this << 29;
-  @pragma('vm:prefer-inline')
-  int get shl30 => this << 30;
   @pragma('vm:prefer-inline')
   int get shl31 => this << 31;
   @pragma('vm:prefer-inline')
@@ -425,8 +402,6 @@ extension IntBit on int {
   int get shr28 => this >> 28;
   @pragma('vm:prefer-inline')
   int get shr29 => this >> 29;
-  @pragma('vm:prefer-inline')
-  int get shr30 => this >> 30;
   @pragma('vm:prefer-inline')
   int get shr31 => this >> 31;
   @pragma('vm:prefer-inline')

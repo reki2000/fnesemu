@@ -390,8 +390,6 @@ final class Arm64Assembler {
   /// SHL, USHR or SRI of the 32-bit lanes by [amount]
   void vshl(int d, int n, int amount) =>
       v2(0x4f005400 | ((32 + amount) << 16), d, n);
-  void vushr(int d, int n, int amount) =>
-      v2(0x6f000400 | ((64 - amount) << 16), d, n);
   void vsri(int d, int n, int amount) =>
       v2(0x6f004400 | ((64 - amount) << 16), d, n);
 

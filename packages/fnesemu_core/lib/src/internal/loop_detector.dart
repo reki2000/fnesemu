@@ -152,12 +152,6 @@ class LoopDetector {
           ? LoopState.checking
           : LoopState.searching;
 
-  int get historyStart => _history.start;
-  int get historyEnd => _history.end;
-  int get retainedStates => _history.length;
-  int get indexedStates => _indexedStates;
-  int get indexedPcs => _positions.length;
-
   bool _sameRegisters(TraceStatus a, TraceStatus b) {
     final x = a.log, y = b.log;
     if (x.regs != y.regs || x.state.length != y.state.length) return false;

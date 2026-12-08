@@ -315,18 +315,6 @@ class DcScif {
     if (_receive.length >= _receiveTrigger) _setStatus(2);
   }
 
-  /// Injects an already detected break, not a raw pin transition.
-  void receiveBreak() {
-    if (!clockEnabled ||
-        _control & 0x10 == 0 ||
-        _fifoControl & 2 != 0 ||
-        _status & 0x10 != 0) {
-      return;
-    }
-    receiveFrame(0, framingError: true);
-    _setStatus(0x10);
-  }
-
   int _takeTransmit() {
     final result = _transmit.removeFirst() & (_mode & 0x40 == 0 ? 255 : 127);
     if (_transmit.length <= _transmitTrigger) _setStatus(0x20);

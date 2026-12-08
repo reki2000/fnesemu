@@ -429,6 +429,4 @@ class Bus implements SsCpuBus {
       master.frtInputCapture(); // SINIT
     }
   }
-
-  void unimpl(String s) => _log.debug(s);
 }

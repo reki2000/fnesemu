@@ -255,7 +255,6 @@ class Gpu {
   int displayY2 = 0;
 
   int displayMode = 0;
-  bool get isH480 => displayMode.bit2;
   bool get isPal => displayMode.bit3;
   bool get isRgb24 => displayMode.bit4;
   bool get isInterlaced => displayMode.bit5;

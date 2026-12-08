@@ -35,7 +35,6 @@ class DcAicaDsp {
       (_readAddress >= 0 || _writeAddress >= 0 || _readReady);
   bool get hasProgram => _programWords != 0;
   bool get hasMix => _mixNonzero;
-  int get ringControl => _ringControl;
   int get ringCounter => _ringCounter;
   int get ringLengthWords => 8192 << ((_ringControl >> 13) & 3);
   int get ringBaseBytes => (_ringControl & 0xfff) << 11;
@@ -343,44 +342,6 @@ class DcAicaDsp {
       throw const DcUnsupported('AICA DSP address exceeds retail wave memory');
     }
     return address;
-  }
-
-  /// Synchronous NOFL=1 backend transaction; request/return latency belongs to the executor.
-  int readLinear(Uint8List wave, int addressIndex,
-      {bool table = false,
-      bool addressEnabled = false,
-      bool next = false,
-      bool inhibited = false,
-      int? inputWriteAddress}) {
-    if (inputWriteAddress != null &&
-        (inputWriteAddress < 0 || inputWriteAddress >= 32)) {
-      throw ArgumentError.value(inputWriteAddress, 'inputWriteAddress');
-    }
-    final address = _waveAddress(wave, addressIndex,
-        table: table,
-        addressEnabled: addressEnabled,
-        next: next,
-        inhibited: inhibited);
-    final value =
-        ((wave[address] | (wave[address + 1] << 8)).toSigned(16) * 256) &
-            0xffffff;
-    if (inputWriteAddress != null) _memory[inputWriteAddress] = value;
-    return value;
-  }
-
-  /// Synchronous NOFL=1 backend write of the high sixteen signed sample bits.
-  void writeLinear(Uint8List wave, int addressIndex, int value,
-      {bool table = false,
-      bool addressEnabled = false,
-      bool next = false,
-      bool inhibited = false}) {
-    final address = _waveAddress(wave, addressIndex,
-        table: table,
-        addressEnabled: addressEnabled,
-        next: next,
-        inhibited: inhibited);
-    wave[address] = (value >> 8) & 255;
-    wave[address + 1] = (value >> 16) & 255;
   }
 
   void validateSample({bool memoryInhibited = false}) {

@@ -237,8 +237,6 @@ class DcSpg {
     _phase %= _denominator;
   }
 
-  void latchExternalTrigger() => triggerPosition = (_v << 16) | _h;
-
   void _sampleLine() {
     if (!_lineSampled && _h == displayX) {
       _lineSampled = true;
