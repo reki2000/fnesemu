@@ -1,5 +1,5 @@
-/// SH-2 disassembler
-import '../../../util/int.dart';
+/// SH-2 disassembler, also the base of the SH-4 one
+import '../../util/int.dart';
 
 class Sh2Disasm {
   static String _h(int v) => '0x${v.mask32.toRadixString(16)}';
