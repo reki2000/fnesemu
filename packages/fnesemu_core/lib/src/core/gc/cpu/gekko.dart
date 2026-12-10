@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/state.dart';
 import '../bus.dart';
 import 'gekko_float.dart';
 import 'mmu.dart';
@@ -173,6 +174,37 @@ class Gekko {
     stopReason = null;
     spr[pvrSpr] = 0x00083214; // Gekko
     setMsr(0);
+  }
+
+  /// Saves the registers, the time base and the decrementer, and the
+  /// BATs of [mmu].
+  void save(StateWriter s) {
+    s.section('gc-cpu');
+    s.bytes(Uint8List.sublistView(state));
+    s.ints(spr);
+    s.ints(sr);
+    s.ints(mmu.bats);
+    s.ints([pc, reservation, clocks, _decrementerEnd, _timeBaseOffset]);
+    s.boolean(stopReason != null);
+    if (stopReason != null) s.string(stopReason!);
+  }
+
+  /// Restores a state of [save]; the PI restores [externalInterrupt].
+  void load(StateReader s) {
+    s.section('gc-cpu');
+    s.bytesInto(Uint8List.sublistView(state));
+    s.intsInto(spr);
+    s.intsInto(sr);
+    s.intsInto(mmu.bats);
+    final f = s.fields(5, 'gc-cpu');
+    pc = f[0];
+    reservation = f[1];
+    clocks = f[2];
+    _decrementerEnd = f[3];
+    _timeBaseOffset = f[4];
+    stopReason = s.boolean() ? s.string() : null;
+    _redirected = false;
+    mmu.update(msr);
   }
 
   void setMsr(int value) {

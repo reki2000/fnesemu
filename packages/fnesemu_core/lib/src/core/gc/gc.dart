@@ -11,6 +11,7 @@ import '../../sram.dart';
 import '../../types.dart';
 import '../../util/debug.dart';
 import '../../util/jit_adapter.dart';
+import '../../util/state.dart';
 import 'boot.dart';
 import 'bus.dart';
 import 'cpu/disasm.dart';
@@ -150,6 +151,7 @@ class Gc extends Core {
   void setRom(Uint8List body) {
     _dol = body;
     _disc = _boot = null;
+    _media = stateMediaHash(body);
     reset();
   }
 
@@ -157,9 +159,11 @@ class Gc extends Core {
   FutureOr<void> setCdromDrive(CdromDrive drive) async {
     final disc = await GcDisc.open(drive);
     if (disc == null) throw ArgumentError('not a GameCube disc');
-    _boot = await GcBoot.readDisc(disc);
+    final boot = _boot = await GcBoot.readDisc(disc);
     _disc = disc;
     _dol = null;
+    _media = stateMediaHashAll(
+        stateMediaHash(boot.header), [stateMediaHash(boot.dolFile)]);
     reset();
   }
 
@@ -192,6 +196,77 @@ class Gc extends Core {
     } else if (_boot != null) {
       GcBoot.disc(bus, cpu, _boot!);
     }
+  }
+
+  // save states
+
+  static const _stateVersion = 1;
+
+  /// The identity of the executable or of the disc (its header and main
+  /// executable); a state keeps no disc data.
+  int _media = 0;
+
+  @override
+  int get stateMedia => _media;
+
+  /// Saves the CPU, the memory, the devices and the GX. With a compute GX
+  /// that cannot wait (the Web), the EFB must be on the host: the first
+  /// call starts to copy it and throws a [StateMismatch]; call again when
+  /// [computeWait] has completed.
+  @override
+  Uint8List saveState() {
+    final gpu = _gpu;
+    if (gpu != null && !gpu.efbOnHost) {
+      gpu.prefetchEfb();
+      throw const StateMismatch('the EFB is being read from the GPU');
+    }
+    // the XFB copies that the compute GX has not delivered yet
+    gx.syncRam();
+    final w = StateWriter('gc', _stateVersion, _media, frame: elapsedFrames);
+    w.section('gc');
+    w.int64(_nextLine);
+    w.int64(_frame);
+    cpu.save(w);
+    w.section('gc-memory');
+    w.bytes(bus.ram);
+    w.bytes(bus.lockedCache);
+    pi.save(w);
+    vi.save(w);
+    di.save(w);
+    si.save(w);
+    exi.save(w);
+    dsp.save(w);
+    ai.save(w);
+    gx.save(w);
+    return w.take();
+  }
+
+  /// A state that fails after its header leaves the core partly loaded;
+  /// reset it before running.
+  @override
+  void loadState(Uint8List state) {
+    final s = StateReader(state, 'gc', _stateVersion, _media);
+    // a deferred XFB copy must not land in the restored memory
+    gx.syncRam();
+    // compiled blocks and code protection belong to the replaced memory
+    jit?.reset();
+    s.section('gc');
+    _nextLine = s.int64();
+    _frame = s.int64();
+    cpu.load(s);
+    s.section('gc-memory');
+    // in place: the recompiler shares the buffer
+    s.bytesInto(bus.ram);
+    s.bytesInto(bus.lockedCache);
+    pi.load(s);
+    vi.load(s);
+    di.load(s);
+    si.load(s);
+    exi.load(s);
+    dsp.load(s);
+    ai.load(s);
+    gx.load(s);
+    s.end();
   }
 
   @override

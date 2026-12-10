@@ -156,6 +156,11 @@ class GxComputeSink implements GxRasterSink {
 
   bool _efbFetched = false;
 
+  /// Whether [readEfb] can read the EFB now: on a sink that waits, or
+  /// after [prefetchEfb] has completed.
+  bool get efbOnHost =>
+      _waits || _efbFetched && _program.fetching == null;
+
   /// On a sink that does not wait, starts to copy the EFB to the host for
   /// [readEfb] and returns the future that completes when it is there;
   /// null on a sink that waits.
