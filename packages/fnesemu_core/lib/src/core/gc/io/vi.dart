@@ -31,7 +31,28 @@ class GcVi extends GcHalfDevice {
   ImageBuffer _image = ImageBuffer.empty();
   Uint32List _pixels = Uint32List(0);
 
-  GcVi(this.bus, this.pi);
+  /// The source words of each line of [_pixels] that [_scanWords]
+  /// converted, valid where [_scanned] is set, so that a line whose words
+  /// are the same is not converted again.
+  Uint32List _sources = Uint32List(0);
+  Uint8List _scanned = Uint8List(0);
+
+  /// The RAM as host-order words, for lines that lie in it.
+  final Uint32List _words;
+
+  /// The clamp of a color channel to 0..255, by the channel plus
+  /// [_clampBias].
+  final _clamp8 = Uint8List(768);
+  static const _clampBias = 256;
+
+  GcVi(this.bus, this.pi)
+      : _words = bus.ram.buffer
+            .asUint32List(bus.ram.offsetInBytes, bus.ram.length >> 2) {
+    for (var i = 0; i < _clamp8.length; i++) {
+      final v = i - _clampBias;
+      _clamp8[i] = v < 0 ? 0 : v > 255 ? 255 : v;
+    }
+  }
 
   void reset() {
     _regs.fillRange(0, _regs.length, 0);
@@ -123,6 +144,8 @@ class GcVi extends GcHalfDevice {
     final height = interlaced ? fieldLines * 2 : fieldLines;
     if (_image.width != width || _image.height != height) {
       _pixels = Uint32List(width * height);
+      _sources = Uint32List(width * height >> 1);
+      _scanned = Uint8List(height);
       _image = ImageBuffer(width, height, _pixels,
           displayHeight: interlaced ? null : height * 2);
     }
@@ -133,13 +156,33 @@ class GcVi extends GcHalfDevice {
     for (var y = 0; y < height; y++) {
       final field = interlaced && y.isOdd ? bottom : top;
       final source = field + (interlaced ? y >> 1 : y) * stride;
-      _scanLine(source, y * width, width);
+      _scanLine(source, y, width);
     }
     return _image;
   }
 
   /// Converts one line of YCbCr 4:2:2 pairs (Y1 Cb Y2 Cr) to RGBA.
-  void _scanLine(int address, int out, int width) {
+  void _scanLine(int address, int y, int width) {
+    final out = y * width;
+    if (address & 3 == 0 &&
+        address >= 0 &&
+        address + width * 2 <= bus.ram.length &&
+        Endian.host == Endian.little) {
+      final word = address >> 2, n = width >> 1, at = y * n;
+      final words = _words, sources = _sources;
+      if (_scanned[y] != 0) {
+        var i = 0;
+        while (i < n && words[word + i] == sources[at + i]) {
+          i++;
+        }
+        if (i == n) return;
+      }
+      _scanWords(word, out, width);
+      sources.setRange(at, at + n, words, word);
+      _scanned[y] = 1;
+      return;
+    }
+    _scanned[y] = 0;
     final ram = bus.ram;
     for (var x = 0; x < width; x += 2, address += 4) {
       if (address < 0 || address + 4 > ram.length) {
@@ -153,6 +196,28 @@ class GcVi extends GcHalfDevice {
       final r = 351 * cr, g = -179 * cr - 86 * cb, b = 443 * cb;
       _pixels[out + x] = _rgb(y1, r, g, b);
       _pixels[out + x + 1] = _rgb(y2, r, g, b);
+    }
+  }
+
+  /// [_scanLine] of an aligned line in RAM, read as words: a channel
+  /// (Y << 8 + c) >> 8 is Y + (c >> 8), clamped through a table.
+  void _scanWords(int word, int out, int width) {
+    final words = _words, pixels = _pixels, clamp = _clamp8;
+    for (var x = 0; x < width; x += 2, word++) {
+      final w = words[word];
+      final cb = (w >> 8 & 0xff) - 128, cr = (w >> 24) - 128;
+      final r = (351 * cr >> 8) + _clampBias,
+          g = (-179 * cr - 86 * cb >> 8) + _clampBias,
+          b = (443 * cb >> 8) + _clampBias;
+      final y1 = w & 0xff, y2 = w >> 16 & 0xff;
+      pixels[out + x] = 0xff000000 |
+          clamp[y1 + b] << 16 |
+          clamp[y1 + g] << 8 |
+          clamp[y1 + r];
+      pixels[out + x + 1] = 0xff000000 |
+          clamp[y2 + b] << 16 |
+          clamp[y2 + g] << 8 |
+          clamp[y2 + r];
     }
   }
 

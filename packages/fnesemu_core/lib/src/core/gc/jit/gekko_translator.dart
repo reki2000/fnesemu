@@ -163,6 +163,11 @@ final class GekkoTranslator {
   bool _pipeChecked = false;
   IrValue? _pipeRaised;
 
+  /// The address at which the block goes on after the current
+  /// instruction, a branch that it follows ([_follows]), or null for the
+  /// next one.
+  int? _next;
+
   /// The conditions of the current instruction under which it leaves for
   /// the interpreter, checked by [_checkBad] before it writes anything.
   IrValue? _bad;
@@ -219,6 +224,7 @@ final class GekkoTranslator {
       _bad = null;
       _pipeChecked = false;
       _pipeRaised = null;
+      _next = null;
       if (op == null || !_lower(op)) {
         interpret = true;
         break;
@@ -241,7 +247,7 @@ final class GekkoTranslator {
         return b.finish(term, cost: _spent + 1);
       }
       _spent++;
-      at = at + 4 & _m;
+      at = _next ?? at + 4 & _m;
       if (stopAfterStore && _stores(op)) break;
     }
     if (_spent == 0) return null;
@@ -501,6 +507,21 @@ final class GekkoTranslator {
         tag: _tag);
   }
 
+  /// Whether the block goes on at the [target] of the branch [op] (taken
+  /// or not), leaving through a linked exit when the branch is not taken.
+  /// A short forward branch without link, which mostly skips a rarely run
+  /// part, is followed when the block stays within [maxInstructions]
+  /// words of its start, as [GekkoJit] looks for the blocks holding an
+  /// address there.
+  bool _follows(int op, int target) =>
+      op & 1 == 0 &&
+      target > _pc &&
+      target - _pc <= maxSkip * 4 &&
+      target < _start + maxInstructions * 4;
+
+  /// The longest forward branch, in instructions, that a block follows.
+  static const maxSkip = 8;
+
   /// Ends the block at the closing branch of an idle loop (to [target]
   /// when [cond] holds, or always) with [reasonIdle], and returns whether
   /// it did.
@@ -559,6 +580,22 @@ final class GekkoTranslator {
         final d = (op & 0xfffc ^ 0x8000) - 0x8000;
         final target = (op & 2 != 0 ? d : _pc + d) & _m;
         if (_closesIdleLoop(op, target, cond)) return true;
+        if (_follows(op, target)) {
+          // the other way leaves through a linked exit
+          if (cond != null) {
+            b.exitIf(
+                b.eq(cond, _c(0)),
+                IrExit(reasonInterpret, _pc + 4 & _m,
+                    tag: _tag,
+                    link: true,
+                    spent: _spent + 1,
+                    stores: [
+                      for (final i in _dirty) (ctxState + i, _values[i]!),
+                    ]));
+          }
+          _next = target;
+          return true;
+        }
         _term = cond == null
             ? IrJump(target, tag: _tag)
             : IrBranch(cond, target, _pc + 4 & _m,
@@ -568,6 +605,10 @@ final class GekkoTranslator {
         final d = (op & 0x3fffffc ^ 0x2000000) - 0x2000000;
         final target = (op & 2 != 0 ? d : _pc + d) & _m;
         if (_closesIdleLoop(op, target, null)) return true;
+        if (_follows(op, target)) {
+          _next = target;
+          return true;
+        }
         _term = IrJump(target, tag: _tag);
       case 19:
         return _lower19(op);

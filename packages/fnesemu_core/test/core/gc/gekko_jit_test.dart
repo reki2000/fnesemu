@@ -50,6 +50,25 @@ void main() {
     expect(
         loop([_d(32, 5, 1, 0), _d(11, 0, 5, 0), _bc(12, 2, -4), _b(-12)]),
         0);
+    // a call of a leaf function that reads a register:
+    // loop: bl f; cmplwi r3, 0; bne loop; .long 0;
+    // f: lis r3, 0xcc00; lhz r0, 0x5000(r3); rlwinm r3, r0, 17, 31, 31; blr
+    List<int> call(List<int> f) =>
+        [_bl(16), _d(10, 0, 3, 0), _bc(4, 2, -8), _stop, ...f];
+    final poll = [
+      _d(15, 3, 0, 0xcc00),
+      _d(40, 0, 3, 0x5000),
+      21 << 26 | 0 << 21 | 3 << 16 | 17 << 11 | 31 << 6 | 31 << 1,
+      _blr,
+    ];
+    expect(loop(call(poll)), 3);
+    expect(GekkoIdle.loop(codeBase, (pc) => call(poll)[(pc - codeBase) >> 2]),
+        (length: 3, callee: _at(4), calleeLength: 4));
+    // a callee with a store, a counter, a branch or too long
+    expect(loop(call([_d(36, 0, 1, 0), _blr])), 0);
+    expect(loop(call([_addi(3, 3, 1), _blr])), 0);
+    expect(loop(call([_bc(12, 2, 8), _blr])), 0);
+    expect(loop(call([for (var i = 0; i < 6; i++) _li(3, 0), _blr])), 0);
   });
 
   for (final native in [false, true]) {
@@ -330,6 +349,40 @@ void main() {
         expect(x.cpu.r[5], 5);
       }
       expect(m.cpu.clocks - reference.cpu.clocks, inInclusiveRange(-4, 4));
+      expect(m.jit!.idleClocks, greaterThan(40000));
+      expect(m.jit!.compiledClocks, lessThan(1000));
+    });
+
+    test('$name: a loop calling a poll skips to the decrementer', () {
+      final m = machine();
+      if (m == null) return;
+      final reference = GekkoMachine();
+      // loop: bl f; cmpwi r3, 0; beq loop; .long 0;
+      // f: lwz r3, 0(r1); blr
+      final program = [
+        _bl(16),
+        _d(11, 0, 3, 0),
+        _bc(12, 2, -8),
+        _stop,
+        _d(32, 3, 1, 0),
+        _blr,
+      ];
+      for (final x in [reference, m]) {
+        x.put(codeBase, program);
+        // the handler, in real mode: stw r6, 0(r7); rfi
+        x.put(0x900, [_d(36, 6, 7, 0), _rfi]);
+        x.bus.write32(dataBase, 0);
+        x.cpu
+          ..r[1] = 0x80000000 | dataBase
+          ..r[6] = 5
+          ..r[7] = dataBase
+          ..setMsr(x.cpu.msr | 0x8000)
+          ..decrementer = 4000;
+        x.run();
+        expect(x.cpu.pc, _at(3));
+        expect(x.cpu.r[3], 5);
+      }
+      expect(m.cpu.clocks - reference.cpu.clocks, inInclusiveRange(-6, 6));
       expect(m.jit!.idleClocks, greaterThan(40000));
       expect(m.jit!.compiledClocks, lessThan(1000));
     });

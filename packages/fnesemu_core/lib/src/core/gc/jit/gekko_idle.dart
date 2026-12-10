@@ -14,27 +14,57 @@
 /// The body is up to [maxLength] instructions from the head to a closing
 /// `b` or `bc` back to the head, without link or CTR decrement. A
 /// conditional branch in the body may leave the loop forward or backward,
-/// but not into it.
+/// but not into it. One `bl` in the body may call a leaf function of up
+/// to [maxCallee] such instructions without branches, ending at `blr`,
+/// such as one that reads a device register: the `bl` writes the same LR
+/// in each iteration, which the `blr` reads.
 abstract final class GekkoIdle {
-  static const maxLength = 8;
+  static const maxLength = 8, maxCallee = 6;
 
   /// The number of instructions of the idle loop at [head], or 0.
-  static int loopAt(int head, int? Function(int pc) fetch) {
+  static int loopAt(int head, int? Function(int pc) fetch) =>
+      loop(head, fetch)?.length ?? 0;
+
+  /// The idle loop at [head]: its number of instructions, and the address
+  /// and the number of instructions (with the `blr`) of the function that
+  /// it calls, or 0 and 0; null when there is none.
+  static ({int length, int callee, int calleeLength})? loop(
+      int head, int? Function(int pc) fetch) {
     // the GPRs and the CR fields that each instruction reads and writes
     final reads = <int>[], writes = <int>[];
     final crReads = <int>[], crWrites = <int>[];
     final exits = <int>[];
-    var length = 0;
+    var length = 0, callee = 0, calleeLength = 0;
     for (var i = 0; i < maxLength && length == 0; i++) {
       final pc = head + i * 4 & 0xffffffff;
       final op = fetch(pc);
-      if (op == null) return 0;
+      if (op == null) return null;
       final code = op >>> 26;
+      if (code == 18 && op & 3 == 1 && callee == 0) {
+        // bl to a leaf function, whose instructions run here
+        callee = pc + (op & 0x3fffffc ^ 0x2000000) - 0x2000000 & 0xffffffff;
+        for (var j = 0;; j++) {
+          if (j == maxCallee) return null;
+          final inner = fetch(callee + j * 4 & 0xffffffff);
+          if (inner == null) return null;
+          if (inner == 0x4e800020) {
+            calleeLength = j + 1;
+            break;
+          }
+          final effect = _effect(inner);
+          if (effect == null) return null;
+          reads.add(effect.$1);
+          writes.add(effect.$2);
+          crReads.add(0);
+          crWrites.add(effect.$3);
+        }
+        continue;
+      }
       if (code == 18 || code == 16) {
         // no link, no CTR decrement
-        if (op & 1 != 0) return 0;
+        if (op & 1 != 0) return null;
         final bo = op >> 21 & 31;
-        if (code == 16 && bo & 4 == 0) return 0;
+        if (code == 16 && bo & 4 == 0) return null;
         final d = code == 18
             ? (op & 0x3fffffc ^ 0x2000000) - 0x2000000
             : (op & 0xfffc ^ 0x8000) - 0x8000;
@@ -46,36 +76,37 @@ abstract final class GekkoIdle {
         if (target == head) {
           length = i + 1;
         } else {
-          if (code == 18 || bo & 0x14 == 0x14) return 0;
+          if (code == 18 || bo & 0x14 == 0x14) return null;
           exits.add(target);
         }
         continue;
       }
       final effect = _effect(op);
-      if (effect == null) return 0;
+      if (effect == null) return null;
       reads.add(effect.$1);
       writes.add(effect.$2);
       crReads.add(0);
       crWrites.add(effect.$3);
     }
-    if (length == 0) return 0;
+    if (length == 0) return null;
     final end = head + length * 4;
     for (final target in exits) {
-      if (target >= head && target < end) return 0;
+      if (target >= head && target < end) return null;
     }
+    // the effects in the order of execution, the callee's in place of the bl
     var all = 0, crAll = 0;
-    for (var i = 0; i < length; i++) {
+    for (var i = 0; i < reads.length; i++) {
       all |= writes[i];
       crAll |= crWrites[i];
     }
     var written = 0, crWritten = 0;
-    for (var i = 0; i < length; i++) {
-      if (reads[i] & ~written & all != 0) return 0;
-      if (crReads[i] & ~crWritten & crAll != 0) return 0;
+    for (var i = 0; i < reads.length; i++) {
+      if (reads[i] & ~written & all != 0) return null;
+      if (crReads[i] & ~crWritten & crAll != 0) return null;
       written |= writes[i];
       crWritten |= crWrites[i];
     }
-    return length;
+    return (length: length, callee: callee, calleeLength: calleeLength);
   }
 
   /// The GPRs that [op] reads and writes and the CR fields that it writes,

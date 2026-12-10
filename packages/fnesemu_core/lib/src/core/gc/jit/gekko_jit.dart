@@ -295,14 +295,19 @@ final class GekkoJit extends JitAdapter {
   /// the loop is no longer there.
   bool _idle(int head, int until) {
     final cpu = this.cpu;
-    final length = GekkoIdle.loopAt(head, _fetch);
-    final end = head + length * 4;
-    if (length == 0 || _idleHeads[cpu.pc] != head) {
+    final loop = GekkoIdle.loop(head, _fetch);
+    if (loop == null || _idleHeads[cpu.pc] != head) {
       _idleHeads.removeWhere((_, h) => h == head);
       return false;
     }
+    final end = head + loop.length * 4;
+    final callee = loop.callee, calleeEnd = callee + loop.calleeLength * 4;
+    // the instructions of an iteration, with those of the callee
+    final length = loop.length + loop.calleeLength;
     bool inLoop() =>
-        cpu.pc >= head && cpu.pc < end && cpu.stopReason == null;
+        (cpu.pc >= head && cpu.pc < end ||
+            cpu.pc >= callee && cpu.pc < calleeEnd) &&
+        cpu.stopReason == null;
     if (!inLoop()) return false;
     var steps = 0;
     while (cpu.pc != head) {
