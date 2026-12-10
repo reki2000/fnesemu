@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../types.dart';
+import '../../../util/state.dart';
 import '../bus.dart';
 import 'dsp.dart';
 import 'pi.dart';
@@ -57,6 +58,25 @@ class GcAi extends GcWordDevice {
     _filled = 0;
     _blockRate = 0;
     pi.set(GcIrq.ai, false);
+  }
+
+  void save(StateWriter s) {
+    s.section('gc-ai');
+    s.ints([_control, _volume, _count, _timing, _dmaPhase, _streamPhase]);
+  }
+
+  void load(StateReader s) {
+    s.section('gc-ai');
+    final f = s.fields(6, 'gc-ai');
+    _control = f[0];
+    _volume = f[1];
+    _count = f[2];
+    _timing = f[3];
+    _dmaPhase = f[4];
+    _streamPhase = f[5];
+    _filled = 0;
+    _blockRate = 0;
+    _update();
   }
 
   /// The audio DMA sample rate.

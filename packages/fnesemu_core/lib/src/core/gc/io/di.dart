@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/state.dart';
 import '../bus.dart';
 import '../disc.dart';
 import 'pi.dart';
@@ -39,6 +40,36 @@ class GcDi extends GcWordDevice {
     _cover = disc == null ? 1 : 0;
     _command.fillRange(0, 3, 0);
     _remaining = -1;
+    _update();
+  }
+
+  void save(StateWriter s) {
+    s.section('gc-di');
+    s.ints([
+      _status,
+      _cover,
+      _mar,
+      _length,
+      _control,
+      _immediate,
+      _error,
+      _remaining,
+    ]);
+    s.ints(_command);
+  }
+
+  void load(StateReader s) {
+    s.section('gc-di');
+    final f = s.fields(8, 'gc-di');
+    _status = f[0];
+    _cover = f[1];
+    _mar = f[2];
+    _length = f[3];
+    _control = f[4];
+    _immediate = f[5];
+    _error = f[6];
+    _remaining = f[7];
+    s.intsInto(_command);
     _update();
   }
 

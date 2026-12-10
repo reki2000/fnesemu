@@ -1,3 +1,4 @@
+import '../../../util/state.dart';
 import '../bus.dart';
 
 /// The interrupt sources of the processor interface, by INTSR bit.
@@ -29,6 +30,24 @@ class GcPi extends GcWordDevice {
     _cause = _mask = 0;
     fifoBase = fifoEnd = fifoWrite = 0;
     onInterrupt(false);
+  }
+
+  void save(StateWriter s) {
+    s.section('gc-pi');
+    s.ints([_cause, _mask, fifoBase, fifoEnd, fifoWrite]);
+    s.boolean(resetPressed);
+  }
+
+  void load(StateReader s) {
+    s.section('gc-pi');
+    final f = s.fields(5, 'gc-pi');
+    _cause = f[0];
+    _mask = f[1];
+    fifoBase = f[2];
+    fifoEnd = f[3];
+    fifoWrite = f[4];
+    resetPressed = s.boolean();
+    onInterrupt(_cause & _mask != 0);
   }
 
   int get cause => _cause;

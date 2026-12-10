@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../types.dart';
+import '../../../util/state.dart';
 import '../bus.dart';
 import 'pi.dart';
 
@@ -39,6 +40,19 @@ class GcVi extends GcHalfDevice {
     _regs[0x48 >> 1] = 0x2850; // picture configuration
     _regs[0x4a >> 1] = 0x0100; // horizontal scaling off
     line = 1;
+    _update();
+  }
+
+  void save(StateWriter s) {
+    s.section('gc-vi');
+    s.ints(_regs);
+    s.int32(line);
+  }
+
+  void load(StateReader s) {
+    s.section('gc-vi');
+    s.intsInto(_regs);
+    line = s.int32();
     _update();
   }
 

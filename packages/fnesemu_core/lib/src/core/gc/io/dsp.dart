@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../util/crc32.dart';
+import '../../../util/state.dart';
 import '../bus.dart';
 import 'pi.dart';
 
@@ -65,6 +66,12 @@ abstract class GcDspProgram {
 
   /// Advances the program by [cpuClocks] CPU clocks.
   void tick(int cpuClocks);
+
+  /// Saves program-specific state into [s].
+  void save(StateWriter s) {}
+
+  /// Restores program-specific state from [s].
+  void load(StateReader s) {}
 }
 
 /// The microcode of the last task started through the boot ROM.
@@ -160,6 +167,23 @@ class GcDspBootRom extends GcDspProgram {
     final m = resetMail;
     if (m != null) host.send(m);
   }
+
+  @override
+  void save(StateWriter s) {
+    s.ints([_tag, _code, _dsp, _length, _aram]);
+    s.boolean(_sentReset);
+  }
+
+  @override
+  void load(StateReader s) {
+    final f = s.fields(5, 'gc-dsp-boot');
+    _tag = f[0];
+    _code = f[1];
+    _dsp = f[2];
+    _length = f[3];
+    _aram = f[4];
+    _sentReset = s.boolean();
+  }
 }
 
 /// The program kept when no registered program matches the microcode:
@@ -178,6 +202,16 @@ class GcDspUnknownProgram extends GcDspProgram {
 
   @override
   void tick(int cpuClocks) {}
+
+  @override
+  void save(StateWriter s) => s.ints(mails);
+
+  @override
+  void load(StateReader s) {
+    mails
+      ..clear()
+      ..addAll(s.ints());
+  }
 }
 
 class GcDsp extends GcHalfDevice implements GcDspHost {
@@ -246,6 +280,99 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
     _mmH = _mmL = _arH = _arL = _cntH = _cntL = _arDmaLeft = 0;
     _aiStartH = _aiStartL = _aiControl = _aiAddress = _aiBlocksLeft = 0;
     _resetDsp();
+    _update();
+  }
+
+  void save(StateWriter s) {
+    s.section('gc-dsp');
+    s.bytes(aram);
+    s.ints(_toDsp);
+    s.ints(_toCpu);
+    s.ints([
+      _toDspHigh,
+      _toDspLast,
+      _toCpuLast,
+      _csr,
+      _arSize,
+      _arMode,
+      _arRefresh,
+      _mmH,
+      _mmL,
+      _arH,
+      _arL,
+      _cntH,
+      _cntL,
+      _arDmaLeft,
+      _aiStartH,
+      _aiStartL,
+      _aiControl,
+      _aiAddress,
+      _aiBlocksLeft,
+      piInterrupts,
+    ]);
+    s.boolean(program is GcDspBootRom);
+    final code = lastMicrocode;
+    s.boolean(code != null);
+    if (code != null) {
+      s.ints([
+        code.address,
+        code.length,
+        code.dspAddress,
+        code.aramAddress,
+        code.entry,
+        code.hash,
+      ]);
+    }
+    program.save(s);
+  }
+
+  void load(StateReader s) {
+    s.section('gc-dsp');
+    s.bytesInto(aram);
+    _toDsp
+      ..clear()
+      ..addAll(s.ints());
+    _toCpu
+      ..clear()
+      ..addAll(s.ints());
+    final f = s.fields(20, 'gc-dsp');
+    _toDspHigh = f[0];
+    _toDspLast = f[1];
+    _toCpuLast = f[2];
+    _csr = f[3];
+    _arSize = f[4];
+    _arMode = f[5];
+    _arRefresh = f[6];
+    _mmH = f[7];
+    _mmL = f[8];
+    _arH = f[9];
+    _arL = f[10];
+    _cntH = f[11];
+    _cntL = f[12];
+    _arDmaLeft = f[13];
+    _aiStartH = f[14];
+    _aiStartL = f[15];
+    _aiControl = f[16];
+    _aiAddress = f[17];
+    _aiBlocksLeft = f[18];
+    piInterrupts = f[19];
+    final isBoot = s.boolean();
+    final hasCode = s.boolean();
+    if (hasCode) {
+      final m = s.fields(6, 'gc-dsp-microcode');
+      lastMicrocode = GcDspMicrocode(m[0], m[1], m[2], m[3], m[4], m[5]);
+    } else {
+      lastMicrocode = null;
+    }
+    if (isBoot) {
+      _install(GcDspBootRom(_startTask, resetMail: bootResetMail));
+    } else if (lastMicrocode != null) {
+      _install(programs[lastMicrocode!.hash]?.call() ??
+          GcDspUnknownProgram(lastMicrocode));
+    } else {
+      _install(GcDspUnknownProgram(null));
+    }
+    program.load(s);
     _update();
   }
 

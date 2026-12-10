@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../../pad_button.dart';
 import '../../../pad_source.dart';
+import '../../../util/state.dart';
 import '../bus.dart';
 import 'pi.dart';
 
@@ -100,6 +101,29 @@ class GcSi extends GcWordDevice {
     _sr = 0;
     _exiLk = 0;
     _pi.set(GcIrq.si, false);
+  }
+
+  void save(StateWriter s) {
+    s.section('gc-si');
+    s.ints(_outBuf);
+    s.ints(_inBufH);
+    s.ints(_inBufL);
+    s.bytes(_ioBuf);
+    s.ints([_poll, _comCsr, _sr, _exiLk]);
+  }
+
+  void load(StateReader s) {
+    s.section('gc-si');
+    s.intsInto(_outBuf);
+    s.intsInto(_inBufH);
+    s.intsInto(_inBufL);
+    s.bytesInto(_ioBuf);
+    final f = s.fields(4, 'gc-si');
+    _poll = f[0];
+    _comCsr = f[1];
+    _sr = f[2];
+    _exiLk = f[3];
+    _updateIrq();
   }
 
   /// Polls enabled controller channels once per frame at vblank.

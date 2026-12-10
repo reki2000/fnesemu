@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../sram.dart';
+import '../../../util/state.dart';
 import '../bus.dart';
 import 'memcard.dart';
 import 'pi.dart';
@@ -110,6 +111,33 @@ class GcExi extends GcWordDevice {
     _memCardA.reset();
     _initDefaultSram();
     _pi.set(GcIrq.exi, false);
+  }
+
+  void save(StateWriter s) {
+    s.section('gc-exi');
+    s.bytes(sram);
+    s.ints(_csr);
+    s.ints(_mar);
+    s.ints(_length);
+    s.ints(_cr);
+    s.ints(_data);
+    s.ints([_iplBytePos, _iplCmd]);
+    _memCardA.save(s);
+  }
+
+  void load(StateReader s) {
+    s.section('gc-exi');
+    s.bytesInto(sram);
+    s.intsInto(_csr);
+    s.intsInto(_mar);
+    s.intsInto(_length);
+    s.intsInto(_cr);
+    s.intsInto(_data);
+    final f = s.fields(2, 'gc-exi');
+    _iplBytePos = f[0];
+    _iplCmd = f[1];
+    _memCardA.load(s);
+    _updateIrq();
   }
 
   void _updateIrq() {

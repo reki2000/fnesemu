@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../sram.dart';
+import '../../../util/state.dart';
 
 /// GameCube Memory Card attached to EXI channel 0 device 0 (Slot A).
 ///
@@ -78,6 +79,31 @@ class GcMemCard {
     _writePos = 0;
     _readPos = 0;
     _cmd = 0;
+  }
+
+  /// Saves only the transient EXI command state; card flash data lives in
+  /// the host-owned [Sram] and is not duplicated in the snapshot.
+  void save(StateWriter s) {
+    s.section('gc-memcard');
+    s.boolean(_interruptEnabled);
+    s.boolean(_pendingCompleteIrq);
+    s.ints([_status, _writePos, _readPos, _cmd, _address]);
+    s.bytes(_addrBytes);
+  }
+
+  /// Restores the transient EXI command state without modifying the attached
+  /// [Sram] binding.
+  void load(StateReader s) {
+    s.section('gc-memcard');
+    _interruptEnabled = s.boolean();
+    _pendingCompleteIrq = s.boolean();
+    final f = s.fields(5, 'gc-memcard');
+    _status = f[0];
+    _writePos = f[1];
+    _readPos = f[2];
+    _cmd = f[3];
+    _address = f[4];
+    s.bytesInto(_addrBytes);
   }
 
   int _decodeAddress4() =>
