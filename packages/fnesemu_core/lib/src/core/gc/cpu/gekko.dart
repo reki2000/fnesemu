@@ -112,6 +112,9 @@ class Gekko {
   /// block, so that a recompiler can drop the code compiled from it.
   void Function(int ea)? onInstructionInvalidate;
 
+  /// Called on a write of WPAR, which resets the write-gather pipe.
+  void Function()? onWpar;
+
   /// The CPU cycles counted for each instruction or exception entry.
   static const clocksPerInstruction = 1;
 
@@ -1049,6 +1052,10 @@ class Gekko {
       case dmalSpr:
         spr[dmalSpr] = v;
         _lockedCacheDma();
+        return;
+      case wparSpr:
+        spr[wparSpr] = v;
+        onWpar?.call();
         return;
     }
     if (n >= ibat0uSpr && n <= dbat3lSpr) {

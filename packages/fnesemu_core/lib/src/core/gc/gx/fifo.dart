@@ -86,6 +86,12 @@ class GcFifo {
   final _burst = Uint8List(32);
   int _gathered = 0;
 
+  /// A write of WPAR resets the pipe: the bytes of a burst that is not
+  /// complete are dropped. This is an assumption from the software, which
+  /// waits for WPAR[BNE] and writes WPAR before it points the PI at a new
+  /// FIFO and takes the size of what it wrote from the write pointer.
+  void resetGather() => _gathered = 0;
+
   int _depth = 0;
 
   GcFifo(this.gx, this.bus, this.pi, this.cp) {

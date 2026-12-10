@@ -80,6 +80,7 @@ class Gc extends Core {
     bus.map(0x0c006c00, ai);
     bus.map(0x0c008000, _GxPipe(gx));
     bus.efb = _GxEfb(gx);
+    cpu.onWpar = gx.fifo.resetGather;
   }
 
   @override
