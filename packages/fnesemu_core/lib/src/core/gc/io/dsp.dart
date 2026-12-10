@@ -53,6 +53,9 @@ abstract interface class GcDspHost {
   /// Sets DSPINT in CSR.
   void raiseDspInt();
 
+  /// Ends the running task and installs the loader of the next one.
+  void enterLoader();
+
   /// The main memory and the ARAM, for programs that do DMA.
   GcBus get bus;
   Uint8List get aram;
@@ -67,6 +70,9 @@ abstract class GcDspProgram {
 
   /// Advances the program by [cpuClocks] CPU clocks.
   void tick(int cpuClocks);
+
+  /// Called when the program starts as the task [code].
+  void start(GcDspMicrocode code) {}
 
   /// Saves program-specific state into [s].
   void save(StateWriter s) {}
@@ -243,8 +249,26 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
 
   /// The programs by microcode CRC32.
   final programs = <int, GcDspProgram Function()>{
-    // a task microcode of 0x1ec0 bytes, entry 0x10, resume 0x30
-    0x8a7a05e2: GcDspTaskProgram.new,
+    // An audio mixing task of 0x1ec0 bytes (init vector 0x10, resume
+    // vector 0x30). It takes a command list address after a 0xBABExxxx
+    // mail and yields with 0xDCD10002 when the list is done.
+    0x8a7a05e2: () => GcDspTaskProgram(
+        resumeVector: 0x30,
+        request: 0xbabe,
+        reply: GcDspTaskProgram.yieldMail),
+    // A task of 0x160 bytes (init vector 0x10) that the memory card
+    // library starts while it unlocks a card. It takes a buffer address
+    // after a 0xFF00xxxx mail and sends 0xDCD10003 when done. Its result
+    // is not computed: the card model does not check the unlock.
+    0x201b5525: () => GcDspTaskProgram(
+        resumeVector: -1,
+        request: 0xff00,
+        reply: GcDspTaskProgram.doneMail),
+    // A task of 0x1ce0 bytes started at address 0. Its start sends
+    // 0xDCD10000 with DSPINT like the tasks above, then 0xF3551111
+    // without an interrupt; it acknowledges commands with 0xF355xxxx.
+    0xafbd7e95: () => GcDspCommandTaskProgram(
+        replyHigh: 0xf355, startMails: const [0xf3551111]),
   };
 
   /// The mail the boot ROM sends after a reset (see [GcDspBootRom]).
@@ -320,6 +344,7 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
       piInterrupts,
     ]);
     s.boolean(program is GcDspBootRom);
+    s.boolean(program is GcDspTaskLoader);
     final code = lastMicrocode;
     s.boolean(code != null);
     if (code != null) {
@@ -366,6 +391,7 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
     _aiBlocksLeft = f[18];
     piInterrupts = f[19];
     final isBoot = s.boolean();
+    final isLoader = s.boolean();
     final hasCode = s.boolean();
     if (hasCode) {
       final m = s.fields(6, 'gc-dsp-microcode');
@@ -375,6 +401,8 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
     }
     if (isBoot) {
       _install(GcDspBootRom(_startTask, resetMail: bootResetMail));
+    } else if (isLoader) {
+      _install(GcDspTaskLoader(_startTask));
     } else if (lastMicrocode != null) {
       _install(programs[lastMicrocode!.hash]?.call() ??
           GcDspUnknownProgram(lastMicrocode));
@@ -400,7 +428,11 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
   void _startTask(GcDspMicrocode code) {
     lastMicrocode = code;
     _install(programs[code.hash]?.call() ?? GcDspUnknownProgram(code));
+    program.start(code);
   }
+
+  @override
+  void enterLoader() => _install(GcDspTaskLoader(_startTask));
 
   /// The mails waiting in each direction, for the debugger.
   List<int> get mailsToDsp => List.unmodifiable(_toDsp);

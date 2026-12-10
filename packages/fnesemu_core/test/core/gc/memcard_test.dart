@@ -161,4 +161,38 @@ void main() {
     bus.write32(ch0Csr, 0);
     expect(sram.read8(0x6000), 0xff);
   });
+
+  test('the card reads as unlocked after its first read-array command', () {
+    final pi = GcPi((_) {});
+    final bus = GcBus();
+    final exi = GcExi(bus, pi);
+    bus.map(exiBase, exi);
+    exi.setSram(Sram());
+
+    int status() {
+      bus.write32(ch0Csr, 0x0080);
+      bus.write32(ch0Data, 0x83000000);
+      bus.write32(ch0Cr, immWrite(2));
+      bus.write32(ch0Cr, immRead(1));
+      final v = bus.read32(ch0Data) >>> 24;
+      bus.write32(ch0Csr, 0);
+      return v;
+    }
+
+    expect(status(), 0x01);
+    bus.write32(ch0Csr, 0x0080);
+    bus.write32(ch0Data, 0x52000000);
+    bus.write32(ch0Cr, immWrite(4));
+    bus.write32(ch0Cr, immRead(4));
+    bus.write32(ch0Csr, 0);
+    expect(status(), 0x41);
+    // clearing the status keeps the unlock
+    bus.write32(ch0Csr, 0x0080);
+    bus.write32(ch0Data, 0x89000000);
+    bus.write32(ch0Cr, immWrite(1));
+    bus.write32(ch0Csr, 0);
+    expect(status(), 0x41);
+    exi.reset();
+    expect(status(), 0x01);
+  });
 }

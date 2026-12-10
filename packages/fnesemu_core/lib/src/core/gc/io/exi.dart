@@ -41,6 +41,9 @@ class GcExi extends GcWordDevice {
   final DateTime Function() _now;
   late final _memCardA = GcMemCard(_onMemCardComplete);
 
+  /// The Slot A memory card, for the debugger.
+  GcMemCard get memCardA => _memCardA;
+
   /// Battery-backed 64-byte SRAM exposed on channel 0 device 1 at 0x20000100.
   final sram = Uint8List(64);
 

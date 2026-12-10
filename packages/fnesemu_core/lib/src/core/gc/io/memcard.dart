@@ -21,6 +21,14 @@ class GcMemCard {
   // Status register bits (YAGCD 10.7)
   static const _statusReady = 0x01;
 
+  // Bit 6 reads as set once the card is unlocked. The memory card library
+  // of the disc software reads the status before it unlocks a card,
+  // skipping the unlock when bit 6 is set, and fails the mount when bit 6
+  // is still clear after the unlock. The card here does not check the
+  // unlock: it counts as unlocked from its first read-array command (the
+  // unlock starts with one) until a reset (assumption).
+  static const _statusUnlocked = 0x40;
+
   Sram? _sram;
 
   /// Callback invoked when an erase or program command completes while the
@@ -46,6 +54,9 @@ class GcMemCard {
   GcMemCard(this._onCompleteInterrupt);
 
   bool get attached => _sram != null;
+
+  /// The commands received, by opcode, for the debugger.
+  final commands = <int, int>{};
 
   /// Attaches [sram] as backing storage, initializing a blank 0xFF card if
   /// [sram] does not already hold a valid image of [cardSize] bytes.
@@ -125,11 +136,14 @@ class GcMemCard {
     final pos = _writePos++;
 
     if (pos == 0) {
+      commands[b] = (commands[b] ?? 0) + 1;
       _cmd = b;
       _readPos = 0;
       if (_cmd == 0x89) {
-        // Clear status error bits; keep ready bit set.
-        _status = _statusReady;
+        // Clear status error bits; keep the ready and unlocked bits.
+        _status = _statusReady | _status & _statusUnlocked;
+      } else if (_cmd == 0x52) {
+        _status |= _statusUnlocked;
       } else if (_cmd == 0xf4) {
         // Erase entire card immediately (0xFF).
         for (var i = 0; i < cardSize; i++) {
