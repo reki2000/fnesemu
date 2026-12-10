@@ -791,6 +791,11 @@ class GxComputeSink implements GxRasterSink {
     }
   }
 
+  /// Whether copied bytes are still on their way to the host, on a sink
+  /// that does not wait (Web).
+  bool get waitsForCompute =>
+      !_waits && (_fetchTo != _fetchFrom || _unreadTo != _unreadFrom);
+
   /// On a sink that does not wait, the future that completes when the
   /// copied bytes are on the host.
   Future<void>? get computeWait {

@@ -143,10 +143,11 @@ class Gc extends Core {
   }
 
   @override
-  String get computeWaitReason => 'efb copy';
+  String get computeWaitReason => di.waitsForDrive ? 'disc' : 'efb copy';
 
+  /// Also the sectors of a disc read that [runFrame] stopped for.
   @override
-  Future<void>? computeWait() => _gpu?.computeWait;
+  Future<void>? computeWait() => di.driveWait() ?? _gpu?.computeWait;
 
   @override
   void setRom(Uint8List body) {
@@ -277,10 +278,21 @@ class Gc extends Core {
     return _result;
   }
 
+  /// Stops with [ExecResult.linesLeft] while a disc read waits for the
+  /// drive: emulated time does not pass until the sectors are loaded
+  /// ([computeWait]). [exec] cannot wait; there the read is retried as
+  /// time passes. On a compute sink that does not wait (the Web) it also
+  /// stops before the last line of the frame while copied bytes are on
+  /// their way to the host, so that the frame ends with them in memory.
   @override
   ExecResult runFrame(int scanlines) {
     var line = false;
     while (scanlines > 0) {
+      if (!di.retry() ||
+          scanlines == 1 && (_gpu?.waitsForCompute ?? false)) {
+        _update(line);
+        return _result..linesLeft = scanlines;
+      }
       line = _advance(_nextLine, true);
       if (cpu.stopReason != null) break;
       if (line) scanlines--;
@@ -328,6 +340,7 @@ class Gc extends Core {
     _result.elapsedClocks = cpu.clocks;
     _result.stopped = cpu.stopReason != null;
     _result.scanlineRendered = line;
+    _result.linesLeft = 0;
   }
 
   @override

@@ -110,6 +110,17 @@ void main() {
     expect(ram[0x103f], 0x11);
   });
 
+  test('the sink reports copies on their way to the host', () {
+    expect(gpu.waitsForCompute, isFalse);
+    gpu.copy(_copy);
+    gpuWrites(0x11223344);
+    expect(gpu.waitsForCompute, isTrue);
+    expect(gpu.computeWait, isNotNull);
+    program.settle();
+    gpu.syncRam(0, 0x2000);
+    expect(gpu.waitsForCompute, isFalse);
+  });
+
   test('a loaded state drops the copies that have not come', () {
     gpu.copy(_copy);
     gpuWrites(0x11223344);

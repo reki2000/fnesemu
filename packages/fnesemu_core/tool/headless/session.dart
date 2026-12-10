@@ -366,9 +366,22 @@ class Session {
     return true;
   }
 
-  /// runs the core to the end of the next frame; false when the core stopped
+  /// the scanlines of the frame that the core has not run: it stopped to
+  /// wait for [Core.computeWait]
+  int _linesLeft = 0;
+
+  /// true when [execFrame] stopped before the end of the frame
+  bool get frameLeft => _linesLeft > 0;
+
+  /// runs the core to the end of the next frame, or of the frame it stopped
+  /// in ([frameLeft]); false when the core stopped
   bool execFrame() {
-    if (frameRunner) return !core.runFrame(core.scanlinesInFrame).stopped;
+    if (frameRunner) {
+      final r = core.runFrame(
+          _linesLeft > 0 ? _linesLeft : core.scanlinesInFrame);
+      _linesLeft = r.linesLeft;
+      return !r.stopped;
+    }
     while (true) {
       final r = core.exec(false);
       if (r.stopped) return false;
@@ -404,9 +417,19 @@ class Session {
     });
   }
 
+  /// awaits what the core stopped for and runs the rest of the frame, as
+  /// the app does; false when the core stopped
+  Future<bool> finishFrame() async {
+    while (_linesLeft > 0) {
+      await core.computeWait();
+      if (!execFrame()) return false;
+    }
+    return true;
+  }
+
   /// runs the next frame; false when the core stopped
   Future<bool> stepFrame() async {
-    if (!execFrame()) return false;
+    if (!execFrame() || !await finishFrame()) return false;
     await endFrame();
     return true;
   }

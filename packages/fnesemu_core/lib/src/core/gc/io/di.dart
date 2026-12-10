@@ -27,7 +27,8 @@ class GcDi extends GcWordDevice {
   int _immediate = 0, _error = 0;
   final _command = Uint32List(3);
 
-  /// Cycles until the running command completes; negative when idle.
+  /// Cycles until the running command completes; negative when idle,
+  /// zero while a read waits for the drive.
   int _remaining = -1;
 
   /// Commands that are not implemented, by opcode.
@@ -131,11 +132,43 @@ class GcDi extends GcWordDevice {
     _remaining = _latency + bytes * _clocksPerByte;
   }
 
-  /// Advances the running command by [clocks] CPU cycles.
+  /// Advances the running command by [clocks] CPU cycles. A read whose
+  /// sectors the drive has not loaded at its completion waits with
+  /// [_remaining] at zero and is retried at each tick.
   void tick(int clocks) {
     if (_remaining < 0) return;
     _remaining -= clocks;
-    if (_remaining <= 0 && _finish()) _remaining = -1;
+    if (_remaining > 0) return;
+    _remaining = _finish() ? -1 : 0;
+  }
+
+  /// True while a read has reached its completion and waits for the
+  /// drive to load its sectors. The core stops its frame then and awaits
+  /// [driveWait], so that the time a read takes does not depend on the
+  /// speed of the host.
+  bool get waitsForDrive => _remaining == 0;
+
+  /// Retries a read that waits for the drive; true when no read waits.
+  bool retry() {
+    if (_remaining != 0) return true;
+    if (!_finish()) return false;
+    _remaining = -1;
+    return true;
+  }
+
+  /// Completes when the drive has loaded the sectors of the waiting read;
+  /// null when no read waits.
+  Future<void>? driveWait() {
+    final disc = this.disc;
+    if (_remaining != 0 || disc == null) return null;
+    final (position, length) = _readRange;
+    return disc.read(position, length);
+  }
+
+  /// The disc offset and length of the read command.
+  (int, int) get _readRange {
+    final sub = _command[0] & 0xff;
+    return sub == 0x40 ? (0, 0x20) : (_command[1] << 2, _length);
   }
 
   /// Executes the command at its completion; false when it waits for the
@@ -150,18 +183,13 @@ class GcDi extends GcWordDevice {
           _error = 0x023a00; // medium not present
           break;
         }
-        final sub = _command[0] & 0xff;
-        final position = sub == 0x40 ? 0 : _command[1] << 2;
-        final length = sub == 0x40 ? 0x20 : _length;
+        final (position, length) = _readRange;
         if (_mar + length > bus.ram.length) {
           error = true;
           _error = 0x052100;
           break;
         }
-        if (!disc.readInto(position, length, bus.ram, _mar)) {
-          _remaining = 1000;
-          return false;
-        }
+        if (!disc.readInto(position, length, bus.ram, _mar)) return false;
         _mar += length;
         _length = 0;
       case 0x12: // inquiry: revision, device code, release date
