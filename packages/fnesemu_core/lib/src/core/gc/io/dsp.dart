@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../../../util/crc32.dart';
 import '../../../util/state.dart';
 import '../bus.dart';
+import 'dsp_mixer.dart';
 import 'dsp_task.dart';
 import 'pi.dart';
 
@@ -43,7 +44,9 @@ import 'pi.dart';
 //   (YAGCD calls it "bytes left").
 // - AIDINT rises when a buffer finishes and the start/length registers are
 //   loaded for the next one.
-// - the left sample is the first halfword of a frame.
+// - the right sample is the first halfword of a frame: the mixing
+//   microcode of [GcDspListMixer] stores the channel it mixes surround
+//   into with a positive sign first.
 
 /// What [GcDsp] gives to the program running on the DSP.
 abstract interface class GcDspHost {
@@ -250,12 +253,19 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
   /// The programs by microcode CRC32.
   final programs = <int, GcDspProgram Function()>{
     // An audio mixing task of 0x1ec0 bytes (init vector 0x10, resume
-    // vector 0x30). It takes a command list address after a 0xBABExxxx
-    // mail and yields with 0xDCD10002 when the list is done.
-    0x8a7a05e2: () => GcDspTaskProgram(
-        resumeVector: 0x30,
-        request: 0xbabe,
-        reply: GcDspTaskProgram.yieldMail),
+    // vector 0x30). It takes the address of a command list of xxxx bytes
+    // after a 0xBABExxxx mail, runs it ([GcDspListMixer]) and yields with
+    // 0xDCD10002 when the list is done.
+    0x8a7a05e2: () {
+      GcDspListMixer? mixer;
+      return GcDspTaskProgram(
+          resumeVector: 0x30,
+          request: 0xbabe,
+          reply: GcDspTaskProgram.yieldMail,
+          work: (host, length, address) =>
+              (mixer ??= GcDspListMixer(host.bus, host.aram))
+                  .run(address, length));
+    },
     // A task of 0x160 bytes (init vector 0x10) that the memory card
     // library starts while it unlocks a card. It takes a buffer address
     // after a 0xFF00xxxx mail and sends 0xDCD10003 when done. Its result

@@ -47,10 +47,11 @@ void main() {
     ai.tick(GcAi.cpuClock ~/ 48000);
     expect(pi.cause & 1 << GcIrq.dsp, isNot(0));
     ai.tick(GcAi.cpuClock ~/ 60);
+    // the first halfword is the right sample
     final b = out.first.buffer;
-    expect(b[0], 0.5);
-    expect(b[1], -0.5);
-    expect(b[16], 0.5); // the buffer loops after the reload
+    expect(b[0], -0.5);
+    expect(b[1], 0.5);
+    expect(b[17], 0.5); // the buffer loops after the reload
   });
 
   test('sample counter raises AIINT at AIIT', () {

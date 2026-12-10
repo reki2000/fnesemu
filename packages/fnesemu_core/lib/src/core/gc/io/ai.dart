@@ -157,8 +157,9 @@ class GcAi extends GcWordDevice {
       _block = Float32List(rate ~/ 60 * 2);
     }
     final b = _block;
-    b[_filled] = (frame >> 16).toSigned(16) / 32768;
-    b[_filled + 1] = frame.toSigned(16) / 32768;
+    // The first halfword is the right sample (see dsp.dart).
+    b[_filled] = frame.toSigned(16) / 32768;
+    b[_filled + 1] = (frame >> 16).toSigned(16) / 32768;
     _filled += 2;
     if (_filled == b.length) _flush();
   }

@@ -20,8 +20,9 @@ import 'dsp.dart';
 ///   returns the DSP to the loader ([GcDspTaskLoader]) that receives the
 ///   next task.
 ///
-/// The work of the request (mixing, a computation) is not done; the
-/// result in memory stays as the CPU left it. The delays are assumed.
+/// The work of the request is done by [work] when it is given (it gets the
+/// low half of the request mail and the address); otherwise the result in
+/// memory stays as the CPU left it. The delays are assumed.
 class GcDspTaskProgram extends GcDspProgram {
   static const initMail = 0xdcd10000,
       resumeMail = 0xdcd10001,
@@ -47,6 +48,13 @@ class GcDspTaskProgram extends GcDspProgram {
   /// The mails the task sends without DSPINT after its init mail.
   final List<int> startMails;
 
+  /// Does the work of a request, called with the low half of the request
+  /// mail and the address mail.
+  final void Function(GcDspHost host, int value, int address)? work;
+
+  /// The low half of the last request mail.
+  int _requestValue = 0;
+
   /// The mail to send when [_countdown] reaches zero, or 0.
   int _pending = 0;
   int _countdown = 0;
@@ -61,7 +69,8 @@ class GcDspTaskProgram extends GcDspProgram {
       {required this.resumeVector,
       required this.request,
       required this.reply,
-      this.startMails = const []});
+      this.startMails = const [],
+      this.work});
 
   @override
   void start(GcDspMicrocode code) {
@@ -75,10 +84,12 @@ class GcDspTaskProgram extends GcDspProgram {
     mails.add(value);
     if (_wantAddress) {
       _wantAddress = false;
+      work?.call(host, _requestValue, value);
       _pending = reply;
       _countdown = requestClocks;
     } else if (value >>> 16 == request) {
       _wantAddress = true;
+      _requestValue = value & 0xffff;
     } else if (value == switchAnswer) {
       host.enterLoader();
     }
@@ -99,7 +110,8 @@ class GcDspTaskProgram extends GcDspProgram {
 
   @override
   void save(StateWriter s) {
-    s.ints([_pending, _countdown, _wantAddress ? 1 : 0]);
+    // The request value shares the field of the flag (older states: 0/1).
+    s.ints([_pending, _countdown, _wantAddress ? 1 | _requestValue << 1 : 0]);
     s.ints(mails);
   }
 
@@ -109,6 +121,7 @@ class GcDspTaskProgram extends GcDspProgram {
     _pending = f[0];
     _countdown = f[1];
     _wantAddress = f[2] != 0;
+    _requestValue = f[2] >> 1;
     mails
       ..clear()
       ..addAll(s.ints());
