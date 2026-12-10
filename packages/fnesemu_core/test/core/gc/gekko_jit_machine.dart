@@ -79,6 +79,8 @@ class GekkoMachine {
         cpu.msr,
         Uint8List.fromList(bus.ram.sublist(dataBase, dataBase + dataSize)),
         Map.of(bus.unmapped),
+        cpu.state[Gekko.srr0Word],
+        cpu.state[Gekko.srr1Word],
       ];
 }
 
@@ -96,5 +98,7 @@ String snapshotField(int i) => switch (i) {
       40 => 'fpscr',
       41 => 'msr',
       42 => 'data',
-      _ => 'unmapped',
+      43 => 'unmapped',
+      44 => 'srr0',
+      _ => 'srr1',
     };

@@ -180,10 +180,65 @@ void main() {
           ..decrementer = 1000;
         x.run();
         expect(x.cpu.pc, 0x900);
-        expect(x.cpu.spr[Gekko.srr0Spr] >> 12, codeBase >> 12);
+        expect(x.cpu.state[Gekko.srr0Word] >> 12, codeBase >> 12);
       }
       final late = m.cpu.clocks - reference.cpu.clocks;
       expect(late, inInclusiveRange(0, GekkoTranslator.maxInstructions));
+      expect(m.jit!.driver.executedClocks, greaterThan(0));
+    });
+
+    test('$name: mtmsr that sets EE takes a pending interrupt after it', () {
+      final m = machine();
+      if (m == null) return;
+      final reference = GekkoMachine();
+      // a loop that disables and enables interrupts as the OS does:
+      // mfmsr r6; rlwinm r7, r6, 0, 17, 15; mtmsr r7; addi r5, r5, 1;
+      // mtmsr r6; b loop
+      final program = [
+        _x(31, 6, 0, 0, 83),
+        21 << 26 | 6 << 21 | 7 << 16 | 17 << 6 | 15 << 1,
+        _x(31, 7, 0, 0, 146),
+        _addi(5, 5, 1),
+        _x(31, 6, 0, 0, 146),
+        _b(-20),
+      ];
+      for (final x in [reference, m]) {
+        x.put(codeBase, program);
+        x.put(0x500, [_stop]);
+        x.put(0x900, [_stop]);
+        x.cpu
+          ..setMsr(x.cpu.msr | 0x8000)
+          ..decrementer = 3000;
+        x.run();
+        // the decrementer comes due while EE is clear or set
+        expect(x.cpu.pc, 0x900);
+        expect(x.cpu.state[Gekko.srr0Word] >> 12, codeBase >> 12);
+      }
+      // an external interrupt raised with EE clear is taken right after
+      // the mtmsr that sets EE: li r5, 0; mtctr r8; addi r5, r5, 1; bdnz;
+      // mtmsr r6; addi r5, r5, 1
+      final second = [
+        _li(5, 0),
+        _mtctr(8),
+        _addi(5, 5, 1),
+        _bc(16, 0, -4),
+        _x(31, 6, 0, 0, 146),
+        _addi(5, 5, 1),
+        _stop,
+      ];
+      for (final x in [reference, m]) {
+        x.put(codeBase + 0x100, second);
+        x.cpu
+          ..reset(codeBase + 0x100)
+          ..setMsr(0x00003032)
+          ..externalInterrupt = true;
+        x.cpu.r[6] = 0x00003032 | 0x8000;
+        x.cpu.r[8] = 200;
+        x.run();
+        expect(x.cpu.pc, 0x500);
+        expect(x.cpu.state[Gekko.srr0Word], codeBase + 0x100 + 5 * 4);
+        expect(x.cpu.r[5], 200);
+      }
       expect(m.jit!.driver.executedClocks, greaterThan(0));
     });
 

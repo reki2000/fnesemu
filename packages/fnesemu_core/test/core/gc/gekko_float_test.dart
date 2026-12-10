@@ -60,7 +60,7 @@ void main() {
     c.setMsr(0);
     executeFloat(c, _aForm(63, 1, 2, 3, 0, 21)); // fadd f1, f2, f3
     expect(c.pc, Gekko.fpUnavailableVector);
-    expect(c.spr[Gekko.srr0Spr], 0x1000);
+    expect(c.state[Gekko.srr0Word], 0x1000);
     expect(c.stopReason, isNull);
   });
 

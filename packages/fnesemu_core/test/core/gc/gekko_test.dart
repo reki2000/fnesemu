@@ -164,16 +164,16 @@ void main() {
   test('tw traps with the trap bit in SRR1', () {
     final m = _Machine(_trap)..put(Gekko.programVector, [_loop]);
     m.runTo(Gekko.programVector);
-    expect(m.cpu.spr[Gekko.srr0Spr], _base + 8);
-    expect(m.cpu.spr[Gekko.srr1Spr] & 0x20000, 0x20000);
+    expect(m.cpu.state[Gekko.srr0Word], _base + 8);
+    expect(m.cpu.state[Gekko.srr1Word] & 0x20000, 0x20000);
   });
 
   test('a 64-bit instruction is a program exception', () {
     final m = _Machine([0x08000000]) // tdi 0, 0, 0
       ..put(Gekko.programVector, [_loop]);
     m.runTo(Gekko.programVector);
-    expect(m.cpu.spr[Gekko.srr0Spr], _base);
-    expect(m.cpu.spr[Gekko.srr1Spr] & 0x80000, 0x80000);
+    expect(m.cpu.state[Gekko.srr0Word], _base);
+    expect(m.cpu.state[Gekko.srr1Word] & 0x80000, 0x80000);
   });
 
   test('an undecodable word stops without advancing', () {
@@ -189,7 +189,7 @@ void main() {
     cpu.run(cpu.clocks + 2000);
     expect(cpu.pc, Gekko.decrementerVector + 20);
     expect(m.reg(6), 1, reason: 'no second exception after MSR[EE] is set');
-    expect(cpu.spr[Gekko.srr0Spr], _base + 20);
+    expect(cpu.state[Gekko.srr0Word], _base + 20);
     expect(m.reg(7) & 0x80000000, 0x80000000, reason: 'DEC counts on');
     cpu.decrementer = 5;
     cpu.run(cpu.clocks + 2000);
@@ -200,7 +200,7 @@ void main() {
     final m = _Machine(_ext)..put(Gekko.externalVector, [_loop]);
     m.cpu.externalInterrupt = true;
     m.runTo(Gekko.externalVector);
-    expect(m.cpu.spr[Gekko.srr0Spr], _base + 12);
+    expect(m.cpu.state[Gekko.srr0Word], _base + 12);
     expect(m.reg(3), 0);
     expect(m.cpu.msr & 0x8000, 0);
   });
@@ -216,8 +216,8 @@ void main() {
     expect(m.reg(7), 0xdeadbeef, reason: '0x80004000 maps to 0x4000');
     expect(cpu.spr[Gekko.darSpr], 0x90000010);
     expect(cpu.spr[Gekko.dsisrSpr], 0x40000000);
-    expect(cpu.spr[Gekko.srr0Spr], 0x8000310c);
-    expect(cpu.spr[Gekko.srr1Spr] & 0x30, 0x30);
+    expect(cpu.state[Gekko.srr0Word], 0x8000310c);
+    expect(cpu.state[Gekko.srr1Word] & 0x30, 0x30);
     expect(cpu.msr & 0x30, 0, reason: 'the handler runs untranslated');
   });
 
@@ -226,8 +226,8 @@ void main() {
       ..put(0x3100, _isi)
       ..put(Gekko.isiVector, [_loop]);
     m.runTo(Gekko.isiVector);
-    expect(m.cpu.spr[Gekko.srr0Spr], 0x90000000);
-    expect(m.cpu.spr[Gekko.srr1Spr] & 0x40000000, 0x40000000);
+    expect(m.cpu.state[Gekko.srr0Word], 0x90000000);
+    expect(m.cpu.state[Gekko.srr1Word] & 0x40000000, 0x40000000);
   });
 
   test('dcbz clears the aligned block and icbi calls the hook', () {

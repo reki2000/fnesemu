@@ -24,6 +24,9 @@ class _Generator {
   _Generator(this.rng);
 
   int _dest() => 5 + rng.nextInt(27);
+
+  /// The rest of a sequence that [next] has begun.
+  final _queue = <int>[];
   int _any() => rng.nextInt(32);
   int _base() => 1 + rng.nextInt(3);
   int _bit() => rng.nextInt(2);
@@ -76,7 +79,17 @@ class _Generator {
 
   /// One instruction at index [i] of a program of [length].
   int next(int i, int length) {
-    switch (rng.nextInt(19)) {
+    if (_queue.isNotEmpty) return _queue.removeAt(0);
+    switch (rng.nextInt(20)) {
+      case 19:
+        // mfmsr, a change of MSR[EE] (compiled) or of MSR[FP] (left to the
+        // interpreter) and mtmsr
+        final rd = _dest();
+        _queue.addAll([
+          _d(26, rd, rd, rng.nextInt(4) == 0 ? 0x2000 : 0x8000), // xori
+          _x(31, rd, 0, 0, 146, 0), // mtmsr
+        ]);
+        return _x(31, rd, 0, 0, 83, 0); // mfmsr
       case 17:
         // floating point loads and stores
         if (rng.nextBool()) {
@@ -148,7 +161,7 @@ class _Generator {
               _crOps[rng.nextInt(_crOps.length)], 0),
         };
       case 9:
-        final spr = [1, 8, 9][rng.nextInt(3)];
+        final spr = [1, 8, 9, 26, 27][rng.nextInt(5)];
         return rng.nextBool()
             ? _x(31, _dest(), spr & 31, spr >> 5, 339, 0)
             : _x(31, _any(), spr & 31, spr >> 5, 467, 0);
@@ -178,7 +191,7 @@ class _Generator {
         // instructions left to the interpreter, and the hints
         return [
           _x(31, _dest(), 272 & 31, 272 >> 5, 339, 0), // mfspr SPRG0
-          _x(31, _dest(), 0, 0, 83, 0), // mfmsr
+          _x(31, _dest(), 0, 0, 83, 0), // mfmsr (compiled)
           _x(63, 1, 0, 2, 72, 0), // fmr f1, f2
           _x(31, 0, _base(), 4, 278, 0), // dcbt
           _x(31, 0, 0, 0, 598, 0), // sync
@@ -216,6 +229,8 @@ void _setUp(GekkoMachine m, List<int> program, Random rng, int seed) {
   cpu.xer = g.value() & 0xe000007f;
   cpu.lr = g.value();
   cpu.ctr = g.rng.nextInt(4);
+  cpu.state[Gekko.srr0Word] = g.value();
+  cpu.state[Gekko.srr1Word] = g.value();
   for (var i = Gekko.ps0Word; i < Gekko.stateWords; i += 2) {
     final (low, high) = switch (g.rng.nextInt(6)) {
       0 => (

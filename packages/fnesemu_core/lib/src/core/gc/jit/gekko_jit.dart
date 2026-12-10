@@ -13,8 +13,9 @@ import 'gekko_translator.dart';
 ///
 /// Compiled code runs only while the BATs keep the standard mapping of the
 /// boot ([GekkoMmu.standard]), so the mapping is not part of the block tag:
-/// an instruction that can change it (mtmsr, mtspr of a BAT, rfi) is never
-/// compiled and ends its block, and every run checks the mapping first.
+/// an instruction that can change it (mtspr of a BAT, rfi) is never
+/// compiled and ends its block, mtmsr leaves before it unless it changes
+/// MSR[EE] alone, and every run checks the mapping first.
 /// The tag holds MSR[FP] ([GekkoTranslator.tagFp]). Main memory is mapped at physical 0 with the address mask
 /// 0x0fffffff, which keeps the low 28 bits of the effective addresses of
 /// the segments 0x8 and 0xc.
@@ -64,7 +65,7 @@ final class GekkoJit extends JitAdapter {
 
   GekkoJit._(super.rt, super.native, this.ram, int? threshold)
       : state = Uint32List.sublistView(
-            rt.ctx, GekkoTranslator.ctxState, GekkoTranslator.ctxWords),
+            rt.ctx, GekkoTranslator.ctxState, GekkoTranslator.ctxPending),
         super(compileThreshold: threshold);
 
   @override
@@ -157,12 +158,19 @@ final class GekkoJit extends JitAdapter {
       return false;
     }
     var budget = until - cpu.clocks;
+    // The run ends at the decrementer exception also with MSR[EE] clear,
+    // so that an mtmsr that sets EE in it finds no exception due unless
+    // the context says one is pending.
+    final decrementer = cpu.clocksUntilDecrementer;
     if (cpu.msr & 0x8000 != 0) {
       if (cpu.externalInterrupt) return false;
-      final decrementer = cpu.clocksUntilDecrementer;
       if (decrementer < budget) budget = decrementer;
+    } else if (decrementer > 0 && decrementer < budget) {
+      budget = decrementer;
     }
     if (budget <= 0) return false;
+    rt.ctx[GekkoTranslator.ctxPending] =
+        cpu.externalInterrupt || decrementer <= 0 ? 1 : 0;
     final pc = cpu.pc;
     if (_idleHeads.isNotEmpty) {
       final head = _idleHeads[pc];
@@ -180,6 +188,8 @@ final class GekkoJit extends JitAdapter {
     switch (reason) {
       case GekkoTranslator.reasonIdle:
         _idle(cpu.pc, until);
+      case GekkoTranslator.reasonInterrupts:
+        break;
       case GekkoTranslator.reasonStore:
         _code.noteStoreExit(rt.ctx[JitCtx.faultAddr]);
         cpu.step();

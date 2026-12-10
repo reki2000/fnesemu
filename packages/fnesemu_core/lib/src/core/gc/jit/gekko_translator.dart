@@ -53,7 +53,11 @@ import 'gekko_idle.dart';
 final class GekkoTranslator {
   static const maxInstructions = 32;
   static const ctxState = JitCtx.user;
-  static const ctxWords = ctxState + Gekko.stateWords;
+  /// The context word after the state: nonzero when an interrupt is
+  /// pending at the entry of the run, which an mtmsr that sets MSR[EE]
+  /// must leave for.
+  static const ctxPending = ctxState + Gekko.stateWords;
+  static const ctxWords = ctxPending + 1;
 
   /// The block left before an instruction that the interpreter executes.
   static const reasonInterpret = JitReason.user;
@@ -70,11 +74,16 @@ final class GekkoTranslator {
   /// head of the loop.
   static const reasonIdle = JitReason.user + 3;
 
+  /// mtmsr has set MSR[EE] with an interrupt pending ([ctxPending]); the
+  /// exit is after it, so that the adapter takes the interrupt.
+  static const reasonInterrupts = JitReason.user + 4;
+
   static const _cr = Gekko.crWord,
       _xer = Gekko.xerWord,
       _lr = Gekko.lrWord,
       _ctr = Gekko.ctrWord,
-      _fpscr = Gekko.fpscrWord;
+      _fpscr = Gekko.fpscrWord,
+      _msr = Gekko.msrWord;
   static const _registers = Gekko.stateWords;
 
   /// The tag bit of MSR[FP].
@@ -814,16 +823,43 @@ final class GekkoTranslator {
       case 535 || 567 || 599 || 631 || 663 || 695 || 727 || 759 || 983:
         return _tag & tagFp != 0 && _floatIndexed(op);
 
-      // the user-level SPRs
+      // the SPRs kept in the state
       case 339: // mfspr
-        final index = _spr(ra | rb << 5);
+        final n = ra | rb << 5, index = _spr(n);
         if (index == null) return false;
+        if (n & 0x10 != 0) _supervisor();
         _put(rd, _get(index));
       case 467: // mtspr
-        final index = _spr(ra | rb << 5);
+        final n = ra | rb << 5, index = _spr(n);
         if (index == null) return false;
+        if (n & 0x10 != 0) _supervisor();
         final v = _get(rd);
         _put(index, index == _xer ? b.and(v, _c(0xe000007f)) : v);
+
+      // the MSR
+      case 83: // mfmsr
+        _supervisor();
+        _put(rd, _get(_msr));
+      case 146: // mtmsr
+        // Only MSR[EE] may change here: the other bits select the
+        // translation, the tag or the exception behavior, which the
+        // interpreter handles.
+        final v = _get(rd), old = _get(_msr);
+        _fail(b.ne(b.and(b.xor(v, old), _c(~0x8000)), _c(0)));
+        _supervisor();
+        _put(_msr, v);
+        // When EE turns on with an interrupt pending, leave after the
+        // instruction for the adapter to take it.
+        final enables = b.and(b.and(v, b.not(old)), _c(0x8000));
+        b.exitIf(
+            b.and(b.ne(enables, _c(0)),
+                b.ne(b.ctxLoad(ctxPending), _c(0))),
+            IrExit(reasonInterrupts, _pc + 4 & _m,
+                tag: _tag,
+                spent: _spent + 1,
+                stores: [
+                  for (final i in _dirty) (ctxState + i, _values[i]!),
+                ]));
       default:
         return false;
     }
@@ -849,6 +885,13 @@ final class GekkoTranslator {
 
   /// The high word of a double.
   IrValue _high(IrValue v) => b.trunc32(b.shrU(v, _c(32)));
+
+  /// Leaves for the interpreter before a privileged instruction in user
+  /// mode (MSR[PR]), which raises a program exception there.
+  void _supervisor() {
+    _fail(b.ne(b.and(_get(_msr), _c(0x4000)), _c(0)));
+    _checkBad();
+  }
 
   /// Leaves for the interpreter, before the current instruction, when
   /// [cond] holds; checked by [_checkBad].
@@ -1326,6 +1369,8 @@ final class GekkoTranslator {
         Gekko.xerSpr => _xer,
         Gekko.lrSpr => _lr,
         Gekko.ctrSpr => _ctr,
+        Gekko.srr0Spr => Gekko.srr0Word,
+        Gekko.srr1Spr => Gekko.srr1Word,
         >= Gekko.gqr0Spr && < Gekko.gqr0Spr + 8 =>
           Gekko.gqrWord + n - Gekko.gqr0Spr,
         _ => null,

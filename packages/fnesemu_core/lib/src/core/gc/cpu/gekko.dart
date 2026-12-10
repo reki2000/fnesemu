@@ -39,12 +39,12 @@ class Gekko {
       systemCallVector = 0xc00, traceVector = 0xd00,
       performanceVector = 0xf00;
 
-  // The words of [state]: the GPRs, CR, XER, LR, CTR and FPSCR, then the
-  // two halves of the FPRs as doubles (at an even word, so 8-byte
-  // aligned), then GQR0 to GQR7.
+  // The words of [state]: the GPRs, CR, XER, LR, CTR, FPSCR, MSR, SRR0
+  // and SRR1, then the two halves of the FPRs as doubles (at an even word,
+  // so 8-byte aligned), then GQR0 to GQR7.
   static const crWord = 32, xerWord = 33, lrWord = 34, ctrWord = 35,
-      fpscrWord = 36, ps0Word = 40, ps1Word = 104, gqrWord = 168,
-      stateWords = 176;
+      fpscrWord = 36, msrWord = 37, srr0Word = 38, srr1Word = 39,
+      ps0Word = 40, ps1Word = 104, gqrWord = 168, stateWords = 176;
 
   final GcBus bus;
   final GekkoMmu mmu;
@@ -72,7 +72,12 @@ class Gekko {
   /// Segment registers; kept for mfsr/mtsr only.
   final sr = Uint32List(16);
 
-  int pc = 0, msr = 0;
+  int pc = 0;
+
+  /// The MSR, in [state] so that compiled code reads and writes it; set it
+  /// with [setMsr] for the translation bits to take effect.
+  int get msr => state[msrWord];
+  set msr(int v) => state[msrWord] = v;
 
   int get fpscr => state[fpscrWord];
   set fpscr(int v) => state[fpscrWord] = v;
@@ -159,6 +164,7 @@ class Gekko {
     gqr.fillRange(0, 8, 0);
     pc = entry;
     cr = xer = lr = ctr = fpscr = 0;
+    state[srr0Word] = state[srr1Word] = 0;
     reservation = -1;
     clocks = 0;
     _timeBaseOffset = 0;
@@ -597,8 +603,8 @@ class Gekko {
         if (_privileged()) return;
         // the MSR bits that the exception entry saved in SRR1
         const restored = 0x87c0ffff;
-        setMsr(msr & ~restored | spr[srr1Spr] & restored);
-        pc = spr[srr0Spr] & 0xfffffffc;
+        setMsr(msr & ~restored | state[srr1Word] & restored);
+        pc = state[srr0Word] & 0xfffffffc;
         return;
       case 150: // isync
         break;
@@ -964,6 +970,10 @@ class Gekko {
         return lr;
       case ctrSpr:
         return ctr;
+      case srr0Spr:
+        return state[srr0Word];
+      case srr1Spr:
+        return state[srr1Word];
       case decSpr:
         return decrementer;
       case 268: // TBL of mftb
@@ -988,6 +998,12 @@ class Gekko {
         return;
       case ctrSpr:
         ctr = v;
+        return;
+      case srr0Spr:
+        state[srr0Word] = v;
+        return;
+      case srr1Spr:
+        state[srr1Word] = v;
         return;
       case decSpr:
         decrementer = v;
@@ -1061,11 +1077,15 @@ class Gekko {
     }
   }
 
+  /// Called with each exception taken, for the debugger.
+  void Function(int vector, int returnAddress)? onException;
+
   /// Enters the exception handler at [vector], saving the state in SRR0
   /// and SRR1 as the programming environments manual describes.
   void exception(int vector, int returnAddress, {int srr1Bits = 0}) {
-    spr[srr0Spr] = returnAddress & 0xffffffff;
-    spr[srr1Spr] = msr & 0x87c0ffff | srr1Bits;
+    onException?.call(vector, returnAddress);
+    state[srr0Word] = returnAddress & 0xffffffff;
+    state[srr1Word] = msr & 0x87c0ffff | srr1Bits;
     final ip = msr & 0x40 != 0; // vectors at 0xfff00000
     // ILE, IP and ME are kept; everything else of the low half clears.
     setMsr(msr & 0x11040);
