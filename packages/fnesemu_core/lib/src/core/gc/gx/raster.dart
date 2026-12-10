@@ -203,6 +203,9 @@ class GcRaster implements GxRasterSink {
       efb.clear(x, y, width, height, color, z);
 
   @override
+  void syncRam(int from, int to) {}
+
+  @override
   void readEfb(Uint32List color, Uint32List depth) {
     color.setAll(0, efb.color);
     depth.setAll(0, efb.depth);

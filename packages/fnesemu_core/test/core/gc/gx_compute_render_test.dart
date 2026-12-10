@@ -255,6 +255,27 @@ void main() {
       expect(c.compare(), isEmpty);
     });
 
+    test('delivers a deferred XFB copy when the RAM is synced', () {
+      c.sink.deferXfb = true;
+      c.flatSetup();
+      c.triangle([100, 100, 200, 100, 100, 200], 0.4, 0xff0000ff);
+      c.copy(0, 0, 640, 480, 0xc00000, 1280, 0x4000);
+      // the bytes stay on the GPU until a sync of their range
+      final before = Uint8List.fromList(c.gpuBus.ram);
+      c.gpu.syncRam(0, 0xc00000);
+      expect(c.gpuBus.ram, before);
+      expect(c.gpuBus.ram[0xc00000 + 110 * 1280 + 220],
+          isNot(c.cpuBus.ram[0xc00000 + 110 * 1280 + 220]));
+      c.gpu.syncRam(0xc00000 + 1280, 0xc00000 + 1281);
+      expect(c.compare(), isEmpty);
+      // a second copy delivers the first one before it runs
+      c.triangle([300, 100, 400, 100, 300, 200], 0.4, 0x00ff00ff);
+      c.copy(0, 0, 640, 480, 0xc00000, 1280, 0x4000);
+      c.copy(0, 0, 320, 240, 0xd00000, 640, 0x4000);
+      c.gpu.syncRam();
+      expect(c.compare(), isEmpty);
+    });
+
     test('tests and updates the depth', () {
       c.flatSetup();
       c.triangle([0, 0, 300, 0, 0, 300], 0.25, 0xff0000ff);

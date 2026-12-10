@@ -129,7 +129,9 @@ class Gc extends Core {
     if (sink == null) return;
     try {
       final gpu = GxComputeSink(bus.ram, gx.textures.tlutMemory, sink)
-        ..attach(gx.raster.efb);
+        ..attach(gx.raster.efb)
+        ..deferXfb = sink.waits;
+      vi.beforeScan = gx.syncRam;
       _gpu = gpu;
       gx.sink = gpu;
       _log.info('drawing on ${sink.name}');

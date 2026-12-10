@@ -106,6 +106,10 @@ class GcVi extends GcHalfDevice {
     return v & 0x10000000 != 0 ? (v & 0xffffff) << 5 : v & 0xffffff;
   }
 
+  /// Called with each framebuffer range before [image] scans it, so that
+  /// a renderer can deliver a copy that it has not written to RAM yet.
+  void Function(int from, int to)? beforeScan;
+
   /// The screen image: the frame scanned from the external framebuffer.
   ImageBuffer image() {
     final config = _regs[0x48 >> 1];
@@ -123,6 +127,9 @@ class GcVi extends GcHalfDevice {
           displayHeight: interlaced ? null : height * 2);
     }
     final top = _fieldAddress(0x1c), bottom = _fieldAddress(0x24);
+    final span = (interlaced ? (height + 1) >> 1 : height) * stride;
+    beforeScan?.call(top, top + span);
+    beforeScan?.call(bottom, bottom + span);
     for (var y = 0; y < height; y++) {
       final field = interlaced && y.isOdd ? bottom : top;
       final source = field + (interlaced ? y >> 1 : y) * stride;

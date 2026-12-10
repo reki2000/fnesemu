@@ -112,6 +112,7 @@ class GxComputeSink implements GxRasterSink {
   /// Copies the EFB back into [efb]; only on a sink that waits.
   void detach(GcEfb efb) {
     if (!_waits) return;
+    _finishXfb();
     _submit();
     _program
       ..read(_efbBinding, 0, efb.color)
@@ -122,6 +123,7 @@ class GxComputeSink implements GxRasterSink {
 
   @override
   void reset() {
+    _finishXfb();
     _resetRecording();
     final depth = Uint32List(_pixels)..fillRange(0, _pixels, 0xffffff);
     _program
@@ -590,6 +592,8 @@ class GxComputeSink implements GxRasterSink {
   void copy(GxCopy c) {
     _poll();
     int start, end;
+    // whether the copy writes every byte of [start, end)
+    bool whole;
     _reserve();
     _emitBatch();
     if (c.toXfb) {
@@ -599,6 +603,7 @@ class GxComputeSink implements GxRasterSink {
       if (lines <= 0 || pairs <= 0) return;
       start = c.address;
       end = c.address + (lines - 1) * c.stride + pairs * 4;
+      whole = c.stride == pairs * 4;
       if (start >= _ramBytes) return;
       final o = _linear(_copyXfb, lines * pairs);
       _params
@@ -639,6 +644,7 @@ class GxComputeSink implements GxRasterSink {
       final perRow = (w + tw - 1) ~/ tw, rows = (h + th - 1) ~/ th;
       start = c.address;
       end = c.address + (rows - 1) * c.stride + perRow * tileBytes;
+      whole = c.stride == perRow * tileBytes;
       if (start >= _ramBytes) return;
       final threads = rows * perRow * (tileBytes >> 2);
       final o = _linear(_copyTex, threads);
@@ -660,6 +666,7 @@ class GxComputeSink implements GxRasterSink {
         ..[o + 15] = perRow;
     }
     if (end > _ramBytes) end = _ramBytes;
+    whole = whole && start & 3 == 0 && end & 3 == 0;
     copies++;
     final first = start >> 2, last = (end + 3) >> 2;
     // The copy keeps the bytes it does not write: the GPU takes the range
@@ -669,12 +676,48 @@ class GxComputeSink implements GxRasterSink {
     final params = Uint32List.fromList(
         _params.sublist(k * _paramWords, (k + 1) * _paramWords));
     _submit();
-    if (!_overlapsUnread(first, last)) {
-      _program.write(_memBinding, first * 4, _ram32, first, last);
+    _finishXfb();
+    if (!whole && !_overlapsUnread(first, last)) {
+      // only the words the CPU changed since the GPU image has them
+      _sync(first, last, _ram32, 0);
     }
     _program.run(dispatch, 1, params, wait: false);
     submits++;
+    if (_waits && deferXfb && c.toXfb) {
+      // the bytes come to the host while the CPU runs on ([syncRam])
+      _program.prefetch(_memBinding, first * 4, (last - first) * 4);
+      _xfbFrom = first;
+      _xfbTo = last;
+      return;
+    }
     _readBack(first, last);
+  }
+
+  /// Whether an XFB copy leaves its bytes on the GPU until [syncRam] (or
+  /// the next copy) asks for them, on a sink that waits. The guest RAM
+  /// then holds the old bytes of the XFB until the VI scans it, so the
+  /// core enables it only when the VI calls [syncRam]. Assumption: the CPU
+  /// neither reads nor writes an XFB between a copy and its scan.
+  bool deferXfb = false;
+
+  // the words of a deferred XFB copy
+  int _xfbFrom = 0, _xfbTo = 0;
+
+  /// Reads the deferred XFB copy into the guest RAM.
+  void _finishXfb() {
+    if (_xfbTo == _xfbFrom) return;
+    final from = _xfbFrom, to = _xfbTo;
+    _xfbFrom = _xfbTo = 0;
+    _program.read(
+        _memBinding, from * 4, Uint32List.sublistView(_ram32, from, to));
+    _shadow.setRange(from, to, _ram32, from);
+  }
+
+  @override
+  void syncRam(int from, int to) {
+    if (_xfbTo != _xfbFrom && from < _xfbTo * 4 && _xfbFrom * 4 < to) {
+      _finishXfb();
+    }
   }
 
   // the words of the copies that the host has not received yet (Web)

@@ -221,4 +221,8 @@ abstract class GxRasterSink {
 
   /// Replaces the whole EFB, from a saved state.
   void writeEfb(Uint32List color, Uint32List depth);
+
+  /// Makes the guest RAM bytes [from, to) hold what the copies so far
+  /// wrote there, for a renderer that delivers them late.
+  void syncRam(int from, int to);
 }

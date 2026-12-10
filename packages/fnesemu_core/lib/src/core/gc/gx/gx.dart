@@ -50,6 +50,12 @@ class GcGx {
   /// The renderer the draws, copies and EFB accesses go to.
   late GxRasterSink sink = raster;
 
+  /// Makes the guest RAM bytes [from, to) hold what the EFB copies so far
+  /// wrote there. A renderer may deliver an XFB copy late (see
+  /// [GxComputeSink.deferXfb]); the VI calls this for the lines it scans,
+  /// and a saved state for the whole RAM.
+  void syncRam([int from = 0, int to = 0x1800000]) => sink.syncRam(from, to);
+
   /// The BP registers (24 bits each).
   final bp = Uint32List(256);
   int _bpMask = 0xffffff;
@@ -120,6 +126,7 @@ class GcGx {
   /// the EFB, which [sink] reads. Commands run as they arrive, so no draw
   /// is in progress between two writes of the pipe.
   void save(StateWriter s) {
+    syncRam();
     s.section('gc-gx');
     cp.save(s);
     pe.save(s);
