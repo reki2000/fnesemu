@@ -124,6 +124,7 @@ class GxComputeSink implements GxRasterSink {
   @override
   void reset() {
     _finishXfb();
+    _dropCopies();
     _resetRecording();
     final depth = Uint32List(_pixels)..fillRange(0, _pixels, 0xffffff);
     _program
@@ -174,6 +175,8 @@ class GxComputeSink implements GxRasterSink {
 
   @override
   void writeEfb(Uint32List color, Uint32List depth) {
+    // a loaded state: the RAM no longer takes the copies on their way
+    _dropCopies();
     _submit();
     _program
       ..write(_efbBinding, 0, color)
@@ -723,10 +726,28 @@ class GxComputeSink implements GxRasterSink {
     if (_xfbTo != _xfbFrom && from < _xfbTo * 4 && _xfbFrom * 4 < to) {
       _finishXfb();
     }
+    // on a sink that does not wait, the copies that have come, also when
+    // no draw follows them
+    _poll();
   }
 
   // the words of the copies that the host has not received yet (Web)
   int _unreadFrom = 0, _unreadTo = 0, _fetchFrom = 0, _fetchTo = 0;
+
+  /// Forgets the copies whose bytes have not come to the host (Web), whose
+  /// destinations the RAM now holds otherwise: the GPU image of them is
+  /// marked as different, so that a draw that reads them uploads them.
+  void _dropCopies() {
+    for (final (from, to) in [
+      (_unreadFrom, _unreadTo),
+      (_fetchFrom, _fetchTo),
+    ]) {
+      for (var i = from; i < to; i++) {
+        _shadow[i] = ~_ram32[i];
+      }
+    }
+    _unreadFrom = _unreadTo = _fetchFrom = _fetchTo = 0;
+  }
 
   bool _overlapsUnread(int from, int to) =>
       from < _unreadTo && _unreadFrom < to ||

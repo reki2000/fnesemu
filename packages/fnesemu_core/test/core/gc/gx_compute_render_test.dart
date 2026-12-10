@@ -2,6 +2,9 @@
 // renderer and compares the EFB colors and depths and the guest RAM. Needs a
 // compute GPU; FNESEMU_GPU_ADAPTER picks the adapter, and the tests skip
 // when there is none.
+@TestOn('vm')
+library;
+
 import 'dart:io';
 import 'dart:typed_data';
 

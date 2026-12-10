@@ -1,3 +1,6 @@
+@TestOn('vm')
+library;
+
 import 'package:fnesemu_core/src/core/gc/gc.dart';
 import 'package:fnesemu_core/src/core/gc/io/pi.dart';
 import 'package:test/test.dart';
