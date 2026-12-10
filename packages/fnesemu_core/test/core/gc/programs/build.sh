@@ -23,3 +23,8 @@ clang $cflags -c irqtest.c -o "$out/irqtest.o"
 ld.lld -T gc.ld "$out/crt0.o" "$out/irq_vectors.o" "$out/irqtest.o" -o "$out/irqtest.elf"
 (cd "$package" && dart run tool/gc_make_dol.dart \
   "$out/irqtest.elf" "$here/irqtest.dol" --disc "$here/irqtest.iso")
+
+clang $cflags -c gxtest.c -o "$out/gxtest.o"
+ld.lld -T gc.ld "$out/crt0.o" "$out/gxtest.o" -o "$out/gxtest.elf"
+(cd "$package" && dart run tool/gc_make_dol.dart \
+  "$out/gxtest.elf" "$here/gxtest.dol" --disc "$here/gxtest.iso")
