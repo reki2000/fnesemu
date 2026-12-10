@@ -29,11 +29,14 @@ const S_CMODE1 = 4u;
 const S_CONTROL = 5u;
 const S_COLORS = 6u;
 const S_TEXCOORDS = 7u;
-const S_SWAP = 8u;
-const S_REGS = 24u;
-const S_KONST = 40u;
-const S_TEX = 56u;
-const S_STAGE = 120u;
+const S_ZENV0 = 8u;
+const S_ZENV1 = 9u;
+const S_SWAP = 10u;
+const S_REGS = 26u;
+const S_KONST = 42u;
+const S_TEX = 58u;
+const TEX_WORDS = 13u;
+const S_STAGE = 162u;
 const STAGE_WORDS = 26u;
 
 // primitive record words
@@ -44,7 +47,8 @@ const P_RB = 3u;
 const P_EDGE = 4u;
 const P_Z = 16u;
 const P_IW = 22u;
-const P_ATTR = 25u;
+const P_LOD = 25u;
+const P_ATTR = 33u;
 
 struct Params {
   a: vec4u,
@@ -218,20 +222,97 @@ fn wrap(u: i32, size: i32, mode: u32) -> i32 {
   }
 }
 
-fn sample(st: u32, map: u32, s: f32, t: f32) -> vec4u {
-  let d = st + S_TEX + map * 8u;
-  let w = si(data[d + 1u]);
-  let h = si(data[d + 2u]);
+fn level_bytes(format: u32, w: u32, h: u32) -> u32 {
+  var tw = 4u;
+  var th = 4u;
+  var bytes = 32u;
+  switch (format) {
+    case 0u, 8u, 14u: { tw = 8u; th = 8u; }
+    case 1u, 2u, 9u: { tw = 8u; }
+    case 3u, 4u, 5u, 10u: {}
+    case 6u: { bytes = 64u; }
+    default: { return 0u; }
+  }
+  return ((w + tw - 1u) / tw) * ((h + th - 1u) / th) * bytes;
+}
+
+// the coordinate [v] in texels in 1/128 with the texel centers at 0
+fn fixed128(v: f32) -> i32 {
+  let f = v * 128.0;
+  if (f > -1073741824.0 && f < 1073741824.0) { return i32(floor(f)) - 64; }
+  return 0;
+}
+
+// samples mip level [level] of the texture of descriptor [d]
+fn sample_level(d: u32, level: u32, s: f32, t: f32, linear: bool) -> vec4u {
+  let w0 = data[d + 1u];
+  let h0 = data[d + 2u];
+  let format = data[d];
+  let lv = min(level, firstLeadingBit(max(w0, h0)));
+  var base = data[d + 3u];
+  var w = w0;
+  var h = h0;
+  for (var k = 0u; k < lv; k++) {
+    base += level_bytes(format, w, h);
+    w = max(w >> 1u, 1u);
+    h = max(h >> 1u, 1u);
+  }
+  let ws = data[d + 4u];
+  let wt = data[d + 5u];
+  let tb = data[d + 6u];
+  let tf = data[d + 7u];
   let fs = s * f32(w);
   let ft = t * f32(h);
-  var u = 0;
-  var v = 0;
-  if (fs > -1e9 && fs < 1e9) { u = i32(floor(fs)); }
-  if (ft > -1e9 && ft < 1e9) { v = i32(floor(ft)); }
-  u = wrap(u, w, data[d + 4u]);
-  v = wrap(v, h, data[d + 5u]);
-  return texel(data[d], data[d + 3u], u32(w), u32(u), u32(v), data[d + 6u],
-      data[d + 7u]);
+  let wi = i32(w);
+  let hi = i32(h);
+  if (!linear) {
+    var u = 0;
+    var v = 0;
+    if (fs > -1e9 && fs < 1e9) { u = i32(floor(fs)); }
+    if (ft > -1e9 && ft < 1e9) { v = i32(floor(ft)); }
+    u = wrap(u, wi, ws);
+    v = wrap(v, hi, wt);
+    return texel(format, base, w, u32(u), u32(v), tb, tf);
+  }
+  let x = fixed128(fs);
+  let y = fixed128(ft);
+  let fx = u32(x & 127);
+  let fy = u32(y & 127);
+  let u0 = u32(wrap(x >> 7u, wi, ws));
+  let u1 = u32(wrap((x >> 7u) + 1, wi, ws));
+  let v0 = u32(wrap(y >> 7u, hi, wt));
+  let v1 = u32(wrap((y >> 7u) + 1, hi, wt));
+  let c = texel(format, base, w, u0, v0, tb, tf) * ((128u - fx) * (128u - fy)) +
+      texel(format, base, w, u1, v0, tb, tf) * (fx * (128u - fy)) +
+      texel(format, base, w, u0, v1, tb, tf) * ((128u - fx) * fy) +
+      texel(format, base, w, u1, v1, tb, tf) * (fx * fy);
+  return (c + vec4u(8192u)) >> vec4u(14u);
+}
+
+// samples texture map [map] with the LOD value [lod] (GxLodValue)
+fn sample(st: u32, map: u32, s: f32, t: f32, lod: u32) -> vec4u {
+  let d = st + S_TEX + map * TEX_WORDS;
+  let filt = data[d + 8u];
+  var linear = false;
+  var mip = 0u;
+  if ((lod & 0x8000u) != 0u) {
+    linear = (filt & 1u) != 0u;
+  } else {
+    linear = (filt & 8u) != 0u;
+    mip = (filt >> 1u) & 3u;
+  }
+  let l = lod & 0x7fffu;
+  switch (mip) {
+    case 1u: { return sample_level(d, (l + 16u) >> 5u, s, t, linear); }
+    case 2u: {
+      let c0 = sample_level(d, l >> 5u, s, t, linear);
+      let f = l & 31u;
+      if (f == 0u) { return c0; }
+      let c1 = sample_level(d, (l >> 5u) + 1u, s, t, linear);
+      return (c0 * (32u - f) + c1 * f + vec4u(16u)) >> vec4u(5u);
+    }
+    default: { return sample_level(d, 0u, s, t, linear); }
+  }
 }
 
 // ---- the TEV (GxTevUnit) ----
@@ -245,6 +326,23 @@ var<private> ras0: vec4i;
 var<private> ras1: vec4i;
 var<private> tex_s: array<f32, 8>;
 var<private> tex_t: array<f32, 8>;
+var<private> cur_prim: u32;
+var<private> z_texel: u32;
+
+fn stage_lod(s: u32) -> u32 {
+  return (prims[cur_prim + P_LOD + (s >> 1u)] >> ((s & 1u) * 16u)) & 0xffffu;
+}
+
+// the Z texture value of the texel [t] of the last stage (GxTevUnit.zTexel)
+fn z_value(st: u32, t: vec4i) -> u32 {
+  let c = vec4u(t);
+  switch (data[st + S_ZENV1] & 3u) {
+    case 0u: { return c.x; }
+    case 1u: { return (c.w << 8u) | c.x; }
+    case 2u: { return (c.x << 16u) | (c.y << 8u) | c.z; }
+    default: { return 0u; }
+  }
+}
 
 fn fraction(sel: u32) -> i32 {
   switch (sel) {
@@ -385,10 +483,13 @@ fn tev_run(st: u32) -> vec4i {
     let o = st + S_STAGE + s * STAGE_WORDS;
     if (data[o + 22u] != 0u) {
       let coord = data[o + 21u];
-      let t = vec4i(sample(st, data[o + 20u], tex_s[coord], tex_t[coord]));
+      let t = vec4i(sample(st, data[o + 20u], tex_s[coord], tex_t[coord],
+          stage_lod(s)));
       tx = swapped(st, data[o + 19u], t);
+      if (s + 1u == stages) { z_texel = z_value(st, t); }
     } else {
       tx = vec4i(0);
+      if (s + 1u == stages) { z_texel = 0u; }
     }
     let chan = data[o + 23u];
     if (chan == 2u) {
@@ -675,7 +776,11 @@ fn draw(p: u32, x: u32, y: u32) {
       fixed(p + P_Z + 4u), dy);
   let zi = si(zf.y) + select(0, 1, zf.x >= 0x80000000u);
   let z = u32(clamp(zi, 0, 0xffffff));
-  let early = (data[st + S_CONTROL] & 0x40u) != 0u;
+  cur_prim = p;
+  let zop0 = (data[st + S_ZENV1] >> 2u) & 3u;
+  let zop = select(0u, zop0, zop0 == 1u || zop0 == 2u);
+  // with a Z texture the depth test follows the TEV
+  let early = (data[st + S_CONTROL] & 0x40u) != 0u && zop == 0u;
   if (early && !depth_test(st, z)) { return; }
 
   let iw = plane(p + P_IW, fx, fy);
@@ -719,7 +824,14 @@ fn draw(p: u32, x: u32, y: u32) {
 
   let out = tev_run(st);
   if (!alpha_test(st, out.w)) { return; }
-  if (!early && !depth_test(st, z)) { return; }
+  if (!early) {
+    var zt = z;
+    if (zop != 0u) {
+      zt = (select(0u, z, zop == 1u) + z_texel +
+          (data[st + S_ZENV0] & 0xffffffu)) & 0xffffffu;
+    }
+    if (!depth_test(st, zt)) { return; }
+  }
   put(st, out);
 }
 

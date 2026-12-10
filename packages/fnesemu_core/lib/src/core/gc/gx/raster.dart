@@ -21,7 +21,11 @@ class GcRaster implements GxRasterSink {
   final GxTevUnit tev;
 
   int _bound = -1;
-  bool _early = false;
+  bool _early = false, _textured = false;
+  GxDrawState? _state;
+
+  /// The Z texture operation (0 none, 1 add, 2 replace) and bias.
+  int _zOp = 0, _zBias = 0;
   int _colors = 0, _texCoords = 0;
   int _left = 0, _top = 0, _right = 0, _bottom = 0;
 
@@ -41,9 +45,15 @@ class GcRaster implements GxRasterSink {
 
   void _bind(GxDrawState s) {
     _bound = s.id;
+    _state = s;
     tev.bind(s);
     efb.bind(s);
-    _early = s.control & 0x40 != 0;
+    final zOp = s.zOp;
+    _zOp = zOp == 1 || zOp == 2 ? zOp : 0;
+    _zBias = s.zEnv0 & 0xffffff;
+    // Assumption: with a Z texture the depth test follows the TEV.
+    _early = s.control & 0x40 != 0 && _zOp == 0;
+    _textured = s.usesTexture;
     _colors = s.colors;
     _texCoords = s.texCoords;
     _left = s.scissorLeft < 0 ? 0 : s.scissorLeft;
@@ -98,6 +108,7 @@ class GcRaster implements GxRasterSink {
     if (right > _right) right = _right;
     if (bottom > _bottom) bottom = _bottom;
     if (left > right || top > bottom) return;
+    if (_textured) GxLod.triangle(_state!, v, o0, tev.lod);
 
     // the attributes times 1/w
     final colors = _colors, texCoords = _texCoords, pre = _pre;
@@ -151,7 +162,13 @@ class GcRaster implements GxRasterSink {
 
         tev.run();
         if (!tev.alphaTest(tev.outA)) continue;
-        if (!early && !efb.depthTest(i, z)) continue;
+        if (!early) {
+          // Assumption: the sum wraps to 24 bits.
+          final zt = _zOp == 0
+              ? z
+              : ((_zOp == 1 ? z : 0) + tev.zTexel + _zBias) & 0xffffff;
+          if (!efb.depthTest(i, zt)) continue;
+        }
         efb.put(i, tev.outR, tev.outG, tev.outB, tev.outA);
       }
     }

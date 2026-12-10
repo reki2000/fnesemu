@@ -184,9 +184,8 @@ class GcGx {
       if (bp[0x10 + s] != 0) _missing('indirect stage');
     }
     if (bp[0xf1] >> 21 & 7 != 0) _missing('fog');
-    if (bp[0xf5] & 0xc != 0) _missing('z texture');
     for (var m = 0; m < 8; m++) {
-      if (textures.mode0[m] & 0xf0 != 0) _missing('texture filter');
+      if (textures.mode0[m] >> 19 & 3 != 0) _missing('texture anisotropy');
     }
     final state = GxDrawState(
       id: ++_stateId,
@@ -208,6 +207,8 @@ class GcGx {
       scissorBottom: (bp[0x21] & 0x7ff) - yo,
       colors: xf.colorCount,
       texCoords: xf.texCount,
+      zEnv0: bp[0xf4],
+      zEnv1: bp[0xf5],
     );
     _state = state;
     return state;

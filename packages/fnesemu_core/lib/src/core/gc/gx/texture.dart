@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'sink.dart';
@@ -16,8 +17,8 @@ class GcTextureRegs {
   /// Counts the TLUT loads.
   int tlutGeneration = 0;
 
-  /// SETMODE0, SETIMAGE0, SETIMAGE3 and SETTLUT of each map.
-  final mode0 = Uint32List(8), image0 = Uint32List(8);
+  /// SETMODE0, SETMODE1, SETIMAGE0, SETIMAGE3 and SETTLUT of each map.
+  final mode0 = Uint32List(8), mode1 = Uint32List(8), image0 = Uint32List(8);
   final image3 = Uint32List(8), tlut = Uint32List(8);
 
   GcTextureRegs(this.ram);
@@ -25,7 +26,7 @@ class GcTextureRegs {
   void reset() {
     tlutMemory.fillRange(0, tlutMemory.length, 0);
     for (var i = 0; i < 8; i++) {
-      mode0[i] = image0[i] = image3[i] = tlut[i] = 0;
+      mode0[i] = mode1[i] = image0[i] = image3[i] = tlut[i] = 0;
     }
     tlutGeneration++;
   }
@@ -36,6 +37,8 @@ class GcTextureRegs {
     switch ((reg & 0x1f) >> 2) {
       case 0:
         mode0[map] = value;
+      case 1:
+        mode1[map] = value;
       case 2:
         image0[map] = value;
       case 5:
@@ -43,8 +46,8 @@ class GcTextureRegs {
       case 6:
         tlut[map] = value;
     }
-    // SETMODE1, SETIMAGE1 and SETIMAGE2 (LOD range and TMEM placement)
-    // do not change the sampling of this renderer.
+    // SETIMAGE1 and SETIMAGE2 (the TMEM placement) do not change the
+    // sampling of this renderer.
   }
 
   /// Copies a TLUT from main memory into the TLUT bank (BP 0x65).
@@ -78,12 +81,105 @@ class GcTextureRegs {
       out[o + GxTex.wrapT] = m0 >> 2 & 3;
       out[o + GxTex.tlutAddress] = (t & 0x3ff) << 9 & 0x7ffff;
       out[o + GxTex.tlutFormat] = t >> 10 & 3;
+      out[o + GxTex.filter] = m0 >> 4 & 15;
+      out[o + GxTex.diagonalLod] = m0 >> 8 & 1;
+      out[o + GxTex.lodBias] = (m0 >> 9 & 0xff) - (m0 >> 9 & 0x80) * 2;
+      out[o + GxTex.minLod] = mode1[m] & 0xff;
+      out[o + GxTex.maxLod] = mode1[m] >> 8 & 0xff;
     }
   }
 }
 
-/// The texel decode of the CPU renderer. Sampling is nearest at LOD 0 (no
-/// filtering, no mipmaps).
+/// The LOD of the texture of each stage for a triangle, shared by the
+/// renderers so that they select the same levels.
+///
+/// Assumption: the LOD is constant over a triangle. It comes from the
+/// screen-space derivatives of the projected texture coordinates (s/q,
+/// t/q) of the plane through the three vertices, scaled to the texels of
+/// level 0: with edge LOD, rho is the larger length of the x and the y
+/// derivative; with diagonal LOD, of the derivatives along the two
+/// diagonals divided by the square root of 2. The LOD log2(rho) is taken in
+/// 1/32 (rounded down), the bias of TX_SETMODE0 (s2.5) is added, the
+/// magnification filter applies when the result is not above 0, and the
+/// result is clamped to the minimum and maximum LOD of TX_SETMODE1 (u4.4)
+/// and to 0. The LOD and bias clamp bit and the anisotropy are not
+/// modelled.
+abstract final class GxLod {
+  static final _ln2 = math.log(2);
+
+  /// Writes the [GxLodValue] of each stage of [st] that samples a texture,
+  /// for the triangle of the three [GxVertex] records at [o0] of [v], into
+  /// [out].
+  static void triangle(GxDrawState st, Float64List v, int o0, Int32List out) {
+    const n = GxVertex.stride;
+    final o1 = o0 + n, o2 = o1 + n;
+    final x0 = v[o0], y0 = v[o0 + 1], x1 = v[o1], y1 = v[o1 + 1];
+    final x2 = v[o2], y2 = v[o2 + 1];
+    final area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+    for (var s = 0; s < st.stageCount; s++) {
+      final o = s * GxStage.fields;
+      if (st.stages[o + GxStage.texEnable] == 0) {
+        out[s] = 0;
+        continue;
+      }
+      final c = st.stages[o + GxStage.texCoord];
+      final d = st.stages[o + GxStage.texMap] * GxTex.fields;
+      var sx = 0.0, sy = 0.0, tx = 0.0, ty = 0.0;
+      if (c < st.texCoords && (area > 0 || area < 0)) {
+        final k = GxVertex.tex + c * 3;
+        double pr(int at, int i) {
+          final q = v[at + k + 2];
+          return q != 0 ? v[at + k + i] / q : 0.0;
+        }
+
+        final s0 = pr(o0, 0), s1 = pr(o1, 0), s2 = pr(o2, 0);
+        final t0 = pr(o0, 1), t1 = pr(o1, 1), t2 = pr(o2, 1);
+        final w = st.textures[d + GxTex.width].toDouble();
+        final h = st.textures[d + GxTex.height].toDouble();
+        sx = ((s1 - s0) * (y2 - y0) - (s2 - s0) * (y1 - y0)) / area * w;
+        sy = ((s2 - s0) * (x1 - x0) - (s1 - s0) * (x2 - x0)) / area * w;
+        tx = ((t1 - t0) * (y2 - y0) - (t2 - t0) * (y1 - y0)) / area * h;
+        ty = ((t2 - t0) * (x1 - x0) - (t1 - t0) * (x2 - x0)) / area * h;
+      }
+      double rho2;
+      if (st.textures[d + GxTex.diagonalLod] != 0) {
+        final ps = sx + sy, pt = tx + ty, ms = sx - sy, mt = tx - ty;
+        final a2 = ps * ps + pt * pt, b2 = ms * ms + mt * mt;
+        rho2 = (a2 > b2 ? a2 : b2) * 0.5;
+      } else {
+        final a2 = sx * sx + tx * tx, b2 = sy * sy + ty * ty;
+        rho2 = a2 > b2 ? a2 : b2;
+      }
+      // log2(rho) in 1/32 is 16 log2(rho^2)
+      var lod = -4096;
+      if (rho2 > 0 && rho2 < double.infinity) {
+        final l = math.log(rho2) / _ln2 * 16;
+        lod = l < -4096 ? -4096 : (l > 4096 ? 4096 : l.floor());
+      }
+      lod += st.textures[d + GxTex.lodBias];
+      final magnify = lod <= 0;
+      final lo = st.textures[d + GxTex.minLod] * 2;
+      final hi = st.textures[d + GxTex.maxLod] * 2;
+      if (lod > hi) lod = hi;
+      if (lod < lo) lod = lo;
+      if (lod < 0) lod = 0;
+      out[s] = lod | (magnify ? GxLodValue.magnify : 0);
+    }
+  }
+}
+
+/// The texel decode and the filters of the CPU renderer.
+///
+/// [sample] filters within a level with the nearest texel or bilinearly,
+/// and between the levels of a mipmap with the nearest level or linearly,
+/// as the filter bits of the texture and the [GxLodValue] of the stage
+/// select. Assumptions on the precision: a bilinear sample takes the
+/// coordinate in 1/128 texel (rounded down, the texel centers at 1/2) and
+/// weights the four texels with 7-bit fractions, rounded to nearest; the
+/// linear blend between two levels takes the LOD fraction in 1/32, rounded
+/// to nearest. Level n is max(1, size >> n) texels in each direction and
+/// follows level n - 1 in memory, each level a whole number of tiles; the
+/// levels stop at the one that is 1 texel in the larger direction.
 ///
 /// The tile layouts follow the GX texture format descriptions: I4, C4 and
 /// CMPR use 8x8 texel tiles, I8, IA4 and C8 8x4, and IA8, RGB565, RGB5A3,
@@ -98,18 +194,125 @@ class GxSampler {
 
   GxSampler(this.ram, this.tlutMemory);
 
+  /// The bytes of a level of a texture of [format] of [w] x [h] texels,
+  /// 0 for the formats this renderer does not decode.
+  static int levelBytes(int format, int w, int h) {
+    int tw, th, bytes = 32;
+    switch (format) {
+      case 0:
+      case 8:
+      case 14:
+        tw = th = 8;
+      case 1:
+      case 2:
+      case 9:
+        tw = 8;
+        th = 4;
+      case 3:
+      case 4:
+      case 5:
+      case 10:
+        tw = th = 4;
+      case 6:
+        tw = th = 4;
+        bytes = 64;
+      default:
+        return 0;
+    }
+    return ((w + tw - 1) ~/ tw) * ((h + th - 1) ~/ th) * bytes;
+  }
+
+  /// The last mip level of a texture of [w] x [h] texels.
+  static int lastLevel(int w, int h) => (w > h ? w : h).bitLength - 1;
+
   /// Samples the texture of descriptor [o] of [d] at the normalized
-  /// coordinates [s], [t] into [r], [g], [b] and [a].
-  void sample(Int32List d, int o, double s, double t) {
-    final w = d[o + GxTex.width], h = d[o + GxTex.height];
-    // guard the conversion against NaN and infinities
+  /// coordinates [s], [t] with the [GxLodValue] [lod] into [r], [g], [b]
+  /// and [a].
+  void sample(Int32List d, int o, double s, double t, int lod) {
+    final filter = d[o + GxTex.filter];
+    bool linear;
+    var mip = 0;
+    if (lod & GxLodValue.magnify != 0) {
+      linear = filter & 1 != 0;
+    } else {
+      linear = filter & 8 != 0;
+      mip = filter >> 1 & 3;
+    }
+    final l = lod & GxLodValue.mask;
+    switch (mip) {
+      case 1:
+        _level(d, o, (l + 16) >> 5, s, t, linear);
+      case 2:
+        final l0 = l >> 5, f = l & 31;
+        _level(d, o, l0, s, t, linear);
+        if (f != 0) {
+          final r0 = r, g0 = g, b0 = b, a0 = a;
+          _level(d, o, l0 + 1, s, t, linear);
+          r = (r0 * (32 - f) + r * f + 16) >> 5;
+          g = (g0 * (32 - f) + g * f + 16) >> 5;
+          b = (b0 * (32 - f) + b * f + 16) >> 5;
+          a = (a0 * (32 - f) + a * f + 16) >> 5;
+        }
+      default: // no mipmap (3 is reserved)
+        _level(d, o, 0, s, t, linear);
+    }
+  }
+
+  /// The coordinate [v] in texels as a fixed point number in 1/128 with
+  /// the texel centers at 0, guarded against NaN and infinities.
+  @pragma('vm:prefer-inline')
+  static int _fixed(double v) {
+    final f = v * 128;
+    return f > -1073741824 && f < 1073741824 ? f.floor() - 64 : 0;
+  }
+
+  void _level(Int32List d, int o, int level, double s, double t, bool linear) {
+    final w0 = d[o + GxTex.width], h0 = d[o + GxTex.height];
+    final format = d[o + GxTex.format];
+    final last = lastLevel(w0, h0);
+    if (level > last) level = last;
+    var base = d[o + GxTex.address];
+    var w = w0, h = h0;
+    for (var k = 0; k < level; k++) {
+      base += levelBytes(format, w, h);
+      w = w > 1 ? w >> 1 : 1;
+      h = h > 1 ? h >> 1 : 1;
+    }
+    final ws = d[o + GxTex.wrapS], wt = d[o + GxTex.wrapT];
+    final tb = d[o + GxTex.tlutAddress], tf = d[o + GxTex.tlutFormat];
     final fs = s * w, ft = t * h;
-    var u = fs > -1e9 && fs < 1e9 ? fs.floor() : 0;
-    var v = ft > -1e9 && ft < 1e9 ? ft.floor() : 0;
-    u = _wrap(u, w, d[o + GxTex.wrapS]);
-    v = _wrap(v, h, d[o + GxTex.wrapT]);
-    texel(d[o + GxTex.format], d[o + GxTex.address], w, u, v,
-        d[o + GxTex.tlutAddress], d[o + GxTex.tlutFormat]);
+    if (!linear) {
+      // guard the conversion against NaN and infinities
+      var u = fs > -1e9 && fs < 1e9 ? fs.floor() : 0;
+      var v = ft > -1e9 && ft < 1e9 ? ft.floor() : 0;
+      u = _wrap(u, w, ws);
+      v = _wrap(v, h, wt);
+      texel(format, base, w, u, v, tb, tf);
+      return;
+    }
+    final x = _fixed(fs), y = _fixed(ft);
+    final fx = x & 127, fy = y & 127;
+    final u0 = _wrap(x >> 7, w, ws), u1 = _wrap((x >> 7) + 1, w, ws);
+    final v0 = _wrap(y >> 7, h, wt), v1 = _wrap((y >> 7) + 1, h, wt);
+    final w00 = (128 - fx) * (128 - fy), w10 = fx * (128 - fy);
+    final w01 = (128 - fx) * fy, w11 = fx * fy;
+    texel(format, base, w, u0, v0, tb, tf);
+    var sr = r * w00, sg = g * w00, sb = b * w00, sa = a * w00;
+    texel(format, base, w, u1, v0, tb, tf);
+    sr += r * w10;
+    sg += g * w10;
+    sb += b * w10;
+    sa += a * w10;
+    texel(format, base, w, u0, v1, tb, tf);
+    sr += r * w01;
+    sg += g * w01;
+    sb += b * w01;
+    sa += a * w01;
+    texel(format, base, w, u1, v1, tb, tf);
+    r = (sr + r * w11 + 8192) >> 14;
+    g = (sg + g * w11 + 8192) >> 14;
+    b = (sb + b * w11 + 8192) >> 14;
+    a = (sa + a * w11 + 8192) >> 14;
   }
 
   @pragma('vm:prefer-inline')

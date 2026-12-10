@@ -18,9 +18,29 @@ abstract final class GxTex {
   static const format = 0, width = 1, height = 2, address = 3, wrapS = 4;
   static const wrapT = 5, tlutAddress = 6, tlutFormat = 7;
 
+  /// The filter bits of TX_SETMODE0 (bits 4-7): bit 0 the linear
+  /// magnification, bits 1-3 the minification filter (0 near, 1 near with
+  /// the nearest mip level, 2 near between two levels, 4 linear, 5 linear
+  /// with the nearest level, 6 linear between two levels).
+  static const filter = 8;
+
+  /// The LOD bias in 1/32 (signed), and the minimum and maximum LOD in
+  /// 1/16 (TX_SETMODE0 bits 9-16, TX_SETMODE1 bits 0-7 and 8-15).
+  static const lodBias = 9, minLod = 10, maxLod = 11;
+
+  /// Edge (0) or diagonal (1) LOD (TX_SETMODE0 bit 8).
+  static const diagonalLod = 12;
+
   /// The [GxDrawState.tlutGeneration] counts TLUT loads; a renderer that
   /// keeps a copy of the TLUT memory refreshes it when the count changes.
-  static const fields = 8;
+  static const fields = 13;
+}
+
+/// The LOD of the texture of a stage for one triangle, as [GxLod] computes
+/// it: the LOD in 1/32 after the bias and the clamps, and [magnify] when
+/// the biased LOD is not above 0.
+abstract final class GxLodValue {
+  static const magnify = 0x8000, mask = 0x7fff;
 }
 
 /// The fields of one decoded TEV stage in [GxDrawState.stages].
@@ -73,6 +93,10 @@ class GxDrawState {
   /// The number of interpolated colors and texture coordinates.
   final int colors, texCoords;
 
+  /// TEV_Z_ENV_0 and TEV_Z_ENV_1 (BP 0xf4, 0xf5): the bias, and the type
+  /// (bits 0-1) and operation (bits 2-3) of the Z texture.
+  final int zEnv0, zEnv1;
+
   GxDrawState({
     required this.id,
     required this.stages,
@@ -93,7 +117,12 @@ class GxDrawState {
     required this.scissorBottom,
     required this.colors,
     required this.texCoords,
+    this.zEnv0 = 0,
+    this.zEnv1 = 0,
   });
+
+  /// The operation of the Z texture: 0 off, 1 add, 2 replace.
+  int get zOp => zEnv1 >> 2 & 3;
 
   /// Whether a stage of the active ones samples a texture.
   bool get usesTexture {

@@ -24,6 +24,7 @@ import '../../../compute_sink.dart';
 import 'efb.dart';
 import 'gx_compute_shader.dart';
 import 'sink.dart';
+import 'texture.dart';
 
 const _w = GcEfb.width, _h = GcEfb.height, _pixels = _w * _h;
 const _ramBytes = 0x1800000, _tlutBytes = 0x80000;
@@ -35,14 +36,15 @@ const _maxNodes = 1 << 20, _maxDispatches = 1024;
 // alignment of dynamic uniform offsets)
 const _paramWords = 64, _paramBytes = 64;
 
-// the largest record of a triangle: 25 words, 6 per color plane and 3 per
-// texture coordinate plane
-const _maxPrim = 25 + 6 * 8 + 3 * 24;
+// the largest record of a triangle: 25 words, the LODs of 16 stages in 8,
+// 6 per color plane and 3 per texture coordinate plane
+const _maxPrim = 33 + 6 * 8 + 3 * 24;
 
 // state record words; the layout is in the shader
 const _sStages = 0, _sAlphaFunc = 1, _sZMode = 2, _sCMode0 = 3;
 const _sCMode1 = 4, _sControl = 5, _sColors = 6, _sTexCoords = 7;
-const _sSwap = 8, _sRegs = 24, _sKonst = 40, _sTex = 56, _sStage = 120;
+const _sZEnv0 = 8, _sZEnv1 = 9, _sSwap = 10, _sRegs = 26, _sKonst = 42;
+const _sTex = 58, _sStage = _sTex + 8 * GxTex.fields;
 const _maxState = _sStage + 16 * GxStage.fields;
 
 const _efbBinding = 0, _memBinding = 1, _primBinding = 2, _dataBinding = 3;
@@ -139,6 +141,7 @@ class GxComputeSink implements GxRasterSink {
   int _primLength = 0, _dataLength = 0, _dispatchCount = 0;
 
   GxDrawState? _bound;
+  final _lod = Int32List(16);
   int _stateAt = -1;
 
   final _head = Int32List(_tilesX * _tilesY)
@@ -255,7 +258,9 @@ class GxComputeSink implements GxRasterSink {
       ..[at + _sCMode1] = s.alphaMode
       ..[at + _sControl] = s.control
       ..[at + _sColors] = s.colors
-      ..[at + _sTexCoords] = s.texCoords;
+      ..[at + _sTexCoords] = s.texCoords
+      ..[at + _sZEnv0] = s.zEnv0
+      ..[at + _sZEnv1] = s.zEnv1;
     for (var i = 0; i < 16; i++) {
       d[at + _sSwap + i] = s.swap[i];
       d[at + _sRegs + i] = s.registers[i];
@@ -282,8 +287,16 @@ class GxComputeSink implements GxRasterSink {
       final t = s.stages[o + GxStage.texMap] * GxTex.fields;
       final format = s.textures[t + GxTex.format];
       if (format >= 8 && format <= 10) palette = true;
-      final bytes = _textureBytes(
-          format, s.textures[t + GxTex.width], s.textures[t + GxTex.height]);
+      // the levels of a mipmap when the minification filter uses them
+      var w = s.textures[t + GxTex.width], h = s.textures[t + GxTex.height];
+      final mip = s.textures[t + GxTex.filter] >> 1 & 3;
+      final levels = mip == 1 || mip == 2 ? GxSampler.lastLevel(w, h) + 1 : 1;
+      var bytes = 0;
+      for (var l = 0; l < levels; l++) {
+        bytes += GxSampler.levelBytes(format, w, h);
+        w = w > 1 ? w >> 1 : 1;
+        h = h > 1 ? h >> 1 : 1;
+      }
       final at = s.textures[t + GxTex.address];
       if (bytes == 0 || at >= _ramBytes) continue;
       _sync(
@@ -316,33 +329,6 @@ class GxComputeSink implements GxRasterSink {
     _program.write(_memBinding, (base + first) * 4, source, first, last + 1);
     shadow.setRange(base + first, base + last + 1, source, first);
     uploadedBytes += (last + 1 - first) * 4;
-  }
-
-  /// The bytes of a texture of [format] of [w] x [h] texels.
-  static int _textureBytes(int format, int w, int h) {
-    int tw, th, bytes = 32;
-    switch (format) {
-      case 0:
-      case 8:
-      case 14:
-        tw = th = 8;
-      case 1:
-      case 2:
-      case 9:
-        tw = 8;
-        th = 4;
-      case 3:
-      case 4:
-      case 5:
-      case 10:
-        tw = th = 4;
-      case 6:
-        tw = th = 4;
-        bytes = 64;
-      default:
-        return 0;
-    }
-    return ((w + tw - 1) ~/ tw) * ((h + th - 1) ~/ th) * bytes;
   }
 
   // ---- triangles ----
@@ -439,7 +425,15 @@ class GxComputeSink implements GxRasterSink {
     }
 
     plane(p + 22, w0, w1, w2);
-    var at = p + 25;
+    // the LODs of the stages, two to a word
+    if (st.usesTexture) {
+      final lod = _lod;
+      GxLod.triangle(st, v, o0, lod);
+      for (var k = 0; k < 8; k++) {
+        prims[p + 25 + k] = lod[2 * k] | lod[2 * k + 1] << 16;
+      }
+    }
+    var at = p + 33;
     // the colors in fixed point, so that they round as GcRaster does
     for (var k = 0; k < st.colors * 4; k++, at += 6) {
       final c = GxVertex.color0 + k;

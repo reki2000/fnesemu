@@ -316,6 +316,131 @@ void main() {
     });
   });
 
+  group('filters', () {
+    /// A quad from (16, 16) to (32, 32) with s, t from 0 to [st] that
+    /// samples texture map 0 of [format] at [address].
+    void quad(int format, int address, int w, int h,
+        {double st = 1, int mode0 = 0, int mode1 = 0}) {
+      c.flatSetup();
+      c.xf(0x1009, [0]);
+      c.xf(0x103f, [1]);
+      c.xf(0x1040, [5 << 7]);
+      c.cp(0x50, 1 << 9);
+      c.cp(0x60, 1);
+      c.cp(0x70, 1 | 4 << 1 | 1 << 21 | 4 << 22 | 1 << 30);
+      c.bp(0x00 << 24 | 1);
+      c.bp(0xc0 << 24 | 1 << 19 | 15 << 12 | 15 << 8 | 15 << 4 | 8);
+      c.bp(0xc1 << 24 | 1 << 19 | 7 << 13 | 7 << 10 | 7 << 7 | 4 << 4);
+      c.bp(0x28 << 24 | 1 << 6);
+      c.bp(0x80 << 24 | mode0);
+      c.bp(0x84 << 24 | mode1);
+      c.bp(0x88 << 24 | format << 20 | (h - 1) << 10 | (w - 1));
+      c.bp(0x94 << 24 | address >> 5);
+      c.u8(0x80);
+      c.u16(4);
+      for (final (x, y) in [
+        (16.0, 16.0),
+        (32.0, 16.0),
+        (32.0, 32.0),
+        (16.0, 32.0)
+      ]) {
+        c.f32(x);
+        c.f32(y);
+        c.f32(0.5);
+        c.f32((x - 16) / 16 * st);
+        c.f32((y - 16) / 16 * st);
+      }
+    }
+
+    test('magnifies bilinearly', () {
+      // a 2x2 I8 texture, black on the left and white on the right
+      const address = 0x300000;
+      bus.ram[address + 1] = 255;
+      bus.ram[address + 9] = 255;
+      quad(1, address, 2, 2, mode0: 0x10);
+      // texel x of pixel 16 + k is (k + 0.5) / 8 - 0.5 in 1/128 steps
+      expect(pixel(23, 20) & 0xff, (255 * 56 * 128 + 8192) >> 14);
+      expect(pixel(20, 20) & 0xff, (255 * 8 * 128 + 8192) >> 14);
+      expect(pixel(16, 20) & 0xff, 0); // clamped to texel 0
+      expect(pixel(31, 20) & 0xff, 255);
+      expect(gx.unimplemented, isEmpty);
+    });
+
+    /// An 8x8 RGB565 texture with its mip levels in red, green, blue and
+    /// white.
+    void mipmap(int address) {
+      var at = address;
+      for (final (bytes, color) in [
+        (128, 0xf800),
+        (32, 0x07e0),
+        (32, 0x001f),
+        (32, 0xffff)
+      ]) {
+        for (var i = 0; i < bytes; i += 2) {
+          bus.ram[at + i] = color >> 8;
+          bus.ram[at + i + 1] = color & 0xff;
+        }
+        at += bytes;
+      }
+    }
+
+    const repeat = 1 | 1 << 2, maxLod8 = 0x80 << 8;
+
+    test('selects the nearest mip level', () {
+      const address = 0x300000;
+      mipmap(address);
+      // 4 texels a pixel: LOD 2
+      quad(4, address, 8, 8, st: 8, mode0: repeat | 1 << 5, mode1: maxLod8);
+      expect(pixel(20, 20) & 0xffffff, 0xff0000);
+      // a bias of -1
+      quad(4, address, 8, 8,
+          st: 8, mode0: repeat | 1 << 5 | 0xe0 << 9, mode1: maxLod8);
+      expect(pixel(20, 20) & 0xffffff, 0x00ff00);
+      // the maximum LOD 1
+      quad(4, address, 8, 8, st: 8, mode0: repeat | 1 << 5, mode1: 16 << 8);
+      expect(pixel(20, 20) & 0xffffff, 0x00ff00);
+      // the minimum LOD 3
+      quad(4, address, 8, 8,
+          st: 8, mode0: repeat | 1 << 5, mode1: maxLod8 | 48);
+      expect(pixel(20, 20) & 0xffffff, 0xffffff);
+      // without the mip filter, level 0
+      quad(4, address, 8, 8, st: 8, mode0: repeat, mode1: maxLod8);
+      expect(pixel(20, 20) & 0xffffff, 0x0000ff);
+    });
+
+    test('blends two mip levels', () {
+      const address = 0x300000;
+      mipmap(address);
+      // 3 texels a pixel: LOD log2(3) = 50/32
+      quad(4, address, 8, 8, st: 6, mode0: repeat | 2 << 5, mode1: maxLod8);
+      expect(pixel(20, 20) & 0xffffff,
+          ((255 * 18 + 16) >> 5) << 16 | ((255 * 14 + 16) >> 5) << 8);
+    });
+
+    test('replaces and offsets the depth with a Z texture', () {
+      const address = 0x300000;
+      bus.ram.fillRange(address, address + 32, 0x40);
+      c.bp(0xf4 << 24 | 0x100000);
+      c.bp(0xf5 << 24 | 2 << 2); // u8, replace
+      quad(1, address, 8, 4);
+      expect(gx.raster.efb.depth[20 * GcEfb.width + 20], 0x100040);
+      // u16 from an IA8 texture, added to the depth of the quad (0.5)
+      bus.ram.fillRange(address, address + 32, 0x01);
+      c.bp(0x40 << 24 | 1 | 7 << 1 | 0x10); // always, with update
+      c.bp(0xf4 << 24 | 0);
+      c.bp(0xf5 << 24 | 1 << 2 | 1);
+      quad(3, address, 4, 4);
+      final z = gx.raster.efb.depth[20 * GcEfb.width + 20];
+      expect(z - 0x0101, closeTo(0.5 * 16777215, 1));
+      expect(gx.unimplemented, isEmpty);
+    });
+
+    test('takes CP register 0x20', () {
+      c.cp(0x20, 0x1234);
+      expect(gx.unimplemented, isEmpty);
+    });
+  });
+
   test('raises the draw done and token interrupts', () {
     var line = false;
     pi = GcPi((v) => line = v);

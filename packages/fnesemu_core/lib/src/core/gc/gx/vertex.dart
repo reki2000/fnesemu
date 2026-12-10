@@ -93,6 +93,11 @@ class GcVertexLoader {
         arrayBase[reg & 15] = value & 0x3ffffff;
       case 0xb0:
         arrayStride[reg & 15] = value & 0xff;
+      case 0x20:
+        // YAGCD lists CP 0x20 without a description. Assumption: it selects
+        // what the vertex cache performance counters count, so it does not
+        // change the vertices.
+        break;
       default:
         final key = 'cp reg 0x${reg.toRadixString(16)}';
         unimplemented[key] = (unimplemented[key] ?? 0) + 1;

@@ -129,7 +129,8 @@ class _Pair {
 
   /// A quad from ([x0], [y0]) to ([x1], [y1]) with s, t from 0 to [st]
   /// that samples texture map 0 of [format] at [address] with the TEV
-  /// (color and alpha of the texture), wrap modes [wrap] (BP 0x80).
+  /// (color and alpha of the texture), TX_SETMODE0 [wrap] (BP 0x80) and
+  /// TX_SETMODE1 [mode1] (BP 0x84).
   void texturedQuad(int format, int address, int w, int h,
       {double x0 = 16,
       double y0 = 16,
@@ -137,6 +138,7 @@ class _Pair {
       double y1 = 32,
       double st = 1,
       int wrap = 0,
+      int mode1 = 0,
       int tlut = 0}) {
     flatSetup();
     xf(0x1009, [0]);
@@ -150,6 +152,7 @@ class _Pair {
     bp(0xc1 << 24 | 1 << 19 | 7 << 13 | 7 << 10 | 7 << 7 | 4 << 4);
     bp(0x28 << 24 | 1 << 6);
     bp(0x80 << 24 | wrap);
+    bp(0x84 << 24 | mode1);
     bp(0x88 << 24 | format << 20 | (h - 1) << 10 | (w - 1));
     bp(0x94 << 24 | address >> 5);
     bp(0x98 << 24 | tlut);
@@ -424,6 +427,65 @@ void main() {
               x0: x, y0: 100, x1: x + 80, y1: 190, st: 1.3);
           x += 85;
         }
+        expect(c.compare(), isEmpty);
+      });
+
+      test('filters bilinearly and between mip levels', () {
+        // 256 RGB565 TLUT entries for C8
+        fill(0x380000, 512, 5);
+        c.bp(0x64 << 24 | 0x380000 >> 5);
+        c.bp(0x65 << 24 | 0 | 16 << 10);
+        const repeat = 1 | 1 << 2, mirror = 2 | 2 << 2, maxLod = 0xa0 << 8;
+        var y = 0.0;
+        for (final format in [1, 4, 6, 14, 9]) {
+          // a 32x32 texture and its mip levels of random bytes
+          final address = 0x600000 + format * 0x10000;
+          fill(address, 0x3000, format + 31);
+          var x = 0.0;
+          // The texels a pixel are binary fractions, so that the
+          // coordinates are exact on both renderers.
+          for (final (mode0, mode1, st, size) in [
+            (0x10, 0, 0.5, 64.0), // bilinear magnification
+            (repeat | 4 << 5, maxLod, 3.0, 64.0), // bilinear minification
+            (repeat | 6 << 5, maxLod, 3.0, 32.0), // between levels
+            (mirror | 5 << 5, maxLod, 5.0, 32.0), // nearest level
+            (repeat | 2 << 5 | 16 << 9, maxLod, 2.0, 16.0), // bias +0.5
+            (repeat | 6 << 5 | 1 << 8, maxLod | 16, 1.5, 32.0), // diagonal
+          ]) {
+            c.texturedQuad(format, address, 32, 32,
+                x0: x,
+                y0: y,
+                x1: x + size,
+                y1: y + size,
+                st: st,
+                wrap: mode0,
+                mode1: mode1,
+                tlut: 1 << 10);
+            x += size + 4;
+          }
+          y += 68;
+        }
+        expect(c.compare(), isEmpty);
+        expect(c.cpu.unimplemented, isEmpty);
+      });
+
+      test('offsets and replaces the depth with Z textures', () {
+        c.flatSetup();
+        c.triangle([0, 0, 640, 0, 0, 528], 0.4, 0x404040ff);
+        var x = 0.0;
+        for (final (format, type) in [(1, 0), (3, 1), (6, 2)]) {
+          final address = 0x700000 + format * 0x1000;
+          fill(address, 0x1000, format + 77);
+          for (final (op, bias) in [(2, 0x001234), (1, 0x000100)]) {
+            c.bp(0xf4 << 24 | bias);
+            c.bp(0xf5 << 24 | op << 2 | type);
+            c.bp(0x40 << 24 | 1 | 7 << 1 | 0x10); // always, with update
+            c.texturedQuad(format, address, 16, 16,
+                x0: x, y0: 0, x1: x + 64, y1: 64, st: 1);
+            x += 70;
+          }
+        }
+        c.bp(0xf5 << 24 | 0);
         expect(c.compare(), isEmpty);
       });
 

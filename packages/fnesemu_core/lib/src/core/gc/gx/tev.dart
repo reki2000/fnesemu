@@ -117,8 +117,23 @@ class GxTevUnit {
   /// The texture coordinates of the pixel, normalized and divided by q.
   final texS = Float64List(8), texT = Float64List(8);
 
+  /// The [GxLodValue] of the texture of each stage, for the triangle.
+  final lod = Int32List(16);
+
   /// The result of [run].
   int outR = 0, outG = 0, outB = 0, outA = 0;
+
+  /// The value of the Z texture after [run]: the texel the last stage
+  /// samples (before the swap), as the type of TEV_Z_ENV_1 reads it; 0
+  /// when the last stage samples no texture.
+  ///
+  /// Assumption: the Z formats are sampled in the layouts of I8, IA8 and
+  /// RGBA8; u8 takes the intensity, u16 the first byte as the high byte
+  /// (the alpha of IA8) and the second as the low byte, and u24 the red,
+  /// green and blue bytes from high to low (the alpha of RGBA8 is the
+  /// unused byte).
+  int zTexel = 0;
+  int _zType = 0;
 
   final _regs = Int32List(16);
   final _tex = Int32List(4), _ras = Int32List(4), _k = Int32List(4);
@@ -145,6 +160,7 @@ class GxTevUnit {
     _textures = s.textures;
     _stages = s.stageCount;
     _alphaFunc = s.alphaFunc;
+    _zType = s.zEnv1 & 3;
   }
 
   void _konst(int sel, Int32List out) {
@@ -283,16 +299,25 @@ class GxTevUnit {
       // the texture input
       if (st[o + 22] != 0) {
         final coord = st[o + 21];
-        sampler.sample(
-            _textures, st[o + 20] * GxTex.fields, texS[coord], texT[coord]);
+        sampler.sample(_textures, st[o + 20] * GxTex.fields, texS[coord],
+            texT[coord], lod[s]);
         final sw = st[o + 19] * 4;
         final t0 = sampler.r, t1 = sampler.g, t2 = sampler.b, t3 = sampler.a;
+        if (s == _stages - 1) {
+          zTexel = switch (_zType) {
+            0 => t0,
+            1 => t3 << 8 | t0,
+            2 => t0 << 16 | t1 << 8 | t2,
+            _ => 0,
+          };
+        }
         _tex[0] = _pick(swap[sw], t0, t1, t2, t3);
         _tex[1] = _pick(swap[sw + 1], t0, t1, t2, t3);
         _tex[2] = _pick(swap[sw + 2], t0, t1, t2, t3);
         _tex[3] = _pick(swap[sw + 3], t0, t1, t2, t3);
       } else {
         _tex[0] = _tex[1] = _tex[2] = _tex[3] = 0;
+        if (s == _stages - 1) zTexel = 0;
       }
       // the rasterized color
       final chan = st[o + 23];
