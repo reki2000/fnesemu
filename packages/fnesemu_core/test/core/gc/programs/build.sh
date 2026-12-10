@@ -17,3 +17,9 @@ for program in colorbars; do
   (cd "$package" && dart run tool/gc_make_dol.dart \
     "$out/$program.elf" "$here/$program.dol" --disc "$here/$program.iso")
 done
+
+clang $cflags -c irq_vectors.S -o "$out/irq_vectors.o"
+clang $cflags -c irqtest.c -o "$out/irqtest.o"
+ld.lld -T gc.ld "$out/crt0.o" "$out/irq_vectors.o" "$out/irqtest.o" -o "$out/irqtest.elf"
+(cd "$package" && dart run tool/gc_make_dol.dart \
+  "$out/irqtest.elf" "$here/irqtest.dol" --disc "$here/irqtest.iso")
