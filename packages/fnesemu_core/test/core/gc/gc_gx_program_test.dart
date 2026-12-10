@@ -72,9 +72,7 @@ void main() {
     test(name, () => expectPixels(points));
   }
 
-  test('scene 3, checker texture', () => expectPixels(_checker),
-      skip: 'gxtest.c sets XF 0x1040 = 0x200 (source row 4, not TEX0 = 5) '
-          'and leaves XF 0x1012 DualTexTrans enabled');
+  test('scene 3, checker texture', () => expectPixels(_checker));
 
   test('scene 3 replayed with TEX0_INROW and no dual transform', () {
     // the program's quad again, through the pipe, with XF 0x1040 = 0x280

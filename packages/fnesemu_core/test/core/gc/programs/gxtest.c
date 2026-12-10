@@ -157,10 +157,11 @@ static void init_gx_common(void) {
   gx_xf_f32(0x1020, ortho, 6);
   gx_xf1(0x1026, 1); // orthographic
 
-  // Lighting / color channel 0: pass vertex color directly.
-  gx_xf1(0x1005, 1); // NUMCOLORS = 1
-  gx_xf1(0x1009, 1); // COLOR0CNTRL: matSrc = vertex
-  gx_xf1(0x100b, 1); // ALPHA0CNTRL: matSrc = vertex
+  // Lighting / color channel 0: pass vertex color directly (YAGCD 5.11.4).
+  gx_xf1(0x1009, 1); // NUMCOLORS = 1
+  gx_xf1(0x100e, 1); // COLOR0CNTRL: matSrc = vertex, lighting off
+  gx_xf1(0x1010, 1); // ALPHA0CNTRL: matSrc = vertex, lighting off
+  gx_xf1(0x1012, 0); // DualTexTrans: disable dual texture transform
 
   // VAT 0: POS=XYZ f32, CLR0=RGBA8, TEX0=ST f32.
   u32 vat_a = 1u | (4u << 1) | (1u << 13) | (5u << 14) |
@@ -234,7 +235,7 @@ int main(void) {
   gx_cp(0x50, (1u << 9) | (1u << 13)); // VCD_LO: POS direct, CLR0 direct
   gx_cp(0x60, 1u);                     // VCD_HI: TEX0 direct
   gx_xf1(0x103f, 1);                   // NUMTEX = 1
-  gx_xf1(0x1040, 0x00000200u);         // TEX0: regular 2D from TEX0 (row 4)
+  gx_xf1(0x1040, 0x00000280u);         // TEX0: regular 2D from TEX0_INROW (5)
   gx_xf1(0x1050, 0);                   // DUALTEX0 = disabled
   gx_bp(0x00, 1u | (1u << 4));         // GENMODE: 1 tex, 1 col, 1 TEV, cull none
   gx_bp(0x28, 0x000040u);              // RAS1_TREF0: texMap=0, texCoord=0, en=1
