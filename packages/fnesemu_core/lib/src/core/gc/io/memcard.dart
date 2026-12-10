@@ -1,0 +1,183 @@
+import 'dart:typed_data';
+
+import '../../../sram.dart';
+
+/// GameCube Memory Card attached to EXI channel 0 device 0 (Slot A).
+///
+/// Defaults to Memory Card 59 (512 KiB = 0x80000 bytes, 64 sectors of 8 KiB,
+/// device ID 0x00000004) per YAGCD chapter 10.7.
+///
+/// YAGCD chap10 does not specify the full filesystem header, directory, and
+/// block allocation table layout, so a brand-new card is initialized to 0xFF
+/// (erased flash) for the guest OS/game to format.
+class GcMemCard {
+  static const cardSize = 0x80000; // 512 KiB (Memory Card 59)
+  static const sectorSize = 0x2000; // 8 KiB erase sector
+  static const pageSize = 0x80; // 128-byte program page
+  static const cardId = 0x00000004;
+  static const sramId = 'memcard_a';
+
+  // Status register bits (YAGCD 10.7)
+  static const _statusReady = 0x01;
+
+  Sram? _sram;
+
+  /// Callback invoked when an erase or program command completes while the
+  /// card's interrupt enable (command 0x81) is active.
+  ///
+  /// Note: YAGCD chap5 defines EXI CSR bit 1 (EXIINT) for device-generated
+  /// interrupts such as flash completion and bit 11 (EXTINT) for card
+  /// insertion/removal. [GcExi] routes this callback to EXIINT and raises
+  /// EXTINT when a card is attached via [GcExi.setSram].
+  final void Function() _onCompleteInterrupt;
+
+  bool _interruptEnabled = false;
+  int _status = _statusReady;
+
+  // Active chip-select transaction state.
+  int _writePos = 0;
+  int _readPos = 0;
+  int _cmd = 0;
+  final _addrBytes = Uint8List(4);
+  int _address = 0;
+  bool _pendingCompleteIrq = false;
+
+  GcMemCard(this._onCompleteInterrupt);
+
+  bool get attached => _sram != null;
+
+  /// Attaches [sram] as backing storage, initializing a blank 0xFF card if
+  /// [sram] does not already hold a valid image of [cardSize] bytes.
+  void attach(Sram? sram) {
+    _sram = sram;
+    deselect();
+    _interruptEnabled = false;
+    _status = _statusReady;
+    if (sram != null && (sram.id != sramId || sram.data.length != cardSize)) {
+      final blank = Uint8List(cardSize)..fillRange(0, cardSize, 0xff);
+      sram.init(sramId, blank);
+    }
+  }
+
+  /// Called when EXI chip select is deasserted (CS transitions off dev0).
+  void deselect() {
+    final fire = _pendingCompleteIrq;
+    _pendingCompleteIrq = false;
+    _writePos = 0;
+    _readPos = 0;
+    _cmd = 0;
+    if (fire && _interruptEnabled) {
+      _onCompleteInterrupt();
+    }
+  }
+
+  void reset() {
+    _interruptEnabled = false;
+    _status = _statusReady;
+    _pendingCompleteIrq = false;
+    _writePos = 0;
+    _readPos = 0;
+    _cmd = 0;
+  }
+
+  int _decodeAddress4() =>
+      (((_addrBytes[0] & 0x7f) << 17) |
+          (_addrBytes[1] << 9) |
+          ((_addrBytes[2] & 0x03) << 7) |
+          (_addrBytes[3] & 0x7f)) %
+      cardSize;
+
+  int _decodeSectorAddress2() =>
+      ((((_addrBytes[0] & 0x7f) << 17) | (_addrBytes[1] << 9)) &
+          ~(sectorSize - 1)) %
+      cardSize;
+
+  void writeByte(int value) {
+    final sram = _sram;
+    if (sram == null) return;
+    final b = value & 0xff;
+    final pos = _writePos++;
+
+    if (pos == 0) {
+      _cmd = b;
+      _readPos = 0;
+      if (_cmd == 0x89) {
+        // Clear status error bits; keep ready bit set.
+        _status = _statusReady;
+      } else if (_cmd == 0xf4) {
+        // Erase entire card immediately (0xFF).
+        for (var i = 0; i < cardSize; i++) {
+          sram.write8(i, 0xff);
+        }
+        _pendingCompleteIrq = true;
+      }
+      return;
+    }
+
+    switch (_cmd) {
+      case 0x00: // Get ID: 0x00, 0x00 then 4-byte read
+      case 0x83: // Get Status: 0x83, 0x00 then 1-byte read
+        return;
+      case 0x81: // Interrupt enable: 0x81, <enable>
+        if (pos == 1) {
+          _interruptEnabled = (b & 1) != 0;
+        }
+        return;
+      case 0x52: // Read array: 0x52, 4 address bytes, dummy bytes, then read
+        if (pos <= 4) {
+          _addrBytes[pos - 1] = b;
+          if (pos == 4) {
+            _address = _decodeAddress4();
+            _readPos = 0;
+          }
+        }
+        // Dummy bytes (pos > 4) are ignored until read phase begins.
+        return;
+      case 0xf1: // Erase sector (8 KiB): 0xF1, 2 address bytes
+        if (pos <= 2) {
+          _addrBytes[pos - 1] = b;
+          if (pos == 2) {
+            final base = _decodeSectorAddress2();
+            for (var i = 0; i < sectorSize; i++) {
+              sram.write8(base + i, 0xff);
+            }
+            _pendingCompleteIrq = true;
+          }
+        }
+        return;
+      case 0xf2: // Page program (up to 128 bytes): 0xF2, 4 address bytes, data
+        if (pos <= 4) {
+          _addrBytes[pos - 1] = b;
+          if (pos == 4) {
+            _address = _decodeAddress4();
+          }
+        } else {
+          final pageBase = _address & ~(pageSize - 1);
+          final pageOffset = (_address + (pos - 5)) & (pageSize - 1);
+          sram.write8(pageBase + pageOffset, b);
+          _pendingCompleteIrq = true;
+        }
+        return;
+    }
+  }
+
+  int readByte() {
+    final sram = _sram;
+    if (sram == null) return 0;
+    final pos = _readPos++;
+
+    switch (_cmd) {
+      case 0x00: // 4-byte big-endian card ID (0x00000004)
+        if (pos < 4) {
+          return (cardId >> (24 - pos * 8)) & 0xff;
+        }
+        return 0;
+      case 0x83: // 1-byte card status
+        return _status;
+      case 0x52: // Sequential read starting at decoded address
+        return sram.read8((_address + pos) % cardSize);
+      default:
+        return 0;
+    }
+  }
+}

@@ -7,6 +7,7 @@ import 'package:fnesemu_core/core_factory.dart';
 import 'package:fnesemu_core/src/core.dart';
 import 'package:fnesemu_core/src/core/dc/dc.dart';
 import 'package:fnesemu_core/src/core/gba/gba.dart';
+import 'package:fnesemu_core/src/core/gc/gc.dart';
 import 'package:fnesemu_core/src/core/md/md.dart';
 import 'package:fnesemu_core/src/core/n64/n64.dart';
 import 'package:fnesemu_core/src/core/ps/ps.dart';
@@ -62,7 +63,7 @@ const mediaAliases = {
 const mediaUsage = """
   <core> <rom|bios> [disc]   the core (nes fds pce md mdcd 32x ps ps2 ss snes gb gba n64
                              sms mk3 smstms gg ws wsc dc psp) and its media;
-                             psp takes an executable, or a disc image alone
+                             psp and gc take an executable, or a disc image alone
   -i, --input SEQ    the button presses, in the syntax of lib/src/input_sequence.dart
   -b, --bios FILE    gba / fds: BIOS; dc: flash image (positional media is boot ROM)
   -3, --boot A,B,C   32x: the boot roms (main 256B, master 2048B, slave 1024B)
@@ -269,8 +270,9 @@ class Session {
       (core as Md)
           .setExpansionBootRoms(main: roms[0], master: roms[1], slave: roms[2]);
     }
-    // psp boots the boot file of a disc given alone, without an executable
-    final discOnly = core is Psp &&
+    // psp and gc boot the boot file of a disc given alone, without an
+    // executable
+    final discOnly = (core is Psp || core is Gc) &&
         files.length == 1 &&
         DiscFileKind.of(files[0]) == DiscFileKind.image;
     final discFile = discOnly ? files[0] : files.length > 1 ? files[1] : null;
