@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../cdrom_drive.dart';
+import '../../compute_sink.dart';
 import '../../core.dart';
 import '../../pad_button.dart';
 import '../../sram.dart';
@@ -17,6 +18,7 @@ import 'cpu/gekko.dart';
 import 'cpu/mmu.dart';
 import 'disc.dart';
 import 'gx/gx.dart';
+import 'gx/gx_compute.dart';
 import 'io/ai.dart';
 import 'io/di.dart';
 import 'io/dsp.dart';
@@ -25,6 +27,8 @@ import 'io/pi.dart';
 import 'io/si.dart';
 import 'io/vi.dart';
 import 'jit/gekko_jit.dart';
+
+final _log = DebugLog('gc');
 
 /// The GameCube core: a Gekko CPU interpreter with a recompiler, the
 /// Flipper hardware registers and a high level boot that loads the
@@ -100,7 +104,45 @@ class Gc extends Core {
   int get jitClocks => jit?.compiledClocks ?? 0;
 
   @override
-  void dispose() => jit?.dispose();
+  void dispose() {
+    _gpu?.dispose();
+    _gpu = null;
+    jit?.dispose();
+  }
+
+  GxComputeSink? _gpu;
+  ComputeSink? _computeSink;
+
+  /// Renders the GX on [sink] when one is attached; otherwise the CPU
+  /// renderer draws.
+  @override
+  set computeSink(ComputeSink? sink) {
+    if (identical(sink, _computeSink)) return;
+    _computeSink = sink;
+    final old = _gpu;
+    if (old != null) {
+      old.detach(gx.raster.efb);
+      old.dispose();
+      _gpu = null;
+    }
+    gx.sink = gx.raster;
+    if (sink == null) return;
+    try {
+      final gpu = GxComputeSink(bus.ram, gx.textures.tlutMemory, sink)
+        ..attach(gx.raster.efb);
+      _gpu = gpu;
+      gx.sink = gpu;
+      _log.info('drawing on ${sink.name}');
+    } catch (e) {
+      _log.warn('no compute GX on ${sink.name}: $e');
+    }
+  }
+
+  @override
+  String get computeWaitReason => 'efb copy';
+
+  @override
+  Future<void>? computeWait() => _gpu?.computeWait;
 
   @override
   void setRom(Uint8List body) {

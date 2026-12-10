@@ -162,4 +162,7 @@ abstract class GxRasterSink {
 
   /// Writes the EFB color (RGBA, R in the low byte) or depth at ([x], [y]).
   void poke(int x, int y, bool depth, int value);
+
+  /// Clears the EFB to the color 0 and the depth 0xffffff, as at a reset.
+  void reset();
 }

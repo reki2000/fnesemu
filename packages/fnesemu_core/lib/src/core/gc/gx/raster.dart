@@ -33,6 +33,7 @@ class GcRaster implements GxRasterSink {
 
   GcRaster._(this.efb, this.sampler) : tev = GxTevUnit(sampler);
 
+  @override
   void reset() {
     efb.reset();
     _bound = -1;

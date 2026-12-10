@@ -73,6 +73,7 @@ class GcGx {
     textures.reset();
     tev.reset();
     raster.reset();
+    if (!identical(sink, raster)) sink.reset();
     unimplemented.clear();
     bp.fillRange(0, 256, 0);
     _bpMask = 0xffffff;

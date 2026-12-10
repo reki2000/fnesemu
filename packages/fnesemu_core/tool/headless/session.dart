@@ -85,7 +85,7 @@ const mediaUsage = """
   --media-decoder    decodes the movies and music of the media with
                      mp_media_decoder (psp)
   --gpu              runs the video chips on the compute GPU as the app does
-                     (ps2, dc, psp, n64); FNESEMU_GPU_ADAPTER picks the adapter""";
+                     (ps2, dc, psp, n64, gc); FNESEMU_GPU_ADAPTER picks the adapter""";
 
 /// the core name and the media files of the positional arguments
 (String, List<String>) coreAndFiles(Options o) {
