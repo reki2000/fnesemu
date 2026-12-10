@@ -52,7 +52,7 @@ class Gc extends Core {
   late final si = GcSi(pi, padPort);
   late final exi = GcExi(bus, pi);
   late final dsp = GcDsp(bus, pi);
-  late final ai = GcAi(pi, dsp);
+  late final ai = GcAi(pi, dsp, () => cpu.clocks);
   late final gx = GcGx(bus, pi);
 
   Uint8List? _dol;

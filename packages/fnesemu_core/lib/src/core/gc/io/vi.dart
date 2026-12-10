@@ -35,9 +35,12 @@ class GcVi extends GcHalfDevice {
 
   void reset() {
     _regs.fillRange(0, _regs.length, 0);
-    // the values the boot ROM leaves for NTSC 640x480 interlaced
+    // NTSC 640x480 interlaced. DCR is left disabled: software that finds
+    // the VI enabled takes the timing as set up and waits for the retrace
+    // interrupts of DI0 and DI1, whose values the boot ROM leaves are not
+    // known; with the VI disabled the software programs all of them.
     _regs[0x00 >> 1] = 0x0f06; // VTR: 240 active lines, 6 equalization
-    _regs[0x02 >> 1] = 0x0001; // DCR: enabled, interlaced, NTSC
+    _regs[0x02 >> 1] = 0x0000; // DCR: disabled, interlaced, NTSC
     _regs[0x48 >> 1] = 0x2850; // picture configuration
     _regs[0x4a >> 1] = 0x0100; // horizontal scaling off
     line = 1;

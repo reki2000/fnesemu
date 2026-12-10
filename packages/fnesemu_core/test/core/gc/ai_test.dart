@@ -55,7 +55,7 @@ void main() {
 
   test('sample counter raises AIINT at AIIT', () {
     ai.write(0x0c, 4, 100);
-    ai.write(0, 4, 1 << 2 | 1); // mask on, PSTAT
+    ai.write(0, 4, 1 << 2 | 1 << 1 | 1); // mask on, AFR 48 kHz, PSTAT
     ai.tick(GcAi.cpuClock ~/ 48000 * 99);
     expect(ai.read(0x08, 4), 99);
     expect(line(), isFalse);
@@ -63,10 +63,10 @@ void main() {
     expect(ai.read(0x08, 4), 100);
     expect(line(), isTrue);
     expect(ai.read(0, 4) & 1 << 3, 1 << 3);
-    ai.write(0, 4, 1 << 2 | 1 << 3 | 1);
+    ai.write(0, 4, 1 << 2 | 1 << 3 | 1 << 1 | 1);
     expect(line(), isFalse);
     // SCRESET clears the counter; AIINTVLD holds AIINT
-    ai.write(0, 4, 1 << 5 | 1 << 4 | 1 << 2 | 1);
+    ai.write(0, 4, 1 << 5 | 1 << 4 | 1 << 2 | 1 << 1 | 1);
     expect(ai.read(0x08, 4), 0);
     ai.tick(GcAi.cpuClock ~/ 48000 * 100);
     expect(line(), isFalse);

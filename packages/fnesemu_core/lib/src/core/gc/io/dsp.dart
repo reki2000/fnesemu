@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../../../util/crc32.dart';
 import '../../../util/state.dart';
 import '../bus.dart';
+import 'dsp_task.dart';
 import 'pi.dart';
 
 // The DSP interface at 0x0c005000: the mailboxes between the CPU and the
@@ -241,7 +242,10 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
   final aram = Uint8List(aramSize);
 
   /// The programs by microcode CRC32.
-  final programs = <int, GcDspProgram Function()>{};
+  final programs = <int, GcDspProgram Function()>{
+    // a task microcode of 0x1ec0 bytes, entry 0x10, resume 0x30
+    0x8a7a05e2: GcDspTaskProgram.new,
+  };
 
   /// The mail the boot ROM sends after a reset (see [GcDspBootRom]).
   ///
@@ -506,7 +510,10 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
       case 0x12:
         return _arSize;
       case 0x16:
-        return _arMode;
+        // bit 0 reads as set once the ARAM controller is ready; software
+        // polls it before it sizes the ARAM. The controller is taken as
+        // ready at once (the delay of the console is not known).
+        return _arMode | 1;
       case 0x1a:
         return _arRefresh;
       case 0x20:
