@@ -11,9 +11,10 @@ import 'pi.dart';
 ///
 /// Registers follow YAGCD chapter 5. The document leaves the framebuffer
 /// stride and width unclear: the picture configuration register (0x48) is
-/// taken as the stride of a field line in 16-byte units (bits 0-7) and the
-/// width in 16-pixel units (bits 8-14), which matches its reset value 0x2850
-/// for a 640 pixel line. The frame of an interlaced mode takes its even lines
+/// taken as the stride of a field line in 32-byte units (bits 0-7) and the
+/// width in 16-pixel units (bits 8-14). Its reset value 0x2850 then reads a
+/// 640 pixel line and steps two frame lines (2560 bytes) per field line,
+/// as an interlaced field of a progressive framebuffer needs. The frame of an interlaced mode takes its even lines
 /// from the top field (TFBL) and its odd lines from the bottom field (BFBL).
 class GcVi extends GcHalfDevice {
   /// Lines of an NTSC frame; a field is 262.5 of them.
@@ -107,7 +108,7 @@ class GcVi extends GcHalfDevice {
     final config = _regs[0x48 >> 1];
     var width = (config >> 8 & 0x7f) * 16;
     if (width == 0 || width > 720) width = 640;
-    var stride = (config & 0xff) * 16;
+    var stride = (config & 0xff) * 32;
     if (stride == 0) stride = width * 2;
     var fieldLines = _regs[0] >> 4 & 0x3ff;
     if (fieldLines == 0 || fieldLines > 300) fieldLines = 240;

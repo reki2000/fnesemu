@@ -1,0 +1,367 @@
+import 'dart:typed_data';
+
+import '../bus.dart';
+import '../io/pi.dart';
+import 'fifo.dart';
+import 'pe.dart';
+import 'raster.dart';
+import 'setup.dart';
+import 'sink.dart';
+import 'tev.dart';
+import 'texture.dart';
+import 'vertex.dart';
+import 'xf.dart';
+
+/// The graphics processor of the Flipper: the command processor ([cp]),
+/// the write-gather pipe ([pipeWrite]), the vertex loader, the transform
+/// unit, the setup, the BP registers and the pixel engine ([pe]).
+///
+/// The front end (this class with [GcFifo], [GcVertexLoader], [GcXf] and
+/// [GcSetup]) produces screen-space triangles and immutable
+/// [GxDrawState]s and hands them, with the EFB copies, clears, peeks and
+/// pokes, to a [GxRasterSink] in command order. [raster] is the CPU
+/// renderer that is the sink by default.
+class GcGx {
+  final GcBus bus;
+  final GcPi pi;
+
+  /// Counts what is not implemented, by name, so the core keeps running.
+  final unimplemented = <String, int>{};
+
+  /// The command processor registers at 0x0c000000.
+  final GcCp cp = GcCp();
+
+  /// The pixel engine registers at 0x0c001000.
+  final GcPe pe;
+
+  final ByteData ramData;
+  late final GcFifo fifo = GcFifo(this, bus, pi, cp);
+  late final GcVertexLoader loader = GcVertexLoader(bus.ram, unimplemented);
+  late final GcXf xf = GcXf(unimplemented);
+  late final GcTextureRegs textures = GcTextureRegs(bus.ram);
+  final tev = GcTevRegs();
+  late final GcSetup setup = GcSetup(xf)..onFull = _flush;
+  late final GcRaster raster =
+      GcRaster(bus.ram, textures.tlutMemory, unimplemented);
+
+  /// The renderer the draws, copies and EFB accesses go to.
+  late GxRasterSink sink = raster;
+
+  /// The BP registers (24 bits each).
+  final bp = Uint32List(256);
+  int _bpMask = 0xffffff;
+
+  GxDrawState? _state;
+  int _stateId = 0, _xfGeneration = -1;
+
+  final _raw = GcRawVertex();
+  final _verts = Float64List(4 * GxVertex.stride);
+
+  GcGx(this.bus, this.pi)
+      : pe = GcPe(pi),
+        ramData = bus.ram.buffer
+            .asByteData(bus.ram.offsetInBytes, bus.ram.lengthInBytes) {
+    reset();
+  }
+
+  void reset() {
+    cp.reset();
+    pe.reset();
+    fifo.reset();
+    loader.reset();
+    xf.reset();
+    textures.reset();
+    tev.reset();
+    raster.reset();
+    unimplemented.clear();
+    bp.fillRange(0, 256, 0);
+    _bpMask = 0xffffff;
+    // defaults as the SDK sets them up: the scissor and its offset for a
+    // 640x528 EFB, Z test LEQUAL with update, color and alpha update
+    bp[0x20] = 342 << 12 | 342;
+    bp[0x21] = (342 + 639) << 12 | (342 + 527);
+    bp[0x59] = 171 << 10 | 171;
+    bp[0x40] = 0x17;
+    bp[0x41] = 0x18;
+    bp[0xf3] = tev.alphaFunc;
+    _state = null;
+  }
+
+  /// A CPU write of [size] bytes (1, 2 or 4) to the write-gather pipe at
+  /// 0x0c008000; [value] holds the bytes big-endian.
+  void pipeWrite(int size, int value) => fifo.write(size, value);
+
+  void loadCp(int reg, int value) => loader.write(reg, value);
+
+  /// Called after the values of a LOAD_XF_REG command are written.
+  void xfWritten() {}
+
+  /// An indexed XF load of the XF index unit [unit] (A..D): 16 bits of
+  /// index, 4 bits of length - 1 and 12 bits of XF address, from the array
+  /// CP 0xac + unit.
+  void loadXfIndexed(int unit, int value) {
+    final index = value >> 16 & 0xffff, n = (value >> 12 & 15) + 1;
+    final address = value & 0xfff;
+    final source =
+        loader.arrayBase[12 + unit] + index * loader.arrayStride[12 + unit];
+    for (var i = 0; i < n; i++) {
+      final s = source + i * 4;
+      xf.write(address + i, s + 4 <= bus.ram.length ? ramData.getUint32(s) : 0);
+    }
+  }
+
+  /// A LOAD_BP_REG command: the register in bits 24-31, 24 bits of value.
+  void loadBp(int value) {
+    final reg = value >> 24 & 0xff;
+    var v = value & 0xffffff;
+    if (reg == 0xfe) {
+      // SS_MASK: the bits the next BP write changes
+      _bpMask = v;
+      return;
+    }
+    if (_bpMask != 0xffffff) {
+      v = bp[reg] & ~_bpMask | v & _bpMask;
+      _bpMask = 0xffffff;
+    }
+    bp[reg] = v;
+    switch (reg) {
+      case 0x45:
+        if (v & 2 != 0) {
+          _flush();
+          pe.finish();
+        }
+        return;
+      case 0x47:
+        pe.token = v & 0xffff;
+        return;
+      case 0x48:
+        _flush();
+        pe.tokenInterrupt(v);
+        return;
+      case 0x52:
+        _copy(v);
+        return;
+      case 0x65:
+        _flush();
+        textures.loadTlut(bp[0x64], v);
+      case 0xf3:
+        tev.alphaFunc = v;
+      default:
+        if (reg >= 0x80 && reg < 0xbc) {
+          textures.writeBp(reg, v);
+        } else if (reg >= 0xc0 && reg < 0xe0) {
+          if (reg & 1 == 0) {
+            tev.colorEnv[(reg - 0xc0) >> 1] = v;
+          } else {
+            tev.alphaEnv[(reg - 0xc0) >> 1] = v;
+          }
+        } else if (reg >= 0xe0 && reg < 0xe8) {
+          tev.writeRegister(reg, v);
+        } else if (reg >= 0xf6 && reg < 0xfe) {
+          tev.ksel[reg - 0xf6] = v;
+        } else if (reg >= 0x28 && reg < 0x30) {
+          tev.tref[reg - 0x28] = v;
+        }
+    }
+    _state = null;
+  }
+
+  /// The state of the next draw, built when a register changed.
+  GxDrawState _drawState() {
+    final current = _state;
+    if (current != null && xf.generation == _xfGeneration) return current;
+    _xfGeneration = xf.generation;
+    final stages = Int32List(16 * GxStage.fields), swap = Int32List(16);
+    tev.decode(stages, swap);
+    final descriptors = Int32List(8 * GxTex.fields);
+    textures.describe(descriptors);
+    final gen = bp[0x00];
+    final stageCount = (gen >> 10 & 15) + 1;
+    final xo = (bp[0x59] & 0x3ff) * 2, yo = (bp[0x59] >> 10 & 0x3ff) * 2;
+    if (gen >> 16 & 7 != 0) _missing('indirect textures');
+    for (var s = 0; s < stageCount; s++) {
+      if (bp[0x10 + s] != 0) _missing('indirect stage');
+    }
+    if (bp[0xf1] >> 21 & 7 != 0) _missing('fog');
+    if (bp[0xf5] & 0xc != 0) _missing('z texture');
+    for (var m = 0; m < 8; m++) {
+      if (textures.mode0[m] & 0xf0 != 0) _missing('texture filter');
+    }
+    final state = GxDrawState(
+      id: ++_stateId,
+      stages: stages,
+      stageCount: stageCount,
+      swap: swap,
+      registers: Int32List.fromList(tev.initial),
+      konst: Int32List.fromList(tev.konst),
+      alphaFunc: tev.alphaFunc,
+      textures: descriptors,
+      tlutGeneration: textures.tlutGeneration,
+      zMode: bp[0x40],
+      colorMode: bp[0x41],
+      alphaMode: bp[0x42],
+      control: bp[0x43],
+      scissorLeft: (bp[0x20] >> 12 & 0x7ff) - xo,
+      scissorTop: (bp[0x20] & 0x7ff) - yo,
+      scissorRight: (bp[0x21] >> 12 & 0x7ff) - xo,
+      scissorBottom: (bp[0x21] & 0x7ff) - yo,
+      colors: xf.colorCount,
+      texCoords: xf.texCount,
+    );
+    _state = state;
+    return state;
+  }
+
+  void _missing(String key) =>
+      unimplemented[key] = (unimplemented[key] ?? 0) + 1;
+
+  GxDrawState? _drawing;
+
+  void _flush() {
+    final state = _drawing;
+    if (state != null && setup.count > 0) {
+      sink.triangles(state, setup.batch, setup.count);
+    }
+    setup.count = 0;
+  }
+
+  /// A draw command: primitive [prim] (0 quads, 1 quads, 2 triangles,
+  /// 3 strip, 4 fan, 5 lines, 6 line strip, 7 points) of [count] vertices
+  /// of format [vat] at [p] of [data].
+  ///
+  /// Assumptions: the line width and point size of SU_LPSIZE (BP 0x22)
+  /// are in 1/6 pixel; the texture coordinate offsets of lines and points
+  /// are not applied.
+  void draw(int prim, int vat, int count, ByteData data, int p) {
+    final state = _drawState();
+    if (!identical(state, _drawing)) {
+      _flush();
+      _drawing = state;
+    }
+    final lp = bp[0x22];
+    setup.lineWidth = (lp & 0xff) / 6;
+    setup.pointSize = (lp >> 8 & 0xff) / 6;
+    setup.begin(
+        bp[0x00] >> 14 & 3,
+        state.texCoords,
+        ((bp[0x59] & 0x3ff) * 2).toDouble(),
+        ((bp[0x59] >> 10 & 0x3ff) * 2).toDouble());
+    final size = loader.vertexSize(vat), raw = _raw, verts = _verts;
+    const s = GxVertex.stride;
+    for (var i = 0; i < count; i++, p += size) {
+      int slot;
+      switch (prim) {
+        case 0:
+        case 1:
+          slot = i & 3;
+        case 2:
+        case 3:
+          slot = i % 3;
+        case 4:
+          slot = i == 0 ? 0 : 1 + ((i - 1) & 1);
+        case 5:
+        case 6:
+          slot = i & 1;
+        default:
+          slot = 0;
+      }
+      loader.load(data, p, vat, raw);
+      xf.transform(raw, verts, slot * s);
+      switch (prim) {
+        case 0:
+        case 1:
+          if (slot == 3) {
+            setup.triangle(verts, 0, s, 2 * s);
+            setup.triangle(verts, 0, 2 * s, 3 * s);
+          }
+        case 2:
+          if (slot == 2) setup.triangle(verts, 0, s, 2 * s);
+        case 3:
+          if (i >= 2) {
+            final k = i - 2;
+            final a = (k % 3) * s, b = ((k + 1) % 3) * s, c = slot * s;
+            if (k & 1 == 0) {
+              setup.triangle(verts, a, b, c);
+            } else {
+              setup.triangle(verts, a, c, b);
+            }
+          }
+        case 4:
+          if (i >= 2) {
+            setup.triangle(verts, 0, (1 + ((i - 2) & 1)) * s, slot * s);
+          }
+        case 5:
+          if (slot == 1) setup.line(verts, 0, s);
+        case 6:
+          if (i >= 1) setup.line(verts, (1 - slot) * s, slot * s);
+        default:
+          setup.point(verts, 0);
+      }
+    }
+    _flush();
+  }
+
+  /// The copy command (BP 0x52) with the source and destination of BP
+  /// 0x49..0x4e and, when bit 11 asks, the clear of the source rectangle
+  /// to the clear color (BP 0x4f/0x50) and depth (BP 0x51).
+  void _copy(int v) {
+    _flush();
+    final x = bp[0x49] & 0x3ff, y = bp[0x49] >> 10 & 0x3ff;
+    final w = (bp[0x4a] & 0x3ff) + 1, h = (bp[0x4a] >> 10 & 0x3ff) + 1;
+    sink.copy(GxCopy(
+      x: x,
+      y: y,
+      width: w,
+      height: h,
+      address: (bp[0x4b] & 0xffffff) << 5 & 0x3ffffff,
+      stride: (bp[0x4d] & 0x3ff) << 5,
+      toXfb: v & 0x4000 != 0,
+      yScale: v & 0x400 != 0 ? bp[0x4e] & 0x1ff : 0,
+      format: (v >> 4 & 7) | (v >> 3 & 1) << 3,
+      intensity: v & 0x8000 != 0,
+      half: v & 0x200 != 0,
+      control: bp[0x43],
+    ));
+    if (v & 0x800 != 0) {
+      final ar = bp[0x4f], gb = bp[0x50];
+      final color = (ar & 0xff) |
+          (gb >> 8 & 0xff) << 8 |
+          (gb & 0xff) << 16 |
+          (ar >> 8 & 0xff) << 24;
+      sink.clear(x, y, w, h, color, bp[0x51] & 0xffffff);
+    }
+  }
+
+  /// A CPU read of the EFB at [offset] in the area at 0x08000000.
+  ///
+  /// Assumption: the address holds x in bits 2-11, y in bits 12-21 and
+  /// selects the depth with bit 22; a color reads as 0xAARRGGBB.
+  int efbRead(int offset) {
+    _flush();
+    final x = offset >> 2 & 0x3ff, y = offset >> 12 & 0x3ff;
+    final z = offset & 0x400000 != 0;
+    final v = sink.peek(x, y, z);
+    if (z) return v;
+    return (v >> 24 & 0xff) << 24 |
+        (v & 0xff) << 16 |
+        (v >> 8 & 0xff) << 8 |
+        (v >> 16 & 0xff);
+  }
+
+  /// A CPU write of the EFB at [offset] in the area at 0x08000000.
+  void efbWrite(int offset, int value) {
+    _flush();
+    final x = offset >> 2 & 0x3ff, y = offset >> 12 & 0x3ff;
+    final z = offset & 0x400000 != 0;
+    sink.poke(
+        x,
+        y,
+        z,
+        z
+            ? value & 0xffffff
+            : (value >> 16 & 0xff) |
+                (value >> 8 & 0xff) << 8 |
+                (value & 0xff) << 16 |
+                (value >> 24 & 0xff) << 24);
+  }
+}

@@ -1,18 +1,22 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
+
 import '../../cdrom_drive.dart';
 import '../../core.dart';
 import '../../pad_button.dart';
 import '../../sram.dart';
 import '../../types.dart';
 import '../../util/debug.dart';
+import '../../util/jit_adapter.dart';
 import 'boot.dart';
 import 'bus.dart';
 import 'cpu/disasm.dart';
 import 'cpu/gekko.dart';
 import 'cpu/mmu.dart';
 import 'disc.dart';
+import 'gx/gx.dart';
 import 'io/ai.dart';
 import 'io/di.dart';
 import 'io/dsp.dart';
@@ -20,8 +24,9 @@ import 'io/exi.dart';
 import 'io/pi.dart';
 import 'io/si.dart';
 import 'io/vi.dart';
+import 'jit/gekko_jit.dart';
 
-/// The GameCube core: a Gekko CPU interpreter, the Flipper hardware
+/// The GameCube core: a Gekko CPU interpreter and recompiler, the Flipper hardware
 /// registers and a high level boot that loads the executable of the disc
 /// (or a DOL file) without the boot ROM.
 ///
@@ -31,9 +36,12 @@ import 'io/vi.dart';
 class Gc extends Core {
   static const _lineClocks = Gekko.clockHz * 1001 ~/ 30000 ~/ GcVi.frameLines;
 
-  final bus = GcBus();
+  final GcBus bus;
   final mmu = GekkoMmu();
-  late final cpu = Gekko(bus, mmu);
+  late final cpu = Gekko(bus, mmu, state: jit?.state);
+
+  /// The recompiler, or null for the interpreter alone.
+  final GekkoJit? jit;
   late final pi = GcPi((level) => cpu.externalInterrupt = level);
   late final vi = GcVi(bus, pi);
   late final di = GcDi(bus, pi);
@@ -41,6 +49,7 @@ class Gc extends Core {
   late final exi = GcExi(bus, pi);
   late final dsp = GcDsp(bus, pi);
   late final ai = GcAi(pi, dsp);
+  late final gx = GcGx(bus, pi);
 
   Uint8List? _dol;
   GcDisc? _disc;
@@ -49,7 +58,14 @@ class Gc extends Core {
   int _frame = 0;
   final _result = ExecResult(0, false, false);
 
-  Gc() {
+  Gc({bool jit = const bool.fromEnvironment('JIT',
+          defaultValue: defaultCoreJit)})
+      : this._(jit ? GekkoJit.create() : null);
+
+  Gc._(this.jit) : bus = GcBus(ram: jit?.ram) {
+    jit?.attach(cpu, bus);
+    bus.map(0x0c000000, gx.cp);
+    bus.map(0x0c001000, gx.pe);
     bus.map(0x0c002000, vi);
     bus.map(0x0c003000, pi);
     bus.map(0x0c005000, dsp);
@@ -57,6 +73,7 @@ class Gc extends Core {
     bus.map(0x0c006400, si);
     bus.map(0x0c006800, exi);
     bus.map(0x0c006c00, ai);
+    bus.map(0x0c008000, _GxPipe(gx));
   }
 
   @override
@@ -69,6 +86,21 @@ class Gc extends Core {
   List<CpuInfo> get cpuInfos => const [CpuInfo(0, 'Gekko', 32)];
   @override
   int get cpuClocks => cpu.clocks;
+
+  @override
+  Iterable<JitDiagnostics> get jitDiagnostics =>
+      jit == null ? const [] : [jit!.diagnostics];
+  @override
+  bool get jitEnabled => jit?.native ?? false;
+  @override
+  bool get jitSuspended => jit?.suspended ?? false;
+  @override
+  set jitSuspended(bool value) => jit?.suspended = value;
+  @override
+  int get jitClocks => jit?.compiledClocks ?? 0;
+
+  @override
+  void dispose() => jit?.dispose();
 
   @override
   void setRom(Uint8List body) {
@@ -99,6 +131,7 @@ class Gc extends Core {
     si.reset();
     exi.reset();
     dsp.reset();
+    gx.reset();
     ai.reset();
     _nextLine = _lineClocks;
     _frame = 0;
@@ -106,6 +139,8 @@ class Gc extends Core {
 
   @override
   void reset() {
+    // the compiled blocks and the code protection belong to the old memory
+    jit?.reset();
     _resetDevices();
     final dol = _dol;
     if (dol != null) {
@@ -117,7 +152,7 @@ class Gc extends Core {
 
   @override
   ExecResult exec(bool step) {
-    final line = _advance(step ? cpu.clocks + 1 : _nextLine);
+    final line = step ? _advance(cpu.clocks + 1) : _advance(_nextLine, true);
     _update(line);
     return _result;
   }
@@ -126,7 +161,7 @@ class Gc extends Core {
   ExecResult runFrame(int scanlines) {
     var line = false;
     while (scanlines > 0) {
-      line = _advance(_nextLine);
+      line = _advance(_nextLine, true);
       if (cpu.stopReason != null) break;
       if (line) scanlines--;
     }
@@ -135,14 +170,22 @@ class Gc extends Core {
   }
 
   /// Runs the CPU up to [until] (at most to the next line) and the devices
-  /// for the same time. Returns true when a line has passed.
-  bool _advance(int until) {
+  /// for the same time, with [compiled] code where the recompiler can run
+  /// it. Returns true when a line has passed.
+  bool _advance(int until, [bool compiled = false]) {
     final before = cpu.clocks;
     if (until > _nextLine) until = _nextLine;
+    final jit = compiled ? this.jit : null;
     if (until <= cpu.clocks) {
       cpu.step();
-    } else {
+    } else if (jit == null) {
       cpu.run(until);
+    } else {
+      // Interrupts are taken between blocks: the run returns false when
+      // one is pending, and the interpreter's step enters it.
+      while (cpu.clocks < until && cpu.stopReason == null) {
+        if (!jit.run(until)) cpu.step();
+      }
     }
     final elapsed = cpu.clocks - before;
     di.tick(elapsed);
@@ -235,4 +278,15 @@ class Gc extends Core {
     }
     return b.toString();
   }
+}
+
+/// The write-gather pipe at 0x0c008000: every store goes to the graphics
+/// FIFO, whatever its offset.
+class _GxPipe implements GcDevice {
+  final GcGx gx;
+  _GxPipe(this.gx);
+  @override
+  int read(int offset, int size) => 0;
+  @override
+  void write(int offset, int size, int value) => gx.pipeWrite(size, value);
 }
