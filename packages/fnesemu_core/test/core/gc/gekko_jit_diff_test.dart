@@ -81,12 +81,25 @@ class _Generator {
   int next(int i, int length) {
     if (_queue.isNotEmpty) return _queue.removeAt(0);
     switch (rng.nextInt(20)) {
+      case 19 when i + 7 <= length && rng.nextBool():
+        // rfi to the next instruction, with an MSR in SRR1 that changes
+        // EE and RI (compiled) or FP too (left to the interpreter)
+        final rd = _dest(), target = codeBase + (i + 7) * 4;
+        _queue.addAll([
+          _d(26, rd, rd, rng.nextInt(4) == 0 ? 0x2002 : 0x8002), // xori
+          _x(31, rd, 27, 0, 467, 0), // mtspr srr1
+          _d(15, rd, 0, target >> 16), // lis
+          _d(24, rd, rd, target & 0xffff), // ori
+          _x(31, rd, 26, 0, 467, 0), // mtspr srr0
+          0x4c000064, // rfi
+        ]);
+        return _x(31, rd, 0, 0, 83, 0); // mfmsr
       case 19:
         // mfmsr, a change of MSR[EE] (compiled) or of MSR[FP] (left to the
         // interpreter) and mtmsr
         final rd = _dest();
         _queue.addAll([
-          _d(26, rd, rd, rng.nextInt(4) == 0 ? 0x2000 : 0x8000), // xori
+          _d(26, rd, rd, const [0x2000, 0x8000, 0x8002, 0x0002][rng.nextInt(4)]),
           _x(31, rd, 0, 0, 146, 0), // mtmsr
         ]);
         return _x(31, rd, 0, 0, 83, 0); // mfmsr
@@ -223,7 +236,9 @@ void _setUp(GekkoMachine m, List<int> program, Random rng, int seed) {
   }
   cpu.r[1] = 0x80000000 | dataBase + 0x4000 + (g.rng.nextInt(0x100) << 4);
   cpu.r[2] = 0xc0000000 | dataBase + 0x8000 + (g.rng.nextInt(0x100) << 4);
-  cpu.r[3] = 0xcc000100 + (g.rng.nextInt(0x10) << 4);
+  // the device registers, or the write-gather pipe
+  cpu.r[3] = (g.rng.nextBool() ? 0xcc000100 : 0xcc008040) +
+      (g.rng.nextInt(0x10) << 4);
   cpu.r[4] = g.rng.nextInt(8) << 3;
   cpu.cr = g.value();
   cpu.xer = g.value() & 0xe000007f;
@@ -260,7 +275,7 @@ void _setUp(GekkoMachine m, List<int> program, Random rng, int seed) {
 }
 
 void _compare(GekkoMachine reference, GekkoMachine compiled, int cases,
-    {int length = 48, int seed = 1}) {
+    {int length = 48, int seed = 1, bool pipeSites = false}) {
   for (var n = 0; n < cases; n++) {
     final rng = Random(seed * 100003 + n);
     final g = _Generator(rng);
@@ -270,6 +285,17 @@ void _compare(GekkoMachine reference, GekkoMachine compiled, int cases,
     ];
     _setUp(reference, program, rng, n);
     _setUp(compiled, program, rng, n);
+    if (pipeSites) {
+      // every store takes the path of a store to the pipe,
+      compiled.jit!.pipeSites
+          .addAll([for (var i = 0; i < program.length; i++) codeBase + i * 4]);
+      // and every load one of a device register, of the page of the
+      // command processor or of the pipe
+      compiled.jit!.deviceLoadSites.addAll({
+        for (var i = 0; i < program.length; i++)
+          codeBase + i * 4: i.isEven ? 0x8c000000 : 0x8c008000,
+      });
+    }
     reference.run();
     compiled.run();
     final a = reference.snapshot(), b = compiled.snapshot();
@@ -510,6 +536,21 @@ void main() {
     final compiled = GekkoMachine.compiled(native: false)!;
     _compare(reference, compiled, 150);
     expect(compiled.jit!.driver.executedClocks, greaterThan(0));
+  });
+
+  test('pipe stores of reference IR match the interpreter', () {
+    final compiled = GekkoMachine.compiled(native: false)!;
+    _compare(reference, compiled, 150, seed: 5, pipeSites: true);
+  });
+
+  test('pipe stores of native code match the interpreter', () {
+    final compiled = GekkoMachine.compiled();
+    if (compiled == null) {
+      markTestSkipped('no compiled backend on this host');
+      return;
+    }
+    _compare(reference, compiled, 600, seed: 6, pipeSites: true);
+    compiled.jit!.dispose();
   });
 
   test('native code matches the interpreter', () {

@@ -242,6 +242,68 @@ void main() {
       expect(m.jit!.driver.executedClocks, greaterThan(0));
     });
 
+    test('$name: stores to the pipe and device loads call the bus', () {
+      final m = machine();
+      if (m == null) return;
+      final reference = GekkoMachine();
+      // lis r3, 0xcc01; li r5, 200; mtctr r5; loop: stw r4, -0x8000(r3);
+      // sth r4, -0x8000(r3); stb r4, -0x8000(r3); stfs f1, -0x8000(r3);
+      // lha r6, -0x8000(r3); addi r4, r4, 0x101; bdnz loop
+      final program = [
+        _d(15, 3, 0, 0xcc01),
+        _li(5, 200),
+        _mtctr(5),
+        _d(36, 4, 3, -0x8000),
+        _d(44, 4, 3, -0x8000),
+        _d(38, 4, 3, -0x8000),
+        _d(52, 1, 3, -0x8000),
+        _d(42, 6, 3, -0x8000),
+        _addi(4, 4, 0x101),
+        _bc(16, 0, -24),
+        _stop,
+      ];
+      for (final x in [reference, m]) {
+        x.put(codeBase, program);
+        x.cpu.ps0[1] = 1.5;
+        x.run();
+        expect(x.cpu.stopReason, isNotNull);
+      }
+      expect(m.pipe.writes, reference.pipe.writes);
+      expect(m.pipe.writes.length, 200 * 4 * 3);
+      expect(m.jit!.pipeSites, containsAll([_at(3), _at(4), _at(5), _at(6)]));
+      expect(m.jit!.deviceLoadSites[_at(7)], 0x8c008000);
+      expect(m.cpu.r[6], reference.cpu.r[6]);
+      // after the first pass the loop runs compiled
+      expect(m.jit!.driver.executedClocks, greaterThan(150 * 6));
+    });
+
+    test('$name: an interrupt raised by a pipe store is taken after it', () {
+      final m = machine();
+      if (m == null) return;
+      final reference = GekkoMachine();
+      // lis r3, 0xcc01; loop: stw r4, -0x8000(r3); addi r4, r4, 1; b loop
+      final program = [
+        _d(15, 3, 0, 0xcc01),
+        _d(36, 4, 3, -0x8000),
+        _addi(4, 4, 1),
+        _b(-8),
+      ];
+      for (final x in [reference, m]) {
+        x.put(codeBase, program);
+        x.put(0x500, [_stop]);
+        x.cpu.setMsr(x.cpu.msr | 0x8000);
+        x.pipe.onWrite = (n) {
+          if (n == 500) x.cpu.externalInterrupt = true;
+        };
+        x.run();
+        expect(x.cpu.pc, 0x500);
+        expect(x.cpu.state[Gekko.srr0Word], _at(2));
+        expect(x.cpu.r[4], 499);
+      }
+      expect(m.pipe.writes, reference.pipe.writes);
+      expect(m.jit!.pipeSites, contains(_at(1)));
+    });
+
     test('$name: a loop polling memory skips to the decrementer', () {
       final m = machine();
       if (m == null) return;

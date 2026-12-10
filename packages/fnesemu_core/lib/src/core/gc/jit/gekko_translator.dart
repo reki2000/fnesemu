@@ -16,7 +16,9 @@ import 'gekko_idle.dart';
 /// 0xc0000000 to 0x8fffffff and 0xcfffffff) reaches the physical address
 /// in its low 28 bits, which the runtime masks. Only main memory is mapped
 /// there, so device registers and unmapped addresses leave through the
-/// unmapped exit of the access. Any other effective address and an
+/// unmapped exit of the access. A store that has written to the
+/// write-gather pipe ([pipeSites]) instead calls the bus through
+/// [pipeHelper] when its address is in the pipe page. Any other effective address and an
 /// unaligned access leave before the instruction, and the interpreter
 /// executes it.
 ///
@@ -74,6 +76,11 @@ final class GekkoTranslator {
   /// head of the loop.
   static const reasonIdle = JitReason.user + 3;
 
+  /// A load found its page unmapped, as a device register is; the
+  /// address is in [JitCtx.faultAddr] and the interpreter executes the
+  /// instruction at the exit.
+  static const reasonLoad = JitReason.user + 5;
+
   /// mtmsr has set MSR[EE] with an interrupt pending ([ctxPending]); the
   /// exit is after it, so that the adapter takes the interrupt.
   static const reasonInterrupts = JitReason.user + 4;
@@ -109,8 +116,36 @@ final class GekkoTranslator {
   /// The blocks, by their start, that check a GQR type at an address.
   final gqrChecks = <int, Set<int>>{};
 
+  /// The helper that writes to the write-gather pipe: (physical address,
+  /// value, size) to the bus, returning 1 when the write raised an
+  /// interrupt; null when the stores always take the generic path.
+  final int? pipeHelper;
+
+  /// The addresses of the stores that wrote to the write-gather pipe
+  /// ([pipePage]). Such a store calls [pipeHelper] directly, after a check
+  /// that its address is in the pipe page; any other address leaves for
+  /// the interpreter before the instruction.
+  final pipeSites = <int>{};
+
+  /// The helper that reads a device register: (physical address, size) to
+  /// the value through the bus; null when loads take the generic path.
+  final int? deviceReadHelper;
+
+  /// The loads that read a device register, by address, with the page of
+  /// the register in the standard mapping. Such a load calls
+  /// [deviceReadHelper] when its address is in that page; any other
+  /// address leaves for the interpreter before the instruction.
+  final deviceLoadSites = <int, int>{};
+
+  /// The page of the write-gather pipe in the effective address space of
+  /// the standard mapping (bits 0b10x0 in the top nibble), and its mask.
+  static const pipePage = 0x8c008000, pipePageMask = 0xbffff000;
+
   GekkoTranslator(this.fetch, this.isReleased, this.pageBytes,
-      {int Function(int i)? gqr, this.onIdleLoop})
+      {int Function(int i)? gqr,
+      this.onIdleLoop,
+      this.pipeHelper,
+      this.deviceReadHelper})
       : gqr = gqr ?? ((_) => 0);
 
   late IrBuilder b;
@@ -121,7 +156,12 @@ final class GekkoTranslator {
 
   /// The address and the index in the block of the instruction lowered.
   int _pc = 0, _spent = 0, _start = 0;
-  IrExit? _interpretExit, _storeExit;
+  IrExit? _interpretExit, _storeExit, _loadExit;
+
+  /// Whether the current instruction has checked its pipe address, and
+  /// whether one of its pipe writes raised an interrupt (1).
+  bool _pipeChecked = false;
+  IrValue? _pipeRaised;
 
   /// The conditions of the current instruction under which it leaves for
   /// the interpreter, checked by [_checkBad] before it writes anything.
@@ -149,6 +189,7 @@ final class GekkoTranslator {
   /// The exit before the current instruction, to the interpreter.
   IrExit get _interpret => _interpretExit ??= _snapshot(reasonInterpret, _pc);
   IrExit get _storeFault => _storeExit ??= _snapshot(reasonStore, _pc);
+  IrExit get _loadFault => _loadExit ??= _snapshot(reasonLoad, _pc);
 
   void _flush() {
     for (final i in _dirty) {
@@ -174,13 +215,27 @@ final class GekkoTranslator {
     while (at < pageEnd && _spent < maxInstructions) {
       final op = fetch(at);
       _pc = at;
-      _interpretExit = _storeExit = null;
+      _interpretExit = _storeExit = _loadExit = null;
       _bad = null;
+      _pipeChecked = false;
+      _pipeRaised = null;
       if (op == null || !_lower(op)) {
         interpret = true;
         break;
       }
       b.guard(at, op, endian: IrEndian.big);
+      if (_pipeRaised case final raised?) {
+        // the device raised an interrupt: leave after the instruction for
+        // the adapter to take it
+        b.exitIf(
+            b.ne(raised, _c(0)),
+            IrExit(reasonInterrupts, at + 4 & _m,
+                tag: tag,
+                spent: _spent + 1,
+                stores: [
+                  for (final i in _dirty) (ctxState + i, _values[i]!),
+                ]));
+      }
       if (_term case final term?) {
         _flush();
         return b.finish(term, cost: _spent + 1);
@@ -346,18 +401,58 @@ final class GekkoTranslator {
 
   IrValue _load(int size, IrValue ea,
       {bool signed = false, IrEndian endian = IrEndian.big}) {
+    final helper = deviceReadHelper;
+    final page = deviceLoadSites[_pc];
+    if (helper != null &&
+        page != null &&
+        size <= 4 &&
+        endian == IrEndian.big) {
+      // a device register: through the bus when the address is in its page
+      b.exitIf(b.ne(b.and(ea, _c(pipePageMask)), _c(page)), _interpret);
+      final v = b.call(helper, b.and(ea, _c(0x0fffffff)), _c(size));
+      if (!signed || size == 4) return v;
+      return size == 1 ? b.sext8(v) : b.sext16(v);
+    }
     _check(ea, size);
     return b.load(size, ea,
         signed: signed,
         type: size == 8 ? IrType.i64 : IrType.i32,
         endian: endian,
-        unmapped: _interpret);
+        unmapped: _loadFault);
   }
 
   void _store(int size, IrValue ea, IrValue v,
       {IrEndian endian = IrEndian.big}) {
+    final helper = pipeHelper;
+    if (helper != null &&
+        endian == IrEndian.big &&
+        pipeSites.contains(_pc)) {
+      _pipeStore(helper, size, ea, v);
+      return;
+    }
     _check(ea, size);
     b.store(size, ea, v, endian: endian, unmapped: _storeFault);
+  }
+
+  /// A store of a pipe site: the bus write through [helper] when [ea] is
+  /// in the pipe page, else an exit to the interpreter before the
+  /// instruction (checked once, at its first store). An 8-byte value is
+  /// written as two words, high first, as the interpreter does.
+  void _pipeStore(int helper, int size, IrValue ea, IrValue v) {
+    if (!_pipeChecked) {
+      _pipeChecked = true;
+      b.exitIf(b.ne(b.and(ea, _c(pipePageMask)), _c(pipePage)), _interpret);
+    }
+    final pa = b.and(ea, _c(0x0fffffff));
+    IrValue raised;
+    if (size == 8) {
+      raised = b.or(b.call(helper, pa, _high(v), _c(4)),
+          b.call(helper, b.add(pa, _c(4)), b.trunc32(v), _c(4)));
+    } else {
+      raised = b.call(helper, pa, v, _c(size));
+    }
+    final before = _pipeRaised;
+    _pipeRaised = before == null ? raised : b.or(before, raised);
   }
 
   /// A load into rD from [ea], writing [ea] to rA for the update forms.
@@ -614,6 +709,20 @@ final class GekkoTranslator {
             op, b.or(_crBit(op >> 16 & 31), b.not(_crBit(op >> 11 & 31))));
       case 449: // cror
         _setCrBit(op, b.or(_crBit(op >> 16 & 31), _crBit(op >> 11 & 31)));
+      case 50: // rfi
+        // Compiled when only MSR[EE] and MSR[RI] change, as for mtmsr. When
+        // EE turns on with an interrupt pending, the interpreter executes
+        // the instruction and takes the interrupt after it.
+        const restored = 0x87c0ffff;
+        final old = _get(_msr);
+        final v = b.or(b.and(old, _c(~restored)),
+            b.and(_get(Gekko.srr1Word), _c(restored)));
+        _fail(b.ne(b.and(b.xor(v, old), _c(~_msrCompiled)), _c(0)));
+        _fail(b.and(b.ne(b.and(b.and(v, b.not(old)), _c(0x8000)), _c(0)),
+            b.ne(b.ctxLoad(ctxPending), _c(0))));
+        _supervisor();
+        _put(_msr, v);
+        _branchTo(b.and(_get(Gekko.srr0Word), _c(0xfffffffc)), null);
       case 150: // isync
         break;
       default:
@@ -621,6 +730,9 @@ final class GekkoTranslator {
     }
     return true;
   }
+
+  /// The MSR bits that compiled mtmsr and rfi may change: EE and RI.
+  static const _msrCompiled = 0x8002;
 
   /// Primary opcode 31: the register forms of the integer instructions,
   /// the indexed loads and stores, dcbz, the cache hints and the moves of
@@ -841,11 +953,11 @@ final class GekkoTranslator {
         _supervisor();
         _put(rd, _get(_msr));
       case 146: // mtmsr
-        // Only MSR[EE] may change here: the other bits select the
-        // translation, the tag or the exception behavior, which the
+        // Only MSR[EE] and MSR[RI] may change here: the other bits select
+        // the translation, the tag or the exception behavior, which the
         // interpreter handles.
         final v = _get(rd), old = _get(_msr);
-        _fail(b.ne(b.and(b.xor(v, old), _c(~0x8000)), _c(0)));
+        _fail(b.ne(b.and(b.xor(v, old), _c(~_msrCompiled)), _c(0)));
         _supervisor();
         _put(_msr, v);
         // When EE turns on with an interrupt pending, leave after the

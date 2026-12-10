@@ -12,8 +12,27 @@ const codeBase = 0x80003000;
 const dataBase = 0x100000;
 const dataSize = 0x10000;
 
+/// A device at the write-gather pipe (0x0c008000) that records what is
+/// written to it, as (offset, size, value) triples.
+class PipeRecorder implements GcDevice {
+  final writes = <int>[];
+
+  /// Called after each write, e.g. to raise an interrupt.
+  void Function(int count)? onWrite;
+
+  @override
+  int read(int offset, int size) => 0;
+
+  @override
+  void write(int offset, int size, int value) {
+    writes.addAll([offset, size, value]);
+    onWrite?.call(writes.length ~/ 3);
+  }
+}
+
 /// A CPU with the BATs of the boot, interpreted or with a recompiler.
 class GekkoMachine {
+  final pipe = PipeRecorder();
   final GekkoJit? jit;
   final GcBus bus;
   final mmu = GekkoMmu();
@@ -22,6 +41,7 @@ class GekkoMachine {
   GekkoMachine({this.jit}) : bus = GcBus(ram: jit?.ram) {
     cpu = Gekko(bus, mmu, state: jit?.state);
     jit?.attach(cpu, bus);
+    bus.map(0x0c008000, pipe);
     reset();
   }
 
@@ -34,6 +54,7 @@ class GekkoMachine {
 
   void reset() {
     jit?.reset();
+    pipe.writes.clear();
     cpu.reset(codeBase);
     final bats = mmu.bats;
     bats[0] = 0x80001fff;
@@ -81,6 +102,7 @@ class GekkoMachine {
         Map.of(bus.unmapped),
         cpu.state[Gekko.srr0Word],
         cpu.state[Gekko.srr1Word],
+        List.of(pipe.writes),
       ];
 }
 
@@ -100,5 +122,6 @@ String snapshotField(int i) => switch (i) {
       42 => 'data',
       43 => 'unmapped',
       44 => 'srr0',
-      _ => 'srr1',
+      45 => 'srr1',
+      _ => 'pipe',
     };

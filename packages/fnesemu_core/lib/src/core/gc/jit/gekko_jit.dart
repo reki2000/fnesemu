@@ -47,7 +47,77 @@ final class GekkoJit extends JitAdapter {
   late final _code = JitCodeMemory(rt);
   late final _translator = GekkoTranslator(
       _fetch, _code.isReleased, rt.pageBytes,
-      gqr: (i) => state[Gekko.gqrWord + i], onIdleLoop: _noteIdleLoop);
+      gqr: (i) => state[Gekko.gqrWord + i],
+      onIdleLoop: _noteIdleLoop,
+      pipeHelper: rt.addHelper(_pipeWrite),
+      deviceReadHelper: rt.addHelper(_deviceRead));
+
+  /// The stores that wrote to the write-gather pipe, which blocks
+  /// translate into calls of the bus ([GekkoTranslator.pipeSites]).
+  Set<int> get pipeSites => _translator.pipeSites;
+
+  /// The loads of device registers, with their pages
+  /// ([GekkoTranslator.deviceLoadSites]).
+  Map<int, int> get deviceLoadSites => _translator.deviceLoadSites;
+
+  /// A store of a pipe site: writes [value] of [size] bytes at the
+  /// physical address [pa] through the bus, as the interpreter does, and
+  /// returns 1 when the write raised the external interrupt. The clock of
+  /// the CPU is that of the start of the run.
+  int _pipeWrite(int pa, int value, int size) {
+    final cpu = this.cpu;
+    final before = cpu.externalInterrupt;
+    switch (size) {
+      case 1:
+        bus.write8(pa, value & 0xff);
+      case 2:
+        bus.write16(pa, value & 0xffff);
+      default:
+        bus.write32(pa, value & 0xffffffff);
+    }
+    return !before && cpu.externalInterrupt ? 1 : 0;
+  }
+
+  /// A load of a device load site: reads [size] bytes at the physical
+  /// address [pa] through the bus, as the interpreter does. The devices
+  /// change only between runs (they tick after the CPU), except the AI,
+  /// whose counter follows the clock of the CPU and has no load sites.
+  int _deviceRead(int pa, int size, int _) => switch (size) {
+        1 => bus.read8(pa),
+        2 => bus.read16(pa),
+        _ => bus.read32(pa),
+      };
+
+  /// The page of the AI registers, whose loads stay with the interpreter.
+  static const _aiPage = 0x0c006000;
+
+  /// Makes the load at [pc] of the device register at [fault] a device
+  /// load site, as [_notePipeSite] does for the stores.
+  void _noteLoadSite(int pc, int fault) {
+    final page = fault & 0x0ffff000;
+    if (page >> 16 != 0x0c00 || page == _aiPage) return;
+    if (_translator.deviceLoadSites.containsKey(pc)) return;
+    _translator.deviceLoadSites[pc] = 0x80000000 | page;
+    _dropBlocksWith(pc);
+  }
+
+  /// Makes the store at [pc] a pipe site and drops the blocks that hold
+  /// it, so that they are translated again with the direct write.
+  void _notePipeSite(int pc) {
+    if (!_translator.pipeSites.add(pc)) return;
+    _dropBlocksWith(pc);
+  }
+
+  /// Drops the blocks that may hold the instruction at [pc].
+  void _dropBlocksWith(int pc) {
+    for (var start = pc - (GekkoTranslator.maxInstructions - 1) * 4;
+        start <= pc;
+        start += 4) {
+      for (var tag = 0; tag <= GekkoTranslator.tagFp; tag++) {
+        if (rt.contains(start, tag)) _driver.invalidate(start, tag);
+      }
+    }
+  }
 
   /// The head of the idle loop of each address of its body.
   final _idleHeads = <int, int>{};
@@ -126,6 +196,8 @@ final class GekkoJit extends JitAdapter {
     super.reset();
     _idleHeads.clear();
     _translator.gqrChecks.clear();
+    _translator.pipeSites.clear();
+    _translator.deviceLoadSites.clear();
   }
 
   IrBlock? _translate(int pc, int tag) {
@@ -190,8 +262,17 @@ final class GekkoJit extends JitAdapter {
         _idle(cpu.pc, until);
       case GekkoTranslator.reasonInterrupts:
         break;
+      case GekkoTranslator.reasonLoad:
+        _noteLoadSite(cpu.pc, rt.ctx[JitCtx.faultAddr]);
+        cpu.step();
       case GekkoTranslator.reasonStore:
-        _code.noteStoreExit(rt.ctx[JitCtx.faultAddr]);
+        final fault = rt.ctx[JitCtx.faultAddr];
+        if (fault & GekkoTranslator.pipePageMask & _addrMask ==
+            GekkoTranslator.pipePage & _addrMask) {
+          _notePipeSite(cpu.pc);
+        } else {
+          _code.noteStoreExit(fault);
+        }
         cpu.step();
       case GekkoTranslator.reasonGqr:
         final blocks = _translator.gqrChecks.remove(cpu.pc);
