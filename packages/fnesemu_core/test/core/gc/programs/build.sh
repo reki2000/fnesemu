@@ -1,0 +1,19 @@
+#!/bin/sh
+# Builds the GameCube test programs into DOL files and disc images next to
+# the sources. Needs clang and ld.lld with the PowerPC target and the Dart
+# SDK; the produced files are kept in Git so the tests do not need clang.
+set -eu
+cd "$(dirname "$0")"
+here=$(pwd)
+package=$here/../../../..
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+cflags="--target=powerpc-unknown-eabi -mcpu=750 -O2 -ffreestanding -nostdlib -fno-builtin"
+
+clang $cflags -c crt0.S -o "$out/crt0.o"
+for program in colorbars; do
+  clang $cflags -c $program.c -o "$out/$program.o"
+  ld.lld -T gc.ld "$out/crt0.o" "$out/$program.o" -o "$out/$program.elf"
+  (cd "$package" && dart run tool/gc_make_dol.dart \
+    "$out/$program.elf" "$here/$program.dol" --disc "$here/$program.iso")
+done

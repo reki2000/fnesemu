@@ -7,6 +7,58 @@ abstract class GcDevice {
   void write(int offset, int size, int value);
 }
 
+/// A register block of 32-bit registers. A byte or halfword access reads
+/// a part of the word; a narrow write merges into the current value.
+abstract class GcWordDevice implements GcDevice {
+  int readWord(int offset);
+  void writeWord(int offset, int value);
+
+  @override
+  int read(int offset, int size) {
+    if (size == 4) return readWord(offset);
+    final shift = (4 - size - (offset & 3)) * 8;
+    return readWord(offset & ~3) >> shift & (1 << size * 8) - 1;
+  }
+
+  @override
+  void write(int offset, int size, int value) {
+    if (size == 4) return writeWord(offset, value);
+    final shift = (4 - size - (offset & 3)) * 8, mask = (1 << size * 8) - 1;
+    writeWord(offset & ~3,
+        readWord(offset & ~3) & ~(mask << shift) | (value & mask) << shift);
+  }
+}
+
+/// A register block of 16-bit registers. A word access reads or writes
+/// two registers, the one at the lower address in the high half.
+abstract class GcHalfDevice implements GcDevice {
+  int readHalf(int offset);
+  void writeHalf(int offset, int value);
+
+  @override
+  int read(int offset, int size) => switch (size) {
+        4 => readHalf(offset) << 16 | readHalf(offset + 2),
+        2 => readHalf(offset),
+        _ => readHalf(offset & ~1) >> (offset & 1 == 0 ? 8 : 0) & 0xff,
+      };
+
+  @override
+  void write(int offset, int size, int value) {
+    switch (size) {
+      case 4:
+        writeHalf(offset, value >> 16 & 0xffff);
+        writeHalf(offset + 2, value & 0xffff);
+      case 2:
+        writeHalf(offset, value);
+      default:
+        final old = readHalf(offset & ~1);
+        writeHalf(offset & ~1, offset & 1 == 0
+            ? old & 0xff | (value & 0xff) << 8
+            : old & 0xff00 | value & 0xff);
+    }
+  }
+}
+
 /// Reads as zero and ignores writes, counting the accesses so that missing
 /// hardware shows up in the debugger.
 class GcUnmapped implements GcDevice {
