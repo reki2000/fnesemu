@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../bus.dart';
+
 /// The block address translation of the Gekko: four instruction and four
 /// data BAT pairs (SPR 528..543), each mapping a block of 128 KiB to
 /// 256 MiB, as in the 32-bit PowerPC programming environments manual.
@@ -21,6 +23,11 @@ class GekkoMmu {
 
   bool _ir = false, _dr = false;
 
+  /// Whether instruction and data translation are on and map main memory
+  /// at 0x80000000 and 0xc0000000 to physical 0, as the boot leaves them.
+  /// Compiled code assumes this mapping (see `jit/gekko_jit.dart`).
+  bool standard = false;
+
   GekkoMmu() {
     update(0);
   }
@@ -32,6 +39,16 @@ class GekkoMmu {
     final user = msr & 0x4000 != 0;
     _build(_instruction, 0, user);
     _build(_data, 8, user);
+    standard = _ir && _dr && _linear(_instruction) && _linear(_data);
+  }
+
+  static bool _linear(Int32List table) {
+    for (var i = 0; i < GcBus.ramSize >> 17; i++) {
+      if (table[0x4000 + i] != i << 17 || table[0x6000 + i] != i << 17) {
+        return false;
+      }
+    }
+    return true;
   }
 
   void _build(Int32List table, int first, bool user) {

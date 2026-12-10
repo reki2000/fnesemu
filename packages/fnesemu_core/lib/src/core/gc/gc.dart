@@ -26,9 +26,9 @@ import 'io/si.dart';
 import 'io/vi.dart';
 import 'jit/gekko_jit.dart';
 
-/// The GameCube core: a Gekko CPU interpreter and recompiler, the Flipper hardware
-/// registers and a high level boot that loads the executable of the disc
-/// (or a DOL file) without the boot ROM.
+/// The GameCube core: a Gekko CPU interpreter with a recompiler, the
+/// Flipper hardware registers and a high level boot that loads the
+/// executable of the disc (or a DOL file) without the boot ROM.
 ///
 /// Time is counted in CPU cycles at 486 MHz. The video interface runs
 /// NTSC timing, 525 lines a frame of two fields; [scanlinesInFrame] is a

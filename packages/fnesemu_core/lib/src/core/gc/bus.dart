@@ -86,10 +86,18 @@ class GcBus {
   static const ramSize = 0x1800000;
   static const lockedCacheBase = 0xe0000000, lockedCacheSize = 0x4000;
 
-  final ram = Uint8List(ramSize);
-  late final ByteData _ram = ram.buffer.asByteData();
+  /// Main memory; a recompiler passes its own guest allocation, which its
+  /// compiled code accesses directly.
+  final Uint8List ram;
+  final ByteData _ram;
   final lockedCache = Uint8List(lockedCacheSize);
   late final ByteData _locked = lockedCache.buffer.asByteData();
+
+  GcBus({Uint8List? ram}) : this._(ram ?? Uint8List(ramSize));
+
+  GcBus._(this.ram) : _ram = ByteData.sublistView(ram) {
+    if (ram.length != ramSize) throw ArgumentError.value(ram.length, 'ram');
+  }
 
   /// The register blocks by 1 KiB page of 0x0c000000..0x0c00ffff.
   final _devices = List<GcDevice>.generate(64, (i) => GcUnmapped('io$i'));

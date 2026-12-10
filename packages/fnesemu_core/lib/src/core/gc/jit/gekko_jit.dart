@@ -1,0 +1,153 @@
+import 'dart:typed_data';
+
+import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
+
+import '../../../util/jit_adapter.dart';
+import '../bus.dart';
+import '../cpu/gekko.dart';
+import 'gekko_translator.dart';
+
+/// Runs Gekko blocks on the registers ([state]) and the main memory
+/// ([ram]) that the interpreter and the bus use.
+///
+/// Compiled code runs only while the BATs keep the standard mapping of the
+/// boot ([GekkoMmu.standard]), so the mapping is not part of the block tag:
+/// an instruction that can change it (mtmsr, mtspr of a BAT, rfi) is never
+/// compiled and ends its block, and every run checks the mapping first.
+/// The tag holds MSR[FP] ([GekkoTranslator.tagFp]). Main memory is mapped at physical 0 with the address mask
+/// 0x0fffffff, which keeps the low 28 bits of the effective addresses of
+/// the segments 0x8 and 0xc.
+///
+/// Code pages are write protected for compiled stores, and every block
+/// guards its code words at its entry, which catches the writes of the
+/// interpreter and of the device DMA into main memory.
+final class GekkoJit extends JitAdapter {
+  static const _addrMask = 0x0fffffff;
+
+  late final diagnostics =
+      JitDiagnostics(rt, instructionBytes: 4, byteOrder: Endian.big);
+
+  /// Main memory, which [GcBus] uses as its own.
+  final Uint8List ram;
+
+  /// The register view that [Gekko] uses as its own.
+  final Uint32List state;
+
+  late final Gekko cpu;
+  late final GcBus bus;
+  late final _code = JitCodeMemory(rt);
+  late final _translator =
+      GekkoTranslator(_fetch, _code.isReleased, rt.pageBytes);
+  late final _driver = JitDriver(rt,
+      translate: _translate,
+      codeWord: _fetch,
+      codeMemory: _code,
+      threshold: compileThreshold);
+
+  GekkoJit._(super.rt, super.native, this.ram, int? threshold)
+      : state = Uint32List.sublistView(
+            rt.ctx, GekkoTranslator.ctxState, GekkoTranslator.ctxWords),
+        super(compileThreshold: threshold);
+
+  @override
+  JitDriver get driver => _driver;
+
+  /// A native runtime of this host, or with [native] false the reference
+  /// IR executor; null when the host has no compiled backend.
+  static GekkoJit? create({bool native = true, int? compileThreshold}) {
+    if (Endian.host != Endian.little) return null;
+    if (native) JitRuntime.resetPool();
+    int read(int a, int s) => throw StateError('Unmapped compiled read');
+    void write(int a, int s, int v) =>
+        throw StateError('Unmapped compiled write');
+    const words = GekkoTranslator.ctxWords;
+    final rt = native
+        ? JitRuntime.native(
+            ctxWords: words, addrMask: _addrMask, read: read, write: write)
+        : JitRuntime.interpreter(
+            ctxWords: words, addrMask: _addrMask, read: read, write: write);
+    if (rt == null) return null;
+    // The doubles of the state need an 8-byte aligned context.
+    if ((rt.ctx.offsetInBytes + GekkoTranslator.ctxState * 4) & 7 != 0) {
+      rt.dispose();
+      return null;
+    }
+    try {
+      return GekkoJit._(rt, native, rt.alloc(GcBus.ramSize), compileThreshold);
+    } on StateError {
+      rt.dispose();
+      return null;
+    }
+  }
+
+  /// Connects the CPU and the bus built on [state] and [ram].
+  void attach(Gekko cpu, GcBus bus) {
+    if (!identical(cpu.state, state) || !identical(bus.ram, ram)) {
+      throw ArgumentError('the CPU and the bus must use the JIT storage');
+    }
+    this.cpu = cpu;
+    this.bus = bus;
+    _code.map(0, GcBus.ramSize, ram);
+    cpu.onInstructionInvalidate = _invalidateLine;
+  }
+
+  static bool _canFetch(int pc) =>
+      pc & 0xb0000003 == 0x80000000 && (pc & _addrMask) < GcBus.ramSize;
+
+  int? _fetch(int pc) => _canFetch(pc) ? bus.read32(pc & _addrMask) : null;
+
+  IrBlock? _translate(int pc, int tag) {
+    final block = _translator.translate(pc, tag);
+    if (block != null) _code.protect(pc, block: (pc, tag));
+    return block;
+  }
+
+  /// icbi: drops the blocks that start in the 32-byte block at [ea]. The
+  /// code guards catch a changed word in any block anyway.
+  void _invalidateLine(int ea) {
+    for (var pc = ea; pc < ea + 32; pc += 4) {
+      for (var tag = 0; tag <= GekkoTranslator.tagFp; tag++) {
+        if (rt.contains(pc, tag)) _driver.invalidate(pc, tag);
+      }
+    }
+  }
+
+  /// Runs compiled code up to [until] in CPU clocks, or up to the
+  /// decrementer exception when it is enabled. The last block may run
+  /// past the deadline. A block that leaves before an instruction it does
+  /// not compile, or before an access it does not make, has the
+  /// interpreter execute that instruction next.
+  ///
+  /// Returns false, having done nothing, when the CPU must take an
+  /// interrupt or execute the next instruction itself.
+  bool run(int until) {
+    final cpu = this.cpu;
+    if (suspended || cpu.stopReason != null || !cpu.mmu.standard) {
+      return false;
+    }
+    var budget = until - cpu.clocks;
+    if (cpu.msr & 0x8000 != 0) {
+      if (cpu.externalInterrupt) return false;
+      final decrementer = cpu.clocksUntilDecrementer;
+      if (decrementer < budget) budget = decrementer;
+    }
+    if (budget <= 0) return false;
+    final pc = cpu.pc;
+    final tag = cpu.msr >> 13 & GekkoTranslator.tagFp;
+    if (!_canFetch(pc) || _driver.isFallback(pc, tag)) return false;
+    final reason = _driver.runBudgeted(pc, tag, budget);
+    final spent = _driver.lastClocks;
+    final interpret = reason >= GekkoTranslator.reasonInterpret;
+    if (spent == 0 && !interpret) return false;
+    cpu.pc = rt.exitPc;
+    // a block costs one clock per instruction (Gekko.clocksPerInstruction)
+    cpu.clocks += spent;
+    if (interpret) {
+      if (reason == GekkoTranslator.reasonStore) {
+        _code.noteStoreExit(rt.ctx[JitCtx.faultAddr]);
+      }
+      cpu.step();
+    }
+    return true;
+  }
+}

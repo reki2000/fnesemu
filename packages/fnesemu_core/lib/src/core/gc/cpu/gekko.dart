@@ -39,15 +39,25 @@ class Gekko {
       systemCallVector = 0xc00, traceVector = 0xd00,
       performanceVector = 0xf00;
 
+  // The words of [state]: the GPRs, CR, XER, LR and CTR, then the two
+  // halves of the FPRs as doubles (at an even word, so 8-byte aligned).
+  static const crWord = 32, xerWord = 33, lrWord = 34, ctrWord = 35,
+      ps0Word = 40, ps1Word = 104, stateWords = 168;
+
   final GcBus bus;
   final GekkoMmu mmu;
 
+  /// The registers that compiled code shares with the interpreter, laid
+  /// out as the word constants above. A recompiler passes a view of its
+  /// context; otherwise the CPU owns the storage.
+  final Uint32List state;
+
   /// General purpose registers.
-  final r = Uint32List(32);
+  final Uint32List r;
 
   /// The two halves of each floating point register. ps0 is the scalar
   /// value of the classic FPU instructions.
-  final ps0 = Float64List(32), ps1 = Float64List(32);
+  final Float64List ps0, ps1;
 
   /// The special purpose registers that have no field of their own,
   /// indexed by SPR number.
@@ -56,7 +66,16 @@ class Gekko {
   /// Segment registers; kept for mfsr/mtsr only.
   final sr = Uint32List(16);
 
-  int pc = 0, msr = 0, cr = 0, xer = 0, lr = 0, ctr = 0, fpscr = 0;
+  int pc = 0, msr = 0, fpscr = 0;
+
+  int get cr => state[crWord];
+  set cr(int v) => state[crWord] = v;
+  int get xer => state[xerWord];
+  set xer(int v) => state[xerWord] = v;
+  int get lr => state[lrWord];
+  set lr(int v) => state[lrWord] = v;
+  int get ctr => state[ctrWord];
+  set ctr(int v) => state[ctrWord] = v;
 
   /// The reservation address of lwarx, or -1.
   int reservation = -1;
@@ -97,7 +116,15 @@ class Gekko {
   /// The CR masks of mtcrf, indexed by CRM.
   final _crMasks = Uint32List(256);
 
-  Gekko(this.bus, this.mmu) {
+  Gekko(GcBus bus, GekkoMmu mmu, {Uint32List? state})
+      : this._(bus, mmu, state ?? Uint32List(stateWords));
+
+  Gekko._(this.bus, this.mmu, this.state)
+      : r = Uint32List.sublistView(state, 0, 32),
+        ps0 = Float64List.view(
+            state.buffer, state.offsetInBytes + ps0Word * 4, 32),
+        ps1 = Float64List.view(
+            state.buffer, state.offsetInBytes + ps1Word * 4, 32) {
     for (var mb = 0; mb < 32; mb++) {
       for (var me = 0; me < 32; me++) {
         final m1 = _m >> mb, m2 = _m << (31 - me) & _m;
