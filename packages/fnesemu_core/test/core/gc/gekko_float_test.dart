@@ -110,7 +110,7 @@ void main() {
     c.r[3] = 0x400;
 
     // Type 0: float32 pair
-    c.spr[Gekko.gqr0Spr + 0] = _gqr(ldType: 0, stType: 0);
+    c.gqr[0] = _gqr(ldType: 0, stType: 0);
     c.ps0[1] = 1.5;
     c.ps1[1] = -2.25;
     executeFloat(c, _psqForm(60, 1, 3, 0, 0, 0)); // psq_st f1, 0(r3), 0, 0
@@ -124,7 +124,7 @@ void main() {
     expect(c.ps1[3], 1.0);
 
     // Type 4: u8 with positive scale +4 (multiply by 16 on store, /16 on load)
-    c.spr[Gekko.gqr0Spr + 1] =
+    c.gqr[1] =
         _gqr(ldScale: 4, ldType: 4, stScale: 4, stType: 4);
     c.ps0[1] = 1.5; // -> 24
     c.ps1[1] = 20.0; // -> clamped to 255 -> 255/16 = 15.9375
@@ -136,7 +136,7 @@ void main() {
     expect(c.ps1[2], 255.0 / 16.0);
 
     // Type 5: u16 with negative scale -2 (divide by 4 on store, *4 on load)
-    c.spr[Gekko.gqr0Spr + 2] =
+    c.gqr[2] =
         _gqr(ldScale: -2, ldType: 5, stScale: -2, stType: 5);
     c.ps0[1] = 400.0; // -> 100
     c.ps1[1] = -5.0; // -> clamped to 0
@@ -148,7 +148,7 @@ void main() {
     expect(c.ps1[2], 0.0);
 
     // Type 6: s8 with scale +1
-    c.spr[Gekko.gqr0Spr + 3] =
+    c.gqr[3] =
         _gqr(ldScale: 1, ldType: 6, stScale: 1, stType: 6);
     c.ps0[1] = -10.5; // -> -21
     c.ps1[1] = 100.0; // -> clamped to 127 -> 63.5
@@ -158,7 +158,7 @@ void main() {
     expect(c.ps1[2], 63.5);
 
     // Type 7: s16 with indexed psq_stux / psq_lux
-    c.spr[Gekko.gqr0Spr + 4] =
+    c.gqr[4] =
         _gqr(ldScale: 3, ldType: 7, stScale: 3, stType: 7);
     c.r[6] = 0x500;
     c.r[7] = 8;

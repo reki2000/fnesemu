@@ -5,6 +5,7 @@ import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import '../../../util/jit_adapter.dart';
 import '../bus.dart';
 import '../cpu/gekko.dart';
+import 'gekko_idle.dart';
 import 'gekko_translator.dart';
 
 /// Runs Gekko blocks on the registers ([state]) and the main memory
@@ -21,6 +22,13 @@ import 'gekko_translator.dart';
 /// Code pages are write protected for compiled stores, and every block
 /// guards its code words at its entry, which catches the writes of the
 /// interpreter and of the device DMA into main memory.
+///
+/// A block that checks the type of a GQR is translated again when the
+/// type has changed. An idle loop ([GekkoIdle]) is checked by
+/// interpreting one iteration from its head: when the iteration comes
+/// back to the head with the registers it started with, nothing that the
+/// CPU can see changes before the target clock or the decrementer, which
+/// the run skips to. The skipped clocks are not compiled clocks.
 final class GekkoJit extends JitAdapter {
   static const _addrMask = 0x0fffffff;
 
@@ -36,8 +44,18 @@ final class GekkoJit extends JitAdapter {
   late final Gekko cpu;
   late final GcBus bus;
   late final _code = JitCodeMemory(rt);
-  late final _translator =
-      GekkoTranslator(_fetch, _code.isReleased, rt.pageBytes);
+  late final _translator = GekkoTranslator(
+      _fetch, _code.isReleased, rt.pageBytes,
+      gqr: (i) => state[Gekko.gqrWord + i], onIdleLoop: _noteIdleLoop);
+
+  /// The head of the idle loop of each address of its body.
+  final _idleHeads = <int, int>{};
+
+  /// The registers at the head of an idle loop, before an iteration.
+  final _idleRegisters = Uint32List(Gekko.fpscrWord);
+
+  /// The clocks skipped in idle loops.
+  int idleClocks = 0;
   late final _driver = JitDriver(rt,
       translate: _translate,
       codeWord: _fetch,
@@ -96,6 +114,19 @@ final class GekkoJit extends JitAdapter {
 
   int? _fetch(int pc) => _canFetch(pc) ? bus.read32(pc & _addrMask) : null;
 
+  void _noteIdleLoop(int head, int length) {
+    for (var i = 0; i < length; i++) {
+      _idleHeads[head + i * 4] = head;
+    }
+  }
+
+  @override
+  void reset() {
+    super.reset();
+    _idleHeads.clear();
+    _translator.gqrChecks.clear();
+  }
+
   IrBlock? _translate(int pc, int tag) {
     final block = _translator.translate(pc, tag);
     if (block != null) _code.protect(pc, block: (pc, tag));
@@ -133,6 +164,10 @@ final class GekkoJit extends JitAdapter {
     }
     if (budget <= 0) return false;
     final pc = cpu.pc;
+    if (_idleHeads.isNotEmpty) {
+      final head = _idleHeads[pc];
+      if (head != null) return _idle(head, until);
+    }
     final tag = cpu.msr >> 13 & GekkoTranslator.tagFp;
     if (!_canFetch(pc) || _driver.isFallback(pc, tag)) return false;
     final reason = _driver.runBudgeted(pc, tag, budget);
@@ -142,11 +177,70 @@ final class GekkoJit extends JitAdapter {
     cpu.pc = rt.exitPc;
     // a block costs one clock per instruction (Gekko.clocksPerInstruction)
     cpu.clocks += spent;
-    if (interpret) {
-      if (reason == GekkoTranslator.reasonStore) {
+    switch (reason) {
+      case GekkoTranslator.reasonIdle:
+        _idle(cpu.pc, until);
+      case GekkoTranslator.reasonStore:
         _code.noteStoreExit(rt.ctx[JitCtx.faultAddr]);
-      }
+        cpu.step();
+      case GekkoTranslator.reasonGqr:
+        final blocks = _translator.gqrChecks.remove(cpu.pc);
+        if (blocks != null) {
+          for (final start in blocks) {
+            if (rt.contains(start, tag)) _driver.invalidate(start, tag);
+          }
+        }
+        cpu.step();
+      case >= GekkoTranslator.reasonInterpret:
+        cpu.step();
+    }
+    return true;
+  }
+
+  /// Runs the idle loop at [head] from the CPU's address in its body:
+  /// the interpreter completes the iteration and runs one more, and when
+  /// that one comes back to the head with the same registers, the clock
+  /// moves to [until] or to the decrementer exception. Returns false when
+  /// the loop is no longer there.
+  bool _idle(int head, int until) {
+    final cpu = this.cpu;
+    final length = GekkoIdle.loopAt(head, _fetch);
+    final end = head + length * 4;
+    if (length == 0 || _idleHeads[cpu.pc] != head) {
+      _idleHeads.removeWhere((_, h) => h == head);
+      return false;
+    }
+    bool inLoop() =>
+        cpu.pc >= head && cpu.pc < end && cpu.stopReason == null;
+    if (!inLoop()) return false;
+    var steps = 0;
+    while (cpu.pc != head) {
+      if (steps++ == length || !inLoop()) return true;
       cpu.step();
+    }
+    final registers = _idleRegisters;
+    final state = this.state;
+    for (var i = 0; i < registers.length; i++) {
+      registers[i] = state[i];
+    }
+    for (var i = 0; i < length; i++) {
+      if (!inLoop()) return true;
+      cpu.step();
+    }
+    if (cpu.pc != head || cpu.stopReason != null) return true;
+    for (var i = 0; i < registers.length; i++) {
+      if (registers[i] != state[i]) return true;
+    }
+    var skip = until - cpu.clocks;
+    if (cpu.msr & 0x8000 != 0) {
+      if (cpu.externalInterrupt) return true;
+      final decrementer = cpu.clocksUntilDecrementer;
+      if (decrementer < skip) skip = decrementer;
+    }
+    if (skip > 0) {
+      cpu.clocks += skip;
+      idleClocks += skip;
+      diagnostics.executionStats?.recordIdle(skip);
     }
     return true;
   }

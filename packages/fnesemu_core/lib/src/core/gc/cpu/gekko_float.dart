@@ -351,7 +351,7 @@ int _gqrElemSize(int type) {
 }
 
 void _psqLoad(Gekko c, int d, int a, int ea, int w, int gqrIdx, bool update) {
-  final gqr = c.spr[Gekko.gqr0Spr + gqrIdx];
+  final gqr = c.gqr[gqrIdx];
   final type = (gqr >> 16) & 7;
   final scale = (gqr >> 24) & 0x3f;
   final step = _gqrElemSize(type);
@@ -369,7 +369,7 @@ void _psqLoad(Gekko c, int d, int a, int ea, int w, int gqrIdx, bool update) {
 }
 
 void _psqStore(Gekko c, int s, int a, int ea, int w, int gqrIdx, bool update) {
-  final gqr = c.spr[Gekko.gqr0Spr + gqrIdx];
+  final gqr = c.gqr[gqrIdx];
   final type = gqr & 7;
   final scale = (gqr >> 8) & 0x3f;
   final step = _gqrElemSize(type);

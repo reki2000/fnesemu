@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/gc/cpu/gekko.dart';
 import 'package:test/test.dart';
@@ -265,6 +266,228 @@ void _compare(GekkoMachine reference, GekkoMachine compiled, int cases,
   }
 }
 
+// Random floating point and paired-single programs: the operands are
+// finite doubles, singles, integers, zeros and denormals, now and then an
+// infinity or a NaN, and the GQRs hold random types and scales, so that
+// the compiled arithmetic, the FPSCR updates and the quantization meet
+// the interpreter, and the blocks leave where they must.
+
+int _a(int op, int d, int a, int b, int c, int xo, int rc) =>
+    op << 26 | d << 21 | a << 16 | b << 11 | c << 6 | xo << 1 | rc;
+
+class _FloatGenerator {
+  final Random rng;
+  _FloatGenerator(this.rng);
+
+  int _f() => rng.nextInt(32);
+  int _rc() => rng.nextInt(4) == 0 ? 1 : 0;
+
+  static const _single = [18, 20, 21, 24, 25, 28, 29, 30, 31];
+  static const _double = [18, 20, 21, 23, 25, 26, 28, 29, 30, 31];
+  static const _paired = [
+    10, 11, 12, 13, 14, 15, 18, 20, 21, 23, 24, 25, 26, 28, 29, 30, 31 //
+  ];
+  static const _pairedX = [
+    0, 32, 64, 96, 40, 72, 136, 264, 528, 560, 592, 624 //
+  ];
+  static const _doubleX = [0, 32, 12, 14, 15, 40, 72, 136, 264, 583];
+
+  /// A 12-bit displacement from r1 or r2, aligned to words mostly.
+  int _psq(int op, {bool indexed = false}) {
+    final w = rng.nextInt(3) == 0 ? 1 : 0, i = rng.nextInt(8);
+    final ra = 1 + rng.nextInt(2);
+    if (indexed) {
+      final xo = op == 0 ? 6 : 7;
+      final update = rng.nextInt(4) == 0 ? 32 : 0;
+      return 4 << 26 |
+          _f() << 21 |
+          ra << 16 |
+          4 << 11 |
+          w << 10 |
+          i << 7 |
+          (xo | update) << 1;
+    }
+    final d = (rng.nextInt(64) - 32) & (rng.nextInt(8) == 0 ? -1 : -4);
+    return op << 26 | _f() << 21 | ra << 16 | w << 15 | i << 12 | d & 0xfff;
+  }
+
+  int next() {
+    switch (rng.nextInt(16)) {
+      case 0 || 1:
+        return _a(59, _f(), _f(), _f(), _f(),
+            _single[rng.nextInt(_single.length)], _rc());
+      case 2 || 3:
+        return _a(63, _f(), _f(), _f(), _f(),
+            _double[rng.nextInt(_double.length)], _rc());
+      case 4:
+        final xo = _doubleX[rng.nextInt(_doubleX.length)];
+        final rc = xo == 0 || xo == 32 ? 0 : _rc();
+        final d = xo == 0 || xo == 32 ? rng.nextInt(8) << 2 : _f();
+        return _x(63, d, _f(), _f(), xo, rc);
+      case 5 || 6 || 7:
+        return _a(4, _f(), _f(), _f(), _f(),
+            _paired[rng.nextInt(_paired.length)], _rc());
+      case 8:
+        final xo = _pairedX[rng.nextInt(_pairedX.length)];
+        final compare = xo & 0x1f == 0 && xo < 128;
+        final d = compare ? rng.nextInt(8) << 2 : _f();
+        return _x(4, d, _f(), _f(), xo, compare ? 0 : _rc());
+      case 9 || 10:
+        return _psq(rng.nextBool() ? 56 : 60);
+      case 11:
+        return _psq(rng.nextBool() ? 57 : 61);
+      case 12:
+        return _psq(rng.nextInt(2) * 1, indexed: true);
+      case 13:
+        // a GQR from a register, now and then
+        if (rng.nextInt(3) == 0) {
+          final spr = 912 + rng.nextInt(8);
+          return _x(31, 20 + rng.nextInt(4), spr & 31, spr >> 5, 467, 0);
+        }
+        return _x(31, 5 + rng.nextInt(10), 0, 0, 19, 0); // mfcr
+      case 14:
+        // the loads and stores of floating point
+        final op = 48 + rng.nextInt(8);
+        return _d(op, _f(), 1 + rng.nextInt(2), (rng.nextInt(64) - 32) & -8);
+      default:
+        // a forward conditional branch on a CR bit
+        final bo = const [4, 12][rng.nextInt(2)];
+        return 16 << 26 | bo << 21 | rng.nextInt(32) << 16 | 8;
+    }
+  }
+
+  /// The bits of a double operand.
+  (int, int) operand() {
+    switch (rng.nextInt(16)) {
+      case 0:
+        // an infinity, a NaN or a denormal
+        return (
+          [0, 1, 0, rng.nextInt(1 << 32)][rng.nextInt(4)],
+          [0x7ff00000, 0xfff00000, 0x7ff80000, 0x00000001, 0x800fffff]
+              [rng.nextInt(5)]
+        );
+      case 1:
+        return (0, [0, 0x80000000][rng.nextInt(2)]);
+      case 2 || 3 || 4:
+        // an integer value
+        final v = rng.nextInt(512) - 256;
+        final d = ByteData(8)..setFloat64(0, v.toDouble());
+        return (d.getUint32(4), d.getUint32(0));
+      case 5:
+        // large or small, to overflow or underflow a single
+        final e = rng.nextBool() ? 0x47e00000 : 0x36a00000;
+        return (
+          rng.nextInt(1 << 32),
+          (e + (rng.nextInt(0x40) << 20)) | rng.nextInt(0x100000) |
+              rng.nextInt(2) << 31
+        );
+      case 6 || 7 || 8 || 9 || 10:
+        // a single in a double
+        final f = ByteData(8)
+          ..setFloat32(
+              0, (rng.nextDouble() - 0.5) * pow(2, rng.nextInt(40) - 20));
+        final d = ByteData(8)..setFloat64(0, f.getFloat32(0));
+        return (d.getUint32(4), d.getUint32(0));
+      default:
+        final d = ByteData(8)
+          ..setFloat64(
+              0, (rng.nextDouble() - 0.5) * pow(2, rng.nextInt(80) - 40));
+        return (d.getUint32(4), d.getUint32(0));
+    }
+  }
+
+  /// A GQR with a random load and store type and scale; 1 in 16 types is
+  /// one that stops the interpreter.
+  int gqr() {
+    int type() => rng.nextInt(16) == 0
+        ? 1 + rng.nextInt(3)
+        : const [0, 4, 5, 6, 7][rng.nextInt(5)];
+    return rng.nextInt(64) << 24 |
+        type() << 16 |
+        rng.nextInt(64) << 8 |
+        type();
+  }
+}
+
+void _setUpFloat(GekkoMachine m, List<int> program, int seed) {
+  m.reset();
+  m.put(codeBase, program);
+  final g = _FloatGenerator(Random(seed));
+  final cpu = m.cpu;
+  for (var i = 0; i < 32; i++) {
+    cpu.r[i] = g.rng.nextInt(1 << 32);
+  }
+  cpu.r[1] = 0x80000000 | dataBase + 0x4000 + (g.rng.nextInt(0x100) << 4);
+  cpu.r[2] = 0xc0000000 | dataBase + 0x8000 + (g.rng.nextInt(0x100) << 4);
+  cpu.r[4] = g.rng.nextInt(8) << 2;
+  for (var i = 20; i < 24; i++) {
+    cpu.r[i] = g.gqr();
+  }
+  cpu.cr = g.rng.nextInt(1 << 32);
+  // the rounding mode is nearest mostly; the exception bits are random
+  cpu.fpscr = g.rng.nextInt(1 << 32) & 0xfffff7f8 |
+      (g.rng.nextInt(4) == 0 ? g.rng.nextInt(4) : 0);
+  for (var i = 0; i < 8; i++) {
+    cpu.gqr[i] = g.gqr();
+  }
+  for (var i = Gekko.ps0Word; i < Gekko.gqrWord; i += 2) {
+    final (low, high) = g.operand();
+    cpu.state[i] = low;
+    cpu.state[i + 1] = high;
+  }
+  final data = Random(seed ^ 0x3c3c);
+  final ram = m.bus.ram;
+  for (var i = 0; i < dataSize; i += 4) {
+    // singles and small integers mostly, as the quantized loads read them
+    final (low, high) = g.operand();
+    final word = switch (data.nextInt(4)) {
+      0 => data.nextInt(1 << 32),
+      1 => data.nextInt(0x100) * 0x01010101,
+      _ => (ByteData(8)
+            ..setUint32(0, high)
+            ..setUint32(4, low)
+            ..setFloat32(0, (ByteData(8)
+                  ..setUint32(0, high)
+                  ..setUint32(4, low))
+                .getFloat64(0)))
+          .getUint32(0),
+    };
+    ram[dataBase + i] = word >> 24;
+    ram[dataBase + i + 1] = word >> 16 & 0xff;
+    ram[dataBase + i + 2] = word >> 8 & 0xff;
+    ram[dataBase + i + 3] = word & 0xff;
+  }
+  m.bus.unmapped.clear();
+}
+
+/// Returns the clocks of all cases and the part of them that compiled
+/// code ran.
+(int, int) _compareFloat(
+    GekkoMachine reference, GekkoMachine compiled, int cases,
+    {int length = 40, int seed = 1}) {
+  var clocks = 0, compiledClocks = 0;
+  for (var n = 0; n < cases; n++) {
+    final g = _FloatGenerator(Random(seed * 100019 + n));
+    final program = [
+      for (var i = 0; i < length; i++) g.next(),
+      for (var i = 0; i < 16; i++) _terminator,
+    ];
+    _setUpFloat(reference, program, n);
+    _setUpFloat(compiled, program, n);
+    reference.run();
+    compiled.run();
+    clocks += compiled.cpu.clocks;
+    compiledClocks += compiled.jit!.driver.executedClocks;
+    final a = reference.snapshot(), b = compiled.snapshot();
+    for (var i = 0; i < a.length; i++) {
+      expect(b[i], a[i],
+          reason: 'case $n: ${snapshotField(i)}\n'
+              'program: ${program.map((w) => w.toRadixString(16)).join(' ')}');
+    }
+  }
+  return (clocks, compiledClocks);
+}
+
 void main() {
   final reference = GekkoMachine();
 
@@ -282,6 +505,26 @@ void main() {
     }
     _compare(reference, compiled, 600, seed: 2);
     expect(compiled.jit!.compiledClocks, greaterThan(0));
+    compiled.jit!.dispose();
+  });
+
+  test('reference IR matches the interpreter in floating point', () {
+    final compiled = GekkoMachine.compiled(native: false)!;
+    final (clocks, compiledClocks) =
+        _compareFloat(reference, compiled, 200, seed: 3);
+    expect(compiledClocks, greaterThan(clocks ~/ 2));
+  });
+
+  test('native code matches the interpreter in floating point', () {
+    final compiled = GekkoMachine.compiled();
+    if (compiled == null) {
+      markTestSkipped('no compiled backend on this host');
+      return;
+    }
+    final (clocks, compiledClocks) =
+        _compareFloat(reference, compiled, 1000, seed: 4);
+    // most of the instructions run compiled
+    expect(compiledClocks, greaterThan(clocks ~/ 2));
     compiled.jit!.dispose();
   });
 }

@@ -1,4 +1,5 @@
 import 'package:fnesemu_core/src/core/gc/cpu/gekko.dart';
+import 'package:fnesemu_core/src/core/gc/jit/gekko_idle.dart';
 import 'package:fnesemu_core/src/core/gc/jit/gekko_translator.dart';
 import 'package:test/test.dart';
 
@@ -14,12 +15,43 @@ int _mtctr(int rs) => _x(31, rs, 9, 0, 467);
 int _bc(int bo, int bi, int offset) =>
     16 << 26 | bo << 21 | bi << 16 | offset & 0xfffc;
 int _bl(int offset) => 18 << 26 | offset & 0x3fffffc | 1;
-const _blr = 0x4e800020, _bctr = 0x4e800420, _stop = 0;
+int _b(int offset) => 18 << 26 | offset & 0x3fffffc;
+int _mtspr(int spr, int rs) => _x(31, rs, spr & 31, spr >> 5, 467);
+int _psq(int op, int f, int ra, int d, int i) =>
+    op << 26 | f << 21 | ra << 16 | i << 12 | d & 0xfff;
+const _blr = 0x4e800020, _bctr = 0x4e800420, _stop = 0, _rfi = 0x4c000064;
 
 /// Address of the word at [index] of a program at [codeBase].
 int _at(int index) => codeBase + index * 4;
 
 void main() {
+  test('idle loops are short polls without carried registers', () {
+    int loop(List<int> code) => GekkoIdle.loopAt(
+        codeBase, (pc) => code[(pc - codeBase) >> 2 & 0xff]);
+    // lwz r5, 0(r1); cmpwi r5, 0; beq loop
+    expect(loop([_d(32, 5, 1, 0), _d(11, 0, 5, 0), _bc(12, 2, -8)]), 3);
+    expect(loop([_b(0)]), 1);
+    // lwz r5, 0(r3); rlwinm. r5, r5, 0, 31, 31; bne out; b loop
+    expect(
+        loop([
+          _d(32, 5, 3, 0),
+          21 << 26 | 5 << 21 | 5 << 16 | 31 << 6 | 31 << 1 | 1,
+          _bc(4, 2, 12),
+          _b(-12),
+        ]),
+        4);
+    // a counter is carried from one iteration to the next
+    expect(loop([_addi(5, 5, 1), _d(11, 0, 5, 9), _bc(4, 2, -8)]), 0);
+    // so is a CR field that the branch reads before the compare sets it
+    expect(loop([_bc(12, 2, 16), _d(11, 0, 5, 0), _b(-8)]), 0);
+    // a store, a decrement of CTR and a branch into the body
+    expect(loop([_d(36, 5, 1, 0), _b(-4)]), 0);
+    expect(loop([_d(32, 5, 1, 0), _bc(16, 0, -4)]), 0);
+    expect(
+        loop([_d(32, 5, 1, 0), _d(11, 0, 5, 0), _bc(12, 2, -4), _b(-12)]),
+        0);
+  });
+
   for (final native in [false, true]) {
     final name = native ? 'native' : 'reference IR';
     GekkoMachine? machine() {
@@ -152,6 +184,91 @@ void main() {
       }
       final late = m.cpu.clocks - reference.cpu.clocks;
       expect(late, inInclusiveRange(0, GekkoTranslator.maxInstructions));
+      expect(m.jit!.driver.executedClocks, greaterThan(0));
+    });
+
+    test('$name: a loop polling memory skips to the decrementer', () {
+      final m = machine();
+      if (m == null) return;
+      final reference = GekkoMachine();
+      final program = [
+        _d(32, 5, 1, 0), // lwz r5, 0(r1)
+        _d(11, 0, 5, 0), // cmpwi r5, 0
+        _bc(12, 2, -8), // beq to 0
+        _stop,
+      ];
+      for (final x in [reference, m]) {
+        x.put(codeBase, program);
+        // the handler, in real mode: stw r6, 0(r7); rfi
+        x.put(0x900, [_d(36, 6, 7, 0), _rfi]);
+        x.bus.write32(dataBase, 0);
+        x.cpu
+          ..r[1] = 0x80000000 | dataBase
+          ..r[6] = 5
+          ..r[7] = dataBase
+          ..setMsr(x.cpu.msr | 0x8000)
+          ..decrementer = 4000;
+        x.run();
+        expect(x.cpu.pc, _at(3));
+        expect(x.cpu.r[5], 5);
+      }
+      expect(m.cpu.clocks - reference.cpu.clocks, inInclusiveRange(-4, 4));
+      expect(m.jit!.idleClocks, greaterThan(40000));
+      expect(m.jit!.compiledClocks, lessThan(1000));
+    });
+
+    test('$name: a loop polling a device register and a branch to itself '
+        'wait for the target', () {
+      final m = machine();
+      if (m == null) return;
+      for (final program in [
+        [
+          _d(32, 5, 3, 0), // lwz r5, 0(r3)
+          _x(31, 0, 5, 5, 0), // cmpw r5, r5
+          _bc(12, 2, -8), // beq to 0
+        ],
+        [_b(0)],
+      ]) {
+        m.reset();
+        m.put(codeBase, program);
+        m.cpu.r[3] = 0xcc002000;
+        m.run();
+        expect(m.cpu.clocks, 100000);
+        expect(m.cpu.pc, codeBase);
+        expect(m.jit!.idleClocks, greaterThan(90000));
+        m.jit!.idleClocks = 0;
+      }
+    });
+
+    test('$name: a changed GQR type translates the block again', () {
+      final m = machine();
+      if (m == null) return;
+      final program = [
+        _li(6, 6),
+        _mtctr(6),
+        _psq(56, 1, 1, 0, 1), // 2: psq_l f1, 0(r1), 0, qr1
+        _psq(60, 1, 1, 32, 2), // psq_st f1, 32(r1), 0, qr2
+        _d(14, 1, 1, 4), // addi r1, r1, 4
+        // GQR1 changes between a float and s16 in every pass, so that the
+        // block from 2, translated in the second pass, meets the other
+        // type in the third
+        _mtspr(913, 8), // mtspr gqr1, r8
+        _x(31, 8, 8, 9, 316), // xor r8, r8, r9
+        _bc(16, 0, -20), // bdnz to 2
+        _stop,
+      ];
+      same(m, program, init: (cpu) {
+        cpu.r[1] = 0x80000000 | dataBase;
+        cpu.r[8] = 0x3c070000; // s16 with scale -4 (times 16)
+        cpu.r[9] = 0x3c070000;
+        cpu.gqr[1] = 0; // float
+        cpu.gqr[2] = 0x00000606; // s8 with scale 6
+        for (var i = 0; i < 8; i++) {
+          cpu.bus.write32(dataBase + i * 4, 0x3f800000 + i * 0x00100000);
+          cpu.bus.write32(dataBase + 0x40 + i * 4, 0);
+        }
+      });
+      expect(m.cpu.gqr[1], 0);
       expect(m.jit!.driver.executedClocks, greaterThan(0));
     });
   }

@@ -39,10 +39,12 @@ class Gekko {
       systemCallVector = 0xc00, traceVector = 0xd00,
       performanceVector = 0xf00;
 
-  // The words of [state]: the GPRs, CR, XER, LR and CTR, then the two
-  // halves of the FPRs as doubles (at an even word, so 8-byte aligned).
+  // The words of [state]: the GPRs, CR, XER, LR, CTR and FPSCR, then the
+  // two halves of the FPRs as doubles (at an even word, so 8-byte
+  // aligned), then GQR0 to GQR7.
   static const crWord = 32, xerWord = 33, lrWord = 34, ctrWord = 35,
-      ps0Word = 40, ps1Word = 104, stateWords = 168;
+      fpscrWord = 36, ps0Word = 40, ps1Word = 104, gqrWord = 168,
+      stateWords = 176;
 
   final GcBus bus;
   final GekkoMmu mmu;
@@ -59,6 +61,10 @@ class Gekko {
   /// value of the classic FPU instructions.
   final Float64List ps0, ps1;
 
+  /// The graphics quantization registers GQR0 to GQR7, which mfspr and
+  /// mtspr reach as SPRs 912 to 919.
+  final Uint32List gqr;
+
   /// The special purpose registers that have no field of their own,
   /// indexed by SPR number.
   final spr = Uint32List(1024);
@@ -66,7 +72,10 @@ class Gekko {
   /// Segment registers; kept for mfsr/mtsr only.
   final sr = Uint32List(16);
 
-  int pc = 0, msr = 0, fpscr = 0;
+  int pc = 0, msr = 0;
+
+  int get fpscr => state[fpscrWord];
+  set fpscr(int v) => state[fpscrWord] = v;
 
   int get cr => state[crWord];
   set cr(int v) => state[crWord] = v;
@@ -124,7 +133,8 @@ class Gekko {
         ps0 = Float64List.view(
             state.buffer, state.offsetInBytes + ps0Word * 4, 32),
         ps1 = Float64List.view(
-            state.buffer, state.offsetInBytes + ps1Word * 4, 32) {
+            state.buffer, state.offsetInBytes + ps1Word * 4, 32),
+        gqr = Uint32List.sublistView(state, gqrWord, gqrWord + 8) {
     for (var mb = 0; mb < 32; mb++) {
       for (var me = 0; me < 32; me++) {
         final m1 = _m >> mb, m2 = _m << (31 - me) & _m;
@@ -146,6 +156,7 @@ class Gekko {
     ps1.fillRange(0, 32, 0);
     spr.fillRange(0, spr.length, 0);
     sr.fillRange(0, 16, 0);
+    gqr.fillRange(0, 8, 0);
     pc = entry;
     cr = xer = lr = ctr = fpscr = 0;
     reservation = -1;
@@ -963,6 +974,7 @@ class Gekko {
         return timeBase >> 32 & _m;
     }
     if (n >= ibat0uSpr && n <= dbat3lSpr) return mmu.bats[n - ibat0uSpr];
+    if (n >= gqr0Spr && n < gqr0Spr + 8) return gqr[n - gqr0Spr];
     return spr[n];
   }
 
@@ -994,6 +1006,10 @@ class Gekko {
     if (n >= ibat0uSpr && n <= dbat3lSpr) {
       mmu.bats[n - ibat0uSpr] = v;
       mmu.update(msr);
+      return;
+    }
+    if (n >= gqr0Spr && n < gqr0Spr + 8) {
+      gqr[n - gqr0Spr] = v;
       return;
     }
     spr[n] = v;

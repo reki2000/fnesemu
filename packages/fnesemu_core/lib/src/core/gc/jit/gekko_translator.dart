@@ -1,6 +1,7 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../cpu/gekko.dart';
+import 'gekko_idle.dart';
 
 /// Translates Gekko code to IR blocks. The interpreter in `cpu/gekko.dart`
 /// is the reference: a block has the same effects as interpreting its
@@ -19,11 +20,32 @@ import '../cpu/gekko.dart';
 /// unaligned access leave before the instruction, and the interpreter
 /// executes it.
 ///
-/// Bit 0 of the tag is MSR[FP]. With it the floating point loads and
-/// stores and the moves that copy, negate or merge bits are compiled; the
-/// FPRs stay in the context, as doubles in [Gekko.ps0] and [Gekko.ps1].
-/// The arithmetic, which updates FPSCR, and the Rc forms are left to the
-/// interpreter.
+/// Bit 0 of the tag is MSR[FP]. With it the floating point and
+/// paired-single instructions are compiled except for the moves to FPSCR
+/// (mtfsf, mtfsfi, mtfsb0, mtfsb1 and mcrfs) and dcbz_l. The estimates
+/// fres, frsqrte, ps_res and ps_rsqrte give the exact quotient or root
+/// rounded to the result, as the interpreter does. The FPRs, as
+/// doubles in [Gekko.ps0] and [Gekko.ps1], FPSCR and the GQRs are words
+/// of the state, kept in values as the GPRs.
+///
+/// The interpreter updates the exception bits of FPSCR only for invalid
+/// operations and divisions by zero, which need a NaN, an infinity or a
+/// zero divisor among the operands, and for out of range conversions. The
+/// blocks leave before the instruction for such operands, and also when
+/// a result is not finite, because the IR leaves nonfinite values
+/// unspecified. Otherwise the arithmetic is the same double operations
+/// and roundings to single as in the interpreter, and the block computes
+/// FPRF (or FPCC for the compares) from the result and CR1 for the Rc
+/// forms as the interpreter does, so that FPSCR stays exact.
+///
+/// psq_l and psq_st read their GQR at run time. The type of the GQR is
+/// the one at translation, which the block checks before the access: a
+/// different type leaves with [reasonGqr] so that the adapter can
+/// translate the block again.
+///
+/// A short loop that only polls ([GekkoIdle]) leaves with [reasonIdle]
+/// when it branches back to its head, so that the adapter can check it
+/// and skip the time it waits.
 ///
 /// A block stays on one page of guest code. The instructions that the
 /// translator does not handle end the block with [reasonInterpret] at their
@@ -40,11 +62,20 @@ final class GekkoTranslator {
   /// is; the address is in [JitCtx.faultAddr].
   static const reasonStore = JitReason.user + 1;
 
+  /// The type of a GQR differs from the one the block was translated for;
+  /// the interpreter executes the instruction at the exit.
+  static const reasonGqr = JitReason.user + 2;
+
+  /// The closing branch of an idle loop was taken; the exit is at the
+  /// head of the loop.
+  static const reasonIdle = JitReason.user + 3;
+
   static const _cr = Gekko.crWord,
       _xer = Gekko.xerWord,
       _lr = Gekko.lrWord,
-      _ctr = Gekko.ctrWord;
-  static const _registers = Gekko.ctrWord + 1;
+      _ctr = Gekko.ctrWord,
+      _fpscr = Gekko.fpscrWord;
+  static const _registers = Gekko.stateWords;
 
   /// The tag bit of MSR[FP].
   static const tagFp = 1;
@@ -59,7 +90,19 @@ final class GekkoTranslator {
   final bool Function(int pc) isReleased;
   final int pageBytes;
 
-  GekkoTranslator(this.fetch, this.isReleased, this.pageBytes);
+  /// The current value of GQR[i].
+  final int Function(int i) gqr;
+
+  /// Told of each idle loop that a block closes, with its head and its
+  /// number of instructions.
+  final void Function(int head, int length)? onIdleLoop;
+
+  /// The blocks, by their start, that check a GQR type at an address.
+  final gqrChecks = <int, Set<int>>{};
+
+  GekkoTranslator(this.fetch, this.isReleased, this.pageBytes,
+      {int Function(int i)? gqr, this.onIdleLoop})
+      : gqr = gqr ?? ((_) => 0);
 
   late IrBuilder b;
   int _tag = 0;
@@ -68,8 +111,12 @@ final class GekkoTranslator {
   final _dirty = <int>[];
 
   /// The address and the index in the block of the instruction lowered.
-  int _pc = 0, _spent = 0;
+  int _pc = 0, _spent = 0, _start = 0;
   IrExit? _interpretExit, _storeExit;
+
+  /// The conditions of the current instruction under which it leaves for
+  /// the interpreter, checked by [_checkBad] before it writes anything.
+  IrValue? _bad;
   IrTerm? _term;
 
   IrValue _c(int v) => b.c32(v & _m);
@@ -110,6 +157,7 @@ final class GekkoTranslator {
     _dirty.clear();
     _term = null;
     _spent = 0;
+    _start = pc;
     final pageEnd = (pc & -pageBytes) + pageBytes;
     final stopAfterStore = isReleased(pc);
     var at = pc;
@@ -118,6 +166,7 @@ final class GekkoTranslator {
       final op = fetch(at);
       _pc = at;
       _interpretExit = _storeExit = null;
+      _bad = null;
       if (op == null || !_lower(op)) {
         interpret = true;
         break;
@@ -145,7 +194,10 @@ final class GekkoTranslator {
         code == 44 ||
         code == 45 ||
         code == 47 ||
-        code >= 52 && code <= 55) {
+        code >= 52 && code <= 55 ||
+        code == 60 ||
+        code == 61 ||
+        code == 4 && op >> 1 & 31 == 7) {
       return true;
     }
     return code == 31 &&
@@ -345,6 +397,30 @@ final class GekkoTranslator {
         tag: _tag);
   }
 
+  /// Ends the block at the closing branch of an idle loop (to [target]
+  /// when [cond] holds, or always) with [reasonIdle], and returns whether
+  /// it did.
+  bool _closesIdleLoop(int op, int target, IrValue? cond) {
+    if (op & 1 != 0 || target > _pc) return false;
+    final length = (_pc - target >> 2) + 1;
+    if (length > GekkoIdle.maxLength ||
+        GekkoIdle.loopAt(target, fetch) != length) {
+      return false;
+    }
+    onIdleLoop?.call(target, length);
+    final idle = IrExit(reasonIdle, target,
+        tag: _tag,
+        spent: _spent + 1,
+        stores: [for (final i in _dirty) (ctxState + i, _values[i]!)]);
+    if (cond == null) {
+      _term = IrExitTerm(idle);
+    } else {
+      b.exitIf(cond, idle);
+      _term = IrJump(_pc + 4 & _m, tag: _tag);
+    }
+    return true;
+  }
+
   // lowering
 
   /// Lowers [op], or returns false before emitting anything when the
@@ -378,6 +454,7 @@ final class GekkoTranslator {
         final cond = _condition(op);
         final d = (op & 0xfffc ^ 0x8000) - 0x8000;
         final target = (op & 2 != 0 ? d : _pc + d) & _m;
+        if (_closesIdleLoop(op, target, cond)) return true;
         _term = cond == null
             ? IrJump(target, tag: _tag)
             : IrBranch(cond, target, _pc + 4 & _m,
@@ -385,7 +462,9 @@ final class GekkoTranslator {
       case 18: // b
         _link(op);
         final d = (op & 0x3fffffc ^ 0x2000000) - 0x2000000;
-        _term = IrJump((op & 2 != 0 ? d : _pc + d) & _m, tag: _tag);
+        final target = (op & 2 != 0 ? d : _pc + d) & _m;
+        if (_closesIdleLoop(op, target, null)) return true;
+        _term = IrJump(target, tag: _tag);
       case 19:
         return _lower19(op);
       case 20: // rlwimi
@@ -463,10 +542,14 @@ final class GekkoTranslator {
         }
       case >= 48 && <= 55:
         return _tag & tagFp != 0 && _floatMemory(op);
+      case 56 || 57 || 60 || 61:
+        return _tag & tagFp != 0 && _quantizedImmediate(op);
+      case 59:
+        return _tag & tagFp != 0 && _single(op);
       case 63:
-        return _tag & tagFp != 0 && _floatMove(op, false);
+        return _tag & tagFp != 0 && _double(op);
       case 4:
-        return _tag & tagFp != 0 && _floatMove(op, true);
+        return _tag & tagFp != 0 && _paired(op);
       case 47: // stmw
         // An exit after some words were stored leaves them for the
         // interpreter to store again with the same values.
@@ -749,15 +832,293 @@ final class GekkoTranslator {
 
   // floating point
 
-  /// The context index of ps0 (or [ps1]) of FPR [f], an i64 of the bits.
-  static int _fpr(int f, {bool ps1 = false}) =>
-      ctxState + (ps1 ? Gekko.ps1Word : Gekko.ps0Word) + f * 2;
+  /// The state word of ps0 (or [ps1]) of FPR [f].
+  static int _psWord(int f, bool ps1) =>
+      (ps1 ? Gekko.ps1Word : Gekko.ps0Word) + f * 2;
 
-  IrValue _fprLoad(int f, {bool ps1 = false}) =>
-      b.ctxLoad(_fpr(f, ps1: ps1), type: IrType.i64);
+  /// ps0 (or [ps1]) of FPR [f], an i64 of the bits of the double.
+  IrValue _fpr(int f, {bool ps1 = false}) {
+    final w = _psWord(f, ps1);
+    return _values[w] ??= b.ctxLoad(ctxState + w, type: IrType.i64);
+  }
 
-  void _fprStore(int f, IrValue v, {bool ps1 = false}) =>
-      b.ctxStore(_fpr(f, ps1: ps1), v);
+  void _setFpr(int f, IrValue v, {bool ps1 = false}) =>
+      _put(_psWord(f, ps1), v);
+
+  IrValue _c64(int high, [int low = 0]) => b.c64Parts(low, high);
+
+  /// The high word of a double.
+  IrValue _high(IrValue v) => b.trunc32(b.shrU(v, _c(32)));
+
+  /// Leaves for the interpreter, before the current instruction, when
+  /// [cond] holds; checked by [_checkBad].
+  void _fail(IrValue cond) {
+    final bad = _bad;
+    _bad = bad == null ? cond : b.or(bad, cond);
+  }
+
+  /// Emits the exit of the conditions of [_fail]; the instruction writes
+  /// its results after it.
+  void _checkBad() {
+    final bad = _bad;
+    if (bad != null) b.exitIf(bad, _interpret);
+    _bad = null;
+  }
+
+  /// 1 when the double [v] is an infinity or a NaN.
+  IrValue _nonfinite(IrValue v) {
+    final e = _c64(0x7ff00000);
+    return b.eq(b.and(v, e), e);
+  }
+
+  /// [v], leaving when it is an infinity or a NaN.
+  IrValue _finite(IrValue v) {
+    _fail(_nonfinite(v));
+    return v;
+  }
+
+  /// 1 when [v] is not a NaN and is not below zero, as `v >= 0.0`.
+  IrValue _notNegative(IrValue v) => b.and(
+      b.ltU(b.and(v, _c64(0x7fffffff, _m)), _c64(0x7ff00000, 1)),
+      b.ltU(v, _c64(0x80000000, 1)));
+
+  /// The double [v] rounded to single and widened back, as `_single` of
+  /// the interpreter, leaving when the single is not finite.
+  IrValue _round(IrValue v) {
+    final s = b.floatConvert(v);
+    final e = _c(0x7f800000);
+    _fail(b.eq(b.and(s, e), e));
+    return b.floatConvert(s);
+  }
+
+  IrValue _negate(IrValue v) => b.xor(v, _c64(0x80000000));
+
+  IrValue _op(IrOp op, IrValue x, IrValue y) => b.floatBinary(op, x, y);
+
+  /// The double arithmetic of the A-form opcode [xo] (its low five bits)
+  /// on the operands [x] (fA), [y] (fB) and [z] (fC), which must be
+  /// finite, and a divisor not zero; null for another opcode.
+  IrValue? _arithmetic(int xo, IrValue Function() x, IrValue Function() y,
+      IrValue Function() z) {
+    switch (xo) {
+      case 18: // div
+        final p = _finite(x()), q = _finite(y());
+        _fail(b.eq(b.and(q, _c64(0x7fffffff, _m)), _c64(0)));
+        return _op(IrOp.floatDiv, p, q);
+      case 20: // sub
+        return _op(IrOp.floatSub, _finite(x()), _finite(y()));
+      case 21: // add
+        return _op(IrOp.floatAdd, _finite(x()), _finite(y()));
+      case 25: // mul
+        return _op(IrOp.floatMul, _finite(x()), _finite(z()));
+      case 28 || 29 || 30 || 31: // msub, madd, nmsub, nmadd
+        final p = _op(IrOp.floatMul, _finite(x()), _finite(z()));
+        final r =
+            _op(xo & 1 != 0 ? IrOp.floatAdd : IrOp.floatSub, p, _finite(y()));
+        return xo >= 30 ? _negate(r) : r;
+    }
+    return null;
+  }
+
+  /// The quotient 1 / [v], or with [root] 1 / sqrt([v]), in double, for a
+  /// finite [v] that is not zero (and with [root] not negative).
+  IrValue _reciprocal(IrValue v, {required bool root}) {
+    _finite(v);
+    _fail(b.eq(b.and(v, _c64(0x7fffffff, _m)), _c64(0)));
+    if (root) _fail(b.ltS(_high(v), _c(0)));
+    return _op(IrOp.floatDiv, _c64(0x3ff00000), root ? b.floatSqrt(v) : v);
+  }
+
+  /// FPRF of FPSCR from the finite double result [v], as `_setFprf`.
+  void _fprf(IrValue v) {
+    final high = _high(v);
+    final negative = b.ltS(high, _c(0));
+    final tiny = b.eq(b.and(high, _c(0x7ff00000)), _c(0));
+    final nonzero =
+        b.ne(b.or(b.and(high, _c(0x7fffffff)), b.trunc32(v)), _c(0));
+    IrValue of(int positive, int negativeClass) =>
+        b.select(negative, _c(negativeClass << 12), _c(positive << 12));
+    final f = b.select(tiny, b.select(nonzero, of(0x14, 0x18), of(0x02, 0x12)),
+        of(0x04, 0x08));
+    _put(_fpscr, b.or(b.and(_get(_fpscr), _c(~0x1f000)), f));
+  }
+
+  /// CR1 from FPSCR for an Rc form.
+  void _cr1(int op) {
+    if (op & 1 == 0) return;
+    _put(
+        _cr,
+        b.or(b.and(_get(_cr), _c(0xf0ffffff)),
+            b.and(b.shrU(_get(_fpscr), _c(4)), _c(0x0f000000))));
+  }
+
+  /// fcmpu, fcmpo and the paired-single compares of [x] and [y]; a NaN,
+  /// which raises exceptions, leaves for the interpreter.
+  void _compareFloat(int op, IrValue x, IrValue y) {
+    final magnitude = _c64(0x7fffffff, _m);
+    final infinity = _c64(0x7ff00000);
+    _fail(b.ltU(infinity, b.and(x, magnitude)));
+    _fail(b.ltU(infinity, b.and(y, magnitude)));
+    _checkBad();
+    // an order of the unsigned keys: both zeros are +0, a negative value
+    // has its bits inverted and a positive one the sign set
+    final sign = _c64(0x80000000);
+    IrValue key(IrValue v) => b.select(
+        b.eq(b.and(v, magnitude), _c64(0)),
+        sign,
+        b.select(b.ltS(_high(v), _c(0)), b.xor(v, _c64(_m, _m)),
+            b.or(v, sign)));
+    final kx = key(x), ky = key(y);
+    final cc = b.select(
+        b.ltU(kx, ky), _c(8), b.select(b.ltU(ky, kx), _c(4), _c(2)));
+    final shift = 28 - (op >> 21 & 0x1c);
+    _put(_cr,
+        b.or(b.and(_get(_cr), _c(~(15 << shift))), b.shl(cc, _c(shift))));
+    _put(_fpscr,
+        b.or(b.and(_get(_fpscr), _c(~0xf000)), b.shl(cc, _c(12))));
+  }
+
+  /// Opcode 59: the single precision arithmetic, whose result goes to
+  /// both halves.
+  bool _single(int op) {
+    final d = op >> 21 & 31, a = op >> 16 & 31;
+    final fb = op >> 11 & 31, c = op >> 6 & 31;
+    final xo = op >> 1 & 31;
+    final IrValue r;
+    if (xo == 24) {
+      // fres
+      r = _round(_reciprocal(_fpr(fb), root: false));
+    } else {
+      final v = _arithmetic(xo, () => _fpr(a), () => _fpr(fb), () => _fpr(c));
+      if (v == null) return false;
+      r = _round(v);
+    }
+    _checkBad();
+    _setFpr(d, r);
+    _setFpr(d, r, ps1: true);
+    _fprf(r);
+    _cr1(op);
+    return true;
+  }
+
+  /// Opcode 63: the double precision arithmetic, which writes ps0, fsel,
+  /// the compares, frsp, the conversions to integer, mffs and the moves.
+  bool _double(int op) {
+    final d = op >> 21 & 31, a = op >> 16 & 31;
+    final fb = op >> 11 & 31, c = op >> 6 & 31;
+    switch (op >> 1 & 31) {
+      case 18 || 20 || 21 || 25 || 28 || 29 || 30 || 31:
+        final r = _arithmetic(
+            op >> 1 & 31, () => _fpr(a), () => _fpr(fb), () => _fpr(c))!;
+        _fail(_nonfinite(r));
+        _checkBad();
+        _setFpr(d, r);
+        _fprf(r);
+        _cr1(op);
+        return true;
+      case 23: // fsel
+        _setFpr(d, b.select(_notNegative(_fpr(a)), _fpr(c), _fpr(fb)));
+        _cr1(op);
+        return true;
+      case 26: // frsqrte
+        final r = _reciprocal(_fpr(fb), root: true);
+        _checkBad();
+        _setFpr(d, r);
+        _fprf(r);
+        _cr1(op);
+        return true;
+    }
+    switch (op >> 1 & 0x3ff) {
+      case 0 || 32: // fcmpu, fcmpo
+        _compareFloat(op, _fpr(a), _fpr(fb));
+        return true;
+      case 12: // frsp
+        final r = _round(_finite(_fpr(fb)));
+        _checkBad();
+        _setFpr(d, r);
+        _setFpr(d, r, ps1: true);
+        _fprf(r);
+        _cr1(op);
+        return true;
+      case 14 || 15: // fctiw, fctiwz
+        // only below 2^30 in magnitude, where neither the clamp nor the
+        // invalid conversion of the interpreter applies
+        final v = _fpr(fb);
+        final e = b.and(b.shrU(_high(v), _c(20)), _c(0x7ff));
+        _fail(b.ltU(_c(1052), e));
+        final truncate = op & 2 != 0;
+        if (!truncate) _fail(b.ne(b.and(_get(_fpscr), _c(3)), _c(0)));
+        _checkBad();
+        final i = b.floatToInt(v, truncate: truncate);
+        _setFpr(d, b.or(_c64(0xfff80000), b.zext32(i)));
+        _cr1(op);
+        return true;
+      case 583: // mffs
+        _setFpr(d, b.or(_c64(0xfff80000), b.zext32(_get(_fpscr))));
+        _cr1(op);
+        return true;
+    }
+    return _floatMove(op, false);
+  }
+
+  /// Opcode 4: the paired-single instructions but dcbz_l.
+  bool _paired(int op) {
+    final d = op >> 21 & 31, a = op >> 16 & 31;
+    final fb = op >> 11 & 31, c = op >> 6 & 31;
+    final xo = op >> 1 & 31;
+    IrValue fa(bool ps1) => _fpr(a, ps1: ps1);
+    IrValue fB(bool ps1) => _fpr(fb, ps1: ps1);
+    IrValue fc(bool ps1) => _fpr(c, ps1: ps1);
+    // the arithmetic of one half, with fC from [z] when it is given
+    IrValue lane(int kind, bool ps1, IrValue? z) => _arithmetic(
+        kind, () => fa(ps1), () => fB(ps1), () => z ?? fc(ps1))!;
+    final IrValue r0, r1;
+    switch (xo) {
+      case 6 || 7:
+        return _quantizedIndexed(op);
+      case 10 || 11: // ps_sum0, ps_sum1
+        final r = _round(_op(IrOp.floatAdd, _finite(fa(false)),
+            _finite(fB(true))));
+        final other = fc(xo == 10);
+        _checkBad();
+        _setFpr(d, xo == 10 ? r : other);
+        _setFpr(d, xo == 10 ? other : r, ps1: true);
+        _fprf(r);
+        _cr1(op);
+        return true;
+      case 12 || 13 || 14 || 15: // ps_muls0/1, ps_madds0/1
+        final z = fc(xo & 1 != 0);
+        r0 = _round(lane(xo < 14 ? 25 : 29, false, z));
+        r1 = _round(lane(xo < 14 ? 25 : 29, true, z));
+      case 18 || 20 || 21 || 25 || 28 || 29 || 30 || 31:
+        r0 = _round(lane(xo, false, null));
+        r1 = _round(lane(xo, true, null));
+      case 23: // ps_sel
+        final s0 = b.select(_notNegative(fa(false)), fc(false), fB(false));
+        final s1 = b.select(_notNegative(fa(true)), fc(true), fB(true));
+        _setFpr(d, s0);
+        _setFpr(d, s1, ps1: true);
+        _cr1(op);
+        return true;
+      case 24 || 26: // ps_res, ps_rsqrte
+        r0 = _round(_reciprocal(fB(false), root: xo == 26));
+        r1 = _round(_reciprocal(fB(true), root: xo == 26));
+      default:
+        switch (op >> 1 & 0x3ff) {
+          case 0 || 32 || 64 || 96: // ps_cmpu0, ps_cmpo0, ps_cmpu1, ps_cmpo1
+            final ps1 = op & 0x80 != 0;
+            _compareFloat(op, fa(ps1), fB(ps1));
+            return true;
+        }
+        return _floatMove(op, true);
+    }
+    _checkBad();
+    _setFpr(d, r0);
+    _setFpr(d, r1, ps1: true);
+    _fprf(r0);
+    _cr1(op);
+    return true;
+  }
 
   /// lfs, lfsu, lfd, lfdu, stfs, stfsu, stfd and stfdu. The update forms
   /// add the displacement to rA, also to r0, as the interpreter does.
@@ -778,7 +1139,7 @@ final class GekkoTranslator {
     final ea = b.add(_base(ra), _get(op >> 11 & 31));
     if (xo == 983) {
       // stfiwx: the low word of the bits
-      _store(4, ea, b.trunc32(_fprLoad(op >> 21 & 31)));
+      _store(4, ea, b.trunc32(_fpr(op >> 21 & 31)));
       return true;
     }
     _floatAccess(op, ea, double: xo & 64 != 0, store: xo >= 663);
@@ -791,18 +1152,17 @@ final class GekkoTranslator {
     final f = op >> 21 & 31;
     if (double) {
       if (store) {
-        _store(8, ea, _fprLoad(f));
+        _store(8, ea, _fpr(f));
       } else {
-        _fprStore(f, _load(8, ea));
+        _setFpr(f, _load(8, ea));
       }
       return;
     }
     if (store) {
       // A nonfinite double leaves for the interpreter, whose conversion
       // gives the NaN payloads; a finite one rounds to nearest in both.
-      final bits = _fprLoad(f);
-      final exponent = b.c64Parts(0, 0x7ff00000);
-      b.exitIf(b.eq(b.and(bits, exponent), exponent), _interpret);
+      final bits = _fpr(f);
+      b.exitIf(_nonfinite(bits), _interpret);
       _store(4, ea, b.floatConvert(bits));
       return;
     }
@@ -811,49 +1171,163 @@ final class GekkoTranslator {
     final word = _load(4, ea);
     b.exitIf(b.eq(b.and(word, _c(0x7f800000)), _c(0x7f800000)), _interpret);
     final v = b.floatConvert(word);
-    _fprStore(f, v);
-    _fprStore(f, v, ps1: true);
+    _setFpr(f, v);
+    _setFpr(f, v, ps1: true);
+  }
+
+  /// psq_l, psq_lu, psq_st and psq_stu, whose displacement has 12 bits.
+  bool _quantizedImmediate(int op) {
+    final code = op >>> 26, ra = op >> 16 & 31;
+    final update = code & 1 != 0;
+    final ea = b.add(
+        update ? _get(ra) : _base(ra), _c((op & 0xfff ^ 0x800) - 0x800));
+    return _quantized(op >> 21 & 31, ea, op >> 15 & 1, op >> 12 & 7,
+        store: code >= 60, update: update ? ra : null);
+  }
+
+  /// psq_lx, psq_lux, psq_stx and psq_stux, at rA|0 + rB also for the
+  /// update forms, as in the interpreter.
+  bool _quantizedIndexed(int op) {
+    final ra = op >> 16 & 31;
+    final xo = op >> 1 & 63;
+    final ea = b.add(_base(ra), _get(op >> 11 & 31));
+    return _quantized(op >> 21 & 31, ea, op >> 10 & 1, op >> 7 & 7,
+        store: xo & 1 != 0, update: xo & 32 != 0 ? ra : null);
+  }
+
+  /// The quantized load or store of FPR [f] at [ea] with GQR [i], one
+  /// value with [w], and the update of rA [update].
+  ///
+  /// The type is the one of the GQR now; the block checks it at run time
+  /// and reads the scale there. An integer is converted to double exactly
+  /// by the bits of 2^52 plus the integer, a stored value is truncated to
+  /// an integer when it is below 2^30 in magnitude and then clamped.
+  bool _quantized(int f, IrValue ea, int w, int i,
+      {required bool store, int? update}) {
+    final word = Gekko.gqrWord + i;
+    // a GQR that the block wrote has no type known at translation
+    if (_isDirty[word]) return false;
+    final current = gqr(i);
+    final type = store ? current & 7 : current >> 16 & 7;
+    final size = switch (type) {
+      0 => 4,
+      4 || 6 => 1,
+      5 || 7 => 2,
+      _ => 0,
+    };
+    if (size == 0) return false;
+    final g = _get(word);
+    b.exitIf(
+        b.ne(b.and(g, _c(store ? 7 : 0x70000)),
+            _c(store ? type : type << 16)),
+        _snapshot(reasonGqr, _pc));
+    (gqrChecks[_pc] ??= {}).add(_start);
+    IrValue? scale;
+    if (type != 0) {
+      final s = b.and(b.shrU(g, _c(store ? 8 : 24)), _c(0x3f));
+      final e = b.sub(b.xor(s, _c(0x20)), _c(0x20));
+      final exponent = store ? b.add(_c(1023), e) : b.sub(_c(1023), e);
+      scale = b.shl(b.zext32(b.shl(exponent, _c(20))), _c(32));
+    }
+    final second = b.add(ea, _c(size));
+    if (!store) {
+      IrValue lane(IrValue at) {
+        if (type == 0) {
+          final bits = _load(4, at);
+          _fail(b.eq(b.and(bits, _c(0x7f800000)), _c(0x7f800000)));
+          return b.floatConvert(bits);
+        }
+        final x = _load(size, at, signed: type >= 6);
+        final biased = b.or(_c64(0x43300000), b.zext32(b.add(x, _c(0x8000))));
+        final v =
+            _op(IrOp.floatSub, biased, _c64(0x43300000, 0x8000));
+        return _round(_op(IrOp.floatMul, v, scale!));
+      }
+
+      final v0 = lane(ea);
+      final v1 = w != 0 ? _c64(0x3ff00000) : lane(second);
+      _checkBad();
+      _setFpr(f, v0);
+      _setFpr(f, v1, ps1: true);
+    } else {
+      final values = [_fpr(f), if (w == 0) _fpr(f, ps1: true)];
+      final scaled = [
+        for (final v in values)
+          if (type == 0)
+            _finite(v)
+          else
+            _op(IrOp.floatMul, v, scale!),
+      ];
+      if (type != 0) {
+        for (final s in scaled) {
+          _fail(b.ltU(
+              _c(1052), b.and(b.shrU(_high(s), _c(20)), _c(0x7ff))));
+        }
+      }
+      _checkBad();
+      final (low, high) = switch (type) {
+        4 => (0, 255),
+        5 => (0, 65535),
+        6 => (-128, 127),
+        _ => (-32768, 32767),
+      };
+      for (var k = 0; k < scaled.length; k++) {
+        final at = k == 0 ? ea : second;
+        if (type == 0) {
+          _store(4, at, b.floatConvert(scaled[k]));
+          continue;
+        }
+        final t = b.floatToInt(scaled[k], truncate: true);
+        final clamped = b.select(b.ltS(t, _c(low)), _c(low),
+            b.select(b.ltS(_c(high), t), _c(high), t));
+        _store(size, at, clamped);
+      }
+    }
+    if (update != null) _put(update, ea);
+    return true;
   }
 
   /// The moves of opcode 63 (fmr, fneg, fabs and fnabs) and, with [paired],
   /// of opcode 4 (ps_mr, ps_neg, ps_abs, ps_nabs and the merges), which
-  /// copy the bits; not their Rc forms, which set CR1 from FPSCR.
+  /// copy the bits, with their Rc forms.
   bool _floatMove(int op, bool paired) {
-    if (op & 1 != 0) return false;
     final d = op >> 21 & 31, a = op >> 16 & 31, fb = op >> 11 & 31;
     final xo = op >> 1 & 0x3ff;
-    final sign = b.c64Parts(0, 0x80000000);
+    final sign = _c64(0x80000000);
     IrValue apply(IrValue v) => switch (xo) {
           40 => b.xor(v, sign), // neg
           136 => b.or(v, sign), // nabs
-          264 => b.and(v, b.not(sign)), // abs
+          264 => b.and(v, _c64(0x7fffffff, _m)), // abs
           _ => v, // mr
         };
     switch (xo) {
       case 40 || 72 || 136 || 264:
         if (!paired) {
-          _fprStore(d, apply(_fprLoad(fb)));
-          return true;
+          _setFpr(d, apply(_fpr(fb)));
+        } else {
+          final b0 = _fpr(fb), b1 = _fpr(fb, ps1: true);
+          _setFpr(d, apply(b0));
+          _setFpr(d, apply(b1), ps1: true);
         }
-        final b0 = _fprLoad(fb), b1 = _fprLoad(fb, ps1: true);
-        _fprStore(d, apply(b0));
-        _fprStore(d, apply(b1), ps1: true);
-        return true;
       case 528 || 560 || 592 || 624 when paired:
         // ps_mergeXY: ps0 from half X of fA, ps1 from half Y of fB
-        final x = _fprLoad(a, ps1: xo & 64 != 0);
-        final y = _fprLoad(fb, ps1: xo & 32 != 0);
-        _fprStore(d, x);
-        _fprStore(d, y, ps1: true);
-        return true;
+        final x = _fpr(a, ps1: xo & 64 != 0);
+        final y = _fpr(fb, ps1: xo & 32 != 0);
+        _setFpr(d, x);
+        _setFpr(d, y, ps1: true);
+      default:
+        return false;
     }
-    return false;
+    _cr1(op);
+    return true;
   }
 
   static int? _spr(int n) => switch (n) {
         Gekko.xerSpr => _xer,
         Gekko.lrSpr => _lr,
         Gekko.ctrSpr => _ctr,
+        >= Gekko.gqr0Spr && < Gekko.gqr0Spr + 8 =>
+          Gekko.gqrWord + n - Gekko.gqr0Spr,
         _ => null,
       };
 }
