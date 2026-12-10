@@ -143,7 +143,7 @@ class GcXf {
 
     final texCoords = texCount;
     for (var t = 0; t < texCoords; t++) {
-      _texgen(t, v, out, o + GxVertex.tex + t * 3);
+      _texgen(t, v, out, o + GxVertex.tex + t * 3, o);
     }
   }
 
@@ -229,10 +229,21 @@ class GcXf {
   }
 
   /// Generates texture coordinate [t] (XF TEXn, the regular transform)
-  /// into s, t, q at [q] of [out].
-  void _texgen(int t, GcRawVertex v, Float64List out, int q) {
+  /// into s, t, q at [q] of [out]; [o] is the start of the vertex in [out].
+  ///
+  /// The texgen types 2 and 3 (YAGCD: the color texgens of color channel
+  /// 0 and 1) take s and t from the red and green of the lit channel,
+  /// scaled to 0..1, with q = 1.
+  void _texgen(int t, GcRawVertex v, Float64List out, int q, int o) {
     final control = registerBits[0x40 + t];
     final type = control >> 4 & 7;
+    if (type == 2 || type == 3) {
+      final c = o + GxVertex.color0 + (type - 2) * 4;
+      out[q] = out[c] * (1 / 255);
+      out[q + 1] = out[c + 1] * (1 / 255);
+      out[q + 2] = 1.0;
+      return;
+    }
     if (type != 0) {
       final key = 'texgen type $type';
       unimplemented[key] = (unimplemented[key] ?? 0) + 1;

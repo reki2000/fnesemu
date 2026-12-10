@@ -79,6 +79,7 @@ class Gc extends Core {
     bus.map(0x0c006800, exi);
     bus.map(0x0c006c00, ai);
     bus.map(0x0c008000, _GxPipe(gx));
+    bus.efb = _GxEfb(gx);
   }
 
   @override
@@ -401,6 +402,26 @@ class Gc extends Core {
 
 /// The write-gather pipe at 0x0c008000: every store goes to the graphics
 /// FIFO, whatever its offset.
+/// The CPU window of the EFB at 0x08000000. A pixel is one 32-bit word;
+/// a narrower read takes its part of the word (assumption: software
+/// accesses the EFB with 32-bit loads and stores only).
+class _GxEfb implements GcDevice {
+  final GcGx gx;
+  _GxEfb(this.gx);
+  @override
+  int read(int offset, int size) {
+    final v = gx.efbRead(offset & ~3);
+    if (size == 4) return v;
+    final shift = (4 - size - (offset & 3)) * 8;
+    return v >> shift & (size == 1 ? 0xff : 0xffff);
+  }
+
+  @override
+  void write(int offset, int size, int value) {
+    if (size == 4) gx.efbWrite(offset, value);
+  }
+}
+
 class _GxPipe implements GcDevice {
   final GcGx gx;
   _GxPipe(this.gx);

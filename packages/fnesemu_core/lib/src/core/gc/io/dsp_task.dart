@@ -44,7 +44,7 @@ class GcDspTaskProgram extends GcDspProgram {
   /// The mail sent when a request is done.
   final int reply;
 
-  /// The mails the task sends without DSPINT after its first mail.
+  /// The mails the task sends without DSPINT after its init mail.
   final List<int> startMails;
 
   /// The mail to send when [_countdown] reaches zero, or 0.
@@ -91,7 +91,7 @@ class GcDspTaskProgram extends GcDspProgram {
     if (_countdown > 0) return;
     host.send(_pending);
     host.raiseDspInt();
-    if (_pending == initMail || _pending == resumeMail) {
+    if (_pending == initMail) {
       startMails.forEach(host.send);
     }
     _pending = 0;
@@ -167,37 +167,89 @@ class GcDspTaskLoader extends GcDspProgram {
 /// of the command's first word in the low half, without DSPINT. The CPU
 /// matches the low half against the commands it waits for. The start is
 /// that of [GcDspTaskProgram]. The commands are not executed.
+///
+/// A first mail whose low half is zero is a sync: the task takes the two
+/// mails after it as one message instead of a command.
+///
+/// A command whose first word has [passCommand] in its high byte runs as
+/// many passes as its low byte (bits 16-23) says. Each pass waits for a
+/// sync and then sends 0xDCD10004 and `replyHigh << 16 | 0xff00 | n`
+/// for the n-th pass. After the last pass the task sends 0xDCD10005 with
+/// DSPINT and waits for the CPU's answer: 0xCDD10003 continues the task,
+/// 0xCDD10001 stops it for the next task, as after a yield. This is the
+/// point where the task manager of the CPU side switches to a task added
+/// while this one runs.
 class GcDspCommandTaskProgram extends GcDspTaskProgram {
-  static const requestMail = 0xdcd10004;
+  static const requestMail = 0xdcd10004, switchPointMail = 0xdcd10005;
 
   final int replyHigh;
 
+  /// The high byte of the first word of a command that runs passes, or -1.
+  final int passCommand;
+
   int _wordsLeft = 0, _first = -1;
 
+  /// The mails left of a sync message.
+  int _syncLeft = 0;
+
+  /// The passes of the running command and the passes done.
+  int _passes = 0, _pass = 0;
+
+  /// True while the task waits for the answer to 0xDCD10005.
+  bool _waitAnswer = false;
+
   GcDspCommandTaskProgram(
-      {required this.replyHigh, super.startMails = const []})
-      : super(resumeVector: -1, request: -1, reply: requestMail);
+      {required this.replyHigh,
+      this.passCommand = -1,
+      super.resumeVector = -1,
+      super.startMails = const []})
+      : super(request: -1, reply: requestMail);
+
+  void _schedule(int mail) {
+    _pending = mail;
+    _countdown = GcDspTaskProgram.requestClocks;
+  }
 
   @override
   void mail(int value) {
     if (mails.length >= 1024) mails.removeAt(0);
     mails.add(value);
-    if (value == GcDspTaskProgram.switchAnswer && _wordsLeft == 0) {
-      host.enterLoader();
+    if (_waitAnswer) {
+      if (value == GcDspTaskProgram.switchAnswer) {
+        _waitAnswer = false;
+        host.enterLoader();
+      } else if (value == GcDspTaskProgram.continueAnswer) {
+        _waitAnswer = false;
+      }
+      return;
+    }
+    if (_syncLeft > 0) {
+      if (--_syncLeft == 0 && _passes > 0) _schedule(requestMail);
       return;
     }
     if (_wordsLeft == 0) {
-      // a count of words; a command has a few words
-      if (value > 0 && value < 0x100) {
-        _wordsLeft = value;
+      if (value == GcDspTaskProgram.switchAnswer) {
+        host.enterLoader();
+        return;
+      }
+      final low = value & 0xffff;
+      if (low == 0) {
+        _syncLeft = 2;
+      } else if (low < 0x100) {
+        // a count of words; a command has a few words
+        _wordsLeft = low;
         _first = -1;
       }
       return;
     }
     if (_first < 0) _first = value;
-    if (--_wordsLeft == 0) {
-      _pending = requestMail;
-      _countdown = GcDspTaskProgram.requestClocks;
+    if (--_wordsLeft > 0) return;
+    if (_first >>> 24 == passCommand) {
+      _passes = _first >>> 16 & 0xff;
+      _pass = 0;
+      if (_passes == 0) _schedule(switchPointMail);
+    } else {
+      _schedule(requestMail);
     }
   }
 
@@ -205,7 +257,16 @@ class GcDspCommandTaskProgram extends GcDspTaskProgram {
   void tick(int cpuClocks) {
     final sent = _pending;
     super.tick(cpuClocks);
-    if (sent == requestMail && _pending == 0) {
+    if (sent == 0 || _pending != 0) return;
+    if (sent == switchPointMail) {
+      _waitAnswer = true;
+    } else if (sent == requestMail && _passes > 0) {
+      host.send(replyHigh << 16 | 0xff00 | ++_pass);
+      if (_pass == _passes) {
+        _passes = 0;
+        _schedule(switchPointMail);
+      }
+    } else if (sent == requestMail) {
       host.send(replyHigh << 16 | _first >>> 16);
     }
   }
@@ -213,14 +274,18 @@ class GcDspCommandTaskProgram extends GcDspTaskProgram {
   @override
   void save(StateWriter s) {
     super.save(s);
-    s.ints([_wordsLeft, _first]);
+    s.ints([_wordsLeft, _first, _syncLeft, _passes, _pass, _waitAnswer ? 1 : 0]);
   }
 
   @override
   void load(StateReader s) {
     super.load(s);
-    final f = s.fields(2, 'gc-dsp-command');
+    final f = s.fields(6, 'gc-dsp-command');
     _wordsLeft = f[0];
     _first = f[1];
+    _syncLeft = f[2];
+    _passes = f[3];
+    _pass = f[4];
+    _waitAnswer = f[5] != 0;
   }
 }

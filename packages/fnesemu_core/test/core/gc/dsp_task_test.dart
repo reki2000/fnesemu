@@ -58,6 +58,78 @@ void main() {
     expect(take(), GcDspTaskProgram.resumeMail);
   });
 
+  test('a command task runs passes and stops at its switch point', () {
+    final bus = GcBus();
+    final pi = GcPi((_) {});
+    final dsp = GcDsp(bus, pi);
+    dsp.programs[0] = () => GcDspCommandTaskProgram(
+        replyHigh: 0xf355,
+        passCommand: 0x82,
+        resumeVector: 0x10,
+        startMails: const [0xf3551111]);
+    dsp.write(0x0a, 2, 1 << 8); // DSPINT mask
+    void send(List<int> mails) {
+      for (final m in mails) {
+        dsp.write(0x00, 2, m >> 16);
+        dsp.write(0x02, 2, m & 0xffff);
+      }
+      dsp.tick(1);
+    }
+
+    int take() {
+      final m = dsp.read(0x04, 2) << 16 | dsp.read(0x06, 2);
+      dsp.write(0x0a, 2, 1 << 8 | 1 << 7); // acknowledge DSPINT
+      return m;
+    }
+
+    dsp.tick(1);
+    take();
+    send([
+      0x80F3A001, 0x1000, 0x80F3C002, 0, 0x80F3A002, 0, //
+      0x80F3B002, 0, 0x80F3D001, 0,
+    ]);
+    dsp.tick(GcDspTaskProgram.startClocks);
+    expect(take(), GcDspTaskProgram.initMail);
+    expect(take(), 0xf3551111);
+
+    // a plain command is acknowledged with its first word
+    send([2, 0x81000040, 0x805f1c00]);
+    dsp.tick(GcDspTaskProgram.requestClocks);
+    expect(take(), GcDspCommandTaskProgram.requestMail);
+    expect(take(), 0xf3558100);
+
+    // two passes, each started by a sync of three mails
+    send([3, 0x82020000, 0x805f0000, 0x805f0400]);
+    dsp.tick(GcDspTaskProgram.requestClocks);
+    expect(dsp.read(0x04, 2) & 0x8000, 0);
+    for (var n = 1; n <= 2; n++) {
+      send([0, 0x80000000, 0]);
+      dsp.tick(GcDspTaskProgram.requestClocks);
+      expect(take(), GcDspCommandTaskProgram.requestMail);
+      expect(take(), 0xf355ff00 | n);
+    }
+    dsp.tick(GcDspTaskProgram.requestClocks);
+    expect(take(), GcDspCommandTaskProgram.switchPointMail);
+    send([GcDspTaskProgram.continueAnswer]);
+    expect(dsp.program, isA<GcDspCommandTaskProgram>());
+
+    // the next switch point is answered with a switch
+    send([3, 0x82010000, 0x805f0000, 0x805f0400, 0, 0x80000000, 0]);
+    dsp.tick(GcDspTaskProgram.requestClocks);
+    take();
+    take();
+    dsp.tick(GcDspTaskProgram.requestClocks);
+    expect(take(), GcDspCommandTaskProgram.switchPointMail);
+    send([GcDspTaskProgram.switchAnswer]);
+    expect(dsp.program, isA<GcDspTaskLoader>());
+
+    // the resume vector sends the resume mail alone
+    send([0, 0, 0, 0x1000, 0, 0, 0x10, 0, 0, 0]);
+    dsp.tick(GcDspTaskProgram.startClocks);
+    expect(take(), GcDspTaskProgram.resumeMail);
+    expect(dsp.read(0x04, 2) & 0x8000, 0);
+  });
+
   test('AISCNT steps at the clock between ticks', () {
     final bus = GcBus();
     final pi = GcPi((_) {});

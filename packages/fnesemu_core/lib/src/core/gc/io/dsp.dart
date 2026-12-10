@@ -267,8 +267,14 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
     // A task of 0x1ce0 bytes started at address 0. Its start sends
     // 0xDCD10000 with DSPINT like the tasks above, then 0xF3551111
     // without an interrupt; it acknowledges commands with 0xF355xxxx.
+    // Its command 0x82 runs passes, the last of which is the point where
+    // it can be switched (its jump table at DSP address 0x71). Its resume
+    // vector 0x10 sends 0xDCD10001 alone.
     0xafbd7e95: () => GcDspCommandTaskProgram(
-        replyHigh: 0xf355, startMails: const [0xf3551111]),
+        replyHigh: 0xf355,
+        passCommand: 0x82,
+        resumeVector: 0x10,
+        startMails: const [0xf3551111]),
   };
 
   /// The mail the boot ROM sends after a reset (see [GcDspBootRom]).

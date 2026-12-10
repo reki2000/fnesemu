@@ -105,6 +105,10 @@ class GcBus {
   /// Accesses outside every mapped range, by address.
   final unmapped = <int, int>{};
 
+  /// The CPU window of the embedded frame buffer at 0x08000000..0x08ffffff
+  /// (YAGCD: bits 2-11 select x, bits 12-21 y, bit 22 the depth), or null.
+  GcDevice? efb;
+
   /// Maps the register block at [base] (a multiple of 0x400 in
   /// 0x0c000000..0x0c00ffff) covering [pages] pages of 1 KiB.
   void map(int base, GcDevice device, {int pages = 1}) {
@@ -160,6 +164,10 @@ class GcBus {
     if (pa >= 0x0c000000 && pa < 0x0c010000) {
       return _devices[(pa >> 10) & 63].read(pa & 0x3ff, size);
     }
+    final efb = this.efb;
+    if (efb != null && pa >> 24 == 0x08) {
+      return efb.read(pa & 0xffffff, size);
+    }
     final locked = pa - lockedCacheBase;
     if (locked >= 0 && locked <= lockedCacheSize - size) {
       return switch (size) {
@@ -175,6 +183,11 @@ class GcBus {
   void _write(int pa, int size, int value) {
     if (pa >= 0x0c000000 && pa < 0x0c010000) {
       _devices[(pa >> 10) & 63].write(pa & 0x3ff, size, value);
+      return;
+    }
+    final efb = this.efb;
+    if (efb != null && pa >> 24 == 0x08) {
+      efb.write(pa & 0xffffff, size, value);
       return;
     }
     final locked = pa - lockedCacheBase;
