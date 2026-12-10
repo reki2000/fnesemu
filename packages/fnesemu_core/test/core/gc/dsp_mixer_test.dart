@@ -98,11 +98,12 @@ void main() {
     list(0x10000, w);
     aram[0] = 0x02; // coefficient pair 0 (zero), scale 1 << 2
     for (var i = 1; i < 8; i++) {
-      aram[i] = 0x11; // nibbles of 1
+      aram[i] = 0x1f; // nibbles of 1 and -1
     }
     list(0x20000, [0x02, 0x0001, 0x0000, 0x03, 0x0e, 0, 0x4000, 5, 0, 0x0f]);
     mixer.run(0x20000, 0x20);
-    // 1 << 2 through two volumes just under 1.0
+    // 1 << 2 and -1 << 2 through two volumes just under 1.0
     expect(get16(0x50000), 2);
+    expect(get16(0x50004), -4);
   });
 }

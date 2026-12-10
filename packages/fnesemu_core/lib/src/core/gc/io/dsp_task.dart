@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../../../util/crc32.dart';
 import '../../../util/state.dart';
 import 'dsp.dart';
+import 'dsp_voices.dart';
 
 /// The task protocol of a DSP microcode, without the work of the task.
 ///
@@ -211,12 +212,21 @@ class GcDspCommandTaskProgram extends GcDspTaskProgram {
   /// True while the task waits for the answer to 0xDCD10005.
   bool _waitAnswer = false;
 
+  /// Does the work of the commands and the passes, when given.
+  final GcDspCommandWork? commandWork;
+
+  /// The words of the command being received.
+  final _words = <int>[];
+
   GcDspCommandTaskProgram(
       {required this.replyHigh,
       this.passCommand = -1,
       super.resumeVector = -1,
-      super.startMails = const []})
+      super.startMails = const [],
+      this.commandWork})
       : super(request: -1, reply: requestMail);
+
+  int _syncFirst = 0;
 
   void _schedule(int mail) {
     _pending = mail;
@@ -237,7 +247,12 @@ class GcDspCommandTaskProgram extends GcDspTaskProgram {
       return;
     }
     if (_syncLeft > 0) {
-      if (--_syncLeft == 0 && _passes > 0) _schedule(requestMail);
+      if (_syncLeft == 2) _syncFirst = value;
+      if (--_syncLeft == 0) {
+        commandWork?.sync(
+            host, _syncFirst, value, _passes > 0 ? _pass + 1 : 0);
+        if (_passes > 0) _schedule(requestMail);
+      }
       return;
     }
     if (_wordsLeft == 0) {
@@ -252,11 +267,14 @@ class GcDspCommandTaskProgram extends GcDspTaskProgram {
         // a count of words; a command has a few words
         _wordsLeft = low;
         _first = -1;
+        _words.clear();
       }
       return;
     }
     if (_first < 0) _first = value;
+    _words.add(value);
     if (--_wordsLeft > 0) return;
+    commandWork?.command(host, _words);
     if (_first >>> 24 == passCommand) {
       _passes = _first >>> 16 & 0xff;
       _pass = 0;
@@ -287,18 +305,39 @@ class GcDspCommandTaskProgram extends GcDspTaskProgram {
   @override
   void save(StateWriter s) {
     super.save(s);
-    s.ints([_wordsLeft, _first, _syncLeft, _passes, _pass, _waitAnswer ? 1 : 0]);
+    // The work's fields follow; states without them have six fields.
+    s.ints([
+      _wordsLeft,
+      _first,
+      _syncLeft,
+      _passes,
+      _pass,
+      _waitAnswer ? 1 : 0,
+      _syncFirst,
+      _words.length,
+      ..._words,
+      ...?commandWork?.fields,
+    ]);
   }
 
   @override
   void load(StateReader s) {
     super.load(s);
-    final f = s.fields(6, 'gc-dsp-command');
+    final f = s.ints();
+    if (f.length < 6) throw StateMismatch('gc-dsp-command state layout');
     _wordsLeft = f[0];
     _first = f[1];
     _syncLeft = f[2];
     _passes = f[3];
     _pass = f[4];
     _waitAnswer = f[5] != 0;
+    _words.clear();
+    if (f.length > 6) {
+      // the first sync mail, the command words and the work's fields
+      _syncFirst = f[6];
+      final count = f[7];
+      _words.addAll(f.sublist(8, 8 + count));
+      commandWork?.fields = f.sublist(8 + count);
+    }
   }
 }

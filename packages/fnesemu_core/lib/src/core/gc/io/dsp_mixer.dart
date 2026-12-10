@@ -322,7 +322,7 @@ class GcDspListMixer {
         cur += 2;
       }
       final byte = aram[cur >> 1 & 0xffffff];
-      final nibble = (cur & 1 == 0 ? byte >> 4 : byte & 15) << 28 >> 28;
+      final nibble = (cur & 1 == 0 ? byte >> 4 : byte & 15).toSigned(4);
       final header = pb[0x50];
       final c = 0x3f + (header >> 4 & 7) * 2;
       final yn1 = pb[0x51].toSigned(16), yn2 = pb[0x52].toSigned(16);

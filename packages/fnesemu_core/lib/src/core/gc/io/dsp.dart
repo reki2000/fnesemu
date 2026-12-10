@@ -5,6 +5,7 @@ import '../../../util/state.dart';
 import '../bus.dart';
 import 'dsp_mixer.dart';
 import 'dsp_task.dart';
+import 'dsp_voices.dart';
 import 'pi.dart';
 
 // The DSP interface at 0x0c005000: the mailboxes between the CPU and the
@@ -279,12 +280,14 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
     // without an interrupt; it acknowledges commands with 0xF355xxxx.
     // Its command 0x82 runs passes, the last of which is the point where
     // it can be switched (its jump table at DSP address 0x71). Its resume
-    // vector 0x10 sends 0xDCD10001 alone.
+    // vector 0x10 sends 0xDCD10001 alone. Its voices are mixed by
+    // [GcDspVoiceEngine].
     0xafbd7e95: () => GcDspCommandTaskProgram(
         replyHigh: 0xf355,
         passCommand: 0x82,
         resumeVector: 0x10,
-        startMails: const [0xf3551111]),
+        startMails: const [0xf3551111],
+        commandWork: GcDspVoiceEngine()),
   };
 
   /// The mail the boot ROM sends after a reset (see [GcDspBootRom]).
