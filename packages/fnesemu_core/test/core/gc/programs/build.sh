@@ -28,3 +28,8 @@ clang $cflags -c gxtest.c -o "$out/gxtest.o"
 ld.lld -T gc.ld "$out/crt0.o" "$out/gxtest.o" -o "$out/gxtest.elf"
 (cd "$package" && dart run tool/gc_make_dol.dart \
   "$out/gxtest.elf" "$here/gxtest.dol" --disc "$here/gxtest.iso")
+
+clang $cflags -c fputest.c -o "$out/fputest.o"
+ld.lld -T gc.ld "$out/crt0.o" "$out/fputest.o" -o "$out/fputest.elf"
+(cd "$package" && dart run tool/gc_make_dol.dart \
+  "$out/fputest.elf" "$here/fputest.dol" --disc "$here/fputest.iso")
