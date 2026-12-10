@@ -244,7 +244,12 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
   final programs = <int, GcDspProgram Function()>{};
 
   /// The mail the boot ROM sends after a reset (see [GcDspBootRom]).
-  int? bootResetMail;
+  ///
+  /// Software waits for a mail after it releases the halt of a reset DSP,
+  /// so the boot ROM must send one. YAGCD does not give the value; this is
+  /// the value given by hobbyist documentation, an assumption. The software
+  /// seen so far only waits for the mail and does not check its value.
+  int? bootResetMail = 0x8071feed;
 
   GcDspMicrocode? lastMicrocode;
   late GcDspProgram program;
