@@ -5,6 +5,7 @@ import 'package:fnesemu_core/src/core/gc/gx/efb.dart';
 import 'package:fnesemu_core/src/core/gc/gx/fifo.dart';
 import 'package:fnesemu_core/src/core/gc/gx/gx.dart';
 import 'package:fnesemu_core/src/core/gc/io/pi.dart';
+import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
 /// Writes GX commands through the write-gather pipe.
@@ -469,6 +470,38 @@ void main() {
     c.bp(0x45000002);
     expect(gx.pe.read(0x0a, 2) & 8, 8);
     expect(pi.cause & 1 << GcIrq.peFinish, 0);
+  });
+
+  test('saves and loads the state between commands', () {
+    // an uninterrupted run against one that is saved and loaded into a
+    // fresh unit in the middle of a triangle command
+    void first(_Commands c) {
+      c.flatSetup();
+      c.triangle([100, 100, 200, 100, 100, 200], 0.4, 0xff0000ff);
+      c.u8(0x90);
+      c.u16(3);
+      c.vertex(300, 300, 0.4, 0x00ff00ff);
+      c.f32(400);
+    }
+
+    void second(_Commands c) {
+      c.f32(300);
+      c.f32(0.4);
+      c.u32(0x00ff00ff);
+      c.vertex(300, 400, 0.4, 0x00ff00ff);
+      c.triangle([150, 120, 250, 160, 120, 230], 0.2, 0x3060a0ff);
+    }
+
+    first(c);
+    final w = StateWriter('gc', 1, 0);
+    gx.save(w);
+    final restored = GcGx(bus, GcPi((_) {}))
+      ..load(StateReader(w.take(), 'gc', 1, 0));
+    second(c);
+    second(_Commands(restored));
+    expect(restored.raster.efb.color, gx.raster.efb.color);
+    expect(restored.raster.efb.depth, gx.raster.efb.depth);
+    expect(pixel(350, 330) & 0xffffff, 0x00ff00);
   });
 
   test('keeps the FIFO pointers drained and wrapping', () {

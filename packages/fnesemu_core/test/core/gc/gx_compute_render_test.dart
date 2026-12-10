@@ -10,6 +10,7 @@ import 'package:fnesemu_core/src/core/gc/gx/efb.dart';
 import 'package:fnesemu_core/src/core/gc/gx/gx.dart';
 import 'package:fnesemu_core/src/core/gc/gx/gx_compute.dart';
 import 'package:fnesemu_core/src/core/gc/io/pi.dart';
+import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
 import '../../../tool/headless/gpu_sink.dart';
@@ -17,14 +18,16 @@ import '../../../tool/headless/gpu_sink.dart';
 /// Two GX units, one on the CPU and one on the GPU, that take the same
 /// commands.
 class _Pair {
-  final cpuBus = GcBus(), gpuBus = GcBus();
+  final GcBus cpuBus, gpuBus;
   late final cpu = GcGx(cpuBus, GcPi((_) {}));
   late final gpu = GcGx(gpuBus, GcPi((_) {}));
   late final GxComputeSink sink;
   final _f = ByteData(4);
 
-  _Pair(WgpuComputeSink device) {
-    sink = GxComputeSink(gpuBus.ram, gpu.textures.tlutMemory, device)
+  _Pair(WgpuComputeSink device, [GcBus? cpuBus, GcBus? gpuBus])
+      : cpuBus = cpuBus ?? GcBus(),
+        gpuBus = gpuBus ?? GcBus() {
+    sink = GxComputeSink(this.gpuBus.ram, gpu.textures.tlutMemory, device)
       ..attach(gpu.raster.efb);
     gpu.sink = sink;
   }
@@ -139,7 +142,8 @@ class _Pair {
       double st = 1,
       int wrap = 0,
       int mode1 = 0,
-      int tlut = 0}) {
+      int tlut = 0,
+      void Function()? registers}) {
     flatSetup();
     xf(0x1009, [0]);
     xf(0x103f, [1]);
@@ -156,6 +160,7 @@ class _Pair {
     bp(0x88 << 24 | format << 20 | (h - 1) << 10 | (w - 1));
     bp(0x94 << 24 | address >> 5);
     bp(0x98 << 24 | tlut);
+    registers?.call();
     u8(0x80);
     u16(4);
     for (final (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]) {
@@ -582,6 +587,151 @@ void main() {
           x0: 380, y0: 260, x1: 636, y1: 516, st: 1);
       c.copy(0, 0, 640, 480, 0xc00000, 1280, 0x4000);
       expect(c.compare(), isEmpty);
+    });
+
+    test('applies the fog functions and the range adjustment', () {
+      c.flatSetup();
+      // A = 1.0 (20-bit float), C = 0.0625; B_MAG 0.75, B_SHF 1
+      c.bp(0xee << 24 | 127 << 11);
+      c.bp(0xef << 24 | 0xc00000);
+      c.bp(0xf0 << 24 | 1);
+      c.bp(0xf2 << 24 | 0x2080c0);
+      c.bp(0xe8 << 24 | 1 << 10 | 300);
+      c.bp(0xe9 << 24 | 0x100 | 0x120 << 12);
+      c.bp(0xea << 24 | 0x140 | 0x180 << 12);
+      c.bp(0xeb << 24 | 0x1c0 | 0x200 << 12);
+      c.bp(0xec << 24 | 0x280 | 0x300 << 12);
+      c.bp(0xed << 24 | 0x380 | 0xfff << 12);
+      var y = 0.0;
+      for (final ortho in [0, 1]) {
+        for (final fsel in [2, 4, 5, 6, 7]) {
+          for (final range in [0, 1]) {
+            c.bp(0xe8 << 24 | range << 10 | 300);
+            c.bp(0xf1 << 24 | fsel << 21 | ortho << 20 | 123 << 11);
+            c.shaded([
+              (0, y, 0.0625, 0xff8040ff),
+              (640, y, 0.9375, 0x2040ffff),
+              (0, y + 25, 0.3125, 0x80ff80ff),
+            ]);
+            y += 26;
+          }
+        }
+      }
+      expect(c.compare(), isEmpty);
+    });
+
+    test('fogs linearly with the orthographic depth', () {
+      c.flatSetup();
+      c.bp(0xee << 24 | 127 << 11);
+      c.bp(0xf2 << 24 | 0xffffff);
+      c.bp(0xf1 << 24 | 2 << 21 | 1 << 20);
+      c.triangle([0, 0, 64, 0, 0, 64], 0.4, 0x000000ff);
+      // z = 6710886, F = z >> 16 = 102
+      expect(c.cpu.raster.efb.color[10 * GcEfb.width + 10] & 0xffffff,
+          0x666666);
+      expect(c.compare(), isEmpty);
+    });
+
+    test('offsets the texture coordinates with indirect textures', () {
+      // texture map 0 RGBA8 32x32, map 1 (the indirect texture) RGBA8 16x16
+      var seed = 11;
+      final list = <int>[];
+      for (var i = 0; i < 0x2000; i++) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        list.add(seed >> 16 & 0xff);
+      }
+      c.ram(0x400000, list);
+      var x = 0.0;
+      // IND_CMD: bias S T, matrix 0, alpha from S, then variants
+      for (final cmd in [
+        0 | 3 << 4 | 1 << 9 | 1 << 7,
+        1 << 2 | 3 << 4 | 1 << 9 | 2 << 7,
+        2 << 2 | 7 << 4 | 1 << 9 | 3 << 7 | 2 << 13 | 4 << 16,
+        3 << 2 | 1 << 4 | 1 << 9 | 6 << 13,
+        0 | 3 << 4 | 1 << 9 | 1 << 20,
+        0 | 3 << 4,
+      ]) {
+        for (final channel in [0, 5, 6]) {
+          c.texturedQuad(6, 0x400000, 32, 32,
+              x0: x, y0: 100, x1: x + 64, y1: 164, registers: () {
+            c.bp(0x00 << 24 | 2 | 1 << 16);
+            c.bp(0x81 << 24 | 1);
+            c.bp(0x89 << 24 | 6 << 20 | 15 << 10 | 15);
+            c.bp(0x95 << 24 | 0x401000 >> 5);
+            c.bp(0x27 << 24 | 1);
+            c.bp(0x25 << 24 | 1 | 1 << 4);
+            // scale 17: S bits 1, 0, 1; MA 0.5, MB -0.25, MC 0.125, ...
+            c.bp(0x06 << 24 | 1 << 22 | 0x100 << 11 | 0x200);
+            c.bp(0x07 << 24 | 0 << 22 | 0x200 << 11 | 0x700);
+            c.bp(0x08 << 24 | 1 << 22 | 0x7c0 << 11 | 0x080);
+            c.bp(0x10 << 24 | cmd);
+            c.bp(0x28 << 24 | 1 << 6 | channel << 7);
+            // alpha = the rasterized alpha (the bump alpha for 5 and 6)
+            c.bp(0xc1 << 24 | 1 << 19 | 7 << 13 | 7 << 10 | 7 << 7 | 5 << 4);
+          });
+          x += 70;
+          if (x > 560) x = 0;
+        }
+      }
+      c.bp(0x10 << 24 | 0);
+      expect(c.compare(), isEmpty);
+    });
+
+    test('saves and loads the GX state across the renderers', () {
+      final ram = Uint8List(0x4000);
+      for (var i = 0; i < ram.length; i++) {
+        ram[i] = i * 37 >> 3 & 0xff;
+      }
+      void scene(_Pair p, bool second) {
+        if (!second) {
+          p.ram(0x300000, ram);
+          p.texturedQuad(6, 0x300000, 16, 16, x0: 0, y0: 0, x1: 64, y1: 64);
+          p.flatSetup();
+          p.triangle([100, 100, 200, 100, 100, 200], 0.4, 0xff0000ff);
+          p.bp(0xf1 << 24 | 2 << 21 | 1 << 20);
+          p.bp(0xee << 24 | 127 << 11);
+          // the start of a triangle: the rest comes after the load
+          p.u8(0x90);
+          p.u16(3);
+          p.vertex(300, 300, 0.4, 0x00ff00ff);
+          p.f32(400);
+        } else {
+          p.f32(300);
+          p.f32(0.4);
+          p.u32(0x00ff00ff);
+          p.vertex(300, 400, 0.4, 0x00ff00ff);
+          p.triangle([150, 120, 250, 160, 120, 230], 0.2, 0x3060a0ff);
+          p.copy(0, 0, 64, 64, 0x500000, 1024, 1 << 14 | 1 << 11);
+        }
+      }
+
+      scene(c, false);
+      Uint8List save(GcGx gx) {
+        final w = StateWriter('gc', 1, 0);
+        gx.save(w);
+        return w.take();
+      }
+
+      final cpuState = save(c.cpu), gpuState = save(c.gpu);
+      // the restored units take the RAM as it is now
+      final d = _Pair(
+          device!,
+          GcBus()..ram.setAll(0, c.cpuBus.ram),
+          GcBus()..ram.setAll(0, c.gpuBus.ram));
+      try {
+        // the state of each renderer goes into the other one
+        d.cpu.load(StateReader(gpuState, 'gc', 1, 0));
+        d.gpu.load(StateReader(cpuState, 'gc', 1, 0));
+        scene(c, true);
+        scene(d, true);
+        expect(c.compare(), isEmpty);
+        expect(d.compare(), isEmpty);
+        expect(d.cpu.raster.efb.color, c.cpu.raster.efb.color);
+        expect(d.cpu.raster.efb.depth, c.cpu.raster.efb.depth);
+        expect(d.cpuBus.ram, c.cpuBus.ram);
+      } finally {
+        d.dispose();
+      }
     });
 
     test('peeks and pokes the EFB', () {

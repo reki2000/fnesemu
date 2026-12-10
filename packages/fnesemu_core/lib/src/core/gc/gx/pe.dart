@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/state.dart';
 import '../bus.dart';
 import '../io/pi.dart';
 
@@ -27,6 +28,21 @@ class GcPe extends GcHalfDevice {
     _regs.fillRange(0, _regs.length, 0);
     token = _enable = 0;
     _tokenStatus = _finishStatus = false;
+    _update();
+  }
+
+  void save(StateWriter s) {
+    s.ints(_regs);
+    s.ints([token, _enable, _tokenStatus ? 1 : 0, _finishStatus ? 1 : 0]);
+  }
+
+  void load(StateReader s) {
+    s.intsInto(_regs);
+    final f = s.fields(4, 'gc-pe');
+    token = f[0];
+    _enable = f[1];
+    _tokenStatus = f[2] != 0;
+    _finishStatus = f[3] != 0;
     _update();
   }
 

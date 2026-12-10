@@ -36,7 +36,9 @@ const S_REGS = 26u;
 const S_KONST = 42u;
 const S_TEX = 58u;
 const TEX_WORDS = 13u;
-const S_STAGE = 162u;
+const S_FOG = 162u;
+const S_IND = 182u;
+const S_STAGE = 211u;
 const STAGE_WORDS = 26u;
 
 // primitive record words
@@ -237,14 +239,17 @@ fn level_bytes(format: u32, w: u32, h: u32) -> u32 {
 }
 
 // the coordinate [v] in texels in 1/128 with the texel centers at 0
-fn fixed128(v: f32) -> i32 {
-  let f = v * 128.0;
-  if (f > -1073741824.0 && f < 1073741824.0) { return i32(floor(f)) - 64; }
+// the normalized coordinate [s] in 1/128 texels of [size] texels
+// (GxSampler.coordinate)
+fn coordinate(s: f32, size: u32) -> i32 {
+  let f = s * f32(size) * 128.0;
+  if (f > -1073741824.0 && f < 1073741824.0) { return i32(floor(f)); }
   return 0;
 }
 
-// samples mip level [level] of the texture of descriptor [d]
-fn sample_level(d: u32, level: u32, s: f32, t: f32, linear: bool) -> vec4u {
+// samples mip level [level] of the texture of descriptor [d] at (s, t) in
+// 1/128 texels of level 0
+fn sample_level(d: u32, level: u32, s: i32, t: i32, linear: bool) -> vec4u {
   let w0 = data[d + 1u];
   let h0 = data[d + 2u];
   let format = data[d];
@@ -261,21 +266,17 @@ fn sample_level(d: u32, level: u32, s: f32, t: f32, linear: bool) -> vec4u {
   let wt = data[d + 5u];
   let tb = data[d + 6u];
   let tf = data[d + 7u];
-  let fs = s * f32(w);
-  let ft = t * f32(h);
+  let fs = s >> lv;
+  let ft = t >> lv;
   let wi = i32(w);
   let hi = i32(h);
   if (!linear) {
-    var u = 0;
-    var v = 0;
-    if (fs > -1e9 && fs < 1e9) { u = i32(floor(fs)); }
-    if (ft > -1e9 && ft < 1e9) { v = i32(floor(ft)); }
-    u = wrap(u, wi, ws);
-    v = wrap(v, hi, wt);
+    let u = wrap(fs >> 7u, wi, ws);
+    let v = wrap(ft >> 7u, hi, wt);
     return texel(format, base, w, u32(u), u32(v), tb, tf);
   }
-  let x = fixed128(fs);
-  let y = fixed128(ft);
+  let x = fs - 64;
+  let y = ft - 64;
   let fx = u32(x & 127);
   let fy = u32(y & 127);
   let u0 = u32(wrap(x >> 7u, wi, ws));
@@ -290,7 +291,7 @@ fn sample_level(d: u32, level: u32, s: f32, t: f32, linear: bool) -> vec4u {
 }
 
 // samples texture map [map] with the LOD value [lod] (GxLodValue)
-fn sample(st: u32, map: u32, s: f32, t: f32, lod: u32) -> vec4u {
+fn sample(st: u32, map: u32, s: i32, t: i32, lod: u32) -> vec4u {
   let d = st + S_TEX + map * TEX_WORDS;
   let filt = data[d + 8u];
   var linear = false;
@@ -328,6 +329,124 @@ var<private> tex_s: array<f32, 8>;
 var<private> tex_t: array<f32, 8>;
 var<private> cur_prim: u32;
 var<private> z_texel: u32;
+// the indirect lookups (S, T, U), the coordinate of the stage before and
+// the bump alpha (GxTevUnit)
+var<private> ind_s: vec4i;
+var<private> ind_t: vec4i;
+var<private> ind_u: vec4i;
+var<private> prev_x: i32;
+var<private> prev_y: i32;
+var<private> bump: i32;
+
+fn lookups(st: u32) {
+  let n = data[st + S_IND + 28u];
+  let coords = data[st + S_TEXCOORDS];
+  for (var j = 0u; j < 4u && j < n; j++) {
+    let iref = data[st + S_IND + 27u] >> (j * 6u);
+    let map = iref & 7u;
+    let coord = (iref >> 3u) & 7u;
+    let ss = data[st + S_IND + 25u + (j >> 1u)] >> ((j & 1u) * 8u);
+    let d = st + S_TEX + map * TEX_WORDS;
+    var x = 0;
+    var y = 0;
+    if (coord < coords) {
+      x = coordinate(tex_s[coord], data[d + 1u]) >> (ss & 15u);
+      y = coordinate(tex_t[coord], data[d + 2u]) >> ((ss >> 4u) & 15u);
+    }
+    let c = vec4i(sample(st, map, x, y, 0x8000u));
+    ind_s[j] = c.w;
+    ind_t[j] = c.z;
+    ind_u[j] = c.y;
+  }
+}
+
+fn s11(v: u32) -> i32 {
+  return i32(v & 0x7ffu) - i32((v & 0x400u) << 1u);
+}
+
+fn wrap_indirect(v: i32, mode: u32) -> i32 {
+  if (mode == 0u || mode == 7u) { return v; }
+  if (mode == 6u) { return 0; }
+  return v & (((256 << 7u) >> (mode - 1u)) - 1);
+}
+
+// the coordinate of stage [s] after IND_CMD (GxTevUnit._coordinates)
+fn coordinates(st: u32, s: u32, coord: u32, map: u32) -> vec2i {
+  let d = st + S_TEX + map * TEX_WORDS;
+  var x = 0;
+  var y = 0;
+  if (coord < data[st + S_TEXCOORDS]) {
+    x = coordinate(tex_s[coord], data[d + 1u]);
+    y = coordinate(tex_t[coord], data[d + 2u]);
+  }
+  let cmd = data[st + S_IND + s];
+  bump = 0;
+  if (cmd != 0u) {
+    let bt = cmd & 3u;
+    let format = (cmd >> 2u) & 3u;
+    let bias = (cmd >> 4u) & 7u;
+    var cs = 0;
+    var ct = 0;
+    var cu = 0;
+    if (bt < data[st + S_IND + 28u]) {
+      cs = ind_s[bt];
+      ct = ind_t[bt];
+      cu = ind_u[bt];
+    }
+    var bits = 8u;
+    switch (format) {
+      case 1u: { bits = 5u; }
+      case 2u: { bits = 4u; }
+      case 3u: { bits = 3u; }
+      default: {}
+    }
+    let low = (1 << bits) - 1;
+    let high = select(0xff & ~low, 0xf8, format == 0u);
+    switch ((cmd >> 7u) & 3u) {
+      case 1u: { bump = cs & high; }
+      case 2u: { bump = ct & high; }
+      case 3u: { bump = cu & high; }
+      default: {}
+    }
+    let add = select(1, -128, format == 0u);
+    var vs = cs & low;
+    var vt = ct & low;
+    var vu = cu & low;
+    if ((bias & 1u) != 0u) { vs += add; }
+    if ((bias & 2u) != 0u) { vt += add; }
+    if ((bias & 4u) != 0u) { vu += add; }
+    let m = (cmd >> 9u) & 15u;
+    var ox = 0;
+    var oy = 0;
+    if (m >= 1u && m <= 3u) {
+      let at = st + S_IND + 16u + (m - 1u) * 3u;
+      let ma = data[at];
+      let mb = data[at + 1u];
+      let mc = data[at + 2u];
+      let scale = i32(((ma >> 22u) & 3u) | (((mb >> 22u) & 3u) << 2u) |
+          (((mc >> 22u) & 1u) << 4u));
+      ox = s11(ma) * vs + s11(mb) * vt + s11(mc) * vu;
+      oy = s11(ma >> 11u) * vs + s11(mb >> 11u) * vt + s11(mc >> 11u) * vu;
+      let sh = scale - 20;
+      if (sh >= 0) {
+        ox = ox << u32(sh);
+        oy = oy << u32(sh);
+      } else {
+        ox = ox >> u32(-sh);
+        oy = oy >> u32(-sh);
+      }
+    }
+    x = wrap_indirect(x, (cmd >> 13u) & 7u) + ox;
+    y = wrap_indirect(y, (cmd >> 16u) & 7u) + oy;
+    if ((cmd & 0x100000u) != 0u) {
+      x += prev_x;
+      y += prev_y;
+    }
+  }
+  prev_x = x;
+  prev_y = y;
+  return vec2i(x, y);
+}
 
 fn stage_lod(s: u32) -> u32 {
   return (prims[cur_prim + P_LOD + (s >> 1u)] >> ((s & 1u) * 16u)) & 0xffffu;
@@ -479,12 +598,14 @@ fn tev_run(st: u32) -> vec4i {
   var b = 0;
   var a = 0;
   let stages = data[st + S_STAGES];
+  if (data[st + S_IND + 28u] != 0u) { lookups(st); }
+  prev_x = 0;
+  prev_y = 0;
   for (var s = 0u; s < stages; s++) {
     let o = st + S_STAGE + s * STAGE_WORDS;
+    let xy = coordinates(st, s, data[o + 21u], data[o + 20u]);
     if (data[o + 22u] != 0u) {
-      let coord = data[o + 21u];
-      let t = vec4i(sample(st, data[o + 20u], tex_s[coord], tex_t[coord],
-          stage_lod(s)));
+      let t = vec4i(sample(st, data[o + 20u], xy.x, xy.y, stage_lod(s)));
       tx = swapped(st, data[o + 19u], t);
       if (s + 1u == stages) { z_texel = z_value(st, t); }
     } else {
@@ -494,6 +615,8 @@ fn tev_run(st: u32) -> vec4i {
     let chan = data[o + 23u];
     if (chan == 2u) {
       rs = vec4i(0);
+    } else if (chan >= 3u) {
+      rs = vec4i(select(bump | (bump >> 5u), bump, chan == 3u));
     } else {
       rs = swapped(st, data[o + 18u], select(ras0, ras1, chan == 1u));
     }
@@ -749,6 +872,47 @@ fn madd(acc: vec2u, m: vec2u, d: u32) -> vec2u {
   return vec2u(sum, acc.y + hi + select(0u, 1u, sum < lo));
 }
 
+// ---- fog (GxFog) ----
+
+const ZE_MAX = 0x100000u;
+
+fn fog_scale(q: u32, shift: i32) -> u32 {
+  if (shift >= 0) {
+    var v = 0u;
+    if (shift < 31) { v = q >> u32(shift); }
+    return min(v, ZE_MAX);
+  }
+  let up = u32(-shift);
+  if (up >= 20u || q > (ZE_MAX >> up)) { return ZE_MAX; }
+  return q << up;
+}
+
+// the fog amount (0..256) at the depth [z] in EFB column [x]
+fn fog_amount(st: u32, z: u32, x: u32) -> u32 {
+  let f0 = st + S_FOG;
+  let sel = data[f0];
+  let n = data[f0 + 2u];
+  let s = si(data[f0 + 3u]);
+  var ze = 0u;
+  if (data[f0 + 1u] == 0u) {
+    let den = si(data[f0 + 5u]) - si(z >> data[f0 + 6u]);
+    if (den <= 0) {
+      ze = ZE_MAX;
+    } else {
+      ze = fog_scale(n / u32(den), s - 12);
+    }
+  } else {
+    ze = fog_scale((z >> 8u) * n, s + 4);
+  }
+  if (data[f0 + 8u] != 0u) {
+    let dx = u32(abs(i32(x) - si(data[f0 + 9u])));
+    ze = (ze * data[f0 + 10u + min(dx >> 5u, 9u)]) >> 8u;
+  }
+  let f = u32(clamp(i32(ze) - si(data[f0 + 4u]), 0, 4096));
+  if (sel == 2u) { return f >> 4u; }
+  return FOG_TABLE[(sel - 4u) * 257u + (f >> 4u)];
+}
+
 fn fixed(o: u32) -> vec2u {
   return vec2u(prims[o + 1u], prims[o]);
 }
@@ -832,7 +996,15 @@ fn draw(p: u32, x: u32, y: u32) {
     }
     if (!depth_test(st, zt)) { return; }
   }
-  put(st, out);
+  if (data[st + S_FOG] != 0u) {
+    let f = i32(fog_amount(st, z, x));
+    let fc = data[st + S_FOG + 7u];
+    let fog = vec3i(i32(fc & 0xffu), i32((fc >> 8u) & 0xffu), i32(fc >> 16u));
+    let c = (out.xyz * (256 - f) + fog * f + vec3i(128)) >> vec3u(8u);
+    put(st, vec4i(c, out.w));
+  } else {
+    put(st, out);
+  }
 }
 
 // P.a: tile count, tile table word offset

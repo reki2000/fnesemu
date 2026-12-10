@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'efb.dart';
+import 'fog.dart';
 import 'sink.dart';
 import 'tev.dart';
 import 'texture.dart';
@@ -23,6 +24,10 @@ class GcRaster implements GxRasterSink {
   int _bound = -1;
   bool _early = false, _textured = false;
   GxDrawState? _state;
+
+  Int32List _fog = Int32List(GxFog.fields);
+  bool _fogged = false;
+  int _fogR = 0, _fogG = 0, _fogB = 0;
 
   /// The Z texture operation (0 none, 1 add, 2 replace) and bias.
   int _zOp = 0, _zBias = 0;
@@ -54,6 +59,12 @@ class GcRaster implements GxRasterSink {
     // Assumption: with a Z texture the depth test follows the TEV.
     _early = s.control & 0x40 != 0 && _zOp == 0;
     _textured = s.usesTexture;
+    _fog = s.fog;
+    _fogged = _fog[GxFog.select] != 0;
+    final fc = _fog[GxFog.color];
+    _fogR = fc & 0xff;
+    _fogG = fc >> 8 & 0xff;
+    _fogB = fc >> 16 & 0xff;
     _colors = s.colors;
     _texCoords = s.texCoords;
     _left = s.scissorLeft < 0 ? 0 : s.scissorLeft;
@@ -169,7 +180,17 @@ class GcRaster implements GxRasterSink {
               : ((_zOp == 1 ? z : 0) + tev.zTexel + _zBias) & 0xffffff;
           if (!efb.depthTest(i, zt)) continue;
         }
-        efb.put(i, tev.outR, tev.outG, tev.outB, tev.outA);
+        if (_fogged) {
+          final f = GxFog.amount(_fog, z, px), keep = 256 - f;
+          efb.put(
+              i,
+              (tev.outR * keep + _fogR * f + 128) >> 8,
+              (tev.outG * keep + _fogG * f + 128) >> 8,
+              (tev.outB * keep + _fogB * f + 128) >> 8,
+              tev.outA);
+        } else {
+          efb.put(i, tev.outR, tev.outG, tev.outB, tev.outA);
+        }
       }
     }
   }
@@ -180,6 +201,18 @@ class GcRaster implements GxRasterSink {
   @override
   void clear(int x, int y, int width, int height, int color, int z) =>
       efb.clear(x, y, width, height, color, z);
+
+  @override
+  void readEfb(Uint32List color, Uint32List depth) {
+    color.setAll(0, efb.color);
+    depth.setAll(0, efb.depth);
+  }
+
+  @override
+  void writeEfb(Uint32List color, Uint32List depth) {
+    efb.color.setAll(0, color);
+    efb.depth.setAll(0, depth);
+  }
 
   @override
   int peek(int x, int y, bool depth) => efb.peek(x, y, depth);

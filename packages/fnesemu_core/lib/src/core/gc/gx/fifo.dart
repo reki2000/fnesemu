@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/state.dart';
 import '../bus.dart';
 import '../io/pi.dart';
 import 'gx.dart';
@@ -19,6 +20,10 @@ class GcCp extends GcHalfDevice {
   final _regs = Uint16List(0x40);
 
   void reset() => _regs.fillRange(0, _regs.length, 0);
+
+  void save(StateWriter s) => s.ints(_regs);
+
+  void load(StateReader s) => s.intsInto(_regs);
 
   int pointer(int offset) =>
       _regs[(offset >> 1) + 1] << 16 | _regs[offset >> 1];
@@ -89,6 +94,31 @@ class GcFifo {
 
   void reset() {
     _head = _tail = _gathered = 0;
+  }
+
+  /// Saves the bytes of the commands that are not complete yet and the
+  /// burst the pipe is gathering.
+  void save(StateWriter s) {
+    s.bytes(Uint8List.sublistView(_buf, _head, _tail));
+    s.bytes(_burst);
+    s.int32(_gathered);
+  }
+
+  void load(StateReader s) {
+    final pending = s.bytes();
+    var size = _buf.length;
+    while (pending.length + 4 > size ~/ 2) {
+      size *= 2;
+    }
+    if (size != _buf.length) {
+      _buf = Uint8List(size);
+      _data = _buf.buffer.asByteData();
+    }
+    _head = 0;
+    _buf.setRange(0, pending.length, pending);
+    _tail = pending.length;
+    s.bytesInto(_burst);
+    _gathered = s.int32();
   }
 
   /// A CPU write of [size] bytes (1, 2 or 4) to the write-gather pipe.

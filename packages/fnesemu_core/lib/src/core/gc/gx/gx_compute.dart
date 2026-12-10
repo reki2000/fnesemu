@@ -22,6 +22,7 @@ import 'dart:typed_data';
 
 import '../../../compute_sink.dart';
 import 'efb.dart';
+import 'fog.dart';
 import 'gx_compute_shader.dart';
 import 'sink.dart';
 import 'texture.dart';
@@ -44,7 +45,9 @@ const _maxPrim = 33 + 6 * 8 + 3 * 24;
 const _sStages = 0, _sAlphaFunc = 1, _sZMode = 2, _sCMode0 = 3;
 const _sCMode1 = 4, _sControl = 5, _sColors = 6, _sTexCoords = 7;
 const _sZEnv0 = 8, _sZEnv1 = 9, _sSwap = 10, _sRegs = 26, _sKonst = 42;
-const _sTex = 58, _sStage = _sTex + 8 * GxTex.fields;
+const _sTex = 58, _sFog = _sTex + 8 * GxTex.fields;
+const _sIndirect = _sFog + GxFog.fields;
+const _sStage = _sIndirect + GxIndirect.fields;
 const _maxState = _sStage + 16 * GxStage.fields;
 
 const _efbBinding = 0, _memBinding = 1, _primBinding = 2, _dataBinding = 3;
@@ -57,6 +60,11 @@ const _bindings = [
 ];
 const _raster = 0, _copyXfb = 1, _copyTex = 2, _clear = 3;
 
+/// The fog amounts of [GxFog.table] as a WGSL constant.
+String _fogTable() =>
+    'const FOG_TABLE = array<u32, ${GxFog.table.length}>('
+    '${GxFog.table.map((v) => '${v}u').join(', ')});\n';
+
 /// A [GxRasterSink] that renders on a [ComputeSink]; [GcRaster] is its
 /// reference.
 class GxComputeSink implements GxRasterSink {
@@ -64,7 +72,7 @@ class GxComputeSink implements GxRasterSink {
   GxComputeSink(this.ram, this.tlutMemory, ComputeSink sink)
       : _waits = sink.waits,
         _ram32 = _words(ram),
-        _program = sink.program(gxComputeShader,
+        _program = sink.program(gxComputeShader + _fogTable(),
             const ['raster', 'copy_xfb', 'copy_tex', 'clear'], _bindings,
             paramStride: _paramWords * 4, maxDispatches: _maxDispatches) {
     if (ram.length != _ramBytes || tlutMemory.length != _tlutBytes) {
@@ -122,13 +130,47 @@ class GxComputeSink implements GxRasterSink {
     _bound = null;
   }
 
-  /// Reads the EFB colors and depths into [color] and [depth] (for tests
-  /// and tools; on a sink that waits).
+  /// Reads the EFB colors and depths into [color] and [depth]. On a sink
+  /// that does not wait, [prefetchEfb] must have been called and its
+  /// future completed.
+  @override
   void readEfb(Uint32List color, Uint32List depth) {
+    if (_waits) {
+      _submit();
+      _program
+        ..read(_efbBinding, 0, color)
+        ..read(_efbBinding, _pixels * 4, depth);
+      return;
+    }
+    if (!_efbFetched || _program.fetching != null) {
+      throw StateError('the EFB is not prefetched');
+    }
+    _efbFetched = false;
+    final words = Uint32List(_pixels * 2);
+    _program.read(_efbBinding, 0, words);
+    color.setRange(0, _pixels, words);
+    depth.setRange(0, _pixels, words, _pixels);
+  }
+
+  bool _efbFetched = false;
+
+  /// On a sink that does not wait, starts to copy the EFB to the host for
+  /// [readEfb] and returns the future that completes when it is there;
+  /// null on a sink that waits.
+  Future<void>? prefetchEfb() {
+    if (_waits) return null;
+    _submit();
+    _program.prefetch(_efbBinding, 0, _pixels * 8);
+    _efbFetched = true;
+    return _program.fetching;
+  }
+
+  @override
+  void writeEfb(Uint32List color, Uint32List depth) {
     _submit();
     _program
-      ..read(_efbBinding, 0, color)
-      ..read(_efbBinding, _pixels * 4, depth);
+      ..write(_efbBinding, 0, color)
+      ..write(_efbBinding, _pixels * 4, depth);
   }
 
   // ---- recording ----
@@ -269,6 +311,12 @@ class GxComputeSink implements GxRasterSink {
     for (var i = 0; i < 8 * GxTex.fields; i++) {
       d[at + _sTex + i] = s.textures[i];
     }
+    for (var i = 0; i < GxFog.fields; i++) {
+      d[at + _sFog + i] = s.fog[i];
+    }
+    for (var i = 0; i < GxIndirect.fields; i++) {
+      d[at + _sIndirect + i] = s.indirect[i];
+    }
     final stageWords = s.stageCount * GxStage.fields;
     for (var i = 0; i < stageWords; i++) {
       d[at + _sStage + i] = s.stages[i];
@@ -281,16 +329,28 @@ class GxComputeSink implements GxRasterSink {
   /// they differ from the GPU image.
   void _checkMemory(GxDrawState s) {
     var palette = false;
+    // the maps of the stages, then those of the indirect stages
+    final maps = <int>[];
     for (var st = 0; st < s.stageCount; st++) {
       final o = st * GxStage.fields;
-      if (s.stages[o + GxStage.texEnable] == 0) continue;
-      final t = s.stages[o + GxStage.texMap] * GxTex.fields;
+      if (s.stages[o + GxStage.texEnable] != 0) {
+        maps.add(s.stages[o + GxStage.texMap]);
+      }
+    }
+    final indirect = maps.length;
+    for (var j = 0; j < s.indirect[GxIndirect.stages] && j < 4; j++) {
+      maps.add(s.indirect[GxIndirect.reference] >> j * 6 & 7);
+    }
+    for (var m = 0; m < maps.length; m++) {
+      final t = maps[m] * GxTex.fields;
       final format = s.textures[t + GxTex.format];
       if (format >= 8 && format <= 10) palette = true;
       // the levels of a mipmap when the minification filter uses them
       var w = s.textures[t + GxTex.width], h = s.textures[t + GxTex.height];
       final mip = s.textures[t + GxTex.filter] >> 1 & 3;
-      final levels = mip == 1 || mip == 2 ? GxSampler.lastLevel(w, h) + 1 : 1;
+      final levels = m < indirect && (mip == 1 || mip == 2)
+          ? GxSampler.lastLevel(w, h) + 1
+          : 1;
       var bytes = 0;
       for (var l = 0; l < levels; l++) {
         bytes += GxSampler.levelBytes(format, w, h);

@@ -43,6 +43,15 @@ abstract final class GxLodValue {
   static const magnify = 0x8000, mask = 0x7fff;
 }
 
+/// The indirect texture registers in [GxDrawState.indirect]: IND_CMD of
+/// the 16 TEV stages (BP 0x10..0x1f), IND_MTXA/B/C of the three matrices
+/// (BP 0x06..0x0e), RAS1_SS0/1 (BP 0x25, 0x26), RAS1_IREF (BP 0x27) and
+/// the number of indirect stages (GEN_MODE bits 16-18).
+abstract final class GxIndirect {
+  static const command = 0, matrix = 16, scale = 25, reference = 27;
+  static const stages = 28, fields = 29;
+}
+
 /// The fields of one decoded TEV stage in [GxDrawState.stages].
 abstract final class GxStage {
   static const colorA = 0, colorB = 1, colorC = 2, colorD = 3;
@@ -54,7 +63,8 @@ abstract final class GxStage {
   static const rasSwap = 18, texSwap = 19;
   static const texMap = 20, texCoord = 21, texEnable = 22;
 
-  /// 0 color channel 0, 1 color channel 1, 2 zero.
+  /// 0 color channel 0, 1 color channel 1, 2 zero, 3 the bump alpha of the
+  /// indirect lookup of the stage, 4 the bump alpha normalized to 0..255.
   static const channel = 23;
   static const konstColor = 24, konstAlpha = 25;
   static const fields = 26;
@@ -97,6 +107,14 @@ class GxDrawState {
   /// (bits 0-1) and operation (bits 2-3) of the Z texture.
   final int zEnv0, zEnv1;
 
+  /// The decoded fog (GxFog.fields values).
+  final Int32List fog;
+
+  /// The indirect texture registers ([GxIndirect]).
+  final Int32List indirect;
+
+  static final _noFog = Int32List(20), _noIndirect = Int32List(29);
+
   GxDrawState({
     required this.id,
     required this.stages,
@@ -119,7 +137,10 @@ class GxDrawState {
     required this.texCoords,
     this.zEnv0 = 0,
     this.zEnv1 = 0,
-  });
+    Int32List? fog,
+    Int32List? indirect,
+  })  : fog = fog ?? _noFog,
+        indirect = indirect ?? _noIndirect;
 
   /// The operation of the Z texture: 0 off, 1 add, 2 replace.
   int get zOp => zEnv1 >> 2 & 3;
@@ -194,4 +215,10 @@ abstract class GxRasterSink {
 
   /// Clears the EFB to the color 0 and the depth 0xffffff, as at a reset.
   void reset();
+
+  /// Reads the whole EFB: 640x528 colors and depths, for a saved state.
+  void readEfb(Uint32List color, Uint32List depth);
+
+  /// Replaces the whole EFB, from a saved state.
+  void writeEfb(Uint32List color, Uint32List depth);
 }

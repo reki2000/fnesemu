@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../../../util/state.dart';
+
 /// A vertex as the loader reads it, before the transform.
 class GcRawVertex {
   /// The position/normal matrix index, then the texture matrix indices
@@ -65,6 +67,26 @@ class GcVertexLoader {
     arrayBase.fillRange(0, 16, 0);
     arrayStride.fillRange(0, 16, 0);
     _dirty = 0xff;
+  }
+
+  void saveState(StateWriter s) {
+    s.ints([vcdLo, vcdHi, matrixA, matrixB]);
+    for (final list in [vatA, vatB, vatC, arrayBase, arrayStride]) {
+      s.ints(list);
+    }
+  }
+
+  void loadState(StateReader s) {
+    final f = s.fields(4, 'gc-vertex');
+    vcdLo = f[0];
+    vcdHi = f[1];
+    matrixA = f[2];
+    matrixB = f[3];
+    for (final list in [vatA, vatB, vatC, arrayBase, arrayStride]) {
+      s.intsInto(list);
+    }
+    _dirty = 0xff;
+    generation++;
   }
 
   void write(int reg, int value) {

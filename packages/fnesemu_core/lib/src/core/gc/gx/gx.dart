@@ -1,8 +1,11 @@
 import 'dart:typed_data';
 
+import '../../../util/state.dart';
 import '../bus.dart';
 import '../io/pi.dart';
+import 'efb.dart';
 import 'fifo.dart';
+import 'fog.dart';
 import 'pe.dart';
 import 'raster.dart';
 import 'setup.dart';
@@ -111,6 +114,49 @@ class GcGx {
     }
   }
 
+  /// Saves the state of the GX: the registers of the command processor,
+  /// the pixel engine, the vertex loader, the XF and the BP, the texture
+  /// and TEV registers, the TLUT bank, the commands not complete yet, and
+  /// the EFB, which [sink] reads. Commands run as they arrive, so no draw
+  /// is in progress between two writes of the pipe.
+  void save(StateWriter s) {
+    s.section('gc-gx');
+    cp.save(s);
+    pe.save(s);
+    fifo.save(s);
+    loader.saveState(s);
+    xf.save(s);
+    textures.save(s);
+    tev.save(s);
+    s.ints(bp);
+    s.int32(_bpMask);
+    final color = Uint32List(GcEfb.width * GcEfb.height);
+    final depth = Uint32List(GcEfb.width * GcEfb.height);
+    sink.readEfb(color, depth);
+    s.bytes(Uint8List.view(color.buffer));
+    s.bytes(Uint8List.view(depth.buffer));
+  }
+
+  void load(StateReader s) {
+    s.section('gc-gx');
+    cp.load(s);
+    pe.load(s);
+    fifo.load(s);
+    loader.loadState(s);
+    xf.load(s);
+    textures.load(s);
+    tev.load(s);
+    s.intsInto(bp);
+    _bpMask = s.int32();
+    final color = Uint32List(GcEfb.width * GcEfb.height);
+    final depth = Uint32List(GcEfb.width * GcEfb.height);
+    s.bytesInto(Uint8List.view(color.buffer));
+    s.bytesInto(Uint8List.view(depth.buffer));
+    sink.writeEfb(color, depth);
+    setup.count = 0;
+    _state = _drawing = null;
+  }
+
   /// A LOAD_BP_REG command: the register in bits 24-31, 24 bits of value.
   void loadBp(int value) {
     final reg = value >> 24 & 0xff;
@@ -179,11 +225,23 @@ class GcGx {
     final gen = bp[0x00];
     final stageCount = (gen >> 10 & 15) + 1;
     final xo = (bp[0x59] & 0x3ff) * 2, yo = (bp[0x59] >> 10 & 0x3ff) * 2;
-    if (gen >> 16 & 7 != 0) _missing('indirect textures');
-    for (var s = 0; s < stageCount; s++) {
-      if (bp[0x10 + s] != 0) _missing('indirect stage');
+    final indirect = Int32List(GxIndirect.fields);
+    for (var s = 0; s < 16; s++) {
+      indirect[GxIndirect.command + s] = bp[0x10 + s];
     }
-    if (bp[0xf1] >> 21 & 7 != 0) _missing('fog');
+    for (var i = 0; i < 9; i++) {
+      indirect[GxIndirect.matrix + i] = bp[0x06 + i];
+    }
+    indirect[GxIndirect.scale] = bp[0x25];
+    indirect[GxIndirect.scale + 1] = bp[0x26];
+    indirect[GxIndirect.reference] = bp[0x27];
+    indirect[GxIndirect.stages] = gen >> 16 & 7;
+    for (var s = 0; s < stageCount; s++) {
+      final m = bp[0x10 + s] >> 9 & 15;
+      if (m >= 4 && m != 8 && m < 12) _missing('indirect dynamic matrix');
+    }
+    final fog = Int32List(GxFog.fields);
+    GxFog.decode(bp, xo, fog);
     for (var m = 0; m < 8; m++) {
       if (textures.mode0[m] >> 19 & 3 != 0) _missing('texture anisotropy');
     }
@@ -209,6 +267,8 @@ class GcGx {
       texCoords: xf.texCount,
       zEnv0: bp[0xf4],
       zEnv1: bp[0xf5],
+      fog: fog,
+      indirect: indirect,
     );
     _state = state;
     return state;

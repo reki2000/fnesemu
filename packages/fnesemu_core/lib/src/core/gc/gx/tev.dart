@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../../../util/state.dart';
+
 import 'sink.dart';
 import 'texture.dart';
 
@@ -33,6 +35,20 @@ class GcTevRegs {
     ]);
     tref.fillRange(0, 8, 0);
     alphaFunc = 0x3f0000; // always pass
+  }
+
+  void save(StateWriter s) {
+    for (final list in [initial, konst, colorEnv, alphaEnv, ksel, tref]) {
+      s.ints(list);
+    }
+    s.int32(alphaFunc);
+  }
+
+  void load(StateReader s) {
+    for (final list in [initial, konst, colorEnv, alphaEnv, ksel, tref]) {
+      s.intsInto(list);
+    }
+    alphaFunc = s.int32();
   }
 
   /// Stores a write to a TEV_REGISTER (BP 0xe0..0xe7).
@@ -87,11 +103,16 @@ class GcTevRegs {
       stages[o + GxStage.texCoord] = order >> 3 & 7;
       stages[o + GxStage.texEnable] = order >> 6 & 1;
       // Assumption: YAGCD lists the channel IDs with SDK names; the
-      // hardware takes 0 for channel 0, 1 for channel 1 and 7 for zero.
-      // Other even values are taken as channel 0, other odd values as
-      // channel 1, and 6 as zero.
+      // hardware takes 0 for channel 0, 1 for channel 1, 5 for the bump
+      // alpha, 6 for the normalized bump alpha and 7 for zero. Other even
+      // values are taken as channel 0 and other odd values as channel 1.
       final cc = order >> 7 & 7;
-      stages[o + GxStage.channel] = cc >= 6 ? 2 : (cc & 1);
+      stages[o + GxStage.channel] = switch (cc) {
+        5 => 3,
+        6 => 4,
+        7 => 2,
+        _ => cc & 1,
+      };
       final k = ksel[s >> 1] >> (s & 1) * 10;
       stages[o + GxStage.konstColor] = k >> 4 & 31;
       stages[o + GxStage.konstAlpha] = k >> 9 & 31;
@@ -161,6 +182,135 @@ class GxTevUnit {
     _stages = s.stageCount;
     _alphaFunc = s.alphaFunc;
     _zType = s.zEnv1 & 3;
+    _indirect = s.indirect;
+    _texCoords = s.texCoords;
+  }
+
+  Int32List _indirect = Int32List(GxIndirect.fields);
+  int _texCoords = 0;
+
+  /// The components S, T and U of the indirect lookups of the pixel.
+  final _indS = Int32List(4), _indT = Int32List(4), _indU = Int32List(4);
+
+  /// The texture coordinate of the stage before, in 1/128 texel.
+  int _prevX = 0, _prevY = 0;
+
+  /// The coordinate of the stage after the indirect offset, and its bump
+  /// alpha, set by [_coordinates].
+  int _x = 0, _y = 0, _bump = 0;
+
+  /// Samples the indirect textures of the pixel (RAS1_IREF, RAS1_SS).
+  ///
+  /// Assumption: an indirect texture is sampled at level 0 with its
+  /// magnification filter, at its coordinate divided by 2^SS and 2^TS; its
+  /// alpha, blue and green bytes are the components S, T and U.
+  void _lookups() {
+    final ind = _indirect, n = ind[GxIndirect.stages];
+    for (var j = 0; j < 4 && j < n; j++) {
+      final ref = ind[GxIndirect.reference] >> j * 6;
+      final map = ref & 7, coord = ref >> 3 & 7;
+      final ss = ind[GxIndirect.scale + (j >> 1)] >> (j & 1) * 8;
+      final d = map * GxTex.fields;
+      var x = 0, y = 0;
+      if (coord < _texCoords) {
+        x = GxSampler.coordinate(texS[coord], _textures[d + GxTex.width]) >>
+            (ss & 15);
+        y = GxSampler.coordinate(texT[coord], _textures[d + GxTex.height]) >>
+            (ss >> 4 & 15);
+      }
+      sampler.sample(_textures, d, x, y, GxLodValue.magnify);
+      _indS[j] = sampler.a;
+      _indT[j] = sampler.b;
+      _indU[j] = sampler.g;
+    }
+  }
+
+  static int _s11(int v) => (v & 0x7ff) - ((v & 0x400) << 1);
+
+  /// The texture coordinate of stage [s] in [_x], [_y] and its bump alpha
+  /// in [_bump], after IND_CMD.
+  ///
+  /// Assumptions: the components keep their low 8, 5, 4 or 3 bits (format
+  /// 0..3), and the bias adds -128 in format 0 and 1 otherwise. The bump
+  /// alpha is the high 5 bits of the selected component in format 0 and
+  /// the bits the format leaves otherwise. A static matrix gives the offset
+  /// `(MA s + MC t + ME u, MB s + MD t + MF u)` with s.10 elements, scaled
+  /// by 2^(scale - 17), in texels of the texture of the stage. The regular
+  /// coordinate wraps to 256 .. 16 texels or to 0 first, and the
+  /// coordinate of the stage before is added when FB asks. The dynamic
+  /// matrices and the LOD from the unmodified coordinate (LB) are not
+  /// modelled.
+  void _coordinates(int s, int coord, int map) {
+    final d = map * GxTex.fields;
+    var x = 0, y = 0;
+    if (coord < _texCoords) {
+      x = GxSampler.coordinate(texS[coord], _textures[d + GxTex.width]);
+      y = GxSampler.coordinate(texT[coord], _textures[d + GxTex.height]);
+    }
+    final ind = _indirect, cmd = ind[GxIndirect.command + s];
+    _bump = 0;
+    if (cmd != 0) {
+      final bt = cmd & 3, format = cmd >> 2 & 3, bias = cmd >> 4 & 7;
+      var cs = 0, ct = 0, cu = 0;
+      if (bt < ind[GxIndirect.stages]) {
+        cs = _indS[bt];
+        ct = _indT[bt];
+        cu = _indU[bt];
+      }
+      final bits = const [8, 5, 4, 3][format];
+      final low = (1 << bits) - 1, high = format == 0 ? 0xf8 : 0xff & ~low;
+      switch (cmd >> 7 & 3) {
+        case 1:
+          _bump = cs & high;
+        case 2:
+          _bump = ct & high;
+        case 3:
+          _bump = cu & high;
+      }
+      final add = format == 0 ? -128 : 1;
+      var vs = cs & low, vt = ct & low, vu = cu & low;
+      if (bias & 1 != 0) vs += add;
+      if (bias & 2 != 0) vt += add;
+      if (bias & 4 != 0) vu += add;
+      final m = cmd >> 9 & 15;
+      var ox = 0, oy = 0;
+      if (m >= 1 && m <= 3) {
+        final at = GxIndirect.matrix + (m - 1) * 3;
+        final ma = ind[at], mb = ind[at + 1], mc = ind[at + 2];
+        final scale = (ma >> 22 & 3) | (mb >> 22 & 3) << 2 | (mc >> 22 & 1) << 4;
+        ox = _s11(ma) * vs + _s11(mb) * vt + _s11(mc) * vu;
+        oy = _s11(ma >> 11) * vs + _s11(mb >> 11) * vt + _s11(mc >> 11) * vu;
+        // s.10 elements in 1/128 texel: 2^(scale - 17 - 3)
+        final sh = scale - 20;
+        if (sh >= 0) {
+          ox <<= sh;
+          oy <<= sh;
+        } else {
+          ox >>= -sh;
+          oy >>= -sh;
+        }
+      }
+      x = _wrapIndirect(x, cmd >> 13 & 7) + ox.toSigned(32);
+      y = _wrapIndirect(y, cmd >> 16 & 7) + oy.toSigned(32);
+      if (cmd & 0x100000 != 0) {
+        x += _prevX;
+        y += _prevY;
+      }
+      // the 32-bit arithmetic of the GPU
+      x = x.toSigned(32);
+      y = y.toSigned(32);
+    }
+    _prevX = _x = x;
+    _prevY = _y = y;
+  }
+
+  /// Wraps a coordinate in 1/128 texel to 256 >> (mode - 1) texels, to 0
+  /// for mode 6; mode 0 and 7 leave it.
+  @pragma('vm:prefer-inline')
+  static int _wrapIndirect(int v, int mode) {
+    if (mode == 0 || mode == 7) return v;
+    if (mode == 6) return 0;
+    return v & ((256 << 7 >> (mode - 1)) - 1);
   }
 
   void _konst(int sel, Int32List out) {
@@ -294,13 +444,14 @@ class GxTevUnit {
       regs[i] = init[i];
     }
     var r = 0, g = 0, b = 0, a = 0;
+    if (_indirect[GxIndirect.stages] != 0) _lookups();
+    _prevX = _prevY = 0;
     for (var s = 0; s < _stages; s++) {
       final o = s * GxStage.fields;
+      _coordinates(s, st[o + 21], st[o + 20]);
       // the texture input
       if (st[o + 22] != 0) {
-        final coord = st[o + 21];
-        sampler.sample(_textures, st[o + 20] * GxTex.fields, texS[coord],
-            texT[coord], lod[s]);
+        sampler.sample(_textures, st[o + 20] * GxTex.fields, _x, _y, lod[s]);
         final sw = st[o + 19] * 4;
         final t0 = sampler.r, t1 = sampler.g, t2 = sampler.b, t3 = sampler.a;
         if (s == _stages - 1) {
@@ -323,6 +474,9 @@ class GxTevUnit {
       final chan = st[o + 23];
       if (chan == 2) {
         _ras[0] = _ras[1] = _ras[2] = _ras[3] = 0;
+      } else if (chan >= 3) {
+        final v = chan == 3 ? _bump : _bump | _bump >> 5;
+        _ras[0] = _ras[1] = _ras[2] = _ras[3] = v;
       } else {
         final c = chan * 4, sw = st[o + 18] * 4;
         final r0 = ras[c], r1 = ras[c + 1], r2 = ras[c + 2], r3 = ras[c + 3];

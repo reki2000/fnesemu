@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../../util/state.dart';
+
 import 'sink.dart';
 import 'vertex.dart';
 
@@ -40,6 +42,17 @@ class GcXf {
     registerBits[0x0e] = registerBits[0x0f] = 0x0401;
     registerBits[0x10] = registerBits[0x11] = 0x0401;
     registerBits[0x12] = 1;
+    generation++;
+  }
+
+  void save(StateWriter s) {
+    s.ints(memoryBits);
+    s.ints(registerBits);
+  }
+
+  void load(StateReader s) {
+    s.intsInto(memoryBits);
+    s.intsInto(registerBits);
     generation++;
   }
 

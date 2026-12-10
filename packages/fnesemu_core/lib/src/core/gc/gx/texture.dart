@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../../util/state.dart';
+
 import 'sink.dart';
 
 /// The texture registers of the eight texture maps (BP 0x80..0xbb) and the
@@ -27,6 +29,21 @@ class GcTextureRegs {
     tlutMemory.fillRange(0, tlutMemory.length, 0);
     for (var i = 0; i < 8; i++) {
       mode0[i] = mode1[i] = image0[i] = image3[i] = tlut[i] = 0;
+    }
+    tlutGeneration++;
+  }
+
+  void save(StateWriter s) {
+    s.bytes(tlutMemory);
+    for (final list in [mode0, mode1, image0, image3, tlut]) {
+      s.ints(list);
+    }
+  }
+
+  void load(StateReader s) {
+    s.bytesInto(tlutMemory);
+    for (final list in [mode0, mode1, image0, image3, tlut]) {
+      s.intsInto(list);
     }
     tlutGeneration++;
   }
@@ -225,10 +242,20 @@ class GxSampler {
   /// The last mip level of a texture of [w] x [h] texels.
   static int lastLevel(int w, int h) => (w > h ? w : h).bitLength - 1;
 
-  /// Samples the texture of descriptor [o] of [d] at the normalized
-  /// coordinates [s], [t] with the [GxLodValue] [lod] into [r], [g], [b]
-  /// and [a].
-  void sample(Int32List d, int o, double s, double t, int lod) {
+  /// The normalized coordinate [s] in 1/128 texels of a texture [size]
+  /// texels wide, rounded down; 0 when it is beyond +-2^23 texels (NaN and
+  /// infinities included).
+  @pragma('vm:prefer-inline')
+  static int coordinate(double s, int size) {
+    final f = s * size * 128;
+    return f > -1073741824 && f < 1073741824 ? f.floor() : 0;
+  }
+
+  /// Samples the texture of descriptor [o] of [d] at ([x], [y]) in 1/128
+  /// texels of level 0 with the [GxLodValue] [lod] into [r], [g], [b] and
+  /// [a]. Level n takes the coordinates shifted right by n.
+  void sample(Int32List d, int o, int x, int y, int lod) {
+    final s = x, t = y;
     final filter = d[o + GxTex.filter];
     bool linear;
     var mip = 0;
@@ -258,15 +285,7 @@ class GxSampler {
     }
   }
 
-  /// The coordinate [v] in texels as a fixed point number in 1/128 with
-  /// the texel centers at 0, guarded against NaN and infinities.
-  @pragma('vm:prefer-inline')
-  static int _fixed(double v) {
-    final f = v * 128;
-    return f > -1073741824 && f < 1073741824 ? f.floor() - 64 : 0;
-  }
-
-  void _level(Int32List d, int o, int level, double s, double t, bool linear) {
+  void _level(Int32List d, int o, int level, int s, int t, bool linear) {
     final w0 = d[o + GxTex.width], h0 = d[o + GxTex.height];
     final format = d[o + GxTex.format];
     final last = lastLevel(w0, h0);
@@ -280,17 +299,14 @@ class GxSampler {
     }
     final ws = d[o + GxTex.wrapS], wt = d[o + GxTex.wrapT];
     final tb = d[o + GxTex.tlutAddress], tf = d[o + GxTex.tlutFormat];
-    final fs = s * w, ft = t * h;
+    final fs = s >> level, ft = t >> level;
     if (!linear) {
-      // guard the conversion against NaN and infinities
-      var u = fs > -1e9 && fs < 1e9 ? fs.floor() : 0;
-      var v = ft > -1e9 && ft < 1e9 ? ft.floor() : 0;
-      u = _wrap(u, w, ws);
-      v = _wrap(v, h, wt);
+      final u = _wrap(fs >> 7, w, ws), v = _wrap(ft >> 7, h, wt);
       texel(format, base, w, u, v, tb, tf);
       return;
     }
-    final x = _fixed(fs), y = _fixed(ft);
+    // the texel centers at 0
+    final x = fs - 64, y = ft - 64;
     final fx = x & 127, fy = y & 127;
     final u0 = _wrap(x >> 7, w, ws), u1 = _wrap((x >> 7) + 1, w, ws);
     final v0 = _wrap(y >> 7, h, wt), v1 = _wrap((y >> 7) + 1, h, wt);
