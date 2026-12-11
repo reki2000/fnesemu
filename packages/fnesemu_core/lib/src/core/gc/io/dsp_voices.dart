@@ -49,7 +49,10 @@ abstract class GcDspCommandWork {
 /// of the samples. The DSP writes back the first 0x100 bytes.
 ///
 /// An ADPCM frame starts with a byte whose low nibble selects the
-/// coefficient pair and whose high nibble is the scale. The 2-bit samples
+/// coefficient pair and whose high nibble is the scale. The prediction is
+/// truncated, not rounded: the decoding loop of the microcode adds no
+/// rounding constant, and with rounding the decoded sound drifts (its
+/// energy below 20 Hz rose from 5 % to 16 % in a gameplay recording). The 2-bit samples
 /// are placed two bits higher than the 4-bit ones before the same shift.
 ///
 /// Output buffers: the sends to 0x0d00 and 0x0d60 go to the first and the
@@ -193,7 +196,7 @@ class GcDspVoiceEngine implements GcDspCommandWork {
     final c1 = _read16(bus, c).toSigned(16),
         c2 = _read16(bus, c + 2).toSigned(16);
     final yn1 = v[0x67].toSigned(16), yn2 = v[0x66].toSigned(16);
-    final s = _clamp((nibble << shift) + ((c1 * yn1 + c2 * yn2 + 0x400) >> 11));
+    final s = _clamp((nibble << shift) + ((c1 * yn1 + c2 * yn2) >> 11));
     v[0x66] = v[0x67];
     v[0x67] = s & 0xffff;
     pos++;

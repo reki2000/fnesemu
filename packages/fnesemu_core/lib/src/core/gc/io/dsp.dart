@@ -252,7 +252,14 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
   final aram = Uint8List(aramSize);
 
   /// The programs by microcode CRC32.
-  final programs = <int, GcDspProgram Function()>{
+  /// The voice engine of the 0xafbd7e95 task. It is kept across the
+  /// program instances of the task, which a task switch recreates: the
+  /// task manager of the CPU side saves and restores the DSP memory around
+  /// a switch, so the setup of the task's command 0x81 stays. It is saved
+  /// with the program of the task (not while the loader runs).
+  final voiceEngine = GcDspVoiceEngine();
+
+  late final programs = <int, GcDspProgram Function()>{
     // An audio mixing task of 0x1ec0 bytes (init vector 0x10, resume
     // vector 0x30). It takes the address of a command list of xxxx bytes
     // after a 0xBABExxxx mail, runs it ([GcDspListMixer]) and yields with
@@ -287,7 +294,7 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
         passCommand: 0x82,
         resumeVector: 0x10,
         startMails: const [0xf3551111],
-        commandWork: GcDspVoiceEngine()),
+        commandWork: voiceEngine),
   };
 
   /// The mail the boot ROM sends after a reset (see [GcDspBootRom]).
@@ -324,6 +331,7 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
   }
 
   void reset() {
+    voiceEngine.fields = List.filled(6, 0);
     aram.fillRange(0, aram.length, 0);
     lastMicrocode = null;
     piInterrupts = 0;
