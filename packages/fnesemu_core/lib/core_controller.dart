@@ -163,9 +163,11 @@ class CoreController {
 
   bool _stopRequested = false;
 
-  // Default timer yield within the core's frame period.
+  // Default timer yield within the core's frame period. Zero still lets the
+  // event loop run once between frames, but a core behind real time does
+  // not lose time to the timer.
   static const frameYieldUs =
-      int.fromEnvironment('FRAME_YIELD_US', defaultValue: 2000);
+      int.fromEnvironment('FRAME_YIELD_US', defaultValue: 0);
 
   /// runs emulation continuously
   Future<void> run() {
