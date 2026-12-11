@@ -1,7 +1,8 @@
 // Replays GX command streams through the CPU renderer and the compute
 // renderer and compares the EFB colors and depths and the guest RAM. Needs a
 // compute GPU; FNESEMU_GPU_ADAPTER picks the adapter, and the tests skip
-// when there is none.
+// when there is none. They also skip on the WARP software adapter of the
+// Windows CI runners, whose driver crashes on the raster shader.
 @TestOn('vm')
 library;
 
@@ -230,7 +231,11 @@ class _Pair {
 void main() {
   final device = WgpuComputeSink.open(
       adapter: Platform.environment['FNESEMU_GPU_ADAPTER'] ?? '');
-  final skip = device == null ? 'no compute GPU' : null;
+  final skip = device == null
+      ? 'no compute GPU'
+      : device.name.contains('Microsoft Basic Render Driver')
+          ? 'the WARP driver crashes on the raster shader'
+          : null;
   late _Pair c;
 
   setUp(() {
