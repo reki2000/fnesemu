@@ -1,5 +1,5 @@
-// Converts a big-endian PowerPC ELF executable to a GameCube DOL file and
-// optionally wraps the DOL into a minimal GameCube disc image.
+// Converts a big-endian PowerPC ELF executable to a GC DOL file and
+// optionally wraps the DOL into a minimal GC disc image.
 //
 // usage: dart run tool/gc_make_dol.dart in.elf out.dol [--disc out.iso]
 //            [--code GFTE] [--name NAME]
@@ -43,7 +43,7 @@
 //           table, 16 bytes in all
 //
 // The image is padded with zeros to a multiple of 2048 bytes. Its layout
-// follows the GameCube documentation of YAGCD.
+// follows the GC documentation of YAGCD.
 import 'dart:io';
 import 'dart:typed_data';
 

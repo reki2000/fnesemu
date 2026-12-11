@@ -31,7 +31,7 @@ import 'jit/gekko_jit.dart';
 
 final _log = DebugLog('gc');
 
-/// The GameCube core: a Gekko CPU interpreter with a recompiler, the
+/// The GC core: a Gekko CPU interpreter with a recompiler, the
 /// Flipper hardware registers and a high level boot that loads the
 /// executable of the disc (or a DOL file) without the boot ROM.
 ///
@@ -161,7 +161,7 @@ class Gc extends Core {
   @override
   FutureOr<void> setCdromDrive(CdromDrive drive) async {
     final disc = await GcDisc.open(drive);
-    if (disc == null) throw ArgumentError('not a GameCube disc');
+    if (disc == null) throw ArgumentError('not a GC disc');
     final boot = _boot = await GcBoot.readDisc(disc);
     _disc = disc;
     _dol = null;

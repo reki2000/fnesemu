@@ -1,4 +1,4 @@
-/* Linker script of the GameCube test programs: one text segment at
+/* Linker script of the GC test programs: one text segment at
    0x80003100, the usual load address of a DOL, then one data segment. */
 ENTRY(_start)
 

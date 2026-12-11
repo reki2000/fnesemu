@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the GameCube test programs into DOL files and disc images next to
+# Builds the GC test programs into DOL files and disc images next to
 # the sources. Needs clang and ld.lld with the PowerPC target and the Dart
 # SDK; the produced files are kept in Git so the tests do not need clang.
 set -eu

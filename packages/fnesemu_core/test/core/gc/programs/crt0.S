@@ -1,4 +1,4 @@
-# Startup code of the GameCube test programs: sets the stack, clears the
+# Startup code of the GC test programs: sets the stack, clears the
 # BSS and calls main. Nothing else of the machine is set up; the loader is
 # expected to leave the CPU in the state the IPL leaves it in.
 

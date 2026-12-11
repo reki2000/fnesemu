@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import '../../../sram.dart';
 import '../../../util/state.dart';
 
-/// GameCube Memory Card attached to EXI channel 0 device 0 (Slot A).
+/// GC memory card attached to EXI channel 0 device 0 (Slot A).
 ///
 /// Defaults to Memory Card 59 (512 KiB = 0x80000 bytes, 64 sectors of 8 KiB,
 /// device ID 0x00000004) per YAGCD chapter 10.7.

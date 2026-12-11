@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import '../../cdrom.dart';
 import '../../util/iso9660.dart';
 
-/// A GameCube disc in the drive the app gives the core, read by byte
+/// A GC disc in the drive the app gives the core, read by byte
 /// offset. The image is a plain sequence of 2048-byte sectors (an ISO or a
 /// CHD of one), starting at the first data track.
 class GcDisc {
@@ -16,7 +16,7 @@ class GcDisc {
 
   GcDisc._(this.drive, this.baseLba, this._discId);
 
-  /// The disc in [drive], or null when it does not carry the GameCube
+  /// The disc in [drive], or null when it does not carry the GC
   /// magic at offset 0x1c of its header.
   static Future<GcDisc?> open(CdromDrive drive) async {
     final base = drive.firstDataLba;

@@ -21,7 +21,7 @@ class GcModule extends CoreModule {
   CoreSystem? identifyRom(String name, Uint8List body) =>
       system.extensions.contains(mediaExtension(name)) ? system : null;
 
-  /// A disc of this core has the GameCube magic in its header.
+  /// A disc of this core has the GC magic in its header.
   @override
   Future<CoreSystem?> identifyDisc(CdromDrive drive) async =>
       await GcDisc.open(drive) == null ? null : system;

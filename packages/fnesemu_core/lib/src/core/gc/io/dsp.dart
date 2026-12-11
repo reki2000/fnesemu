@@ -12,7 +12,7 @@ import 'pi.dart';
 // DSP, the control/status register, the ARAM and its DMA, and the audio
 // DMA that feeds the audio interface.
 //
-// Sources: YAGCD (Yet Another GameCube Documentation), chapter 5.6 "DSP
+// Sources: YAGCD, chapter 5.6 "DSP
 // interface" and 6.2.8, and the local register digest. YAGCD itself marks
 // several bits with "(?)". The DSP is not emulated as a processor: a
 // [GcDspProgram] stands in for whatever runs on it.
