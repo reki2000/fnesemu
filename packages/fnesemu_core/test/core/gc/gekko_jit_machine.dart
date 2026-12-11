@@ -4,6 +4,7 @@ import 'package:fnesemu_core/src/core/gc/bus.dart';
 import 'package:fnesemu_core/src/core/gc/cpu/gekko.dart';
 import 'package:fnesemu_core/src/core/gc/cpu/mmu.dart';
 import 'package:fnesemu_core/src/core/gc/jit/gekko_jit.dart';
+import 'package:test/test.dart';
 
 /// The address of the test programs, in the cached segment.
 const codeBase = 0x80003000;
@@ -46,10 +47,13 @@ class GekkoMachine {
   }
 
   /// A CPU with the reference IR executor (native false) or the compiled
-  /// backend of the host, or null when the host has none.
+  /// backend of the host, or null when the host has none. The runtime is
+  /// disposed after the test that creates it, as its memory is native.
   static GekkoMachine? compiled({bool native = true}) {
     final jit = GekkoJit.create(native: native, compileThreshold: 1);
-    return jit == null ? null : GekkoMachine(jit: jit);
+    if (jit == null) return null;
+    addTearDown(jit.dispose);
+    return GekkoMachine(jit: jit);
   }
 
   void reset() {

@@ -17,7 +17,12 @@ void main() {
           () {
         final dol =
             File('test/core/gc/programs/$program.dol').readAsBytesSync();
-        Gc boot() => Gc(jit: jit)..setRom(dol);
+        Gc boot() {
+          final core = Gc(jit: jit)..setRom(dol);
+          addTearDown(core.dispose);
+          return core;
+        }
+
         void frames(Gc core, int n) {
           for (var i = 0; i < n; i++) {
             core.runFrame(core.scanlinesInFrame);
@@ -37,10 +42,8 @@ void main() {
         // a state of another executable does not load
         final other = Gc(jit: jit)
           ..setRom(File('test/core/gc/programs/fputest.dol').readAsBytesSync());
+        addTearDown(other.dispose);
         expect(() => other.loadState(saved), throwsA(isA<StateMismatch>()));
-        for (final core in [a, b, other]) {
-          core.dispose();
-        }
       });
     }
   }

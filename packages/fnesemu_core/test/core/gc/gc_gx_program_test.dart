@@ -49,6 +49,7 @@ void main() {
   setUpAll(() {
     core = Gc()
       ..setRom(File('test/core/gc/programs/gxtest.dol').readAsBytesSync());
+    addTearDown(core.dispose);
     core.runFrame(core.scanlinesInFrame * 6);
   });
 

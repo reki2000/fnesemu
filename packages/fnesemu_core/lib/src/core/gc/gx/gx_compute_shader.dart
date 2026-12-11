@@ -318,15 +318,22 @@ fn sample(st: u32, map: u32, s: i32, t: i32, lod: u32) -> vec4u {
 
 // ---- the TEV (GxTevUnit) ----
 
-var<private> regs: array<i32, 16>;
+// the registers PREV, REG0, REG1 and REG2, (r, g, b, a) each
+var<private> reg0: vec4i;
+var<private> reg1: vec4i;
+var<private> reg2: vec4i;
+var<private> reg3: vec4i;
 var<private> tx: vec4i;
 var<private> rs: vec4i;
 var<private> kc: vec4i;
 var<private> ka: i32;
 var<private> ras0: vec4i;
 var<private> ras1: vec4i;
-var<private> tex_s: array<f32, 8>;
-var<private> tex_t: array<f32, 8>;
+// the texture coordinates 0-3 and 4-7, s and t
+var<private> tex_s0: vec4f;
+var<private> tex_s1: vec4f;
+var<private> tex_t0: vec4f;
+var<private> tex_t1: vec4f;
 var<private> cur_prim: u32;
 var<private> z_texel: u32;
 // the indirect lookups (S, T, U), the coordinate of the stage before and
@@ -337,6 +344,75 @@ var<private> ind_u: vec4i;
 var<private> prev_x: i32;
 var<private> prev_y: i32;
 var<private> bump: i32;
+
+// Writes to the private vectors above take a constant component in a
+// switch: FXC (D3D12) cannot write private data at a variable index and
+// unrolls the loop around such a write, which fails for the large loops
+// here. Reads at a variable index are allowed.
+
+fn set_reg(i: u32, v: i32) {
+  switch (i) {
+    case 0u: { reg0.x = v; }
+    case 1u: { reg0.y = v; }
+    case 2u: { reg0.z = v; }
+    case 3u: { reg0.w = v; }
+    case 4u: { reg1.x = v; }
+    case 5u: { reg1.y = v; }
+    case 6u: { reg1.z = v; }
+    case 7u: { reg1.w = v; }
+    case 8u: { reg2.x = v; }
+    case 9u: { reg2.y = v; }
+    case 10u: { reg2.z = v; }
+    case 11u: { reg2.w = v; }
+    case 12u: { reg3.x = v; }
+    case 13u: { reg3.y = v; }
+    case 14u: { reg3.z = v; }
+    default: { reg3.w = v; }
+  }
+}
+
+fn set_tex(k: u32, s: f32, t: f32) {
+  switch (k) {
+    case 0u: { tex_s0.x = s; tex_t0.x = t; }
+    case 1u: { tex_s0.y = s; tex_t0.y = t; }
+    case 2u: { tex_s0.z = s; tex_t0.z = t; }
+    case 3u: { tex_s0.w = s; tex_t0.w = t; }
+    case 4u: { tex_s1.x = s; tex_t1.x = t; }
+    case 5u: { tex_s1.y = s; tex_t1.y = t; }
+    case 6u: { tex_s1.z = s; tex_t1.z = t; }
+    default: { tex_s1.w = s; tex_t1.w = t; }
+  }
+}
+
+fn tex_s(k: u32) -> f32 {
+  return select(tex_s1[k & 3u], tex_s0[k & 3u], k < 4u);
+}
+
+fn tex_t(k: u32) -> f32 {
+  return select(tex_t1[k & 3u], tex_t0[k & 3u], k < 4u);
+}
+
+fn set_ras(k: u32, v: i32) {
+  switch (k) {
+    case 0u: { ras0.x = v; }
+    case 1u: { ras0.y = v; }
+    case 2u: { ras0.z = v; }
+    case 3u: { ras0.w = v; }
+    case 4u: { ras1.x = v; }
+    case 5u: { ras1.y = v; }
+    case 6u: { ras1.z = v; }
+    default: { ras1.w = v; }
+  }
+}
+
+fn set_ind(j: u32, c: vec4i) {
+  switch (j) {
+    case 0u: { ind_s.x = c.w; ind_t.x = c.z; ind_u.x = c.y; }
+    case 1u: { ind_s.y = c.w; ind_t.y = c.z; ind_u.y = c.y; }
+    case 2u: { ind_s.z = c.w; ind_t.z = c.z; ind_u.z = c.y; }
+    default: { ind_s.w = c.w; ind_t.w = c.z; ind_u.w = c.y; }
+  }
+}
 
 fn lookups(st: u32) {
   let n = data[st + S_IND + 28u];
@@ -350,13 +426,10 @@ fn lookups(st: u32) {
     var x = 0;
     var y = 0;
     if (coord < coords) {
-      x = coordinate(tex_s[coord], data[d + 1u]) >> (ss & 15u);
-      y = coordinate(tex_t[coord], data[d + 2u]) >> ((ss >> 4u) & 15u);
+      x = coordinate(tex_s(coord), data[d + 1u]) >> (ss & 15u);
+      y = coordinate(tex_t(coord), data[d + 2u]) >> ((ss >> 4u) & 15u);
     }
-    let c = vec4i(sample(st, map, x, y, 0x8000u));
-    ind_s[j] = c.w;
-    ind_t[j] = c.z;
-    ind_u[j] = c.y;
+    set_ind(j, vec4i(sample(st, map, x, y, 0x8000u)));
   }
 }
 
@@ -376,8 +449,8 @@ fn coordinates(st: u32, s: u32, coord: u32, map: u32) -> vec2i {
   var x = 0;
   var y = 0;
   if (coord < data[st + S_TEXCOORDS]) {
-    x = coordinate(tex_s[coord], data[d + 1u]);
-    y = coordinate(tex_t[coord], data[d + 2u]);
+    x = coordinate(tex_s(coord), data[d + 1u]);
+    y = coordinate(tex_t(coord), data[d + 2u]);
   }
   let cmd = data[st + S_IND + s];
   bump = 0;
@@ -432,8 +505,8 @@ fn coordinates(st: u32, s: u32, coord: u32, map: u32) -> vec2i {
         ox = ox << u32(sh);
         oy = oy << u32(sh);
       } else {
-        ox = ox >> u32(-sh);
-        oy = oy >> u32(-sh);
+        ox = ox >> u32(0 - sh);
+        oy = oy >> u32(0 - sh);
       }
     }
     x = wrap_indirect(x, (cmd >> 13u) & 7u) + ox;
@@ -498,14 +571,14 @@ fn konst_alpha(st: u32, sel: u32) -> i32 {
 
 fn color_in(sel: u32, ch: u32) -> i32 {
   switch (sel) {
-    case 0u: { return regs[ch]; }
-    case 1u: { return regs[3]; }
-    case 2u: { return regs[4u + ch]; }
-    case 3u: { return regs[7]; }
-    case 4u: { return regs[8u + ch]; }
-    case 5u: { return regs[11]; }
-    case 6u: { return regs[12u + ch]; }
-    case 7u: { return regs[15]; }
+    case 0u: { return reg0[ch]; }
+    case 1u: { return reg0.w; }
+    case 2u: { return reg1[ch]; }
+    case 3u: { return reg1.w; }
+    case 4u: { return reg2[ch]; }
+    case 5u: { return reg2.w; }
+    case 6u: { return reg3[ch]; }
+    case 7u: { return reg3.w; }
     case 8u: { return tx[ch]; }
     case 9u: { return tx[3]; }
     case 10u: { return rs[ch]; }
@@ -519,10 +592,10 @@ fn color_in(sel: u32, ch: u32) -> i32 {
 
 fn alpha_in(sel: u32) -> i32 {
   switch (sel) {
-    case 0u: { return regs[3]; }
-    case 1u: { return regs[7]; }
-    case 2u: { return regs[11]; }
-    case 3u: { return regs[15]; }
+    case 0u: { return reg0.w; }
+    case 1u: { return reg1.w; }
+    case 2u: { return reg2.w; }
+    case 3u: { return reg3.w; }
     case 4u: { return tx[3]; }
     case 5u: { return rs[3]; }
     case 6u: { return ka; }
@@ -591,7 +664,7 @@ fn swapped(st: u32, table: u32, c: vec4i) -> vec4i {
 
 fn tev_run(st: u32) -> vec4i {
   for (var i = 0u; i < 16u; i++) {
-    regs[i] = si(data[st + S_REGS + i]);
+    set_reg(i, si(data[st + S_REGS + i]));
   }
   var r = 0;
   var g = 0;
@@ -681,10 +754,10 @@ fn tev_run(st: u32) -> vec4i {
 
     let cdest = data[o + 8u] * 4u;
     let adest = data[o + 17u] * 4u + 3u;
-    regs[cdest] = r;
-    regs[cdest + 1u] = g;
-    regs[cdest + 2u] = b;
-    regs[adest] = a;
+    set_reg(cdest, r);
+    set_reg(cdest + 1u, g);
+    set_reg(cdest + 2u, b);
+    set_reg(adest, a);
   }
   return clamp(vec4i(r, g, b, a), vec4i(0), vec4i(255));
 }
@@ -882,7 +955,7 @@ fn fog_scale(q: u32, shift: i32) -> u32 {
     if (shift < 31) { v = q >> u32(shift); }
     return min(v, ZE_MAX);
   }
-  let up = u32(-shift);
+  let up = u32(0 - shift);
   if (up >= 20u || q > (ZE_MAX >> up)) { return ZE_MAX; }
   return q << up;
 }
@@ -963,9 +1036,9 @@ fn draw(p: u32, x: u32, y: u32) {
         let f = (f32(si(cf.y)) + f32(cf.x) * 2.3283064e-10) * w;
         if (f > 0.0) { v = select(255, i32(floor(f + 0.5)), f < 255.0); }
       }
-      if (k < 4u) { ras0[k] = v; } else { ras1[k - 4u] = v; }
+      set_ras(k, v);
     } else {
-      if (k < 4u) { ras0[k] = 0; } else { ras1[k - 4u] = 0; }
+      set_ras(k, 0);
     }
   }
   let coords = data[st + S_TEXCOORDS];
@@ -978,11 +1051,9 @@ fn draw(p: u32, x: u32, y: u32) {
       let q = plane(o + 6u, fx, fy);
       var iq = 0.0;
       if (q != 0.0) { iq = 1.0 / q; }
-      tex_s[k] = s * iq;
-      tex_t[k] = tt * iq;
+      set_tex(k, s * iq, tt * iq);
     } else {
-      tex_s[k] = 0.0;
-      tex_t[k] = 0.0;
+      set_tex(k, 0.0, 0.0);
     }
   }
 

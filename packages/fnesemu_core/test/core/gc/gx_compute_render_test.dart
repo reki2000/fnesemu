@@ -234,10 +234,10 @@ void main() {
   late _Pair c;
 
   setUp(() {
-    if (device != null) c = _Pair(device);
-  });
-  tearDown(() {
-    if (device != null) c.dispose();
+    if (device == null) return;
+    // a program that the device cannot build fails the test here alone
+    c = _Pair(device);
+    addTearDown(c.dispose);
   });
 
   group('compute GX', skip: skip, () {

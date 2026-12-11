@@ -44,6 +44,7 @@ void main() {
 
   test('a DOL boots and shows its framebuffer', () {
     final core = Gc()..setRom(File('$dir/colorbars.dol').readAsBytesSync());
+    addTearDown(core.dispose);
     core.runFrame(core.scanlinesInFrame * 4);
     expect(core.cpu.stopReason, isNull);
     _expectBars(core);
@@ -53,6 +54,7 @@ void main() {
     final drive = SimpleCdromDrive();
     await drive.insert(localDisc('$dir/colorbars.iso'));
     final core = Gc();
+    addTearDown(core.dispose);
     await core.setCdromDrive(drive);
     core.runFrame(core.scanlinesInFrame * 4);
     expect(core.cpu.stopReason, isNull);

@@ -16,6 +16,7 @@ void main() {
     final drive = SimpleCdromDrive();
     await drive.insert(localDisc('$dir/irqtest.iso'));
     final core = Gc();
+    addTearDown(core.dispose);
     await core.setCdromDrive(drive);
 
     // Run 20 fields (~10 frames) so VI DI0, decrementer, and DI DMA all fire.

@@ -550,7 +550,6 @@ void main() {
       return;
     }
     _compare(reference, compiled, 600, seed: 6, pipeSites: true);
-    compiled.jit!.dispose();
   });
 
   test('native code matches the interpreter', () {
@@ -561,7 +560,6 @@ void main() {
     }
     _compare(reference, compiled, 600, seed: 2);
     expect(compiled.jit!.compiledClocks, greaterThan(0));
-    compiled.jit!.dispose();
   });
 
   test('reference IR matches the interpreter in floating point', () {
@@ -581,6 +579,5 @@ void main() {
         _compareFloat(reference, compiled, 1000, seed: 4);
     // most of the instructions run compiled
     expect(compiledClocks, greaterThan(clocks ~/ 2));
-    compiled.jit!.dispose();
   });
 }

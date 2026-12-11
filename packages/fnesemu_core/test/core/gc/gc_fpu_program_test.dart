@@ -124,6 +124,7 @@ void main() {
   test('fputest DOL matches PowerPC PEM and 750CL expected results', () {
     final core = Gc()
       ..setRom(File('test/core/gc/programs/fputest.dol').readAsBytesSync());
+    addTearDown(core.dispose);
     core.runFrame(core.scanlinesInFrame * 2);
     expect(core.cpu.stopReason, isNull);
 

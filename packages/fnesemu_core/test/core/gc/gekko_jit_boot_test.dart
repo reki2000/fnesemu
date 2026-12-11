@@ -46,6 +46,7 @@ void main() {
 
   test('a DOL boots with compiled code', () {
     final core = Gc(jit: true);
+    addTearDown(core.dispose);
     if (!core.jitEnabled) {
       markTestSkipped('no compiled backend on this host');
       return;
@@ -55,11 +56,11 @@ void main() {
     expect(core.cpu.stopReason, isNull);
     _expectBars(core);
     expect(core.jitClocks, greaterThan(0));
-    core.dispose();
   });
 
   test('a disc boots with compiled code', () async {
     final core = Gc(jit: true);
+    addTearDown(core.dispose);
     if (!core.jitEnabled) {
       markTestSkipped('no compiled backend on this host');
       return;
@@ -71,6 +72,5 @@ void main() {
     expect(core.cpu.stopReason, isNull);
     _expectBars(core);
     expect(core.jitClocks, greaterThan(0));
-    core.dispose();
   });
 }
