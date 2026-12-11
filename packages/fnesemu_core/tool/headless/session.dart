@@ -7,6 +7,7 @@ import 'package:fnesemu_core/core_factory.dart';
 import 'package:fnesemu_core/src/core.dart';
 import 'package:fnesemu_core/src/core/dc/dc.dart';
 import 'package:fnesemu_core/src/core/gba/gba.dart';
+import 'package:fnesemu_core/src/core/gc/gc.dart';
 import 'package:fnesemu_core/src/core/md/md.dart';
 import 'package:fnesemu_core/src/core/n64/n64.dart';
 import 'package:fnesemu_core/src/core/ps/ps.dart';
@@ -62,7 +63,7 @@ const mediaAliases = {
 const mediaUsage = """
   <core> <rom|bios> [disc]   the core (nes fds pce md mdcd 32x ps ps2 ss snes gb gba n64
                              sms mk3 smstms gg ws wsc dc psp) and its media;
-                             psp takes an executable, or a disc image alone
+                             psp and gc take an executable, or a disc image alone
   -i, --input SEQ    the button presses, in the syntax of lib/src/input_sequence.dart
   -b, --bios FILE    gba / fds: BIOS; dc: flash image (positional media is boot ROM)
   -3, --boot A,B,C   32x: the boot roms (main 256B, master 2048B, slave 1024B)
@@ -79,12 +80,12 @@ const mediaUsage = """
                      (a diagnostic boot from a bios state saved without a disc;
                      the drive format defaults to 80; resume later states
                      without this option)
-  --jit on|off      select native compilation for ps, n64, ss, 32x, dc or psp
+  --jit on|off      select native compilation for ps, n64, ss, 32x, dc, psp or gc
   -r, --frame-runner run whole frames inside the core instead of exec()
   --media-decoder    decodes the movies and music of the media with
                      mp_media_decoder (psp)
   --gpu              runs the video chips on the compute GPU as the app does
-                     (ps2, dc, psp, n64); FNESEMU_GPU_ADAPTER picks the adapter""";
+                     (ps2, dc, psp, n64, gc); FNESEMU_GPU_ADAPTER picks the adapter""";
 
 /// the core name and the media files of the positional arguments
 (String, List<String>) coreAndFiles(Options o) {
@@ -227,6 +228,7 @@ class Session {
                 jitFpu: o["--jit-cop1"] == "helpers"),
             "ss" => Ss(jit: enabled, sliceClocks: slice),
             "psp" => Psp(jit: enabled),
+            "gc" => Gc(jit: enabled),
             "32x" => Md(
                 expansionBoot: true,
                 sh2Jit: enabled,
@@ -235,7 +237,8 @@ class Session {
                 bootBringUp: const bool.fromEnvironment('DC_BOOT_BRINGUP',
                     defaultValue: true),
                 jit: enabled),
-            _ => throw UsageError("--jit supports ps, n64, ss, 32x, dc and psp"),
+            _ => throw UsageError(
+                "--jit supports ps, n64, ss, 32x, dc, psp and gc"),
           };
     if (profileCpu && mode == 'off') core.jitSuspended = true;
     if (core is Dc) {
@@ -269,8 +272,9 @@ class Session {
       (core as Md)
           .setExpansionBootRoms(main: roms[0], master: roms[1], slave: roms[2]);
     }
-    // psp boots the boot file of a disc given alone, without an executable
-    final discOnly = core is Psp &&
+    // psp and gc boot the boot file of a disc given alone, without an
+    // executable
+    final discOnly = (core is Psp || core is Gc) &&
         files.length == 1 &&
         DiscFileKind.of(files[0]) == DiscFileKind.image;
     final discFile = discOnly ? files[0] : files.length > 1 ? files[1] : null;
@@ -362,9 +366,22 @@ class Session {
     return true;
   }
 
-  /// runs the core to the end of the next frame; false when the core stopped
+  /// the scanlines of the frame that the core has not run: it stopped to
+  /// wait for [Core.computeWait]
+  int _linesLeft = 0;
+
+  /// true when [execFrame] stopped before the end of the frame
+  bool get frameLeft => _linesLeft > 0;
+
+  /// runs the core to the end of the next frame, or of the frame it stopped
+  /// in ([frameLeft]); false when the core stopped
   bool execFrame() {
-    if (frameRunner) return !core.runFrame(core.scanlinesInFrame).stopped;
+    if (frameRunner) {
+      final r = core.runFrame(
+          _linesLeft > 0 ? _linesLeft : core.scanlinesInFrame);
+      _linesLeft = r.linesLeft;
+      return !r.stopped;
+    }
     while (true) {
       final r = core.exec(false);
       if (r.stopped) return false;
@@ -400,9 +417,19 @@ class Session {
     });
   }
 
+  /// awaits what the core stopped for and runs the rest of the frame, as
+  /// the app does; false when the core stopped
+  Future<bool> finishFrame() async {
+    while (_linesLeft > 0) {
+      await core.computeWait();
+      if (!execFrame()) return false;
+    }
+    return true;
+  }
+
   /// runs the next frame; false when the core stopped
   Future<bool> stepFrame() async {
-    if (!execFrame()) return false;
+    if (!execFrame() || !await finishFrame()) return false;
     await endFrame();
     return true;
   }

@@ -215,7 +215,14 @@ Future<void> bench(List<String> args) async {
       final timed = s.frame >= warmup;
       if (timed) timer.start();
       final start = metrics == null ? 0 : timer.elapsedMicroseconds;
-      final running = metrics == null ? s.execFrame() : metrics.run(s.execFrame);
+      var running = metrics == null ? s.execFrame() : metrics.run(s.execFrame);
+      while (running && s.frameLeft) {
+        // the wait for the disc or the GPU is not timed
+        timer.stop();
+        await core.computeWait();
+        if (timed) timer.start();
+        running = metrics == null ? s.execFrame() : metrics.run(s.execFrame);
+      }
       // Warmup frames convert the image only when it is hashed or saved;
       // the conversion does not change the emulated state.
       final save = outDir != null && (s.frame + 1) % every == 0;
