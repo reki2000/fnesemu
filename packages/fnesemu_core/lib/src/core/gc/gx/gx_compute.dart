@@ -251,9 +251,10 @@ class GxComputeSink implements GxRasterSink {
     }
     _dataLength = list;
     final k = _dispatchCount++;
+    // four workgroups of 8x8 threads per tile (at most 4800)
     _dispatches
       ..[k * 4] = _raster
-      ..[k * 4 + 1] = n
+      ..[k * 4 + 1] = n * 4
       ..[k * 4 + 2] = 1
       ..[k * 4 + 3] = 1;
     _params
@@ -582,8 +583,8 @@ class GxComputeSink implements GxRasterSink {
     final k = _dispatchCount++;
     _dispatches
       ..[k * 4] = _clear
-      ..[k * 4 + 1] = (w + 15) >> 4
-      ..[k * 4 + 2] = (h + 15) >> 4
+      ..[k * 4 + 1] = (w + 7) >> 3
+      ..[k * 4 + 2] = (h + 7) >> 3
       ..[k * 4 + 3] = 1;
     final o = k * _paramWords;
     _params

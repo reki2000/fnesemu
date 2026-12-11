@@ -1080,14 +1080,17 @@ fn draw(p: u32, x: u32, y: u32) {
 
 // P.a: tile count, tile table word offset
 // The tile table holds tile x, tile y, list offset and count per tile.
-@compute @workgroup_size(16, 16)
+// Four workgroups of 8x8 threads cover a tile: workgroups of 64 threads
+// keep the state that a software adapter holds per group small.
+@compute @workgroup_size(8, 8)
 fn raster(@builtin(workgroup_id) wg: vec3u,
     @builtin(local_invocation_id) lid: vec3u) {
   let index = wg.x + wg.y * 65535u;
-  if (index >= P.a.x) { return; }
-  let tile = P.a.y + index * 4u;
-  let x = data[tile] * 16u + lid.x;
-  let y = data[tile + 1u] * 16u + lid.y;
+  let quarter = index & 3u;
+  if ((index >> 2u) >= P.a.x) { return; }
+  let tile = P.a.y + (index >> 2u) * 4u;
+  let x = data[tile] * 16u + (quarter & 1u) * 8u + lid.x;
+  let y = data[tile + 1u] * 16u + (quarter >> 1u) * 8u + lid.y;
   if (x >= EFB_W || y >= EFB_H) { return; }
   let list = data[tile + 2u];
   let count = data[tile + 3u];
@@ -1288,7 +1291,7 @@ fn copy_tex(@builtin(global_invocation_id) gid: vec3u,
 
 // P.a: x, y, width, height (clamped to the EFB)
 // P.b: color, depth
-@compute @workgroup_size(16, 16)
+@compute @workgroup_size(8, 8)
 fn clear(@builtin(global_invocation_id) gid: vec3u) {
   if (gid.x >= P.a.z || gid.y >= P.a.w) { return; }
   let i = (P.a.y + gid.y) * EFB_W + P.a.x + gid.x;
