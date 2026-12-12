@@ -91,12 +91,6 @@ submodule reference here. Restore the recorded revisions with
 See [ARCHITECTURE.md](ARCHITECTURE.md) for package responsibilities and
 dependency rules.
 
-### Recompiler
-
-On native hosts, some CPUs use `packages/mp_jit_recompiler` by default, translating guest code to x86-64 on Linux, Android and Windows x64 hosts, or to ARM64 on macOS, Linux, Windows and Android ARM64 hosts. On the Web, the same cores translate guest code to WebAssembly by default, both with `flutter build web --wasm` and when the app is compiled to JavaScript (`defaultCoreJit` in `packages/fnesemu_core/lib/src/util/jit_adapter.dart`). Build or run with `--dart-define=USE_JIT=false` to use the interpreters of every core. Build or run with `--dart-define=JIT=false` (or `SH2_JIT_32X=false`, `GBA_JIT=false`, `DC_JIT=false`, `VU_JIT=false`) to use the interpreter explicitly. Unsupported hosts, browser policies that prohibit compiling Wasm, and `PS_TRACE=true` builds keep the interpreter automatically. See `packages/mp_jit_recompiler/README.md` and `packages/mp_compute/README.md` for backend and build details.
-
-Device accesses and writes to translated RAM pages return to the interpreter before the instruction executes, preserving device clocks, interrupts and self-modifying code. Ordinary RAM accesses remain native. A debugger step that stops at a branch delay slot completes that slot before entering compiled code.
-
 ### Adding or removing a core
 
 After changing core modules, regenerate the registration list:
