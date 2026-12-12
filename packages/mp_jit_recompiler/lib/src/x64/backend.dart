@@ -907,6 +907,32 @@ abstract final class X64Backend {
       if (windowed) a.bind(done);
     }
 
+    // Like translatedLookup, for a compile-time constant guest address: the
+    // direct-window decision, translation slot address, expected key and page
+    // offset are folded into immediates.
+    Mem constTranslatedLookup(
+        IrInst inst, int address, int table, Label miss) {
+      final id = inst.translationTable;
+      final t = env.translationTable(id);
+      final u = address.toUnsigned(32);
+      final pageMask = (1 << env.pageShift) - 1;
+      if (t.isDirect(u)) {
+        final mapped = u & env.addrMask;
+        a.movRM64(R.rdx, Mem(table, disp: 8 * (mapped >>> env.pageShift)));
+        a.testRR64(R.rdx, R.rdx);
+        a.jcc(Cc.e, miss);
+        return Mem(R.rdx, disp: mapped & pageMask);
+      }
+      final slot = t.slotOf(u, env.pageShift, inst.translationKey);
+      final expected = (u & ~pageMask & 0xffffffff) | inst.translationKey;
+      a.movRI64(R.rdx, env.translationAddress(id) + slot * 16);
+      a.movRI(R.rcx, expected);
+      a.aluRM(Alu.cmp, R.rcx, Mem(R.rdx));
+      a.jcc(Cc.ne, miss);
+      a.movRM64(R.rdx, Mem(R.rdx, disp: 8));
+      return Mem(R.rdx, disp: u & pageMask);
+    }
+
     Label sideExit(IrExit e, {bool fault = false, void Function()? prepare}) {
       final homes = exitHomes(e);
       return stub(() {
@@ -1875,13 +1901,15 @@ abstract final class X64Backend {
                 });
           load(R.rax, inst.a);
           final Mem m;
-          final address = wide(inst.a) || inst.translation >= 0
-              ? null
-              : constant(inst.a);
+          final address = wide(inst.a) ? null : constant(inst.a);
           if (inst.translation >= 0) {
-            translatedLookup(inst, R.r12, slow);
-            a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
-            m = Mem(R.rdx, index: R.rcx);
+            if (address != null) {
+              m = constTranslatedLookup(inst, address, R.r12, slow);
+            } else {
+              translatedLookup(inst, R.r12, slow);
+              a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
+              m = Mem(R.rdx, index: R.rcx);
+            }
           } else if (address != null) {
             // The page and the offset are known when the code is generated.
             final mapped = address.toUnsigned(32) & env.addrMask;
@@ -1923,13 +1951,15 @@ abstract final class X64Backend {
                 });
           load(R.rax, inst.a);
           final Mem m;
-          final address = wide(inst.a) || inst.translation >= 0
-              ? null
-              : constant(inst.a);
+          final address = wide(inst.a) ? null : constant(inst.a);
           if (inst.translation >= 0) {
-            translatedLookup(inst, R.r13, slow);
-            a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
-            m = Mem(R.rdx, index: R.rcx);
+            if (address != null) {
+              m = constTranslatedLookup(inst, address, R.r13, slow);
+            } else {
+              translatedLookup(inst, R.r13, slow);
+              a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
+              m = Mem(R.rdx, index: R.rcx);
+            }
           } else if (address != null) {
             final mapped = address.toUnsigned(32) & env.addrMask;
             a.movRM64(R.rdx,
