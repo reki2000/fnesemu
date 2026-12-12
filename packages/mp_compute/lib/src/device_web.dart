@@ -15,6 +15,30 @@ import 'types.dart';
 @JS('navigator.gpu')
 external JSObject? get _gpu;
 
+@JS('Function')
+external JSFunction _jsFunction(JSString args, JSString body);
+
+// Encodes all dispatches of one run() into a compute pass in a single JS call,
+// reusing one Uint32Array(1) for dynamic uniform offsets to avoid per-dispatch
+// Dart-to-JS crossings and array allocations.
+final JSFunction _encodePassFn = _jsFunction(
+  'enc,pipes,group,dispatches,count,stride,hasParams,dyn'.toJS,
+  'const pass=enc.beginComputePass();'
+  'if(!hasParams)pass.setBindGroup(0,group);'
+  'let last=-1;'
+  'for(let k=0;k<count;k++){'
+  'const i=k<<2;'
+  'const e=dispatches[i],x=dispatches[i+1],y=dispatches[i+2],z=dispatches[i+3];'
+  'if(e>=pipes.length||x===0||y===0||z===0)continue;'
+  'if(e!==last){pass.setPipeline(pipes[e]);last=e;}'
+  'if(hasParams){dyn[0]=k*stride;pass.setBindGroup(0,group,dyn,0,1);}'
+  'pass.dispatchWorkgroups(x,y,z);'
+  '}'
+  'pass.end();'.toJS,
+);
+
+final JSUint32Array _dynOffset = Uint32List(1).toJS;
+
 // GPUBufferUsage, GPUShaderStage and GPUMapMode
 const _mapRead = 1, _copySource = 4, _copyDestination = 8;
 const _uniform = 64, _storage = 128, _compute = 4, _read = 1;
@@ -321,21 +345,24 @@ class ComputeProgram {
     this._buffers,
     this._params,
     this._group,
-    this._pipes,
+    List<JSObject> pipes,
     this._entries,
     this._startup,
     this.paramStride,
-  );
+  ) : _jsPipes = pipes.toJS;
 
   final ComputeDevice device;
   final List<JSObject> _buffers;
   final int _params;
   final JSObject _group;
-  final List<JSObject> _pipes;
+  final JSArray<JSObject> _jsPipes;
   final int paramStride;
   final List<String> _entries;
   final Map<String, int> _startup;
   bool _firstRun = true;
+  JSObject? _pendingEncoder;
+  bool _flushScheduled = false;
+  Stopwatch? _pendingFirstTimer;
 
   /// the ranges of the last prefetch of each binding
   final _fetches = <int, _Fetch>{};
@@ -353,6 +380,32 @@ class ComputeProgram {
     if (_error case final error?) throw ComputeException(error);
   }
 
+  void _submitEncoder(JSObject enc) {
+    final first = _pendingFirstTimer;
+    _pendingFirstTimer = null;
+    _queue.call('submit', [
+      [enc.call<JSObject>('finish')].toJS,
+    ]);
+    if (device.metricsEnabled) {
+      device.metrics.add('submits');
+      if (first != null) {
+        final startup = _startup;
+        _queue.call<JSPromise<JSAny?>>('onSubmittedWorkDone').toDart.then(
+          (_) => startup['firstDispatchUs'] = first.elapsedMicroseconds,
+          onError: (Object _) => 0,
+        );
+      }
+    }
+  }
+
+  void _flushEncoder() {
+    _flushScheduled = false;
+    final enc = _pendingEncoder;
+    if (enc == null) return;
+    _pendingEncoder = null;
+    _submitEncoder(enc);
+  }
+
   /// Writes [words] from [start] to [end] at [byteOffset] of [binding], in
   /// queue order before the next run.
   void write(
@@ -365,6 +418,7 @@ class ComputeProgram {
     _check();
     final data = Uint32List.sublistView(words, start, end ?? words.length);
     if (data.isEmpty) return;
+    if (_pendingEncoder != null) _flushEncoder();
     if (device.metricsEnabled) device.metrics.transfer('upload', binding, data.lengthInBytes);
     _queue.call('writeBuffer', [_buffers[binding], byteOffset.toJS, data.toJS]);
   }
@@ -384,42 +438,32 @@ class ComputeProgram {
       final words = count * paramStride ~/ 4;
       write(_params, 0, params, 0, words < params.length ? words : null);
     }
-    final commands = device._device.call<JSObject>('createCommandEncoder');
-    final pass = commands.call<JSObject>('beginComputePass');
-    var last = -1;
-    for (var k = 0; k < count; k++) {
-      final entry = dispatches[k * 4];
-      final x = dispatches[k * 4 + 1],
-          y = dispatches[k * 4 + 2],
-          z = dispatches[k * 4 + 3];
-      if (entry >= _pipes.length || x == 0 || y == 0 || z == 0) continue;
-      if (entry != last) {
-        pass.call('setPipeline', [_pipes[entry]]);
-        last = entry;
-      }
-      pass.call('setBindGroup', [
-        0.toJS,
+    final enc = _pendingEncoder ??=
+        device._device.call<JSObject>('createCommandEncoder');
+    if (count > 0) {
+      final view = count * 4 == dispatches.length
+          ? dispatches
+          : Uint32List.sublistView(dispatches, 0, count * 4);
+      _encodePassFn.callMethodVarArgs<JSAny?>('call'.toJS, [
+        null,
+        enc,
+        _jsPipes,
         _group,
-        if (_params >= 0) [(k * paramStride).toJS].toJS,
+        view.toJS,
+        count.toJS,
+        paramStride.toJS,
+        (_params >= 0).toJS,
+        _dynOffset,
       ]);
-      pass.call('dispatchWorkgroups', [x.toJS, y.toJS, z.toJS]);
     }
-    pass.call('end');
     if (device.metricsEnabled) device.metrics.run(_entries, dispatches, count);
-    final first = device.metricsEnabled && _firstRun ? (Stopwatch()..start()) : null;
-    _firstRun = false;
-    _queue.call('submit', [
-      [commands.call<JSObject>('finish')].toJS,
-    ]);
-    if (device.metricsEnabled) {
-      device.metrics.add('submits');
-      if (first != null) {
-        final startup = _startup;
-        _queue.call<JSPromise<JSAny?>>('onSubmittedWorkDone').toDart.then(
-          (_) => startup['firstDispatchUs'] = first.elapsedMicroseconds,
-          onError: (Object _) => 0,
-        );
-      }
+    if (_firstRun) {
+      _firstRun = false;
+      if (device.metricsEnabled) _pendingFirstTimer = Stopwatch()..start();
+    }
+    if (!_flushScheduled) {
+      _flushScheduled = true;
+      Future.microtask(_flushEncoder);
     }
   }
 
@@ -442,19 +486,18 @@ class ComputeProgram {
       buffer = device._buffer(size, _mapRead | _copyDestination);
       capacity = size;
     }
-    final commands = device._device.call<JSObject>('createCommandEncoder');
-    commands.call('copyBufferToBuffer', [
+    final enc = _pendingEncoder ??
+        device._device.call<JSObject>('createCommandEncoder');
+    _pendingEncoder = null;
+    enc.call('copyBufferToBuffer', [
       _buffers[binding],
       byteOffset.toJS,
       buffer,
       0.toJS,
       size.toJS,
     ]);
-    _queue.call('submit', [
-      [commands.call<JSObject>('finish')].toJS,
-    ]);
+    _submitEncoder(enc);
     if (device.metricsEnabled) {
-      device.metrics.add('submits');
       device.metrics.transfer('readback', binding, size);
     }
     final fetch =
@@ -527,6 +570,7 @@ class ComputeProgram {
   }
 
   void dispose() {
+    _pendingEncoder = null;
     if (identical(device.metrics.startup, _startup)) device.metrics.startup = {};
     for (final binding in [..._fetches.keys]) {
       _release(binding);
