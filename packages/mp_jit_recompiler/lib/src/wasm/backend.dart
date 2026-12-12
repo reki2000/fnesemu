@@ -583,6 +583,34 @@ abstract final class WasmBackend {
     void translatedLookup(IrInst inst, bool write, IrExit e) {
       final id = inst.translationTable;
       final t = env.translationTable(id);
+      final def = block.insts[inst.a];
+      if (def.op == IrOp.constant && def.type == IrType.i32) {
+        final u = def.imm.toUnsigned(32);
+        if (t.isDirect(u)) {
+          final mapped = u & env.addrMask;
+          c.i32((write ? env.writeTable : env.readTable) +
+              ((mapped >>> env.pageShift) << 2));
+          c.load();
+          c.set(page);
+          exitIfUnmapped(e);
+          return;
+        }
+        final slotAddr = env.translationAddress(id) +
+            (t.slotOf(u, env.pageShift, inst.translationKey) << 3);
+        final expected =
+            (u & ~((1 << env.pageShift) - 1) & 0xffffffff) | inst.translationKey;
+        c.i32(slotAddr);
+        c.load();
+        c.i32(expected);
+        c.op(0x47, 0x04, 0x40);
+        ctxStore(JitCtx.faultAddr, () => c.i32(u));
+        sideExit(e);
+        c.op(0x0b);
+        c.i32(slotAddr);
+        c.load(offset: 4);
+        c.set(page);
+        return;
+      }
       final windowed = t.directEnd > t.directStart;
       if (windowed) {
         c.get(address);
