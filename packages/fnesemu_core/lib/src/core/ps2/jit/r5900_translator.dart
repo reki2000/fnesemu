@@ -35,7 +35,8 @@ final class R5900Translator {
   static const ctxVu0Vf = ctxFcr31 + 1;
   static const ctxVu0Vi = ctxVu0Vf + 33 * 4;
   static const ctxVu0Scalars = ctxVu0Vi + 8;
-  static const ctxWords = ctxVu0Scalars + Vu.scalarWords;
+  static const ctxCop0 = ctxVu0Scalars + Vu.scalarWords;
+  static const ctxWords = ctxCop0 + 32;
   static const interpret = JitReason.user;
   static const storeExit = JitReason.user + 1;
 
@@ -237,6 +238,10 @@ final class R5900Translator {
   /// [Tlb.ucabIdentity]).
   bool _ucab = false;
 
+  /// Whether COP0 is usable and its registers live in the context (the tag's
+  /// bit 3, set by the adapter from Status and shared storage).
+  bool _cop0Usable = false;
+
   /// whether the runtime has the vector operations ([JitRuntime.vectors])
   final bool vectors;
 
@@ -246,6 +251,7 @@ final class R5900Translator {
   bool _supported(int op) {
     final code = op >>> 26;
     if (code == 0) return _special.contains(op & 63);
+    if (code == 16) return _cop0Usable && _cop0Supported(op);
     if (code == 17) {
       // CVT.S.W converts with the VU0 ITOF operation
       if ((op >>> 21) & 31 == 20) {
@@ -260,6 +266,14 @@ final class R5900Translator {
       return _mmiSupported(op);
     }
     return _immediate.contains(code) || _memory(op);
+  }
+
+  /// COP0 forms the translator covers: MFC0 of Status (12), EPC (14) and
+  /// TagLo (28), which have no side effects and do not depend on clocks.
+  static bool _cop0Supported(int op) {
+    if ((op >>> 21) & 31 != 0) return false;
+    final rd = (op >>> 11) & 31;
+    return rd == 12 || rd == 14 || rd == 28;
   }
 
   static bool _mmiSupported(int op) {
@@ -328,6 +342,7 @@ final class R5900Translator {
     _cop1Usable = tag & 1 != 0;
     _cop2Usable = tag & 2 != 0 && vectors;
     _ucab = tag & 4 != 0;
+    _cop0Usable = tag & 8 != 0;
     b = IrBuilder(pc, tag: tag);
     _vu0.reset(b);
     _wideRegs.fillRange(0, 32, null);
@@ -633,6 +648,8 @@ final class R5900Translator {
         return; // CACHE and PREF have no modeled effect
       case 30 || 31:
         _quad(code == 31, s, t, imm, sideExit!, storeSideExit);
+      case 16:
+        _word(t, b.ctxLoad(ctxCop0 + d));
       case 17:
         _cop1(op);
       case 49 || 57:

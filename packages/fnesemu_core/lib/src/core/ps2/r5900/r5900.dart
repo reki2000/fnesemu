@@ -62,7 +62,7 @@ class R5900 {
   int sa = 0;
   int pc = resetVector;
   int nextPc = resetVector + 4;
-  final Uint32List cop0 = Uint32List(32);
+  final Uint32List cop0;
 
   /// COP1 registers: 32 single precision images, the accumulator and FCR31
   final Uint32List fpr;
@@ -93,10 +93,12 @@ class R5900 {
   /// words), and [fpuControl] for the COP1 accumulator and FCR31 (2 words).
   R5900(this.bus,
       {Int64List? gpr,
+      Uint32List? cop0,
       Uint32List? fpr,
       Int64List? multiply,
       Uint32List? fpuControl})
       : gpr = gpr ?? Int64List(64),
+        cop0 = cop0 ?? Uint32List(32),
         fpr = fpr ?? Uint32List(32),
         _multiply = multiply ?? Int64List(4),
         _fpuControl = fpuControl ?? Uint32List(2) {

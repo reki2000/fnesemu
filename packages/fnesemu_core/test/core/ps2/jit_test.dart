@@ -95,6 +95,7 @@ List<int> _words() {
   final bus = Ps2Bus(ram: jit?.ram, scratch: jit?.scratch);
   final cpu = R5900(bus,
       gpr: jit?.gpr,
+      cop0: jit?.cop0,
       fpr: jit?.fpr,
       multiply: jit?.multiply,
       fpuControl: jit?.fpuControl)
@@ -1147,6 +1148,76 @@ void main() {
       expect(cpu.lo, refCpu.lo);
       expect(cpu.hi1, refCpu.hi1);
       expect(cpu.lo1, refCpu.lo1);
+    }
+  });
+
+  agg.add('compiled MFC0 reads live Status, EPC and TagLo and guards user mode',
+      () {
+    int mfc0(int rt, int rd) => 16 << 26 | rt << 16 | rd << 11;
+    // Block: MFC0 r2, TagLo; MFC0 r3, Status; MFC0 r4, EPC; MFC0 r0, TagLo;
+    //        BEQ r0, r0, +1 (with MFC0 r5, TagLo in delay slot); NOP; ADDIU r6, r2, 1
+    final program = <int>[
+      mfc0(2, 28),
+      mfc0(3, 12),
+      mfc0(4, 14),
+      mfc0(0, 28),
+      4 << 26 | 2, // beq r0, r0, +2 (skips next insn after delay slot)
+      mfc0(5, 28), // delay slot
+      0, // skipped
+      9 << 26 | 2 << 21 | 6 << 16 | 1, // addiu r6, r2, 1
+      0x0000000c, // syscall (ends block)
+    ];
+    for (final native in [false, true]) {
+      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      if (jit == null) continue;
+      addTearDown(jit.dispose);
+      final (cpu, _) = _load(jit, program);
+      final (ref, _) = _load(null, program);
+
+      void setup(R5900 c, int tagLo, int status, int epc) {
+        c.cop0[28] = tagLo;
+        c.cop0[12] = status;
+        c.cop0[14] = epc;
+        c.gpr[2 * 2 + 1] = 0x1122334455667788;
+        c.gpr[3 * 2 + 1] = 0x2233445566778899;
+        c.gpr[4 * 2 + 1] = 0x33445566778899aa;
+        c.gpr[5 * 2 + 1] = 0x445566778899aabb;
+        c.jumpTo(_base);
+      }
+
+      // First run: negative 32-bit values (sign-extended to low 64 bits)
+      setup(cpu, 0x80001234, 0x90000001, 0x80004320);
+      setup(ref, 0x80001234, 0x90000001, 0x80004320);
+      expect(jit.run(100), isTrue);
+      expect(cpu.clocks, 7);
+      for (var i = 0; i < 7; i++) {
+        ref.step();
+      }
+      expect(cpu.pc, ref.pc);
+      for (final r in [0, 2, 3, 4, 5, 6]) {
+        expect(cpu.gpr[r * 2], ref.gpr[r * 2], reason: 'run1 low r$r');
+        expect(cpu.gpr[r * 2 + 1], ref.gpr[r * 2 + 1], reason: 'run1 high r$r');
+      }
+
+      // Second run of the same compiled block with mutated COP0 values
+      setup(cpu, 0x12345678, 0x10000000, 0x00100020);
+      setup(ref, 0x12345678, 0x10000000, 0x00100020);
+      expect(jit.run(100), isTrue);
+      expect(cpu.clocks, 14);
+      for (var i = 0; i < 7; i++) {
+        ref.step();
+      }
+      for (final r in [0, 2, 3, 4, 5, 6]) {
+        expect(cpu.gpr[r * 2], ref.gpr[r * 2], reason: 'run2 low r$r');
+        expect(cpu.gpr[r * 2 + 1], ref.gpr[r * 2 + 1], reason: 'run2 high r$r');
+      }
+
+      // User mode with CU0=0 must not compile MFC0 (raises unusable exception)
+      cpu.cop0[12] = 0x00000010; // KSU=user, EXL=0, ERL=0, CU0=0
+      cpu.jumpTo(_base);
+      expect(jit.run(100), isFalse);
+      cpu.step();
+      expect((cpu.cop0[R5900.cop0Cause] >> 2) & 0x1f, R5900.excUnusable);
     }
   });
 
