@@ -145,6 +145,89 @@ void main() {
     expect(gpu.displayFormat, 3);
   });
 
+  group('an unchanged frame keeps the display', () {
+    int reads() => sink.last!.reads;
+
+    test('no read is made for frames with no change', () {
+      mem.write32(fb, 0xff0000ff);
+      gpu.endFrame(fb, 512, 3);
+      gpu.endFrame(fb, 512, 3);
+      expect(gpu.display![0], 0xff0000ff);
+      final before = reads();
+      for (var i = 0; i < 5; i++) {
+        gpu.endFrame(fb, 512, 3);
+      }
+      expect(reads(), before);
+      expect(gpu.display![0], 0xff0000ff);
+    });
+
+    test('a CPU write shows in the next display', () {
+      mem.write32(fb, 0xff0000ff);
+      gpu.endFrame(fb, 512, 3);
+      gpu.endFrame(fb, 512, 3);
+      mem.write32(fb, 0xff00ff00);
+      gpu.endFrame(fb, 512, 3);
+      gpu.endFrame(fb, 512, 3);
+      expect(gpu.display![0], 0xff00ff00);
+    });
+
+    test('a draw shows in the next display', () {
+      gpu.endFrame(fb, 512, 3);
+      gpu.endFrame(fb, 512, 3);
+      final before = reads();
+      clear(1);
+      sink.last!.vram[0] = 0x12345678;
+      gpu.endFrame(fb, 512, 3);
+      gpu.endFrame(fb, 512, 3);
+      expect(reads(), greaterThan(before));
+      expect(gpu.display![0], 0x12345678);
+    });
+
+    test('a submit between the request and the read is not hidden', () {
+      mem.write32(fb, 1);
+      gpu.endFrame(fb, 512, 3);
+      // the write submits the work and changes the memory after the request
+      mem.write32(fb, 2);
+      gpu.endFrame(fb, 512, 3);
+      expect(gpu.display![0], 1);
+      // the display is older than the memory, so this frame reads again
+      gpu.endFrame(fb, 512, 3);
+      expect(gpu.display![0], 2);
+    });
+
+    test('another address, stride or format reads again', () {
+      mem.write32(fb, 7);
+      mem.write32(fb + 0x40000, 9);
+      gpu.endFrame(fb, 512, 3);
+      gpu.endFrame(fb, 512, 3);
+      gpu.endFrame(fb + 0x40000, 512, 3);
+      gpu.endFrame(fb + 0x40000, 512, 3);
+      expect(gpu.display![0], 9);
+      gpu.endFrame(fb + 0x40000, 480, 3);
+      gpu.endFrame(fb + 0x40000, 480, 3);
+      expect(gpu.displayStride, 480);
+      gpu.endFrame(fb + 0x40000, 480, 1);
+      gpu.endFrame(fb + 0x40000, 480, 1);
+      expect(gpu.displayFormat, 1);
+    });
+
+    test('a reload or an attach reads again', () {
+      mem.write32(fb, 3);
+      gpu.endFrame(fb, 512, 3);
+      gpu.endFrame(fb, 512, 3);
+      expect(gpu.display![0], 3);
+      mem.vram[0] = 4;
+      gpu.reload();
+      expect(gpu.display, isNull);
+      gpu.endFrame(fb, 512, 3);
+      gpu.endFrame(fb, 512, 3);
+      expect(gpu.display![0], 4);
+      gpu.detach();
+      gpu.attach();
+      expect(gpu.display, isNull);
+    });
+  });
+
   test('an async sink exposes computeWait and delivers the frame after it',
       () async {
     final asyncSink = _Sink(waits: false);
