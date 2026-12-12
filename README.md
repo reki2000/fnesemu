@@ -18,30 +18,6 @@ This project is experimental.
 - Set the BIOS of each system from the 'Core setup' menu (the gear icon).
 - The files are saved on your browser's IndexDB and used each time the system starts
 
-## JIT and GPU
-
-The emulator supports JIT CPU recompilation (`packages/mp_jit_recompiler`) and GPU compute rendering (`packages/mp_compute`) for heavier cores.
-
-### Supported cores
-
-| Feature | Cores | Default |
-|---|---|---|
-| JIT | PS1 (R3000), N64 (VR4300), 32X (SH-2), SS (SH-2), GBA (ARM7TDMI), PS2 (R5900, IOP, VU0/VU1), DC (SH-4, ARM7DI), PSP (Allegrex) | Enabled on supported native hosts and on the Web; build with `--dart-define=USE_JIT=false` to use the interpreters |
-| GPU compute | N64 (RDP), PS2 (GS), DC (GPU), PSP (GE) | Software (switchable in UI) |
-
-### How to try on each platform
-
-| Platform | JIT backend | GPU compute backend | How to try |
-|---|---|---|---|
-| Linux (x64, arm64) | x86-64, ARM64 | Vulkan | JIT runs by default; open 'Core setup' -> 'GPU' -> 'Compute' (or pick an adapter) for GPU compute. |
-| Windows (x64, arm64) | x86-64, ARM64 | Direct3D 12, Vulkan | JIT runs by default; open 'Core setup' -> 'GPU' -> 'Compute' (or pick an adapter) for GPU compute. |
-| macOS (arm64, x64) | ARM64 (x64 uses interpreter) | Metal | JIT runs by default on arm64; open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
-| Android (arm64, x64) | ARM64, x86-64 | Vulkan | JIT runs by default; open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
-| iOS | Interpreter only | Metal | Open 'Core setup' -> 'GPU' -> 'Compute' for GPU compute. |
-| Web | WebAssembly | WebGPU | Uses the Wasm JIT by default (pass `--dart-define=USE_JIT=false` when building to use the interpreters); open 'Core setup' -> 'GPU' -> 'Compute' in a WebGPU-capable browser for GPU compute. |
-
-To compare against the interpreter when building or running from source, pass `--dart-define=JIT=false` for PS1, N64, SS, PS2 and PSP, or the per-core flags `SH2_JIT_32X=false` (32X), `GBA_JIT=false` (GBA) and `DC_JIT=false` (DC). `VU_JIT=false` keeps the PS2 VU0/VU1 micro programs on the interpreter while the EE and IOP stay compiled.
-
 ## Benchmark
 
 - 'Benchmark...' in the 'Core setup' menu runs the saved states of a benchmark archive, a `.7z` or `.zip` file, one after another at full speed, and shows the frame rate of each.
