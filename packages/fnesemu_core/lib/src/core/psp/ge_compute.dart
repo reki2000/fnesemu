@@ -230,7 +230,7 @@ class GeCompute implements PspVramGuard {
   bool _displayed = false, _prefetched = false;
   int _prefetchAt = 0, _prefetchWords = 0;
   int _prefetchStride = 0, _prefetchFormat = 0;
-  int _vramVersion = 0, _displayVersion = -1;
+  int _vramVersion = 0, _displayVersion = -1, _prefetchVersion = 0;
   int _displayAt = -1, _displayWords = 0;
 
   /// the frame buffer width and format of [display]
@@ -262,8 +262,8 @@ class GeCompute implements PspVramGuard {
     final bytes = stride * 272 * (format == 3 ? 4 : 2);
     if (at & 3 != 0 || bytes == 0 || at + bytes > PspMemory.vramSize) return;
     final words = bytes >> 2;
-    if (!_waits &&
-        _displayed &&
+    // an unchanged frame keeps the display that was read before
+    if (_displayed &&
         _vramVersion == _displayVersion &&
         at == _displayAt &&
         words == _displayWords &&
@@ -273,6 +273,9 @@ class GeCompute implements PspVramGuard {
     }
     _program.prefetch(_vramBinding, at, bytes);
     _prefetched = true;
+    // the version of the video memory at the request: a later submit makes
+    // the copy newer than this version, never older
+    _prefetchVersion = _vramVersion;
     _prefetchAt = at;
     _prefetchWords = words;
     _prefetchStride = stride;
@@ -298,7 +301,7 @@ class GeCompute implements PspVramGuard {
     gpuMs += clock.elapsedMicroseconds / 1000;
     _prefetched = false;
     _displayed = true;
-    _displayVersion = _vramVersion;
+    _displayVersion = _prefetchVersion;
     _displayAt = _prefetchAt;
     _displayWords = _prefetchWords;
     displayStride = _prefetchStride;
