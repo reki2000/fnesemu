@@ -2,7 +2,7 @@
 
 A Cross-Platform NES/PCE/MD/PS1/SS/GB/GBA/SNES/N64/SMS/WS/PS2/DC/PSP Emulator Built with Flutter
 
-This project is experimental.
+The purpose of this project is to study how retro hardware works, and to pursue techniques for faster emulation while taking advantage of Flutter's multi-platform support.
 
 - Runs on all Flutter-supported platforms: Android, iOS, macOS, Linux, Windows, and Web
 - Targets 60 fps for NES and PCE on i5-8250 (web), MD on i5-8250 (Windows), PS1 on i7-13700HX (Windows)
