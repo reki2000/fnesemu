@@ -26,6 +26,8 @@ final class Ps2Jit extends JitAdapter {
       rt.ctx.buffer, rt.ctx.offsetInBytes + R5900Translator.ctxRegs * 4, 64);
   late final Uint32List fpr = Uint32List.view(rt.ctx.buffer,
       rt.ctx.offsetInBytes + R5900Translator.ctxFpr * 4, 32);
+  late final Uint32List cop0 = Uint32List.view(rt.ctx.buffer,
+      rt.ctx.offsetInBytes + R5900Translator.ctxCop0 * 4, 32);
 
   /// HI, LO, HI1 and LO1 as compiled code keeps them, each in two words
   late final Int64List multiply = Int64List.view(
@@ -200,9 +202,12 @@ final class Ps2Jit extends JitAdapter {
     // only when VU0 keeps its registers in the context.
     final status = cpu.cop0[R5900.cop0Status];
     final tlb = cpu.bus.tlb!;
+    final cop0Usable =
+        status & (1 << 28) != 0 || status & 0x6 != 0 || status & 0x18 == 0;
     final tag = (status >> 29 & 1) |
         (_vu0 != null && identical(cpu.vu0, _vu0) ? status >> 29 & 2 : 0) |
-        (tlb.ucabIdentity ? 4 : 0);
+        (tlb.ucabIdentity ? 4 : 0) |
+        (cop0Usable && identical(cpu.cop0, cop0) ? 8 : 0);
     if (!_canFetch(pc)) return false;
     final word = _ramWords[(pc & 0x1fffffff) >>> 2];
     final slot = (pc >> 2) & _refusedMask;

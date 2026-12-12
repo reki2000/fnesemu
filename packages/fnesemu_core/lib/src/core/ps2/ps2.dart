@@ -71,6 +71,7 @@ class Ps2 extends Core {
   final Ps2Bus bus;
   late final R5900 cpu = R5900(bus,
       gpr: jit?.gpr,
+      cop0: jit?.cop0,
       fpr: jit?.fpr,
       multiply: jit?.multiply,
       fpuControl: jit?.fpuControl);
