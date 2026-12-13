@@ -133,6 +133,7 @@ final class PspJit extends JitAdapter {
         cpu.vpfxd != AllegrexState.pfxdDefault) {
       return;
     }
+    if (rt.supportsAsyncInstall && !_driver.prepareEntry(cpu.pc, 0)) return;
     final ctx = rt.ctx;
     ctx[AllegrexTranslator.ctxHi] = cpu.hi;
     ctx[AllegrexTranslator.ctxLo] = cpu.lo;
