@@ -1192,6 +1192,30 @@ class GsCompute implements GsResidentSink {
     if (y1 > sy1) y1 = sy1;
     if (x0 > x1 || y0 > y1) return;
 
+    // Fast path: same open batch, unchanged GS context and texture mode,
+    // whole-texture (or untextured) already covered in _batchReads, and
+    // color/depth page rectangles inside the last verified ones.
+    if (_covFastEpoch == _batchEpoch &&
+        gs.stateGeneration == _covFastGen &&
+        (attrs & 0x310) == _covFastAttrs &&
+        x0 >> _covCxb >= _covCpx0 &&
+        y0 >> _covCyb >= _covCpy0 &&
+        x1 >> _covCxb <= _covCpx1 &&
+        y1 >> _covCyb <= _covCpy1 &&
+        (!_covFastUsesZ ||
+            x0 >> _covZxb >= _covZpx0 &&
+                y0 >> _covZyb >= _covZpy0 &&
+                x1 >> _covZxb <= _covZpx1 &&
+                y1 >> _covZyb <= _covZpy1)) {
+      if (x0 < _bx0) _bx0 = x0;
+      if (y0 < _by0) _by0 = y0;
+      if (x1 > _bx1) _bx1 = x1;
+      if (y1 > _by1) _by1 = y1;
+      _batchCount++;
+      _record(kind, attrs, v, false);
+      return;
+    }
+
     final frame = c.frame & 0x3f3f01ff, zbuf = c.zbuf & 0x0f0001ff;
     final test = c.test;
     final zread = test >> 16 & 1 != 0 && test >> 17 & 3 >= 2;
@@ -1259,6 +1283,9 @@ class GsCompute implements GsResidentSink {
       }
       _batchCount++;
       _fastEpoch = _batchEpoch;
+      if (attrs & 0x10 == 0 || _wholeUsed) {
+        _noteFastCov(attrs, fpsm, usesZ, zbuf, x0, y0, x1, y1);
+      }
       _lastKeyLength = keyLength;
       final swap = _lastKey;
       _lastKey = key;
@@ -1325,8 +1352,14 @@ class GsCompute implements GsResidentSink {
     _batchCount++;
     if (snap) {
       _fastEpoch = -1;
+      _covFastEpoch = -1;
     } else {
       _fastEpoch = _batchEpoch;
+      if (attrs & 0x10 == 0 || _wholeUsed) {
+        _noteFastCov(attrs, fpsm, usesZ, zbuf, x0, y0, x1, y1);
+      } else {
+        _covFastEpoch = -1;
+      }
       _lastKeyLength = keyLength;
       final swap = _lastKey;
       _lastKey = key;
@@ -1435,6 +1468,38 @@ class GsCompute implements GsResidentSink {
     _fw0 = saved2;
     _fw1 = saved3;
     return e;
+  }
+
+  // the last verified color/depth page rectangles and whole-texture state of
+  // the open batch; valid only when no snapshot is open and the texture (if
+  // any) was taken whole
+  int _covFastEpoch = -1, _covFastGen = -1, _covFastAttrs = -1;
+  bool _covFastUsesZ = false;
+  int _covCxb = 0, _covCyb = 0, _covCpx0 = 0, _covCpy0 = 0, _covCpx1 = -1, _covCpy1 = -1;
+  int _covZxb = 0, _covZyb = 0, _covZpx0 = 0, _covZpy0 = 0, _covZpx1 = -1, _covZpy1 = -1;
+
+  void _noteFastCov(int attrs, int fpsm, bool usesZ, int zbuf, int x0, int y0,
+      int x1, int y1) {
+    final cLayout = gs.mem.layout(fpsm);
+    _covFastEpoch = _batchEpoch;
+    _covFastGen = gs.stateGeneration;
+    _covFastAttrs = attrs & 0x310;
+    _covCxb = cLayout.xBits;
+    _covCyb = cLayout.yBits;
+    _covCpx0 = x0 >> _covCxb;
+    _covCpy0 = y0 >> _covCyb;
+    _covCpx1 = x1 >> _covCxb;
+    _covCpy1 = y1 >> _covCyb;
+    _covFastUsesZ = usesZ;
+    if (usesZ) {
+      final zLayout = gs.mem.layout(0x30 | (zbuf >> 24 & 0xf));
+      _covZxb = zLayout.xBits;
+      _covZyb = zLayout.yBits;
+      _covZpx0 = x0 >> _covZxb;
+      _covZpy0 = y0 >> _covZyb;
+      _covZpx1 = x1 >> _covZxb;
+      _covZpy1 = y1 >> _covZyb;
+    }
   }
 
   // the texture words of the last footprint that [_batchReads] holds, and
