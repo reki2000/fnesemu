@@ -64,7 +64,7 @@ jobs:
     permissions:
       actions: read
       contents: write
-    uses: reki2000/mp-build-tools/.github/workflows/release.yaml@5ce3c81ab5e0becc55ac0a87005b5d04eae914b6
+    uses: reki2000/mp-build-tools/.github/workflows/release.yaml@59b6cf2f8b775ee48bea565600bae155974f1245
     with:
       tag: ${{ inputs.tag || github.ref_name }}
       artifact-name: fnesemu
