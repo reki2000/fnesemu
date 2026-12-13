@@ -775,7 +775,7 @@ final class _Block {
         IrOp.floatSub, encoded, b.c64Parts(0x80000000, 0x43300000));
   }
 
-  /// MFC2, MTC2, CFC2 and MFVC.
+  /// MFC2, MTC2, CFC2, MFVC and MTVC (register file).
   bool _vfpuTransfer(int word) {
     final rs = word >>> 21 & 31, rt = word >>> 16 & 31;
     final reg = (word >>> 11 & 0x1f) | ((word >>> 6 & 3) << 5);
@@ -806,6 +806,14 @@ final class _Block {
       case 4:
         _set(
             AllegrexTranslator.ctxVfpr + PspVfpuExec.operandLanes(reg, 1)[0],
+            _get(AllegrexTranslator.ctxRegs + rt));
+        _set(AllegrexTranslator.ctxVfpuZeroLanes, b.c32(0));
+        return true;
+      case 7:
+        final index = word & 0xff;
+        if (index >= 128) return false;
+        _set(
+            AllegrexTranslator.ctxVfpr + PspVfpuExec.operandLanes(index, 1)[0],
             _get(AllegrexTranslator.ctxRegs + rt));
         _set(AllegrexTranslator.ctxVfpuZeroLanes, b.c32(0));
         return true;
