@@ -4,8 +4,6 @@ import 'dart:typed_data';
 import '../dyn_table.dart';
 import '../ir.dart';
 import '../runtime.dart';
-import 'module_bytes.dart'
-    if (dart.library.js_interop) 'module_bytes_web.dart';
 
 /// Linear-memory offsets and link slots shared by generated Wasm modules.
 abstract interface class WasmEnv {
@@ -1655,15 +1653,49 @@ abstract final class WasmBackend {
     );
   }
 
+  static int _ulebLength(int value) {
+    var n = 1;
+    while ((value >>>= 7) != 0) {
+      n++;
+    }
+    return n;
+  }
+
+  static int _sectionSize(int payloadLength) =>
+      1 + _ulebLength(payloadLength) + payloadLength;
+
+  static int _localsHeaderLength(List<(int, int)> locals) {
+    var groups = 0;
+    var len = 0;
+    for (final (n, _) in locals) {
+      if (n == 0) continue;
+      groups++;
+      len += _ulebLength(n) + 1;
+    }
+    return _ulebLength(groups) + len;
+  }
+
+  static void _writeLocalsHeader(_Code out, List<(int, int)> locals) {
+    var groups = 0;
+    for (final (n, _) in locals) {
+      if (n != 0) groups++;
+    }
+    out.u(groups);
+    for (final (n, type) in locals) {
+      if (n == 0) continue;
+      out.u(n);
+      out.op(type);
+    }
+  }
+
   static Uint8List _moduleBatch(
     List<(_Code, List<(int, int)>)> bodies,
     List<int> importIds,
   ) {
     final imports = importIds.length;
     final count = bodies.length;
-    final m = _Code()..bytes.addAll([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
-    final types = _Code()..u(3);
-    for (final params in [0, 3, 1]) {
+    final types = _Code(32)..u(3);
+    for (final params in const [0, 3, 1]) {
       types.op(0x60);
       types.u(params);
       for (int i = 0; i < params; i++) {
@@ -1671,8 +1703,7 @@ abstract final class WasmBackend {
       }
       types.op(1, 0x7f);
     }
-    m.section(1, types);
-    final im = _Code()..u(imports + 2);
+    final im = _Code(64 + imports * 16)..u(imports + 2);
     im.name('env');
     im.name('memory');
     im.op(2, 0);
@@ -1687,38 +1718,50 @@ abstract final class WasmBackend {
       im.op(0);
       im.u(1);
     }
-    m.section(2, im);
-    final funcs = _Code()..u(count);
+    final funcs = _Code(count + 8)..u(count);
     for (var i = 0; i < count; i++) {
       funcs.u(0);
     }
-    m.section(3, funcs);
-    final exports = _Code()..u(count);
+    final exports = _Code(count * 10 + 8)..u(count);
     for (var i = 0; i < count; i++) {
       exports
         ..name('r$i')
         ..op(0)
         ..u(imports + i);
     }
-    m.section(7, exports);
-    final codeSec = _Code()..u(count);
-    for (final (code, locals) in bodies) {
-      final groups = [
-        for (final g in locals)
-          if (g.$1 != 0) g,
-      ];
-      final body = _Code()..u(groups.length);
-      for (final (n, type) in groups) {
-        body.u(n);
-        body.op(type);
-      }
-      body.bytes.addAll(code.bytes);
-      codeSec
-        ..u(body.bytes.length)
-        ..bytes.addAll(body.bytes);
+    var codeSecLen = _ulebLength(count);
+    final bodyLens = Uint32List(count);
+    for (var i = 0; i < count; i++) {
+      final (code, locals) = bodies[i];
+      final bodyLen = _localsHeaderLength(locals) + code.length;
+      bodyLens[i] = bodyLen;
+      codeSecLen += _ulebLength(bodyLen) + bodyLen;
     }
-    m.section(10, codeSec);
-    return Uint8List.fromList(m.bytes);
+    final totalLen = 8 +
+        _sectionSize(types.length) +
+        _sectionSize(im.length) +
+        _sectionSize(funcs.length) +
+        _sectionSize(exports.length) +
+        _sectionSize(codeSecLen);
+    final out = Uint8List(totalLen);
+    final m = _Code.into(out)
+      ..writeBytes(const [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])
+      ..section(1, types)
+      ..section(2, im)
+      ..section(3, funcs)
+      ..section(7, exports)
+      ..op(10)
+      ..u(codeSecLen)
+      ..u(count);
+    for (var i = 0; i < count; i++) {
+      final (code, locals) = bodies[i];
+      m.u(bodyLens[i]);
+      _writeLocalsHeader(m, locals);
+      m.writeCode(code);
+    }
+    assert(m.length == totalLen);
+    assert(identical(m._buf, out));
+    return m.toBytes();
   }
 
   static Uint8List _module(
@@ -1728,9 +1771,8 @@ abstract final class WasmBackend {
     List<int> importIds,
   ) {
     final imports = importIds.length;
-    final m = _Code(moduleBytes())..bytes.addAll([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
-    final types = _Code()..u(3);
-    for (final params in [0, 3, 1]) {
+    final types = _Code(32)..u(3);
+    for (final params in const [0, 3, 1]) {
       types.op(0x60);
       types.u(params);
       for (int i = 0; i < params; i++) {
@@ -1738,8 +1780,7 @@ abstract final class WasmBackend {
       }
       types.op(1, 0x7f);
     }
-    m.section(1, types);
-    final im = _Code()..u(imports + 2);
+    final im = _Code(64 + imports * 16)..u(imports + 2);
     im.name('env');
     im.name('memory');
     im.op(2, 0);
@@ -1754,64 +1795,108 @@ abstract final class WasmBackend {
       im.op(0);
       im.u(1);
     }
-    m.section(2, im);
-    m.section(
-        3,
-        _Code()
-          ..u(1)
-          ..u(type));
-    final exports = _Code()
+    final funcs = _Code(8)
+      ..u(1)
+      ..u(type);
+    final exports = _Code(16)
       ..u(1)
       ..name('run')
       ..op(0)
       ..u(imports);
-    m.section(7, exports);
-    final groups = [
-      for (final g in locals)
-        if (g.$1 != 0) g,
-    ];
-    final body = _Code()..u(groups.length);
-    for (final (count, type) in groups) {
-      body.u(count);
-      body.op(type);
-    }
-    body.bytes.addAll(code.bytes);
-    m.section(
-        10,
-        _Code()
-          ..u(1)
-          ..u(body.bytes.length)
-          ..bytes.addAll(body.bytes));
-    return finishModuleBytes(m.bytes);
+    final bodyLen = _localsHeaderLength(locals) + code.length;
+    final codeSecLen = 1 + _ulebLength(bodyLen) + bodyLen;
+    final totalLen = 8 +
+        _sectionSize(types.length) +
+        _sectionSize(im.length) +
+        _sectionSize(funcs.length) +
+        _sectionSize(exports.length) +
+        _sectionSize(codeSecLen);
+    final out = Uint8List(totalLen);
+    final m = _Code.into(out)
+      ..writeBytes(const [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])
+      ..section(1, types)
+      ..section(2, im)
+      ..section(3, funcs)
+      ..section(7, exports)
+      ..op(10)
+      ..u(codeSecLen)
+      ..u(1)
+      ..u(bodyLen);
+    _writeLocalsHeader(m, locals);
+    m.writeCode(code);
+    assert(m.length == totalLen);
+    assert(identical(m._buf, out));
+    return m.toBytes();
   }
 }
 
 final class _Code {
-  _Code([List<int>? bytes]) : bytes = bytes ?? <int>[];
-  final List<int> bytes;
+  _Code([int initialCapacity = 256]) : _buf = Uint8List(initialCapacity);
+  _Code.into(this._buf);
+
+  Uint8List _buf;
+  int _length = 0;
+
+  int get length => _length;
+
+  Uint8List toBytes() =>
+      _length == _buf.length ? _buf : _buf.sublist(0, _length);
+
+  void _ensure(int extra) {
+    final need = _length + extra;
+    if (need <= _buf.length) return;
+    var cap = _buf.length * 2;
+    if (cap < need) cap = need;
+    final next = Uint8List(cap);
+    next.setRange(0, _length, _buf);
+    _buf = next;
+  }
+
   void op(int a, [int? b, int? c, int? d]) {
-    bytes.add(a);
-    if (b != null) bytes.add(b);
-    if (c != null) bytes.add(c);
-    if (d != null) bytes.add(d);
+    final extra = d != null ? 4 : c != null ? 3 : b != null ? 2 : 1;
+    if (_length + extra > _buf.length) _ensure(extra);
+    final buf = _buf;
+    var n = _length;
+    buf[n++] = a;
+    if (b != null) buf[n++] = b;
+    if (c != null) buf[n++] = c;
+    if (d != null) buf[n++] = d;
+    _length = n;
   }
 
   void u(int value) {
+    if (_length + 5 > _buf.length) {
+      var v = value;
+      var len = 1;
+      while ((v >>>= 7) != 0) {
+        len++;
+      }
+      _ensure(len);
+    }
+    final buf = _buf;
+    var n = _length;
     do {
       final b = value & 0x7f;
       value >>>= 7;
-      bytes.add(b | (value != 0 ? 0x80 : 0));
+      buf[n++] = b | (value != 0 ? 0x80 : 0);
     } while (value != 0);
+    _length = n;
   }
 
   void s(int value) {
+    _ensure(10);
+    final buf = _buf;
+    var n = _length;
     for (;;) {
       final b = value & 0x7f;
       value = (value - b) ~/ 128;
       final done =
           (value == 0 && b & 0x40 == 0) || (value == -1 && b & 0x40 != 0);
-      bytes.add(b | (done ? 0 : 0x80));
-      if (done) return;
+      buf[n++] = b | (done ? 0 : 0x80);
+      if (done) {
+        _length = n;
+        return;
+      }
     }
   }
 
@@ -1823,6 +1908,9 @@ final class _Code {
   /// An exact i64 constant from 32-bit words, also on dart2js.
   void i64(int low, [int high = 0]) {
     op(0x42);
+    _ensure(10);
+    final buf = _buf;
+    var n = _length;
     var value =
         BigInt.from(high.toSigned(32)) << 32 | BigInt.from(low.toUnsigned(32));
     for (;;) {
@@ -1831,8 +1919,11 @@ final class _Code {
       final done =
           (value == BigInt.zero && b & 0x40 == 0) ||
           (value == BigInt.from(-1) && b & 0x40 != 0);
-      bytes.add(b | (done ? 0 : 0x80));
-      if (done) return;
+      buf[n++] = b | (done ? 0 : 0x80);
+      if (done) {
+        _length = n;
+        return;
+      }
     }
   }
 
@@ -1854,11 +1945,16 @@ final class _Code {
   /// v128.const of four 32-bit lanes
   void v128(List<int> lanes) {
     simd(0x0c);
+    _ensure(16);
+    final buf = _buf;
+    var n = _length;
     for (final l in lanes) {
-      for (var k = 0; k < 4; k++) {
-        op((l >> 8 * k) & 0xff);
-      }
+      buf[n++] = l & 0xff;
+      buf[n++] = (l >> 8) & 0xff;
+      buf[n++] = (l >> 16) & 0xff;
+      buf[n++] = (l >> 24) & 0xff;
     }
+    _length = n;
   }
 
   void set(int index) {
@@ -1888,15 +1984,31 @@ final class _Code {
     u(offset);
   }
 
+  void writeBytes(List<int> src) {
+    final len = src.length;
+    if (len == 0) return;
+    _ensure(len);
+    _buf.setRange(_length, _length + len, src);
+    _length += len;
+  }
+
+  void writeCode(_Code other) {
+    final len = other._length;
+    if (len == 0) return;
+    _ensure(len);
+    _buf.setRange(_length, _length + len, other._buf);
+    _length += len;
+  }
+
   void name(String value) {
     final b = utf8.encode(value);
     u(b.length);
-    bytes.addAll(b);
+    writeBytes(b);
   }
 
   void section(int id, _Code data) {
     op(id);
-    u(data.bytes.length);
-    bytes.addAll(data.bytes);
+    u(data.length);
+    writeCode(data);
   }
 }
