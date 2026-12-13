@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 import 'package:fnesemu_core/src/core/ps2/bus.dart';
 import 'package:fnesemu_core/src/core/ps2/ee_io.dart';
+import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
 import 'package:fnesemu_core/src/core/ps2/r5900/r5900.dart';
+import 'package:fnesemu_core/src/core/ps2/state.dart';
 import 'package:test/test.dart';
 
 import '../../support/aggregated_cases.dart';
@@ -304,5 +306,176 @@ void main() {
     expect(bulkIo.vu1.data[19], 0x55aa0013);
   });
 
+  agg.add('DIRECT and DIRECTHL bulk image transfers match quad-by-quad put', () {
+    Uint32List makePayload({required bool hl, required bool withSignals}) {
+      final out = <int>[];
+      void q64(int lo, int hi) {
+        out.addAll([lo & 0xffffffff, lo >>> 32, hi & 0xffffffff, hi >>> 32]);
+      }
+
+      // Build GIF packet:
+      // 1. A+D tag (4 regs): BITBLTBUF (4x4 CT32 at block 0, bw=1), TRXPOS (0,0),
+      //    TRXREG (4x4), TRXDIR (0 = host->local)
+      final adQuads = withSignals ? 7 : 5;
+      final img1Quads = 4; // 4 quads = 16 CT32 pixels = 4x4
+      final trailingQuads = 2; // A+D tag + FINISH (0x61)
+      final totalGifQuads = adQuads + 1 + img1Quads + trailingQuads;
+      // 3 NOPs + DIRECT/DIRECTHL(totalGifQuads) so DIRECT payload is quad-aligned.
+      final cmd = (hl ? 0x51000000 : 0x50000000) | totalGifQuads;
+      out.addAll([0, 0, 0, cmd]);
+
+      // A+D tag: NLOOP = adQuads - 1, EOP = 0, FLG = PACKED (0), NREG = 1, REGS = 0xe (A+D)
+      q64((adQuads - 1) | (1 << 60), 0xe);
+      if (withSignals) {
+        q64(0x0000000100000001, 0x60); // 1st SIGNAL
+        q64(0x0000000200000002, 0x60); // 2nd SIGNAL -> GS stops
+      }
+      q64(1 << 48, 0x50); // BITBLTBUF: dbp=0, dbw=1, dpsm=0 (CT32)
+      q64(0, 0x51); // TRXPOS: dx=0, dy=0
+      q64(4 | (4 << 32), 0x52); // TRXREG: 4x4
+      q64(0, 0x53); // TRXDIR: host->local
+
+      // IMAGE tag: NLOOP = 4, EOP = 0, FLG = IMAGE (2)
+      q64(img1Quads | (2 << 58), 0);
+      for (var i = 0; i < img1Quads; i++) {
+        out.addAll([0x1000 + i * 4, 0x1001 + i * 4, 0x1002 + i * 4, 0x1003 + i * 4]);
+      }
+
+      // Trailing A+D tag: NLOOP = 1, EOP = 1, FLG = PACKED, NREG = 1, REGS = 0xe (FINISH)
+      q64(1 | (1 << 15) | (1 << 60), 0xe);
+      q64(0, 0x61); // FINISH
+      return Uint32List.fromList(out);
+    }
+
+    for (final hl in [false, true]) {
+      for (final withSignals in [false, true]) {
+        for (final useResident in [false, true]) {
+          final refIo = EeIo(Ps2Bus());
+          final bulkIo = EeIo(Ps2Bus());
+          final refSink = useResident ? _UploadRecorder() : null;
+          final bulkSink = useResident ? _UploadRecorder() : null;
+          refIo.gs.residentSink = refSink;
+          bulkIo.gs.residentSink = bulkSink;
+
+          final refWords = makePayload(hl: hl, withSignals: withSignals);
+          final bulkWords = Uint32List.fromList(refWords);
+          final totalQuads = refWords.length >> 2;
+
+          for (var q = 0; q < totalQuads; q++) {
+            final i = q * 4;
+            refIo.vif1.put(
+              refWords[i] | (refWords[i + 1] << 32),
+              refWords[i + 2] | (refWords[i + 3] << 32),
+            );
+          }
+
+          // Feed bulkIo in two chunks split mid-image to test partial + remainder + next tag.
+          final split = totalQuads - 4;
+          expect(bulkIo.vif1.putQuads(bulkWords, 0, split), split);
+          expect(bulkIo.vif1.putQuads(bulkWords, split * 4, totalQuads - split),
+              totalQuads - split);
+
+          // Mutate DMA source buffer immediately after transfer to ensure no aliasing.
+          bulkWords.fillRange(0, bulkWords.length, 0xdeadbeef);
+
+          expect(bulkIo.vif1.stat, refIo.vif1.stat);
+          expect(bulkIo.gif.path2.busy, refIo.gif.path2.busy);
+          expect(bulkIo.gif.path2.lastEop, refIo.gif.path2.lastEop);
+          expect(bulkIo.gif.path2.loopsLeft, refIo.gif.path2.loopsLeft);
+
+          if (withSignals) {
+            // Mid-hold saveState bytes must be identical between quad-by-quad and bulk.
+            Uint8List save(Gs gs) {
+              final w = StateWriter('t', 1, 0);
+              gs.saveState(w);
+              return w.take();
+            }
+            final refState = save(refIo.gs);
+            final bulkState = save(bulkIo.gs);
+            expect(bulkState, refState);
+
+            // Clear SIGNAL twice to resume everything on both instances.
+            refIo.gs.writePrivileged(0x12001000, Gs.csrSignal);
+            refIo.gs.writePrivileged(0x12001000, Gs.csrSignal);
+            bulkIo.gs.writePrivileged(0x12001000, Gs.csrSignal);
+            bulkIo.gs.writePrivileged(0x12001000, Gs.csrSignal);
+          }
+
+          expect(bulkIo.gs.csr, refIo.gs.csr);
+          if (useResident) {
+            expect(bulkSink!.words, refSink!.words);
+            expect(bulkSink.words.length, 16);
+          } else {
+            expect(bulkIo.gs.mem.words, refIo.gs.mem.words);
+          }
+        }
+      }
+    }
+
+    // Also verify gsCommandRecorder sees identical events on bulk vs quad-by-quad.
+    final refEvents = <String>[];
+    final bulkEvents = <String>[];
+    final payload = makePayload(hl: false, withSignals: false);
+    final totalQuads = payload.length >> 2;
+    try {
+      final refIo = EeIo(Ps2Bus())..gs.residentSink = _UploadRecorder();
+      gsCommandRecorder = (op, reg, val) => refEvents.add('$op:$reg:$val');
+      for (var q = 0; q < totalQuads; q++) {
+        final i = q * 4;
+        refIo.vif1.put(
+          payload[i] | (payload[i + 1] << 32),
+          payload[i + 2] | (payload[i + 3] << 32),
+        );
+      }
+
+      final bulkIo = EeIo(Ps2Bus())..gs.residentSink = _UploadRecorder();
+      gsCommandRecorder = (op, reg, val) => bulkEvents.add('$op:$reg:$val');
+      expect(bulkIo.vif1.putQuads(payload, 0, totalQuads), totalQuads);
+    } finally {
+      gsCommandRecorder = null;
+    }
+    expect(bulkEvents, refEvents);
+  });
+
   agg.run();
+}
+
+class _UploadRecorder implements GsResidentSink {
+  final words = <int>[];
+  int _left = 0;
+
+  @override
+  void beginUpload(int psm, int base, int bufferWidth, int x, int y, int width, int height) {
+    _left = width * height;
+  }
+
+  @override
+  bool uploadWord(int word) {
+    if (_left <= 0) return true;
+    words.add(word & 0xffffffff);
+    return --_left == 0;
+  }
+
+  @override
+  bool uploadWords(Uint32List src, int start, int count) {
+    final take = count < _left ? count : _left;
+    for (var i = 0; i < take; i++) {
+      words.add(src[start + i]);
+    }
+    _left -= take;
+    return _left == 0;
+  }
+
+  @override
+  void loadClut(int entry, int psm, int index) {}
+  @override
+  void loadClutBlock(int start, int count, int psm, GsClutTable table) {}
+  @override
+  void copyLocal(int bitbltbuf, int trxpos, int trxreg) {}
+  @override
+  void beginDownload(int psm, int base, int bufferWidth, int x, int y, int width, int height) {}
+  @override
+  void vblank(int field) {}
+  @override
+  void primitive(int type, int attrs, List<GsVertex> vertices) {}
 }

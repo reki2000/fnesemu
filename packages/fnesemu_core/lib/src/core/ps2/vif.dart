@@ -211,11 +211,19 @@ class Vif extends DmaEndpoint {
             final nq = (left < avail ? left : avail) >> 2;
             final p2 = path2;
             if (p2 != null) {
-              for (var i = 0; i < nq; i++) {
-                final w0 = words[pos], w1 = words[pos + 1];
-                final w2 = words[pos + 2], w3 = words[pos + 3];
-                pos += 4;
-                p2.put(w0 | (w1 << 32), w2 | (w3 << 32));
+              var rem = nq;
+              while (rem > 0) {
+                final bulk = p2.putImage(words, pos, rem);
+                if (bulk > 0) {
+                  pos += bulk * 4;
+                  rem -= bulk;
+                } else {
+                  final w0 = words[pos], w1 = words[pos + 1];
+                  final w2 = words[pos + 2], w3 = words[pos + 3];
+                  pos += 4;
+                  rem--;
+                  p2.put(w0 | (w1 << 32), w2 | (w3 << 32));
+                }
               }
             } else {
               pos += nq * 4;
