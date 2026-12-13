@@ -975,6 +975,61 @@ void main() {
       // Exact range clamps to u=96 (page 1), which overlaps target page 1 -> snap.
       expect(sink.made!.buffers[2]![0] >> 24 & 1, 1);
     });
+
+    test('fast covered path updates pixel bounds and handles UV/STQ variation',
+        () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      // 128 x 32 texture spanning pages 0 and 1; draw into page 2 (fbp=2, fbw=1).
+      gs.writeRegister(0x4c, 2 | 1 << 16);
+      gs.writeRegister(0x06, 2 << 14 | 7 << 26 | 5 << 30);
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4 | 1 << 8);
+      // First sprite in page 2: (4, 4)-(12, 12), UV (0, 0)-(16, 16).
+      gs.writeRegister(0x03, 0);
+      gs.writeRegister(0x05, (4 * 16) | (4 * 16) << 16);
+      gs.writeRegister(0x03, (16 * 16) | (16 * 16) << 16);
+      gs.writeRegister(0x05, (12 * 16) | (12 * 16) << 16);
+      // Second sprite in same page 2 with larger pixel bounds (0, 0)-(60, 30)
+      // and different UV (64, 0)-(120, 16) -> must hit fast covered path AND
+      // expand batch pixel bounds to (0, 0)-(60, 30).
+      gs.writeRegister(0x03, (64 * 16) | 0);
+      gs.writeRegister(0x05, 0);
+      gs.writeRegister(0x03, (120 * 16) | (16 * 16) << 16);
+      gs.writeRegister(0x05, (60 * 16) | (30 * 16) << 16);
+      gs.vblank();
+      expect(gs.compute!.stepCounts['raster'], 1);
+      final bin = sink.made!.binTables.single.single;
+      // Batch count and tile bounds are packed in bin words 2..5.
+      expect(bin[2], 2);
+      expect(bin[3], 0);
+      expect(bin[4], 0);
+      expect(bin[5], 8 | 4 << 16);
+    });
+
+    test('fast covered path does not reuse exact-range texture when UV shifts '
+        'onto written page', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      // 128 x 32 texture spanning pages 0 and 1; draw into page 0 first.
+      gs.writeRegister(0x06, 2 << 14 | 7 << 26 | 5 << 30);
+      gs.writeRegister(0x00, Gs.primSprite);
+      gs.writeRegister(0x01, 0x00554433);
+      gs.writeRegister(0x05, 0);
+      gs.writeRegister(0x05, (16 * 16) | (16 * 16) << 16);
+      // Textured sprite on page 0 sampling page 1 (exact range -> stays in batch 1).
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4 | 1 << 8);
+      gs.writeRegister(0x03, (70 * 16) | 0);
+      gs.writeRegister(0x05, 0);
+      gs.writeRegister(0x03, (100 * 16) | (16 * 16) << 16);
+      gs.writeRegister(0x05, (16 * 16) | (16 * 16) << 16);
+      // Same GS state & same page 0, but UV now shifts onto page 0 -> MUST split!
+      gs.writeRegister(0x03, 0);
+      gs.writeRegister(0x05, (2 * 16) | (2 * 16) << 16);
+      gs.writeRegister(0x03, (30 * 16) | (16 * 16) << 16);
+      gs.writeRegister(0x05, (14 * 16) | (14 * 16) << 16);
+      gs.vblank();
+      expect(gs.compute!.stepCounts['raster'], 2);
+    });
   });
 
   test('primitives inside the pages of the batch join it', () {
