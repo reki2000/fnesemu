@@ -435,6 +435,70 @@ void main() {
       gsCommandRecorder = null;
     }
     expect(bulkEvents, refEvents);
+
+    // Partial resume (re-stop at a 3rd SIGNAL), then more bulk image data while
+    // still stopped, then saveState/loadState and final resume.
+    final refIo = EeIo(Ps2Bus());
+    final bulkIo = EeIo(Ps2Bus());
+    final refSink = _UploadRecorder();
+    final bulkSink = _UploadRecorder();
+    refIo.gs.residentSink = refSink;
+    bulkIo.gs.residentSink = bulkSink;
+    for (final io in [refIo, bulkIo]) {
+      io.gs.writeRegister(0x60, 0x0000000100000001); // 1st SIGNAL
+      io.gs.writeRegister(0x60, 0x0000000200000002); // 2nd SIGNAL -> stopped
+      io.gs.writeRegister(0x50, 1 << 48);
+      io.gs.writeRegister(0x51, 0);
+      io.gs.writeRegister(0x52, 4 | (4 << 32));
+      io.gs.writeRegister(0x53, 0);
+    }
+    final part1 = Uint32List.fromList([for (var i = 0; i < 8; i++) 0x2000 + i]);
+    final part2 = Uint32List.fromList([for (var i = 0; i < 8; i++) 0x3000 + i]);
+    for (var q = 0; q < 2; q++) {
+      final i = q * 4;
+      refIo.gs.hostQuad(part1[i] | (part1[i + 1] << 32), part1[i + 2] | (part1[i + 3] << 32));
+    }
+    expect(bulkIo.gs.hostQuads(part1, 0, 2), isTrue);
+    for (final io in [refIo, bulkIo]) {
+      io.gs.writeRegister(0x60, 0x0000000300000003); // 3rd SIGNAL -> will re-stop
+    }
+    // Clear 1st SIGNAL -> replays 2nd SIGNAL + setup + part1, then re-stops at 3rd SIGNAL!
+    refIo.gs.writePrivileged(0x12001000, Gs.csrSignal);
+    bulkIo.gs.writePrivileged(0x12001000, Gs.csrSignal);
+    expect(bulkSink.words, refSink.words);
+    expect(bulkSink.words.length, 8);
+    // Append part2 while still stopped after partial resume.
+    for (var q = 0; q < 2; q++) {
+      final i = q * 4;
+      refIo.gs.hostQuad(part2[i] | (part2[i + 1] << 32), part2[i + 2] | (part2[i + 3] << 32));
+    }
+    expect(bulkIo.gs.hostQuads(part2, 0, 2), isTrue);
+    part2.fillRange(0, part2.length, 0); // mutate source
+    // Save state mid-hold after partial resume and verify bit-exact match.
+    Uint8List saveGs(Gs gs) {
+      final w = StateWriter('t', 1, 0);
+      gs.saveState(w);
+      return w.take();
+    }
+    final bulkSaved = saveGs(bulkIo.gs);
+    expect(bulkSaved, saveGs(refIo.gs));
+    // Restore into a fresh Gs and finish resuming.
+    final restored = EeIo(Ps2Bus());
+    final restoredSink = _UploadRecorder()..beginUpload(0, 0, 1, 0, 0, 2, 4);
+    restored.gs
+      ..residentSink = restoredSink
+      ..loadState(StateReader(bulkSaved, 't', 1, 0))
+      ..writePrivileged(0x12001000, Gs.csrSignal)
+      ..writePrivileged(0x12001000, Gs.csrSignal);
+    refIo.gs
+      ..writePrivileged(0x12001000, Gs.csrSignal)
+      ..writePrivileged(0x12001000, Gs.csrSignal);
+    bulkIo.gs
+      ..writePrivileged(0x12001000, Gs.csrSignal)
+      ..writePrivileged(0x12001000, Gs.csrSignal);
+    expect(bulkSink.words, refSink.words);
+    expect(bulkSink.words.length, 16);
+    expect(restoredSink.words, refSink.words.sublist(8));
   });
 
   agg.run();

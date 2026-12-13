@@ -317,7 +317,40 @@ class Gs {
     w.typed(mem.bytes);
     raster.saveState(w);
     _fields.saveState(w);
-    w.ints([_heldQ, ..._held.sublist(_heldNext, _heldEnd)]);
+    w.ints(_serializedHeld());
+  }
+
+  /// Expands any held bulk image runs back into [_heldHostQuad] triples so
+  /// saved states keep the same layout as scalar writes.
+  List<int> _serializedHeld() {
+    final held = _held, end = _heldEnd;
+    var hasRuns = false;
+    for (var k = _heldNext; k < end; k += 3) {
+      if (held[k] == _heldImageRun) {
+        hasRuns = true;
+        break;
+      }
+    }
+    if (!hasRuns) return [_heldQ, ...held.sublist(_heldNext, end)];
+    final out = <int>[_heldQ];
+    final img = _heldImage;
+    for (var k = _heldNext; k < end; k += 3) {
+      final kind = held[k], a = held[k + 1], b = held[k + 2];
+      if (kind == _heldImageRun) {
+        for (var i = a, endImg = a + b; i < endImg; i += 4) {
+          out
+            ..add(_heldHostQuad)
+            ..add(img[i] | (img[i + 1] << 32))
+            ..add(img[i + 2] | (img[i + 3] << 32));
+        }
+      } else {
+        out
+          ..add(kind)
+          ..add(a)
+          ..add(b);
+      }
+    }
+    return out;
   }
 
   void loadState(StateReader s) {
@@ -390,6 +423,7 @@ class Gs {
     final held = s.ints();
     _heldQ = held[0];
     _heldNext = _heldEnd = 0;
+    _heldImageEnd = 0;
     for (var k = 1; k + 2 < held.length; k += 3) {
       _hold(held[k], held[k + 1], held[k + 2]);
     }
@@ -412,6 +446,7 @@ class Gs {
     _trxLeft = 0;
     trxdir = 3;
     _heldNext = _heldEnd = 0;
+    _heldImageEnd = 0;
   }
 
   // ---- privileged registers ----
@@ -680,6 +715,8 @@ class Gs {
   /// taking path data, so the transfer timing differs.
   var _held = Int64List(3 * 256);
   int _heldNext = 0, _heldEnd = 0;
+  var _heldImage = Uint32List(1024);
+  int _heldImageEnd = 0;
   final _resumeWords = Uint32List(1024);
 
   bool get _stopped => _heldNext < _heldEnd;
@@ -688,6 +725,7 @@ class Gs {
   int _heldQ = 0;
 
   static const _heldRegister = 0, _heldSetQ = 1, _heldHostQuad = 2;
+  static const _heldImageRun = 3;
 
   void _hold(int kind, int a, int b) {
     var held = _held;
@@ -708,6 +746,22 @@ class Gs {
       final kind = held[k], a = held[k + 1], b = held[k + 2];
       if (kind == _heldRegister && a == 0x60 && csr & csrSignal != 0) break;
       final resident = residentSink;
+      if (kind == _heldImageRun) {
+        if (resident != null &&
+            gsCommandRecorder == null &&
+            trxdir == 0 &&
+            _trxLeft > 0) {
+          if (resident.uploadWords(_heldImage, a, b)) _trxLeft = 0;
+        } else {
+          final img = _heldImage;
+          for (var i = a, endImg = a + b; i < endImg; i += 4) {
+            _hostQuad(
+                img[i] | (img[i + 1] << 32), img[i + 2] | (img[i + 3] << 32));
+          }
+        }
+        k += 3;
+        continue;
+      }
       if (resident != null && gsCommandRecorder == null &&
           trxdir == 0 && _trxLeft > 0 &&
           (kind == _heldHostQuad || kind == _heldRegister && a == 0x54)) {
@@ -746,7 +800,10 @@ class Gs {
       k += 3;
     }
     _heldNext = k;
-    if (k == _heldEnd) _heldNext = _heldEnd = 0;
+    if (k == _heldEnd) {
+      _heldNext = _heldEnd = 0;
+      _heldImageEnd = 0;
+    }
   }
 
   void writeRegister(int reg, int data) {
@@ -1062,22 +1119,26 @@ class Gs {
   bool hostQuads(Uint32List src, int start, int quads) {
     if (_stopped) {
       if (quads <= 0) return true;
-      var held = _held;
-      final end = _heldEnd + quads * 3;
-      if (end > held.length) {
-        var length = held.length;
-        while (length < end) { length *= 2; }
-        _held = held = Int64List(length)..setAll(0, held);
+      final words = quads * 4;
+      var img = _heldImage;
+      final imgStart = _heldImageEnd;
+      final imgEnd = imgStart + words;
+      if (imgEnd > img.length) {
+        var length = img.length;
+        while (length < imgEnd) {
+          length *= 2;
+        }
+        _heldImage = img = Uint32List(length)..setRange(0, imgStart, img);
       }
-      var k = _heldEnd;
-      for (var q = 0; q < quads; q++) {
-        final w = start + q * 4;
-        held[k] = _heldHostQuad;
-        held[k + 1] = src[w] | src[w + 1] << 32;
-        held[k + 2] = src[w + 2] | src[w + 3] << 32;
-        k += 3;
+      img.setRange(imgStart, imgEnd, src, start);
+      _heldImageEnd = imgEnd;
+      if (_heldEnd > _heldNext &&
+          _held[_heldEnd - 3] == _heldImageRun &&
+          _held[_heldEnd - 2] + _held[_heldEnd - 1] == imgStart) {
+        _held[_heldEnd - 1] += words;
+      } else {
+        _hold(_heldImageRun, imgStart, words);
       }
-      _heldEnd = end;
       return true;
     }
     if (trxdir != 0 || _trxLeft <= 0 || gsCommandRecorder != null) {
