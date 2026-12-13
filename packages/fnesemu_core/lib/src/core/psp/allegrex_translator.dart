@@ -721,6 +721,14 @@ final class _Block {
               raw: true);
           return true;
         }
+        if (family == 0 && vt == 6) {
+          // VZERO writes positive zero to every lane under default prefixes.
+          if (_prefixPending) return false;
+          _writeVector(
+              vd, List<IrValue>.filled(n, zero), zero, before ?? _interpret(at),
+              raw: true);
+          return true;
+        }
         if (family == 5 && (word >>> 21 & 3) == 0) {
           // VI2F reads the register lanes without the source prefix,
           // exactly in binary64, rounded once.
