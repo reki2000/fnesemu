@@ -879,6 +879,102 @@ void main() {
     test('the texels of a page that was drawn do', () {
       expect(raster(0, 30), 2);
     });
+
+    test('a texture drawn in an earlier closed batch joins without snapshot',
+        () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      // 128 x 32 texture spanning pages 0 and 1.
+      gs.writeRegister(0x06, 2 << 14 | 7 << 26 | 5 << 30);
+      // Batch 1: draw into page 0 (FRAME fbp=0, fbw=1).
+      gs.writeRegister(0x00, Gs.primSprite);
+      gs.writeRegister(0x01, 0x00554433);
+      gs.writeRegister(0x05, 0);
+      gs.writeRegister(0x05, 16 * 16 | 16 * 16 << 16);
+      // Switch FRAME to page 2 (fbp=2, fbw=1) and read page 0 in two sprites.
+      gs.writeRegister(0x4c, 2 | 1 << 16);
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4 | 1 << 8);
+      for (final x in [0, 16]) {
+        gs.writeRegister(0x03, 0);
+        gs.writeRegister(0x05, (x * 16) | 0);
+        gs.writeRegister(0x03, (30 * 16) | (16 * 16) << 16);
+        gs.writeRegister(0x05, ((x + 16) * 16) | (16 * 16) << 16);
+      }
+      gs.vblank();
+      // Two batches total (page 0 draw, then page 2 textured draws) and no snap.
+      expect(gs.compute!.stepCounts['raster'], 2);
+      final prims = sink.made!.buffers[2]!;
+      for (var i = 0; i < 3; i++) {
+        expect(prims[i * primWords] >> 24 & 1, 0, reason: 'prim $i');
+      }
+    });
+
+    test('whole-texture overlap with current target retries exact ranges', () {
+      int snapFlag(int u0, int u1) {
+        final sink = _Sink();
+        final gs = _gs()..computeSink = sink;
+        // 128 x 32 texture spanning pages 0 and 1; target is page 0 (first draw).
+        gs.writeRegister(0x06, 2 << 14 | 7 << 26 | 5 << 30);
+        gs.writeRegister(0x00, Gs.primSprite | 1 << 4 | 1 << 8);
+        gs.writeRegister(0x03, (u0 * 16) | 0);
+        gs.writeRegister(0x05, 0);
+        gs.writeRegister(0x03, (u1 * 16) | (16 * 16) << 16);
+        gs.writeRegister(0x05, (16 * 16) | (16 * 16) << 16);
+        gs.vblank();
+        return sink.made!.buffers[2]![0] >> 24 & 1;
+      }
+
+      // Sampling page 1 while targeting page 0: no snapshot.
+      expect(snapFlag(70, 100), 0);
+      // Sampling page 0 while targeting page 0: snapshot required.
+      expect(snapFlag(0, 30), 1);
+    });
+
+    test('host upload to an unread page in whole texture closes open batch',
+        () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      // 128 x 32 texture spanning pages 0 and 1; draw into page 2 reading page 0.
+      gs.writeRegister(0x4c, 2 | 1 << 16);
+      gs.writeRegister(0x06, 2 << 14 | 7 << 26 | 5 << 30);
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4 | 1 << 8);
+      gs.writeRegister(0x03, 0);
+      gs.writeRegister(0x05, 0);
+      gs.writeRegister(0x03, (30 * 16) | (16 * 16) << 16);
+      gs.writeRegister(0x05, (16 * 16) | (16 * 16) << 16);
+      // Upload to page 1 (dbp=32 blocks = page 1, dbw=1, dpsm=0).
+      gs.writeRegister(0x50, 32 << 32 | 1 << 48);
+      gs.writeRegister(0x51, 0);
+      gs.writeRegister(0x52, 4 | 1 << 32);
+      gs.writeRegister(0x53, 0);
+      gs.hostQuads(Uint32List.fromList([0x11223344, 0x55667788, 0, 0]), 0, 1);
+      // Draw again reading page 1: must be in a new batch after the upload.
+      gs.writeRegister(0x03, (64 * 16) | 0);
+      gs.writeRegister(0x05, (16 * 16) | 0);
+      gs.writeRegister(0x03, (94 * 16) | (16 * 16) << 16);
+      gs.writeRegister(0x05, (32 * 16) | (16 * 16) << 16);
+      gs.vblank();
+      expect(gs.compute!.stepCounts['raster'], 2);
+      expect(sink.made!.preOps.length, 1);
+    });
+
+    test('inverted region clamp disables whole-texture shortcut', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      // 128 x 32 texture spanning pages 0 and 1, REGION_CLAMP with MINU=96, MAXU=31.
+      gs.writeRegister(0x06, 2 << 14 | 7 << 26 | 5 << 30);
+      gs.writeRegister(0x08, 2 | (96 << 4) | (31 << 14));
+      // Draw into page 1 (fbp=1, fbw=1) and sample U=0 (clamped to 96 -> page 1).
+      gs.writeRegister(0x4c, 1 | 1 << 16);
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4 | 1 << 8);
+      gs.writeRegister(0x03, 0);
+      gs.writeRegister(0x05, 0);
+      gs.writeRegister(0x03, (8 * 16) | (16 * 16) << 16);
+      gs.writeRegister(0x05, (16 * 16) | (16 * 16) << 16);
+      gs.vblank();
+      // Exact range clamps to u=96 (page 1), which overlaps target page 1 -> snap.
+      expect(sink.made!.buffers[2]![0] >> 24 & 1, 1);
+    });
   });
 
   test('primitives inside the pages of the batch join it', () {

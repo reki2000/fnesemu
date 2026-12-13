@@ -195,9 +195,6 @@ class GsCompute implements GsResidentSink {
   /// the pages that the recorded work writes and the Gs has not copied back
   final _dirty = _Pages();
 
-  /// the pages that draws wrote since the last vblank
-  final _drawn = _Pages();
-
   /// the pages of the range that [requestSync] or [vblank] fetches
   int _fetchFirst = 0, _fetchLast = -1;
 
@@ -236,7 +233,6 @@ class GsCompute implements GsResidentSink {
   void attach() {
     _dropPrefetch();
     _dirty.clear();
-    _drawn.clear();
     _program.write(_vramBinding, 0, gs.mem.words);
     _version = 0;
     _fetched = false;
@@ -1323,7 +1319,6 @@ class GsCompute implements GsResidentSink {
       _batchZ = zbuf;
     }
     _batchWrites.addAll(_target);
-    _drawn.addAll(_target);
     _dirty.addAll(_target);
     _batchReads.addAll(_tex);
     if (attrs & 0x10 != 0) _noteTexCovered(key);
@@ -1410,6 +1405,11 @@ class GsCompute implements GsResidentSink {
     _wholeRect[e * 4 + 1] = u1;
     _wholeRect[e * 4 + 2] = w0;
     _wholeRect[e * 4 + 3] = w1;
+    if (u0 > u1 || w0 > w1) {
+      // Inverted region clamp bounds: keep exact per-primitive ranges.
+      _wholeSmall[e] = false;
+      return e;
+    }
     final saved0 = _fu0, saved1 = _fu1, saved2 = _fw0, saved3 = _fw1;
     _fu0 = u0;
     _fu1 = u1;
@@ -1479,11 +1479,13 @@ class GsCompute implements GsResidentSink {
     final mipmap =
         (mmin == 1 || mmin >= 4) != (t1 >> 5 & 1 != 0) || mxl > 0 && mmin >= 2;
     if (!exact) {
-      // A texture that no draw wrote is taken whole: its pages are the same
-      // for every primitive, which skips the texel ranges of the vertices.
+      // A small texture that the open batch has not written is taken whole:
+      // its pages are the same for every primitive, skipping per-vertex
+      // texel ranges. If it overlaps the current draw target, the caller
+      // retries with exact ranges.
       final e = _wholeEntry(c, t0, t1, cl, tw, th, wms, wmt, minu, maxu, minv,
           maxv);
-      if (_wholeSmall[e] && !_wholePages[e].meets(_drawn)) {
+      if (_wholeSmall[e] && !_wholePages[e].meets(_batchWrites)) {
         _fu0 = _wholeRect[e * 4];
         _fu1 = _wholeRect[e * 4 + 1];
         _fw0 = _wholeRect[e * 4 + 2];
@@ -1767,7 +1769,6 @@ class GsCompute implements GsResidentSink {
   @override
   void vblank(int field) {
     _close(materialize: true);
-    _drawn.clear();
     final scan = this.scan;
     this.scan = null;
     final scanned = gpuDisplay && scan != null && _scannable(scan);
