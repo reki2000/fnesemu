@@ -385,22 +385,37 @@ class DcMmu {
     return DcTranslation(physical, entry.low & 8 != 0, entry.low & 1 != 0);
   }
 
+  /// The fault of the last [tryTranslateStoreQueue] that returned -2.
+  DcCpuException? storeQueueFault;
+
   /// Translates a store-queue burst address (`0xe0000000..0xe3ffffff`),
   /// returning the physical address or `-1` when the MMU is disabled.
   int translateStoreQueue(int address, {required bool privileged}) {
+    final physical = tryTranslateStoreQueue(address, privileged: privileged);
+    if (physical == -2) throw storeQueueFault!;
+    return physical;
+  }
+
+  /// [translateStoreQueue] without a Dart exception: a fault is left in
+  /// [storeQueueFault] and `-2` returned, after the same side effects.
+  int tryTranslateStoreQueue(int address, {required bool privileged}) {
     if (!privileged && _control & 0x200 != 0) {
-      throw DcCpuException(0xe0, address: address);
+      storeQueueFault = DcCpuException(0xe0, address: address);
+      return -2;
     }
     if (!enabled) return -1;
     _advanceCounter();
     final index = _find(_unified, address, privileged);
     if (index < 0) {
-      throw DcCpuException(0x40, address: address, vector: 0x400);
+      storeQueueFault =
+          DcCpuException(0x40, address: address, vector: 0x400);
+      return -2;
     }
     final low = _uLow[index];
     final protection = (low >> 5) & 3;
     if (!privileged && protection < 2) {
-      throw DcCpuException(0xa0, address: address);
+      storeQueueFault = DcCpuException(0xa0, address: address);
+      return -2;
     }
     final mask = _unified[index].offsetMask;
     return (low & (0x1ffffc00 & ~mask)) | (address & mask);

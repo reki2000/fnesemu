@@ -302,7 +302,13 @@ final class Sh4Jit extends JitAdapter {
   int _prefetch(int address, int _, int __) {
     if (!DcBus.isStoreQueue(address)) return 0;
     try {
-      _cpu.bus.transferStoreQueue(address, privileged: _cpu.privileged);
+      // A translation fault leaves before any side effect of the transfer,
+      // and the interpreter raises it when it runs the instruction again.
+      if (_cpu.bus
+              .tryTransferStoreQueue(address, privileged: _cpu.privileged) !=
+          null) {
+        return 1;
+      }
       // The transfer may raise an interrupt, so a later LDC SR leaves.
       rt.ctx[Sh4Translator.pendingLevel] = 16;
     } on DcCpuException {

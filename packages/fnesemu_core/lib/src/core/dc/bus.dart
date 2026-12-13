@@ -470,9 +470,19 @@ class DcBus {
 
   /// Synchronous burst model; bus arbitration and transfer latency are pending.
   void transferStoreQueue(int address, {bool privileged = true}) {
+    final fault = tryTransferStoreQueue(address, privileged: privileged);
+    if (fault != null) throw fault;
+  }
+
+  /// [transferStoreQueue] that returns a translation fault instead of
+  /// throwing it, before any burst is committed; null after a transfer.
+  DcCpuException? tryTransferStoreQueue(int address,
+      {bool privileged = true}) {
     address = address.mask32;
     final queue = (address >> 5) & 1;
-    final physical = mmu.translateStoreQueue(address, privileged: privileged);
+    final physical =
+        mmu.tryTranslateStoreQueue(address, privileged: privileged);
+    if (physical == -2) return mmu.storeQueueFault;
     final destination = physical < 0
         ? (address & 0x03ffffe0) | ((_qacr[queue] & 0x1c) << 24)
         : physical & ~31;
@@ -488,6 +498,7 @@ class DcBus {
     // Validate the whole burst before committing any external bytes.
     // Every sink copies the burst before it returns, so views serve all.
     _writeExternal(destination, queue == 0 ? _sqView0 : _sqView1);
+    return null;
   }
 
   final _burst = Uint8List(32);
