@@ -94,7 +94,11 @@ class GsVertex {
   int z = 0;
   int r = 0, g = 0, b = 0, a = 0;
   int f = 0;
-  double s = 0, t = 0, q = 1;
+  int sBits = 0, tBits = 0, qBits = 0x3f800000;
+
+  double get s => Gs.floatFromBits(sBits);
+  double get t => Gs.floatFromBits(tBits);
+  double get q => Gs.floatFromBits(qBits);
 
   /// texel coordinates in 12.4 fixed point
   int u = 0, v = 0;
@@ -108,9 +112,9 @@ class GsVertex {
     b = o.b;
     a = o.a;
     f = o.f;
-    s = o.s;
-    t = o.t;
-    q = o.q;
+    sBits = o.sBits;
+    tBits = o.tBits;
+    qBits = o.qBits;
     u = o.u;
     v = o.v;
   }
@@ -133,9 +137,9 @@ class GsVertex {
     u = i[8];
     v = i[9];
     final d = st.floats();
-    s = d[0];
-    t = d[1];
-    q = d[2];
+    sBits = Gs.bitsFromFloat(d[0]);
+    tBits = Gs.bitsFromFloat(d[1]);
+    qBits = Gs.bitsFromFloat(d[2]);
   }
 }
 
@@ -281,7 +285,7 @@ class Gs {
 
   // vertex state
   int _r = 0, _g = 0, _b = 0, _a = 0;
-  double _q = 1, _s = 0, _t = 0;
+  int _qBits = 0x3f800000, _sBits = 0, _tBits = 0;
   int _u = 0, _v = 0, _fog = 0;
   final vertices = [GsVertex(), GsVertex(), GsVertex()];
   GsVertex _incoming = GsVertex();
@@ -306,7 +310,7 @@ class Gs {
       bitbltbuf, trxpos, trxreg, trxdir, _r, _g, _b, _a, _u, _v,
       _fog, _vertexCount, _trxX, _trxY, _trxLeft, _acc, _accBits,
     ]);
-    w.floats([_q, _s, _t]);
+    w.floats([floatFromBits(_qBits), floatFromBits(_sBits), floatFromBits(_tBits)]);
     for (final c in contexts) {
       c.saveState(w);
     }
@@ -408,9 +412,9 @@ class Gs {
     _acc = v[k++];
     _accBits = v[k++];
     final d = s.floats();
-    _q = d[0];
-    _s = d[1];
-    _t = d[2];
+    _qBits = bitsFromFloat(d[0]);
+    _sBits = bitsFromFloat(d[1]);
+    _tBits = bitsFromFloat(d[2]);
     for (final c in contexts) {
       c.loadState(s);
     }
@@ -619,20 +623,21 @@ class Gs {
 
   GsContext _ctx(int n) => contexts[n];
 
-  static double _float(int bits) {
+  static double floatFromBits(int bits) {
     _convertBits[0] = bits;
     return _convertFloat[0];
+  }
+
+  static int bitsFromFloat(double value) {
+    _convertFloat[0] = value;
+    return _convertBits[0];
   }
 
   static final _convertBits = Uint32List(1);
   static final _convertFloat = Float32List.view(_convertBits.buffer);
 
   /// the current Q as register bits, for the packed RGBAQ format
-  int get qBits {
-    if (_stopped) return _heldQ;
-    _convertFloat[0] = _q;
-    return _convertBits[0];
-  }
+  int get qBits => _stopped ? _heldQ : _qBits;
 
   // The packed formats of the paths set the registers directly. While the
   // writes are held or recorded they take the general route.
@@ -662,9 +667,9 @@ class Gs {
       setQ(d2 | (d3 << 32));
       return;
     }
-    _s = _float(d0);
-    _t = _float(d1);
-    _q = _float(d2);
+    _sBits = d0 & 0xffffffff;
+    _tBits = d1 & 0xffffffff;
+    _qBits = d2 & 0xffffffff;
   }
 
   /// the packed UV quadword
@@ -704,7 +709,7 @@ class Gs {
 
   void _setQ(int bits) {
     gsCommandRecorder?.call(5, 0, bits);
-    _q = _float(bits);
+    _qBits = bits & 0xffffffff;
   }
 
   // ---- the stop at SIGNAL ----
@@ -831,10 +836,10 @@ class Gs {
         _g = (data >> 8) & 0xff;
         _b = (data >> 16) & 0xff;
         _a = (data >> 24) & 0xff;
-        _q = _float(data >> 32);
+        _qBits = (data >> 32) & 0xffffffff;
       case 0x02:
-        _s = _float(data);
-        _t = _float(data >> 32);
+        _sBits = data & 0xffffffff;
+        _tBits = (data >> 32) & 0xffffffff;
       case 0x03:
         _u = data & 0x3fff;
         _v = (data >> 16) & 0x3fff;
@@ -1369,9 +1374,9 @@ extension on GsVertex {
     g = gs._g;
     b = gs._b;
     a = gs._a;
-    s = gs._s;
-    t = gs._t;
-    q = gs._q;
+    sBits = gs._sBits;
+    tBits = gs._tBits;
+    qBits = gs._qBits;
     u = gs._u;
     v = gs._v;
     return this;

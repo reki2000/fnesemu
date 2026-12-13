@@ -1030,6 +1030,74 @@ void main() {
       gs.vblank();
       expect(gs.compute!.stepCounts['raster'], 2);
     });
+
+    test('packed STQ bits survive vertex recording, SIGNAL hold, and state restore',
+        () {
+      const sBits = 0x3ec00000; // 0.375
+      const tBits = 0xbf000000; // -0.5
+      const qBits = 0x40000000; // 2.0
+      const qBits2 = 0x3f000000; // 0.5
+
+      void emitWithSignal(Gs gs, {required bool stopOnSecondSignal}) {
+        gs.writeRegister(0x00, Gs.primSprite | 1 << 4);
+        gs.packedSt(sBits, tBits, qBits, 0);
+        gs.packedRgbaq(0x11, 0x22, 0x33, 0x44);
+        gs.packedVertex(0, 0, 0, 0, false, false);
+        gs.packedVertex(16 * 16, 16 * 16, 0, 0, false, true);
+        if (stopOnSecondSignal) {
+          // Two SIGNAL writes stop the GS; subsequent ST -> RGBAQ -> vertex
+          // writes are held with a different Q until CSR.SIGNAL is cleared.
+          gs.writeRegister(0x60, 1);
+          gs.writeRegister(0x60, 2);
+        }
+        gs.packedSt(sBits, tBits, qBits2, 0);
+        gs.packedRgbaq(0x55, 0x66, 0x77, 0x88);
+        gs.packedVertex(0, 0, 0, 0, false, false);
+        gs.packedVertex(16 * 16, 16 * 16, 0, 0, false, true);
+      }
+
+      // Reference: continuous execution without SIGNAL stop.
+      final refSink = _Sink();
+      final ref = _gs()..computeSink = refSink;
+      emitWithSignal(ref, stopOnSecondSignal: false);
+      ref.vblank();
+
+      // Held execution: stop on 2nd SIGNAL, flush 1st sprite, save/restore mid-hold, then resume.
+      final heldSink = _Sink();
+      final held = _gs()..computeSink = heldSink;
+      emitWithSignal(held, stopOnSecondSignal: true);
+      expect(held.qBits, qBits2);
+      held.vblank();
+      final writer = StateWriter('t', 1, 0);
+      held.saveState(writer);
+      final resSink = _Sink();
+      final restored = _gs()
+        ..loadState(StateReader(writer.take(), 't', 1, 0))
+        ..computeSink = resSink;
+      expect(restored.qBits, qBits2);
+      restored.writePrivileged(0x12001000, Gs.csrSignal);
+      restored.vblank();
+
+      final refPrims = refSink.made!.buffers[2]!;
+      final heldPrims = heldSink.made!.buffers[2]!;
+      final resPrims = resSink.made!.buffers[2]!;
+      // First primitive (before SIGNAL) uses qBits.
+      expect(refPrims[3 + 5], sBits);
+      expect(refPrims[3 + 6], tBits);
+      expect(refPrims[3 + 7], qBits);
+      expect(heldPrims[3 + 5], sBits);
+      expect(heldPrims[3 + 6], tBits);
+      expect(heldPrims[3 + 7], qBits);
+      // Second primitive (held across SIGNAL + save/restore) uses qBits2.
+      final o2 = primWords + 3;
+      expect(refPrims[o2 + 5], sBits);
+      expect(refPrims[o2 + 6], tBits);
+      expect(refPrims[o2 + 7], qBits2);
+      expect(resPrims[3 + 5], sBits);
+      expect(resPrims[3 + 6], tBits);
+      expect(resPrims[3 + 7], qBits2);
+      expect(restored.qBits, qBits2);
+    });
   });
 
   test('primitives inside the pages of the batch join it', () {

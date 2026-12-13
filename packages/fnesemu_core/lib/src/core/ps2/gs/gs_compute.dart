@@ -210,7 +210,6 @@ class GsCompute implements GsResidentSink {
   double gpuMs = 0;
 
   final _prims = Uint32List(_maxPrims * primWords);
-  late final _primFloats = Float32List.view(_prims.buffer);
   final _data = Uint32List(_dataWords);
   late final _dataFloats = Float32List.view(_data.buffer);
   final _steps = Uint32List(_maxSteps * 4);
@@ -1386,9 +1385,9 @@ class GsCompute implements GsResidentSink {
           (w.a & 0xff) << 24;
       p[q + 3] = w.f & 0xff;
       p[q + 4] = (w.u & 0xffff) | (w.v & 0xffff) << 16;
-      _primFloats[q + 5] = w.s;
-      _primFloats[q + 6] = w.t;
-      _primFloats[q + 7] = w.q;
+      p[q + 5] = w.sBits;
+      p[q + 6] = w.tBits;
+      p[q + 7] = w.qBits;
     }
   }
 
