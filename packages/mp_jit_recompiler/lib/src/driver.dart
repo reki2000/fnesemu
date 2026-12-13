@@ -91,6 +91,27 @@ final class JitDriver {
         if (rt.asyncCompileStats case final asyncStats?) ...asyncStats,
       };
 
+  /// Checks whether an executable block is ready at ([pc], [tag]) without
+  /// touching [JitRuntime.ctx], advancing observation, restore and compilation
+  /// when absent. Returns false with [lastClocks] cleared to 0 when the caller
+  /// can skip host-to-ctx synchronization and stay on the interpreter.
+  ///
+  /// Configurations with [prepareFirst], compilation statistics, exit hooks, or
+  /// dispatch limits return true so callers proceed through [runBudgeted].
+  bool prepareEntry(int pc, int tag) {
+    if (prepareFirst ||
+        rt.compilationStats != null ||
+        onExit != null ||
+        continueAfterExit != null ||
+        maxDispatches != null) {
+      return true;
+    }
+    if (rt.contains(pc, tag) || rt.restore(pc, tag)) return true;
+    if (_hot(pc, tag) && _compile(pc, tag)) return true;
+    _lastClocks = 0;
+    return false;
+  }
+
   /// Starts a batch with a fresh budget and stop flag, returning its reason and recording consumed guest clocks in [lastClocks].
   /// The last block may overshoot the budget; the remaining context word is signed even though its storage is unsigned.
   /// Adapter state preparation and synchronization remain outside this method.

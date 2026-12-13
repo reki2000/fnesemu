@@ -390,4 +390,63 @@ void main() {
     expect(rt.supportsAsyncInstall, isFalse);
     expect(rt.asyncCompileStats!['forceSync'], 1);
   });
+
+  test('prepareEntry handles async enqueue, pending suppression, and publish',
+      () async {
+    // Exhaust the 8-block sync warmup quota.
+    for (var i = 0; i < 8; i++) {
+      final w = IrBuilder(0x3000 + 4 * i);
+      rt.install(w.finish(
+          IrExitTerm(IrExit(JitReason.user, 0x3004 + 4 * i)),
+          cost: 1));
+    }
+    var translates = 0;
+    final driver = JitDriver(
+      rt,
+      threshold: 2,
+      codeWord: (_) => 0x12345678,
+      translate: (pc, tag) {
+        translates++;
+        final b = IrBuilder(pc);
+        return b.finish(IrExitTerm(IrExit(JitReason.user, pc + 4)), cost: 7);
+      },
+    );
+    // Run a warmup block first so lastClocks > 0 and ctx exitPc is populated.
+    expect(driver.runBudgeted(0x3000, 0, 10), JitReason.user);
+    expect(driver.lastClocks, 1);
+    expect(driver.executedClocks, 1);
+    expect(rt.exitPc, 0x3004);
+
+    // Below threshold: false, lastClocks cleared, ctx and executedClocks untouched.
+    expect(driver.prepareEntry(0x5000, 0), isFalse);
+    expect(translates, 0);
+    expect(driver.lastClocks, 0);
+    expect(driver.executedClocks, 1);
+    expect(rt.exitPc, 0x3004);
+
+    // Hits threshold: enqueues async batch and returns false without touching ctx.
+    expect(driver.prepareEntry(0x5000, 0), isFalse);
+    expect(translates, 1);
+    expect(rt.isPending(0x5000, 0), isTrue);
+    expect(driver.lastClocks, 0);
+    expect(driver.executedClocks, 1);
+    expect(rt.exitPc, 0x3004);
+
+    // While pending: returns false without duplicate translation.
+    expect(driver.prepareEntry(0x5000, 0), isFalse);
+    expect(driver.prepareEntry(0x5000, 0), isFalse);
+    expect(translates, 1);
+    expect(driver.lastClocks, 0);
+    expect(rt.exitPc, 0x3004);
+
+    // Once published, prepareEntry returns true and runBudgeted executes it.
+    for (var i = 0; i < 50 && !rt.contains(0x5000, 0); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(driver.prepareEntry(0x5000, 0), isTrue);
+    expect(driver.runBudgeted(0x5000, 0, 20), JitReason.user);
+    expect(driver.lastClocks, 7);
+    expect(driver.executedClocks, 8);
+    expect(rt.exitPc, 0x5004);
+  });
 }
