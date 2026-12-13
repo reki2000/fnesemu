@@ -224,9 +224,12 @@ class Sh4 {
       _raise(DcCpuException(0x40, address: pc.mask32, vector: 0x400));
       return;
     }
+    if (_fetchViolation(pc, _slotFetchPrivileged)) {
+      // The address error of the fetch needs no Dart exception.
+      _raise(DcCpuException(0x0e0, address: pc.mask32));
+      return;
+    }
     try {
-      _checkAccess(pc, 2, false,
-          privileged: _slotFetchPrivileged, instruction: true);
       _step();
       _instructionExecuted = true;
     } on DcCpuException catch (error) {
@@ -348,6 +351,16 @@ class Sh4 {
     final steps = compiled._run(budget);
     _instructionExecuted = steps != 0;
     return steps;
+  }
+
+  /// Whether fetching an instruction at [address] is an access violation,
+  /// as [_checkAccess] would throw it.
+  bool _fetchViolation(int address, bool? privileged) {
+    address = address.mask32;
+    return address & 1 != 0 ||
+        (!(privileged ?? this.privileged) &&
+            (address >= 0x80000000 ||
+                (!bus.mmu.enabled && address & 0x1c000000 == 0x1c000000)));
   }
 
   void _checkAccess(int address, int size, bool write,
