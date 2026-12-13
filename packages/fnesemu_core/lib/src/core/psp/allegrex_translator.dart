@@ -721,6 +721,14 @@ final class _Block {
               raw: true);
           return true;
         }
+        if (family == 0 && vt == 6) {
+          // VZERO writes positive zero to every lane under default prefixes.
+          if (_prefixPending) return false;
+          _writeVector(
+              vd, List<IrValue>.filled(n, zero), zero, before ?? _interpret(at),
+              raw: true);
+          return true;
+        }
         if (family == 5 && (word >>> 21 & 3) == 0) {
           // VI2F reads the register lanes without the source prefix,
           // exactly in binary64, rounded once.
@@ -775,7 +783,7 @@ final class _Block {
         IrOp.floatSub, encoded, b.c64Parts(0x80000000, 0x43300000));
   }
 
-  /// MFC2, MTC2, CFC2 and MFVC.
+  /// MFC2, MTC2, CFC2, MFVC and MTVC (register file).
   bool _vfpuTransfer(int word) {
     final rs = word >>> 21 & 31, rt = word >>> 16 & 31;
     final reg = (word >>> 11 & 0x1f) | ((word >>> 6 & 3) << 5);
@@ -806,6 +814,14 @@ final class _Block {
       case 4:
         _set(
             AllegrexTranslator.ctxVfpr + PspVfpuExec.operandLanes(reg, 1)[0],
+            _get(AllegrexTranslator.ctxRegs + rt));
+        _set(AllegrexTranslator.ctxVfpuZeroLanes, b.c32(0));
+        return true;
+      case 7:
+        final index = word & 0xff;
+        if (index >= 128) return false;
+        _set(
+            AllegrexTranslator.ctxVfpr + PspVfpuExec.operandLanes(index, 1)[0],
             _get(AllegrexTranslator.ctxRegs + rt));
         _set(AllegrexTranslator.ctxVfpuZeroLanes, b.c32(0));
         return true;

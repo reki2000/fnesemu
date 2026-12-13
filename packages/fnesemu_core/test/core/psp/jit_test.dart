@@ -2,6 +2,7 @@ import 'package:fnesemu_core/src/core/psp/allegrex.dart';
 import 'package:fnesemu_core/src/core/psp/memory.dart';
 import 'package:fnesemu_core/src/core/psp/psp.dart';
 import 'package:fnesemu_core/src/core/psp/psp_jit.dart';
+import 'package:fnesemu_core/src/core/psp/vfpu.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:test/test.dart';
 
@@ -27,9 +28,33 @@ void _expectCpu(Allegrex cpu, Allegrex interpreter) {
   expect(cpu.linked, interpreter.linked);
   expect(cpu.fcc, interpreter.fcc);
   expect(cpu.vfpuZeroLanes, interpreter.vfpuZeroLanes);
+  expect(cpu.vpfxs, interpreter.vpfxs);
+  expect(cpu.vpfxt, interpreter.vpfxt);
+  expect(cpu.vpfxd, interpreter.vpfxd);
+  expect(cpu.vcc, interpreter.vcc);
   expect(cpu.v, interpreter.v);
   expect(cpu.fprBits, interpreter.fprBits);
 }
+
+/// The initial value of VFPU storage lane [i]: distinct and never zero.
+int _seed(int i) => 0x3f800000 + i * 0x10001;
+
+/// MTVC, MFVC and MFC2 of VFPU register file index [index].
+int _mtvc(int rt, int index) => 0x48e00000 | (rt << 16) | (index & 0xff);
+int _mfvc(int rt, int index) => 0x48600000 | (rt << 16) | (index & 0xff);
+int _mfc2(int rt, int index) =>
+    0x48000000 |
+    (rt << 16) |
+    ((index & 31) << 11) |
+    (((index >> 5) & 3) << 6);
+
+/// VZERO of [n] lanes (1 to 4) at VFPU operand [operand].
+int _vzero(int n, int operand) =>
+    0xd0060000 | (((n - 1) & 1) << 7) | (((n - 1) >> 1) << 15) | operand;
+
+int _vpfxs(int imm) => 0xdc000000 | imm;
+int _vpfxt(int imm) => 0xdd000000 | imm;
+int _vpfxd(int imm) => 0xde000000 | imm;
 
 void main() {
   for (final native in [false, true]) {
@@ -198,6 +223,389 @@ void main() {
           expect(cpu.r[Reg.v0], i);
           expect(cpu.pc, vramCode + 8);
         }
+      });
+
+      // Loads [words] into both processors with a distinct vector register
+      // file and stale zero-lane flags.
+      void load(List<int> words, {void Function(Allegrex)? init}) {
+        for (final target in [cpu, interpreter]) {
+          _loadProgram(target, _entry, words);
+          for (var i = 0; i < target.v.length; i++) {
+            target.v[i] = _seed(i);
+          }
+          target.vfpuZeroLanes = 0xf;
+          init?.call(target);
+        }
+      }
+
+      void stepBoth(int count) {
+        for (var i = 0; i < count; i++) {
+          expect(cpu.step(), isTrue);
+          expect(interpreter.step(), isTrue);
+        }
+        _expectCpu(cpu, interpreter);
+      }
+
+      /// Whether VFPU storage lane [i] still has its initial value.
+      bool untouched(int i) => cpu.v[i] == _seed(i);
+
+      group('MTVC', () {
+        test('register file indices 0, 32, 64, 96 and 127 compile', () {
+          const indices = [0, 32, 64, 96, 127, 5, 77];
+          const values = [
+            0x3f800000,
+            0x80000000,
+            0xffffffff,
+            0x7fc00000,
+            0x7f800001,
+            0x00000001,
+            0x12345678,
+          ];
+          const reads = [Reg.a0, Reg.a1, Reg.a2, Reg.a3, Reg.t2, Reg.t3, Reg.t4];
+          const reads2 = [Reg.s0, Reg.s1, Reg.s2, Reg.s3, Reg.s4, Reg.s5, Reg.s6];
+          final a = Asm(_entry);
+          for (var i = 0; i < indices.length; i++) {
+            a.li(Reg.t0, values[i]);
+            a.word(_mtvc(Reg.t0, indices[i]));
+          }
+          for (var i = 0; i < indices.length; i++) {
+            a.word(_mfvc(reads[i], indices[i]));
+            a.word(_mfc2(reads2[i], indices[i]));
+          }
+          a.label('end');
+          a.syscall(0);
+          load(a.finish());
+
+          expect(runCompiled(), (a.addr('end') - _entry) ~/ 4);
+          expect(cpu.pc, a.addr('end'));
+          for (var i = 0; i < indices.length; i++) {
+            final lane = PspVfpuExec.operandLanes(indices[i], 1)[0];
+            expect(cpu.v[lane], values[i], reason: 'index ${indices[i]}');
+            expect(cpu.r[reads[i]] & 0xffffffff, values[i]);
+            expect(cpu.r[reads2[i]] & 0xffffffff, values[i]);
+          }
+          expect(cpu.vfpuZeroLanes, 0);
+        });
+
+        test('the zero register writes zero and neighbours stay', () {
+          final a = Asm(_entry);
+          a.word(_mtvc(Reg.zero, 6));
+          a.word(_mtvc(Reg.zero, 127));
+          a.word(_mfvc(Reg.a0, 6));
+          a.label('end');
+          a.syscall(0);
+          load(a.finish());
+          cpu.r[Reg.a0] = interpreter.r[Reg.a0] = 0x55;
+
+          expect(runCompiled(), 3);
+          expect(cpu.v[PspVfpuExec.operandLanes(6, 1)[0]], 0);
+          expect(cpu.v[PspVfpuExec.operandLanes(127, 1)[0]], 0);
+          expect(cpu.r[Reg.a0], 0);
+          final zero = {
+            PspVfpuExec.operandLanes(6, 1)[0],
+            PspVfpuExec.operandLanes(127, 1)[0],
+          };
+          for (var i = 0; i < cpu.v.length; i++) {
+            if (!zero.contains(i)) expect(untouched(i), isTrue, reason: '$i');
+          }
+        });
+
+        for (final index in [128, 129, 130, 131]) {
+          test('control index $index leaves the block for the interpreter',
+              () {
+            final a = Asm(_entry);
+            a.li(Reg.t0, 0xfedcba98);
+            a.label('mtvc');
+            a.word(_mtvc(Reg.t0, index));
+            a.word(_mfvc(Reg.a0, index));
+            a.syscall(0);
+            load(a.finish());
+
+            expect(runCompiled(), (a.addr('mtvc') - _entry) ~/ 4);
+            expect(cpu.pc, a.addr('mtvc'));
+            stepBoth(2);
+            switch (index) {
+              case 128:
+                expect(cpu.vpfxs, 0xfedcba98 & 0xfffff);
+              case 129:
+                expect(cpu.vpfxt, 0xfedcba98 & 0xfffff);
+              case 130:
+                expect(cpu.vpfxd, 0xfedcba98 & 0xfff);
+              case 131:
+                expect(cpu.vcc, 0x98);
+            }
+          });
+        }
+
+        test('pending prefixes are not consumed and reach the exit', () {
+          final a = Asm(_entry);
+          a.li(Reg.t0, 0x40490fdb);
+          a.word(_vpfxs(0x000b1));
+          a.word(_vpfxt(0x10039));
+          a.word(_vpfxd(0x00305));
+          a.word(_mtvc(Reg.t0, 40));
+          a.word(_mfvc(Reg.a0, 40));
+          a.word(_mfc2(Reg.a1, 40));
+          a.label('end');
+          a.syscall(0);
+          load(a.finish());
+
+          expect(runCompiled(), (a.addr('end') - _entry) ~/ 4);
+          expect(cpu.vpfxs, 0x000b1);
+          expect(cpu.vpfxt, 0x10039);
+          expect(cpu.vpfxd, 0x00305);
+          expect(cpu.r[Reg.a0], 0x40490fdb);
+          expect(cpu.r[Reg.a1], 0x40490fdb);
+        });
+
+        test('a pending prefix is consumed by the next VFPU operation', () {
+          final a = Asm(_entry);
+          a.li(Reg.t0, 0x3f000000);
+          a.word(_vpfxd(0x00200)); // Masks lane 2.
+          a.word(_mtvc(Reg.t0, 33));
+          a.word(_vzero(4, 0x08));
+          a.word(_vzero(4, 0x0c));
+          a.label('end');
+          a.syscall(0);
+          load(a.finish());
+
+          // The masked VZERO falls back; run until the syscall.
+          while (cpu.pc != a.addr('end')) {
+            runCompiled();
+            if (cpu.pc != a.addr('end')) stepBoth(1);
+          }
+          final lanes2 = PspVfpuExec.operandLanes(0x0c, 4);
+          for (final lane in lanes2) {
+            expect(cpu.v[lane], 0, reason: 'second VZERO lane $lane');
+          }
+        });
+
+        test('clears the zero-lane flags', () {
+          final a = Asm(_entry);
+          a.li(Reg.t0, 7);
+          a.word(_mtvc(Reg.t0, 9));
+          a.label('end');
+          a.syscall(0);
+          load(a.finish());
+          expect(cpu.vfpuZeroLanes, 0xf);
+
+          runCompiled();
+          expect(cpu.vfpuZeroLanes, 0);
+          expect(interpreter.vfpuZeroLanes, 0);
+        });
+      });
+
+      group('VZERO', () {
+        for (var n = 1; n <= 4; n++) {
+          final operands = n == 1
+              ? [0x0e | (3 << 5), 0x14 | (1 << 5), 0x00, 0x7f]
+              : [0x06, 0x25, 0x4c, 0x6b, 0x00, 0x20, 0x7c & ~0x40];
+          for (final operand in operands) {
+            test('width $n operand 0x${operand.toRadixString(16)}', () {
+              final a = Asm(_entry);
+              a.word(_vzero(n, operand));
+              a.label('end');
+              a.syscall(0);
+              load(a.finish());
+
+              expect(runCompiled(), 1);
+              final lanes = PspVfpuExec.operandLanes(operand, n);
+              expect(lanes.toSet().length, n);
+              for (var i = 0; i < cpu.v.length; i++) {
+                expect(cpu.v[i], lanes.contains(i) ? 0 : _seed(i),
+                    reason: 'lane $i');
+              }
+              expect(cpu.vfpuZeroLanes, 0);
+            });
+          }
+        }
+
+        final prefixCases = <String, List<int>>{
+          'source swizzle': [_vpfxs(0x1b)],
+          'source negate, abs and constants': [_vpfxs(0xf5a1e)],
+          'target': [_vpfxt(0x0001b)],
+          'destination mask': [_vpfxd(0x00500)],
+          'destination mask of every lane': [_vpfxd(0x00f00)],
+          'destination saturation': [_vpfxd(0x000d5)],
+          'destination mask and saturation': [_vpfxd(0x00a77)],
+          'all three': [_vpfxs(0x2d1b), _vpfxt(0x111), _vpfxd(0x00201)],
+        };
+        for (final entry in prefixCases.entries) {
+          for (final n in [1, 2, 3, 4]) {
+            test('${entry.key} falls back at width $n', () {
+              final a = Asm(_entry);
+              for (final w in entry.value) {
+                a.word(w);
+              }
+              a.label('first');
+              a.word(_vzero(n, 0x04));
+              a.word(_vzero(n, 0x4c)); // Plain: prefixes must be gone.
+              a.label('end');
+              a.syscall(0);
+              load(a.finish());
+
+              expect(runCompiled(), entry.value.length);
+              expect(cpu.pc, a.addr('first'));
+              stepBoth(1);
+              expect(cpu.vpfxs, AllegrexState.pfxDefault);
+              expect(cpu.vpfxt, AllegrexState.pfxDefault);
+              expect(cpu.vpfxd, AllegrexState.pfxdDefault);
+              expect(runCompiled(), 1);
+              expect(cpu.pc, a.addr('end'));
+              for (final lane in PspVfpuExec.operandLanes(0x4c, n)) {
+                expect(cpu.v[lane], 0, reason: 'second VZERO lane $lane');
+              }
+            });
+          }
+        }
+
+        test('a taken branch executes VZERO in its delay slot', () {
+          final a = Asm(_entry);
+          a.addiu(Reg.t0, 0, 1);
+          a.addiu(Reg.t1, 0, 1);
+          a.branch(0x04, Reg.t0, Reg.t1, 'end');
+          a.word(_vzero(4, 0x04));
+          a.word(_vzero(4, 0x08)); // Skipped.
+          a.label('end');
+          a.syscall(0);
+          load(a.finish());
+
+          runCompiled();
+          expect(cpu.pc, a.addr('end'));
+          for (final lane in PspVfpuExec.operandLanes(0x04, 4)) {
+            expect(cpu.v[lane], 0);
+          }
+          for (final lane in PspVfpuExec.operandLanes(0x08, 4)) {
+            expect(cpu.v[lane], _seed(lane));
+          }
+        });
+
+        test('a missed branch executes VZERO in its delay slot', () {
+          final a = Asm(_entry);
+          a.addiu(Reg.t0, 0, 1);
+          a.branch(0x05, Reg.t0, Reg.t0, 'end'); // BNE misses.
+          a.word(_vzero(2, 0x04));
+          a.word(_vzero(2, 0x08));
+          a.label('end');
+          a.syscall(0);
+          load(a.finish());
+
+          runCompiled();
+          expect(cpu.pc, a.addr('end'));
+          for (final lane in [
+            ...PspVfpuExec.operandLanes(0x04, 2),
+            ...PspVfpuExec.operandLanes(0x08, 2)
+          ]) {
+            expect(cpu.v[lane], 0);
+          }
+        });
+
+        test('a missed likely branch annuls a VZERO and an MTVC slot', () {
+          for (final slot in [_vzero(4, 0x04), _mtvc(Reg.t0, 17)]) {
+            final a = Asm(_entry);
+            a.addiu(Reg.t0, 0, 1);
+            a.branch(0x15, Reg.t0, Reg.t0, 'end'); // BNEL misses.
+            a.word(slot);
+            a.addiu(Reg.v0, 0, 5); // Runs after the annulled slot.
+            a.label('end');
+            a.syscall(0);
+            load(a.finish());
+            cpu.jumpTo(_entry);
+            interpreter.jumpTo(_entry);
+
+            runCompiled();
+            expect(cpu.pc, a.addr('end'));
+            expect(cpu.r[Reg.v0], 5);
+            for (var i = 0; i < cpu.v.length; i++) {
+              expect(untouched(i), isTrue, reason: 'lane $i');
+            }
+          }
+        });
+
+        test('a taken branch executes MTVC in its delay slot', () {
+          final a = Asm(_entry);
+          a.addiu(Reg.t0, 0, 1);
+          a.branch(0x04, Reg.t0, Reg.t0, 'end');
+          a.word(_mtvc(Reg.t0, 3));
+          a.word(_mtvc(Reg.t0, 4)); // Skipped.
+          a.label('end');
+          a.syscall(0);
+          load(a.finish());
+
+          runCompiled();
+          expect(cpu.v[PspVfpuExec.operandLanes(3, 1)[0]], 1);
+          expect(untouched(PspVfpuExec.operandLanes(4, 1)[0]), isTrue);
+        });
+
+        test('a pending prefix before a branch reaches the delay slot', () {
+          final a = Asm(_entry);
+          a.addiu(Reg.t0, 0, 1);
+          a.word(_vpfxd(0x00100));
+          a.branch(0x04, Reg.t0, Reg.t0, 'end');
+          a.word(_vzero(4, 0x04));
+          a.label('end');
+          a.word(_vzero(4, 0x08));
+          a.syscall(0);
+          load(a.finish());
+
+          runCompiled();
+          while (cpu.pc != a.addr('end') + 4) {
+            stepBoth(1);
+            runCompiled();
+          }
+          _expectCpu(cpu, interpreter);
+        });
+
+        // A budget that ends the block before a VZERO or an MTVC must not
+        // leak their writes, wherever it falls.
+        for (var budget = 0; budget <= 9; budget++) {
+          test('budget $budget ends the block without leaked writes', () {
+            final a = Asm(_entry);
+            a.addiu(Reg.t0, 0, 3);
+            a.word(_mtvc(Reg.t0, 20));
+            a.word(_vzero(4, 0x04));
+            a.word(_mtvc(Reg.t0, 21));
+            a.word(_vzero(3, 0x09));
+            a.word(_mtvc(Reg.t0, 22));
+            a.word(_vzero(2, 0x4a));
+            a.word(_mtvc(Reg.t0, 23));
+            a.word(_vzero(1, 0x6e));
+            a.label('end');
+            a.syscall(0);
+            load(a.finish());
+
+            runCompiled(budget);
+            while (cpu.pc != a.addr('end')) {
+              stepBoth(1);
+              runCompiled();
+            }
+            _expectCpu(cpu, interpreter);
+            for (final lane in PspVfpuExec.operandLanes(0x04, 4)) {
+              expect(cpu.v[lane], 0);
+            }
+          });
+        }
+
+        test('a faulting load before VZERO leaves the later writes out', () {
+          final a = Asm(_entry);
+          a.addiu(Reg.t0, 0, 1);
+          a.word(_mtvc(Reg.t0, 20));
+          a.word(_vzero(4, 0x04));
+          a.label('fault');
+          a.lw(Reg.v0, 0, Reg.t0); // Unaligned and unmapped.
+          a.word(_vzero(4, 0x08));
+          a.word(_mtvc(Reg.t0, 21));
+          a.label('end');
+          a.syscall(0);
+          load(a.finish());
+
+          runCompiled();
+          expect(cpu.pc, a.addr('fault'));
+          for (final lane in PspVfpuExec.operandLanes(0x08, 4)) {
+            expect(cpu.v[lane], _seed(lane));
+          }
+          expect(untouched(PspVfpuExec.operandLanes(21, 1)[0]), isTrue);
+        });
       });
     });
   }
