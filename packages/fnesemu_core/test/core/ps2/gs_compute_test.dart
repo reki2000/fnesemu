@@ -600,6 +600,51 @@ void main() {
       expect(gs.compute!.opCounts['upload'], 3);
     });
 
+    // an upload of 8 x 4 CT32 pixels whose packet ends [short] words early
+    void shortUpload(Gs gs, int bp, int short) {
+      gs
+        ..writeRegister(0x50, bp << 32 | 1 << 48)
+        ..writeRegister(0x51, 0)
+        ..writeRegister(0x52, 8 | 4 << 32)
+        ..writeRegister(0x53, 0);
+      gs.hostQuads(
+          Uint32List.fromList(List.generate(32 - short, (i) => i + bp)),
+          0,
+          (32 - short) ~/ 4);
+    }
+
+    test('an upload that stops short is queued before the next draw', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      shortUpload(gs, 0, 4);
+      _sprite(gs);
+      gs.vblank();
+      expect(gs.compute!.opCounts['upload'], 1);
+      expect(sink.made!.preOps, [
+        [0]
+      ]);
+    });
+
+    test('the words after a queued part queue the rectangle again', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      shortUpload(gs, 0, 4);
+      _sprite(gs);
+      gs.hostQuads(Uint32List.fromList([28, 29, 30, 31]), 0, 1);
+      gs.vblank();
+      expect(gs.compute!.opCounts['upload'], 2);
+    });
+
+    test('a complete upload is queued once however many draws follow', () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      upload(gs, 0);
+      _sprite(gs);
+      _sprite(gs);
+      gs.vblank();
+      expect(gs.compute!.opCounts['upload'], 1);
+    });
+
     test('uploads to the same page run in steps in order', () {
       final sink = _Sink();
       final gs = _gs()..computeSink = sink;
