@@ -1,6 +1,6 @@
 # fnesemu
 
-A Cross-Platform NES/PCE/MD/PS1/SS/GB/GBA/SNES/N64/SMS/WS/PS2/DC/PSP Emulator Built with Flutter
+A Cross-Platform NES/PCE/MD/PS1/SS/GB/GBA/SNES/N64/SMS/WS/PS2/DC/PSP/GC Emulator Built with Flutter
 
 The purpose of this project is to study how retro hardware works, and to pursue techniques for faster emulation while taking advantage of Flutter's multi-platform support.
 
@@ -17,6 +17,14 @@ The purpose of this project is to study how retro hardware works, and to pursue 
 
 - Set the BIOS of each system from the 'Core setup' menu (the gear icon).
 - The files are saved on your browser's IndexDB and used each time the system starts
+
+## GC
+
+- The GC core boots a disc without a BIOS (IPL): it loads the program of the disc and sets up the state the IPL would leave, and the CPU starts at the entry point of the game. A DOL executable starts the same way.
+- Discs: ISO (`.iso`) and DVD CHD (`.chd`). Make a CHD with `chdman createdvd -c lzma,zlib`; the default codecs of chdman (huff, flac) are not supported. Compressed disc formats of other tools (CISO, RVZ, WBFS) are not supported.
+- The CPU runs on a JIT recompiler, and the graphics chip runs on the compute GPU when the device has one, otherwise on the CPU.
+- The sound DSP is not emulated as a processor: the core identifies the DSP program by its hash and runs an equivalent mixer for the programs it knows. A game with an unknown DSP program gets no sound and may stop when it waits for the DSP.
+- Memory card slot A holds a card, saved like the battery backup of the other systems. Only the controller of player 1 is read.
 
 ## Benchmark
 
@@ -60,8 +68,9 @@ Each core places its buttons on the positions of a generic controller, and the k
 | PS1, PS2 | ^ | # | x | o | | | L1 / R1 | L2 / R2 | L3 / R3 | | Select | Start | |
 | PSP | ^ | # | x | o | | | L / R | | | | Select | Start | 1: Home |
 | DC | Y | X | A | B | | | | L / R | | | | Start | |
+| GC | Y | B | A | X | | | / Z | L / R | | | | Start | |
 
-The arrows of WS are the X group; a vertical display turns both groups with the screen. The sticks of N64, PS1, PS2, PSP and DC are analog.
+The arrows of WS are the X group; a vertical display turns both groups with the screen. The sticks of N64, PS1, PS2, PSP, DC and GC are analog; the right stick of GC is the C stick.
 
 # How to develop
 
