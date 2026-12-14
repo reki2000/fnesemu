@@ -1,4 +1,5 @@
 import 'package:fnesemu_core/src/core/ps2/iop/spu2.dart';
+import 'package:fnesemu_core/src/core/ps2/state.dart';
 import 'package:test/test.dart';
 
 import '../../support/aggregated_cases.dart';
@@ -362,6 +363,42 @@ void main() {
 
     expect(tail(0xff0), greaterThan(0));
     expect(tail(0xfc0), 0, reason: 'MINEL and MINER clear');
+  });
+
+  agg.add('a saved state resumes noise, sweeps and the reverb', () {
+    Spu2 start() {
+      final s = _playing(2, attr: 0xbf00, non: 2);
+      _echo(s);
+      _w(s, 0x184, 0); // voice 0 plays ADPCM
+      _w(s, 0x000, 0);
+      _w(s, 0x000, 0x8000 | 0x30); // a slow linear increase
+      _w(s, 0x760, 0x8000 | 0x30);
+      // voice 1 plays the noise
+      _w(s, 0x184, 2);
+      _w(s, 0x188, 3);
+      _w(s, 0x190, 3);
+      _w(s, 0x18c, 3);
+      _w(s, 0x194, 3);
+      _w(s, 0x010, 0x1000);
+      _w(s, 0x012, 0x1000);
+      _w(s, 0x014, 0x1000);
+      _w(s, 0x016, 0x00ff);
+      _w(s, 0x1c4, 0);
+      _w(s, 0x1c6, 0x5000);
+      _w(s, 0x1a0, 2);
+      return s;
+    }
+
+    final a = start();
+    a.advance(Spu2.clocksPerSample * 333);
+    final w = StateWriter('ps2', 5, 0);
+    a.saveState(w);
+    final b = Spu2();
+    b.loadState(StateReader(w.take(), 'ps2', 5, 0));
+    a.advance(Spu2.clocksPerSample * 500);
+    b.advance(Spu2.clocksPerSample * 500);
+    expect(b.output, a.output);
+    expect(a.output.any((x) => x != 0), isTrue);
   });
 
   agg.add('a voice read at the interrupt address raises the interrupt', () {
