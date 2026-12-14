@@ -663,7 +663,7 @@ class Spu2Voice {
       addr = (addr + 1) & 0xfffff;
       var word = ram[addr];
       for (var k = 0; k < 4; k++) {
-        final nibble = (word & 0xf) << 28 >> 28;
+        final nibble = (word & 0xf).toSigned(4);
         word >>= 4;
         var v = (nibble << 12 >> shift) + ((c1 * h1 + c2 * h2 + 32) >> 6);
         v = v < -0x8000 ? -0x8000 : (v > 0x7fff ? 0x7fff : v);

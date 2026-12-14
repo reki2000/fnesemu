@@ -56,6 +56,35 @@ void main() {
     expect(s.cores[0].voices[0].phase, Spu2Voice.off);
   });
 
+  agg.add('ADPCM residuals 8 to 15 decode as negative values', () {
+    for (final (nibble, positive) in [
+      (1, true),
+      (7, true),
+      (8, false),
+      (0xf, false),
+    ]) {
+      final s = Spu2();
+      _block(s, 0x5000, 3, nibble); // end and repeat: the block loops
+      _w(s, 0x760, 0x3fff);
+      _w(s, 0x762, 0x3fff);
+      _w(s, 0x788, 0x3fff);
+      _w(s, 0x78a, 0x3fff);
+      _w(s, 0x188, 1);
+      _w(s, 0x190, 1);
+      _w(s, 0x000, 0x3fff);
+      _w(s, 0x002, 0x3fff);
+      _w(s, 0x004, 0x1000);
+      _w(s, 0x006, 0x00ff);
+      _w(s, 0x008, 0x0000);
+      _w(s, 0x1c0, 0);
+      _w(s, 0x1c2, 0x5000);
+      _w(s, 0x1a0, 1);
+      s.advance(Spu2.clocksPerSample * 10);
+      final left = s.output[2 * 9];
+      expect(left > 0, positive, reason: 'nibble $nibble gave $left');
+    }
+  });
+
   agg.add('a voice read at the interrupt address raises the interrupt', () {
     final s = Spu2();
     var raised = 0;
