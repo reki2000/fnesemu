@@ -16,11 +16,21 @@ void _block(Spu2 s, int at, int flags, int nibble) {
   }
 }
 
+/// routes the voices and AutoDMA of both cores, and core 0 into core 1, as
+/// libsd does at its start-up
+void _route(Spu2 s) {
+  _w(s, 0x198, 0xff0); // core 0 MMIX
+  _w(s, _core1 + 0x198, 0xffc); // core 1 MMIX
+  _w(s, 0x790, 0x7fff); // core 1 AVOLL
+  _w(s, 0x792, 0x7fff); // core 1 AVOLR
+}
+
 /// plays voice 0 of core 0 from a looping block at 0x5000 at full volume
 /// through both cores
 Spu2 _playing(int nibble, {int attr = 0x8000, int non = 0}) {
   final s = Spu2();
-  _block(s, 0x5000, 3, nibble);
+  _block(s, 0x5000, 7, nibble); // loop start, end and repeat
+  _route(s);
   _w(s, 0x19a, attr);
   _w(s, 0x760, 0x3fff);
   _w(s, 0x762, 0x3fff);
@@ -89,6 +99,7 @@ void main() {
   agg.add('a voice plays a block, sets ENDX and stops without repeat', () {
     final s = Spu2();
     _block(s, 0x5000, 1, 3); // end, no repeat
+    _route(s);
     _w(s, 0x760, 0x3fff); // core 0 MVOLL
     _w(s, 0x762, 0x3fff); // core 0 MVOLR
     _w(s, 0x788, 0x3fff); // core 1 MVOLL: core 0 mixes into core 1
@@ -120,6 +131,7 @@ void main() {
     ]) {
       final s = Spu2();
       _block(s, 0x5000, 3, nibble); // end and repeat: the block loops
+      _route(s);
       _w(s, 0x760, 0x3fff);
       _w(s, 0x762, 0x3fff);
       _w(s, 0x788, 0x3fff);
@@ -248,6 +260,7 @@ void main() {
     List<double> run(bool enable) {
       final s = Spu2();
       _block(s, 0x5000, 1, 3); // ends without repeat
+      _route(s);
       _w(s, 0x19a, 0x8000);
       _echo(s, enable: enable);
       _w(s, 0x760, 0x3fff);
@@ -286,6 +299,69 @@ void main() {
     expect(rv.work, 0x1ff80);
     expect(s.ram[0x1ff00 - 1], 0x1234);
     expect(s.ram[0x20000], 0);
+  });
+
+  agg.add('MMIX switches route the voices and the core input', () {
+    double level(void Function(Spu2) setup) {
+      final s = _playing(1);
+      setup(s);
+      s.advance(Spu2.clocksPerSample * 100);
+      return s.output[2 * 99];
+    }
+
+    final full = level((_) {});
+    expect(full, greaterThan(0));
+    // core 0 without its voice dry switches
+    expect(level((s) => _w(s, 0x198, 0x3f0)), 0);
+    // core 1 without the core input dry switches
+    expect(level((s) => _w(s, _core1 + 0x198, 0xff0)), 0);
+    // the input volume of core 1 scales the output of core 0
+    expect(level((s) => _w(s, 0x790, 0x4000)), closeTo(full / 2, 0.001));
+    // the right side follows its own switch
+    final s = _playing(1);
+    _w(s, 0x198, 0x7f0); // MSNDL off
+    s.advance(Spu2.clocksPerSample * 100);
+    expect(s.output[2 * 99], 0);
+    expect(s.output[2 * 99 + 1], greaterThan(0));
+  });
+
+  agg.add('MMIX switches route the AutoDMA input', () {
+    double level(int mmix) {
+      final s = Spu2();
+      _route(s);
+      _w(s, _core1 + 0x198, mmix);
+      _w(s, 0x788, 0x3fff);
+      _w(s, 0x78a, 0x3fff);
+      _w(s, _core1 + 0x1b0, 2);
+      s.admaBlock(1, List.filled(512, 0x1000));
+      s.advance(Spu2.clocksPerSample * 10);
+      return s.output[2 * 9];
+    }
+
+    expect(level(0xffc), greaterThan(0));
+    expect(level(0xf3c), 0);
+  });
+
+  agg.add('the AutoDMA input feeds the reverb through MMIX', () {
+    double tail(int mmix) {
+      final s = Spu2();
+      _route(s);
+      _w(s, 0x198, mmix);
+      _echo(s);
+      _w(s, 0x760, 0x3fff);
+      _w(s, 0x762, 0x3fff);
+      _w(s, 0x788, 0x3fff);
+      _w(s, 0x78a, 0x3fff);
+      _w(s, 0x1b0, 1);
+      s.admaBlock(0, List.filled(512, 0x1000));
+      s.advance(Spu2.clocksPerSample * 10);
+      _w(s, 0x1b0, 0); // the input stops; only the echo goes on
+      s.advance(Spu2.clocksPerSample * 290);
+      return s.output[2 * 299];
+    }
+
+    expect(tail(0xff0), greaterThan(0));
+    expect(tail(0xfc0), 0, reason: 'MINEL and MINER clear');
   });
 
   agg.add('a voice read at the interrupt address raises the interrupt', () {

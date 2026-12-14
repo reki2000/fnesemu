@@ -12,9 +12,10 @@ import '../state.dart';
 /// its core, clocked by ATTR bits 8 to 13 as on the PS1 SPU. Voice and
 /// master volumes sweep as described for the PS1 SPU. A core with ATTR bit
 /// 7 set runs the PS1 reverb on the voices of VMIXEL/VMIXER in its work
-/// area ESA..EEA. MMIX switches and core input volumes are not modelled.
-/// Core 0 always mixes into core 1, and AutoDMA always mixes into its own
-/// core. IRQINFO read effects and the STATX bit order remain unverified.
+/// area ESA..EEA. The MMIX switches route the voices, the AutoDMA input and
+/// the core input (the output of core 0 for core 1, scaled by AVOL) to the
+/// dry and wet mixes. IRQINFO read effects and the STATX bit order remain
+/// unverified.
 class Spu2 {
   static const base = 0x1f900000, end = 0x1f900800;
   static const sampleHz = 48000;
@@ -85,6 +86,10 @@ class Spu2 {
         c.evolL = v;
       case 6:
         c.evolR = v;
+      case 8:
+        c.avolL = v;
+      case 0xa:
+        c.avolR = v;
       default:
         if (r >= 0x14) c.reverb.coef[(r - 0x14) >> 1] = v;
     }
@@ -230,6 +235,8 @@ class Spu2 {
         core.vmixer = (core.vmixer & 0xff0000) | value;
       case 0x196:
         core.vmixer = (core.vmixer & 0xffff) | (value & 0xff) << 16;
+      case 0x198:
+        core.mmix = value;
       case 0x19a:
         core.attr = value;
         // clearing the interrupt enable acknowledges the interrupt
@@ -373,7 +380,11 @@ class Spu2 {
     var left = 0, right = 0;
     for (var ci = 0; ci < 2; ci++) {
       final c = cores[ci];
-      var l = left, r = right;
+      // the core input: core 1 takes the output of core 0
+      final inL = left * c.avolL >> 15, inR = right * c.avolR >> 15;
+      final mmix = c.mmix;
+      var l = mmix & Spu2Core.sinL != 0 ? inL : 0;
+      var r = mmix & Spu2Core.sinR != 0 ? inR : 0;
       left = right = 0;
       final mvolL = c.mvolL, mvolR = c.mvolR;
       if (mvolL.sweeping) mvolL.clock();
@@ -386,6 +397,10 @@ class Spu2 {
       }
       // the inputs of the reverb
       var el = 0, er = 0;
+      if (effect) {
+        if (mmix & Spu2Core.sinEL != 0) el = inL;
+        if (mmix & Spu2Core.sinER != 0) er = inR;
+      }
       if (!c.voicesIdle) {
         var prev = 0;
         var m = c.activeMask;
@@ -398,10 +413,10 @@ class Spu2 {
         final attr = c.attr;
         noise.clock((attr >> 10) & 0xf, (attr >> 8) & 3);
         final noiseLevel = noise.level.toSigned(16);
-        final vmixl = c.vmixl;
-        final vmixr = c.vmixr;
-        final vmixel = effect ? c.vmixel : 0;
-        final vmixer = effect ? c.vmixer : 0;
+        final vmixl = mmix & Spu2Core.msndL != 0 ? c.vmixl : 0;
+        final vmixr = mmix & Spu2Core.msndR != 0 ? c.vmixr : 0;
+        final vmixel = effect && mmix & Spu2Core.msndEL != 0 ? c.vmixel : 0;
+        final vmixer = effect && mmix & Spu2Core.msndER != 0 ? c.vmixer : 0;
         for (var i = 0; m != 0; i++) {
           final bit = 1 << i;
           if (m & bit == 0) {
@@ -431,8 +446,14 @@ class Spu2 {
       }
       if (c.admaActive) {
         final at = 0x2000 + c.index * 0x400 + c.admaPlayHalf * 0x100;
-        l += ram[at + c.admaPos].toSigned(16);
-        r += ram[at + 0x200 + c.admaPos].toSigned(16);
+        final al = ram[at + c.admaPos].toSigned(16);
+        final ar = ram[at + 0x200 + c.admaPos].toSigned(16);
+        if (mmix & Spu2Core.minL != 0) l += al;
+        if (mmix & Spu2Core.minR != 0) r += ar;
+        if (effect) {
+          if (mmix & Spu2Core.minEL != 0) el += al;
+          if (mmix & Spu2Core.minER != 0) er += ar;
+        }
         if (++c.admaPos == 0x100) {
           c.admaPos = 0;
           c.admaPlayHalf ^= 1;
@@ -475,6 +496,21 @@ class Spu2Core {
 
   /// EVOLL and EVOLR, plain signed volumes of the reverb output
   int evolL = 0, evolR = 0;
+
+  /// AVOLL and AVOLR, plain signed volumes of the core input. BVOLL and
+  /// BVOLR are not used: libsd sets them to 0 at its start-up, before
+  /// AutoDMA streams play, so they are not taken as the AutoDMA volume, and
+  /// what they scale is unknown.
+  int avolL = 0, avolR = 0;
+
+  /// The MMIX switches. The bit order follows the values libsd writes (0xff0
+  /// for core 0, 0xffc for core 1, and bits 6 and 7 cleared when AutoDMA
+  /// stops); the left/right order within each pair is unverified.
+  int mmix = 0;
+  static const sinER = 1 << 0, sinEL = 1 << 1, sinR = 1 << 2, sinL = 1 << 3;
+  static const minER = 1 << 4, minEL = 1 << 5, minR = 1 << 6, minL = 1 << 7;
+  static const msndER = 1 << 8, msndEL = 1 << 9, msndR = 1 << 10;
+  static const msndL = 1 << 11;
   final reverb = Spu2Reverb();
 
   /// MVOLL and MVOLR; MVOLXL and MVOLXR read their levels
@@ -545,6 +581,7 @@ class Spu2Core {
     voicesIdle = mask == 0;
     // the masks and the reverb registers follow the register mirror
     non = regs[0x184 >> 1] | (regs[0x186 >> 1] & 0xff) << 16;
+    mmix = regs[0x198 >> 1];
     vmixel = regs[0x18c >> 1] | (regs[0x18e >> 1] & 0xff) << 16;
     vmixer = regs[0x194 >> 1] | (regs[0x196 >> 1] & 0xff) << 16;
     for (var r = 0x2e0; r < 0x340; r += 2) {
@@ -582,6 +619,7 @@ class Spu2Core {
     regs.fillRange(0, regs.length, 0);
     attr = irqa = tsa = admaCtrl = endx = 0;
     pmon = non = vmixl = vmixr = vmixel = vmixer = evolL = evolR = 0;
+    avolL = avolR = mmix = 0;
     reverb.reset();
     mvolL.reset();
     mvolR.reset();
