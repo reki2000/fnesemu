@@ -56,6 +56,26 @@ void _press(WidgetTester tester, String key) {
 Future<void> _untilFound(WidgetTester tester, Finder finder) =>
     _until(tester, () => finder.evaluate().isNotEmpty, '$finder');
 
+/// Scrolls the slot list until the tile for [slot] is built and returns it.
+/// The list builds tiles lazily, and a tile found by scrolling can be
+/// disposed again when the scroll settles, so keep scrolling until the
+/// keyed tile itself is present after a pump.
+Future<ListTile> _slotTile(WidgetTester tester, int slot, double delta) async {
+  final finder = find.byKey(ValueKey('state-slot-$slot'));
+  final scrollable = find.descendant(
+      of: find.byType(StateSlotDialog), matching: find.byType(Scrollable));
+  for (var attempt = 0; attempt < 10; attempt++) {
+    if (finder.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(finder, delta, scrollable: scrollable);
+    }
+    await tester.pump(const Duration(milliseconds: 100));
+    if (finder.evaluate().isNotEmpty) {
+      return tester.widget<ListTile>(finder);
+    }
+  }
+  fail('Slot $slot tile never appeared');
+}
+
 Future<void> _waitForGameList(WidgetTester tester) async {
   final deadline = DateTime.now().add(const Duration(seconds: 5));
   while (find.byType(GameListDialog).evaluate().isEmpty ||
@@ -160,21 +180,13 @@ void main() {
     expect(find.text('Save state'), findsWidgets);
     // all ten slots are listed and selectable, empty ones marked as such
     for (var slot = 0; slot < Storage.stateSlotCount; slot++) {
-      await tester.scrollUntilVisible(find.text('Slot $slot'), 100,
-          scrollable: find.descendant(
-          of: find.byType(StateSlotDialog),
-          matching: find.byType(Scrollable)));
-      await tester.pump();
-      final tile = tester.widget<ListTile>(
-          find.byKey(ValueKey('state-slot-$slot')));
+      final tile = await _slotTile(tester, slot, 100);
       expect(tile.enabled, isTrue, reason: 'save slot $slot');
     }
     expect(find.text('Empty'), findsWidgets);
-    await tester.scrollUntilVisible(find.text('Slot 3'), -100,
-        scrollable: find.descendant(
-          of: find.byType(StateSlotDialog),
-          matching: find.byType(Scrollable)));
-    await tester.pumpAndSettle();
+    await _slotTile(tester, 3, -100);
+    await tester.ensureVisible(find.byKey(const ValueKey('state-slot-3')));
+    await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.byKey(const ValueKey('state-slot-3')));
     await _until(tester, () => find.byType(StateSlotDialog).evaluate().isEmpty,
         'the save dialog to close');
@@ -188,20 +200,12 @@ void main() {
     await _untilFound(tester, find.byType(StateSlotDialog));
     expect(find.byType(StateSlotDialog), findsOneWidget);
     for (final (slot, enabled) in [(0, true), (1, false), (3, true)]) {
-      await tester.scrollUntilVisible(find.text('Slot $slot'),
-          slot > 3 ? 100 : -100,
-          scrollable: find.descendant(
-          of: find.byType(StateSlotDialog),
-          matching: find.byType(Scrollable)));
-      await tester.pump();
-      expect(
-          tester
-              .widget<ListTile>(find.byKey(ValueKey('state-slot-$slot')))
-              .enabled,
-          enabled,
-          reason: 'load slot $slot');
+      final tile = await _slotTile(tester, slot, slot > 3 ? 100 : -100);
+      expect(tile.enabled, enabled, reason: 'load slot $slot');
     }
     // loading slot 3 closes the dialog and resumes the game
+    await tester.ensureVisible(find.byKey(const ValueKey('state-slot-3')));
+    await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.byKey(const ValueKey('state-slot-3')));
     await _until(
         tester,
