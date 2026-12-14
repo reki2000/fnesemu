@@ -595,6 +595,7 @@ class GsCompute implements GsResidentSink {
 
   /// Runs all work and waits for it.
   void finish() {
+    _flushUpload();
     _close(materialize: true);
     _submit();
   }
@@ -712,6 +713,7 @@ class GsCompute implements GsResidentSink {
 
   @override
   void loadClutBlock(int start, int count, int psm, GsClutTable table) {
+    _flushUpload();
     if (identical(table, _skipTable) &&
         table.key == _skipKey &&
         start == _skipStart &&
@@ -770,6 +772,7 @@ class GsCompute implements GsResidentSink {
 
   @override
   void loadClut(int entry, int psm, int index) {
+    _flushUpload();
     _clutSerial++;
     final descriptor = 0x80000000 | psm << 24 | index;
     _clutSource[entry] = descriptor;
@@ -1129,6 +1132,7 @@ class GsCompute implements GsResidentSink {
   final _tex = _Pages(), _target = _Pages();
 
   void _primitive(int type, int attrs, List<GsVertex> v) {
+    _flushUpload();
     draws++;
     final kind = switch (type) {
       Gs.primPoint => 3,
@@ -1686,6 +1690,9 @@ class GsCompute implements GsResidentSink {
   int _uploadPsm = 0, _uploadBp = 0, _uploadBw = 0, _uploadX = 0;
   int _uploadY = 0, _uploadW = 0, _uploadH = 0, _uploadBits = 0;
   int _uploadAt = 0, _uploadWords = 0, _uploadReceived = 0;
+
+  /// the words of the open transfer that [_flushUpload] has queued
+  int _uploadFlushed = 0;
   bool _uploading = false;
 
   @override
@@ -1702,6 +1709,7 @@ class GsCompute implements GsResidentSink {
     _uploadBits = GsPsm.pixelBits(psm);
     _uploadWords = (width * height * _uploadBits + 31) >> 5;
     _uploadReceived = 0;
+    _uploadFlushed = 0;
     _uploading = _uploadWords > 0;
     if (_uploading) _uploadAt = _allocData(_uploadWords);
   }
@@ -1736,8 +1744,24 @@ class GsCompute implements GsResidentSink {
 
   final _uploadBlocks = _Blocks();
 
+  /// Queues the words that the open transfer has taken, for what observes
+  /// the local memory next. The raster writes a pixel as soon as its data
+  /// has come, so a transfer that stops short, as a packet that ends a word
+  /// before the rectangle is full, shows its pixels to the next draw. The
+  /// transfer stays open: the words that follow queue the rectangle again.
+  void _flushUpload() {
+    if (!_uploading || _uploadReceived == _uploadFlushed) return;
+    _queueUpload();
+    _uploadFlushed = _uploadReceived;
+  }
+
   void _endUpload() {
     _uploading = false;
+    if (_uploadFlushed == _uploadReceived) return;
+    _queueUpload();
+  }
+
+  void _queueUpload() {
     final pixels = (_uploadReceived * 32) ~/ _uploadBits;
     final total = _uploadW * _uploadH;
     final n = pixels < total ? pixels : total;
@@ -1783,6 +1807,7 @@ class GsCompute implements GsResidentSink {
 
   @override
   void copyLocal(int bitbltbuf, int trxpos, int trxreg) {
+    _flushUpload();
     final sbp = bitbltbuf & 0x3fff, sbw = bitbltbuf >> 16 & 0x3f;
     final spsm = bitbltbuf >> 24 & 0x3f;
     final dbp = bitbltbuf >> 32 & 0x3fff, dbw = bitbltbuf >> 48 & 0x3f;
@@ -1809,6 +1834,7 @@ class GsCompute implements GsResidentSink {
   @override
   void beginDownload(
       int psm, int base, int bufferWidth, int x, int y, int width, int height) {
+    _flushUpload();
     if (!_waits) {
       // the core stops for the results before it reads the transfer
       requestSync();
@@ -1832,6 +1858,7 @@ class GsCompute implements GsResidentSink {
   /// the copy at the next one ([Gs.showPicture]).
   @override
   void vblank(int field) {
+    _flushUpload();
     _close(materialize: true);
     final scan = this.scan;
     this.scan = null;
