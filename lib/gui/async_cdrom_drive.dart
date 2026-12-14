@@ -340,11 +340,8 @@ class AsyncCdromDrive implements CdromDrive, CdromSubcodeDrive {
       }
     }
 
-    final watch = Stopwatch()..start();
     late final Future<void> future;
     future = image.readSectors(lba, end - lba).then((sectors) {
-      _log.debugc(
-          () => "read $lba-${end - 1} in ${watch.elapsedMilliseconds}ms");
       if (discId != _discId) return;
       final now = _now();
       for (int i = 0; i < sectors.length; i++) {
