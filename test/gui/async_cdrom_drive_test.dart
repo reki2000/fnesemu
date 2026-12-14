@@ -425,48 +425,65 @@ FILE "a.bin" BINARY
       expect(drive.read(10)![0], 10);
       expect(drive.read(10)!.length, size);
       // the requested sectors first, then the read-ahead separately
-      expect(fileReads, [(10, AsyncCdromDrive.firstReadSectors), (18, 75)]);
-      expect(drive.cachedSectors, 83);
+      expect(fileReads.take(2),
+          [(10, AsyncCdromDrive.firstReadSectors), (18, 8)]);
+    });
 
-      // following sectors are read from the cache
-      for (int s = 11; s < 56; s++) {
-        expect(drive.read(s)![0], s);
-      }
+    test('the read-ahead fills its window in small reads, one at a time',
+        () async {
+      expect(drive.read(10), isNull);
+      // the first read and one read-ahead
       expect(fileReads.length, 2);
+      for (int i = 0; i < 40; i++) {
+        drive.read(10);
+        await pump();
+      }
+      // reads of a hunk each, until the window after the sector is cached
+      expect(fileReads.every((r) => r.$2 <= AsyncCdromDrive.firstReadSectors),
+          true);
+      for (int s = 10; s <= 10 + AsyncCdromDrive.readAheadSectors; s++) {
+        expect(drive.read(s)?[0], s);
+      }
+      final reads = fileReads.length;
 
-      // read ahead when the half of the window is consumed
-      expect(drive.read(56)![0], 56);
-      expect(fileReads.length, 3);
-      expect(fileReads[2], (93, 75));
-      expect(drive.read(93), isNull);
-      await pump();
-      expect(drive.read(93)![0], 93);
+      // reading on keeps the window filled ahead of the sector
+      for (int s = 11; s < 300; s++) {
+        expect(drive.read(s)![0], s & 0xff);
+        await pump();
+      }
+      expect(fileReads.length, greaterThan(reads));
+      expect(fileReads.last.$1 + fileReads.last.$2,
+          greaterThan(299 + AsyncCdromDrive.readAheadSectors - 8));
     });
 
     test('repeated reads share the same file access', () async {
       expect(drive.read(0), isNull);
       expect(drive.read(1), isNull);
       expect(drive.read(0), isNull);
+      // the first sectors and the read-ahead
+      expect(fileReads.length, 2);
       await pump();
       expect(drive.read(0), isNotNull);
       expect(drive.read(1), isNotNull);
-      expect(fileReads.length, 2); // the first sectors and the read-ahead
+      expect(fileReads.where((r) => r.$1 == 0).length, 1);
     });
 
     test('cache expires after 60 seconds', () async {
       drive.read(0);
       await pump();
-      expect(fileReads.length, 2);
+      expect(fileReads.take(2).map((r) => r.$1), [0, 8]);
 
       now = now.add(const Duration(seconds: 59));
+      final reads = fileReads.length;
       expect(drive.read(1), isNotNull);
-      expect(fileReads.length, 2);
+      await pump();
+      // the sector is cached; only the read-ahead goes on
+      expect(fileReads.skip(reads).every((r) => r.$1 > 1), true);
 
       now = now.add(const Duration(seconds: 2));
       expect(drive.read(2), isNull);
       await pump();
-      expect(fileReads.length, 4);
-      expect(fileReads[2].$1, 2);
+      expect(fileReads.any((r) => r.$1 == 2), true);
       expect(drive.read(2)![0], 2);
     });
 
