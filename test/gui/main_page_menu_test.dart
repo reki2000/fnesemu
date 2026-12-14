@@ -293,4 +293,50 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 30));
     });
   });
+
+  testWidgets('Setup toggles resetting the system on a disc change',
+      (tester) async {
+    // the Setup menu, with the BIOS of each system, is taller than 600
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late Storage storage;
+    await tester.runAsync(() async {
+      storage = await Storage.open(
+          store: await BlobStore.open(factory: newIdbFactoryMemory()));
+    });
+    addTearDown(storage.dispose);
+    await tester.pumpWidget(MaterialApp(
+        home: MainPage(
+            storage: storage,
+            soundPlayer: SoundPlayer(audioStream: FakeAudioStream()))));
+
+    Future<void> toggle() async {
+      await tester.tap(find.byTooltip('Setup'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reset on disc change'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pumpAndSettle();
+    }
+
+    // on by default
+    await tester.tap(find.byTooltip('Setup'));
+    await tester.pumpAndSettle();
+    expect(find.text('On: reset and play the inserted disc'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    await toggle();
+    expect(storage.setting('reset_on_disc_change'), '0');
+    await tester.tap(find.byTooltip('Setup'));
+    await tester.pumpAndSettle();
+    expect(find.text('Off: insert only, for multi-disc games'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    await toggle();
+    expect(storage.setting('reset_on_disc_change'), '1');
+  });
 }

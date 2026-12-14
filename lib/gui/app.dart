@@ -107,7 +107,7 @@ class MainPage extends StatefulWidget {
 
 enum _DiscAction { eject, empty, select }
 
-enum _SetupAction { gpu, benchmark }
+enum _SetupAction { gpu, resetOnDiscChange, benchmark }
 
 enum _StateAction { save, load }
 
@@ -202,6 +202,16 @@ class MainPageState extends State<MainPage> {
   }
 
   String get _gpuSetting => _storage.setting(_gpuKey) ?? "compute";
+
+  static const _resetOnDiscChangeKey = "reset_on_disc_change";
+
+  /// whether a disc inserted from the list resets the system and closes the
+  /// menu; off, the disc is only inserted, as for the next disc of a game
+  bool get _resetOnDiscChange =>
+      _storage.setting(_resetOnDiscChangeKey) != "0";
+
+  Future<void> _toggleResetOnDiscChange() => _storage.setSetting(
+      _resetOnDiscChangeKey, _resetOnDiscChange ? "0" : "1");
 
   /// the renderer of the GPU setting that is available: "software" or
   /// "compute"
@@ -723,6 +733,7 @@ class MainPageState extends State<MainPage> {
           : "inserted: $name (${system.name} starts on reset)");
       _romName = name;
       _resumeAfterAction = !widget.config.debug;
+      if (_resetOnDiscChange) await _reset();
       return system;
     }
 
@@ -1283,6 +1294,8 @@ class MainPageState extends State<MainPage> {
                     onSelected: (item) => _menuAction(() async => switch (item) {
                           BiosSetup() => _selectBios(item),
                           _SetupAction.benchmark => _selectBenchmark(),
+                          _SetupAction.resetOnDiscChange =>
+                            _toggleResetOnDiscChange(),
                           _ => _selectGpu(),
                         }),
                     itemBuilder: (_) => [
@@ -1296,6 +1309,16 @@ class MainPageState extends State<MainPage> {
                               title: const Text('GPU'),
                               subtitle: Text(_rendererName),
                               trailing: const Icon(Icons.memory))),
+                      PopupMenuItem(
+                          value: _SetupAction.resetOnDiscChange,
+                          child: ListTile(
+                              title: const Text('Reset on disc change'),
+                              subtitle: Text(_resetOnDiscChange
+                                  ? 'On: reset and play the inserted disc'
+                                  : 'Off: insert only, for multi-disc games'),
+                              trailing: Icon(_resetOnDiscChange
+                                  ? Icons.check_box
+                                  : Icons.check_box_outline_blank))),
                       const PopupMenuItem(
                           value: _SetupAction.benchmark,
                           child: ListTile(
