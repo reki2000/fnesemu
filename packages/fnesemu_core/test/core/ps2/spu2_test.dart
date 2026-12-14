@@ -40,6 +40,33 @@ Spu2 _playing(int nibble, {int attr = 0x8000, int non = 0}) {
   return s;
 }
 
+/// Sets a reverb on core 0 that echoes its input 256 samples later: the
+/// IIR passes the input to SAME at +0x100 halfwords, and COMB1 reads it
+/// back at +0x80 after the buffer address moved by 0x80. ESA is
+/// [esa] and the work area ends at 0x1ffff.
+void _echo(Spu2 s, {int esa = 0x10000, bool enable = true}) {
+  _w(s, 0x18c, 1); // VMIXEL voice 0
+  _w(s, 0x194, 1); // VMIXER voice 0
+  _w(s, 0x2e0, esa >> 16);
+  _w(s, 0x2e2, esa & 0xffff);
+  _w(s, 0x33c, 1); // EEA
+  _w(s, 0x2ec + 2, 0x100); // SAME L dst
+  _w(s, 0x2f0 + 2, 0x200); // SAME R dst
+  _w(s, 0x2f4 + 2, 0x80); // COMB1 L src
+  _w(s, 0x2f8 + 2, 0x180); // COMB1 R src
+  for (final (offset, value) in [
+    (0x774, 0x7fff), // IIR
+    (0x776, 0x7fff), // COMB1
+    (0x784, 0x7fff), // IN_COEF_L
+    (0x786, 0x7fff), // IN_COEF_R
+    (0x764, 0x7fff), // EVOLL
+    (0x766, 0x7fff), // EVOLR
+  ]) {
+    _w(s, offset, value);
+  }
+  if (enable) _w(s, 0x19a, s.cores[0].attr | 0x80);
+}
+
 /// the left samples of the output buffer from [from] to [to]
 List<double> _left(Spu2 s, int from, int to) =>
     [for (var i = from; i < to; i++) s.output[2 * i]];
@@ -198,6 +225,67 @@ void main() {
     s.advance(Spu2.clocksPerSample * 10);
     expect(_r(s, 0x798), 560, reason: 'MVOLXL');
     expect(_r(s, 0x79a), 0x2000, reason: 'MVOLXR');
+  });
+
+  agg.add('the reverb registers map to the work area and the filter', () {
+    final s = Spu2();
+    _echo(s, esa: 0x12345);
+    final rv = s.cores[0].reverb;
+    expect(rv.esa, 0x12345);
+    expect(rv.work, 0x12345);
+    expect(rv.eea, 0x1ffff);
+    expect(rv.addr[2], 0x100);
+    expect(rv.addr[4], 0x80);
+    expect(rv.coef[0], 0x7fff);
+    expect(s.cores[0].evolL, 0x7fff);
+    expect(_r(s, 0x2e0), 1);
+    expect(_r(s, 0x2e2), 0x2345);
+    expect(_r(s, 0x33c), 1);
+    expect(_r(s, 0x774), 0x7fff);
+  });
+
+  agg.add('the reverb echoes a sound after it ends', () {
+    List<double> run(bool enable) {
+      final s = Spu2();
+      _block(s, 0x5000, 1, 3); // ends without repeat
+      _w(s, 0x19a, 0x8000);
+      _echo(s, enable: enable);
+      _w(s, 0x760, 0x3fff);
+      _w(s, 0x762, 0x3fff);
+      _w(s, 0x788, 0x3fff);
+      _w(s, 0x78a, 0x3fff);
+      _w(s, 0x188, 1);
+      _w(s, 0x190, 1);
+      _w(s, 0x000, 0x3fff);
+      _w(s, 0x002, 0x3fff);
+      _w(s, 0x004, 0x1000);
+      _w(s, 0x006, 0x00ff);
+      _w(s, 0x1c2, 0x5000);
+      _w(s, 0x1a0, 1);
+      s.advance(Spu2.clocksPerSample * 600);
+      if (enable) {
+        final rv = s.cores[0].reverb;
+        expect(rv.work, 0x10000 + 300);
+        expect(s.ram.sublist(0x10000, 0x20000).any((x) => x != 0), isTrue);
+      }
+      return [for (var i = 0; i < 600; i++) s.output[2 * i]];
+    }
+
+    final dry = run(false), wet = run(true);
+    expect(dry.sublist(100).every((x) => x == 0), isTrue);
+    expect(wet.sublist(100, 240).every((x) => x == 0), isTrue);
+    expect(wet.sublist(240, 400).any((x) => x > 0), isTrue);
+  });
+
+  agg.add('the reverb buffer address wraps from EEA to ESA', () {
+    final s = Spu2();
+    _echo(s, esa: 0x1ff00);
+    final rv = s.cores[0].reverb;
+    s.ram[0x1ff00 - 1] = 0x1234;
+    s.advance(Spu2.clocksPerSample * 2 * 0x180);
+    expect(rv.work, 0x1ff80);
+    expect(s.ram[0x1ff00 - 1], 0x1234);
+    expect(s.ram[0x20000], 0);
   });
 
   agg.add('a voice read at the interrupt address raises the interrupt', () {
