@@ -53,6 +53,23 @@ Future<void> waitForGameList(WidgetTester tester) async {
   }
 }
 
+bool _menuExpanded(WidgetTester tester) =>
+    tester.widget<FloatingGameMenu>(find.byType(FloatingGameMenu)).expanded;
+
+/// Menu open/close completes asynchronously (audio resume, core stop), so a
+/// fixed delay races it on slow runners. Poll until the state lands.
+Future<void> _untilMenuExpanded(WidgetTester tester, bool expanded) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 5));
+  while (_menuExpanded(tester) != expanded) {
+    if (DateTime.now().isAfter(deadline)) {
+      fail('Timed out waiting for the menu expanded=$expanded');
+    }
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
 void main() {
   testWidgets(
       'ROM boot, menu pause, picker cancellation and backdrop resume work together',
@@ -198,10 +215,9 @@ void main() {
       await tester.tapAt(const Offset(600, 400));
       await Future<void>.delayed(const Duration(milliseconds: 30));
     });
+    await _untilMenuExpanded(tester, false);
+    await tester.runAsync(() => waitFor(() => audio.starts == 3));
     await tester.pump();
-    expect(
-        tester.widget<FloatingGameMenu>(find.byType(FloatingGameMenu)).expanded,
-        isFalse);
     expect(audio.starts, 3);
 
     // Register dumps are below the game, outside the floating menu.
@@ -211,8 +227,7 @@ void main() {
     });
     await tester.pump();
     await tester.tap(find.byTooltip('Debug'));
-    await tester.pump();
-    await tester.pump();
+    await _untilMenuExpanded(tester, false);
     final menu = tester.widget<FloatingGameMenu>(find.byType(FloatingGameMenu));
     expect(menu.expanded, isFalse);
     expect(
@@ -244,24 +259,21 @@ void main() {
       await tester.tap(find.byTooltip('Pause (F4)'));
       await Future<void>.delayed(const Duration(milliseconds: 30));
     });
+    await tester.runAsync(() => waitFor(() => audio.closes == closes + 1));
     await tester.pump();
     expect(audio.closes, closes + 1);
-    expect(
-        tester.widget<FloatingGameMenu>(find.byType(FloatingGameMenu)).expanded,
-        false);
+    await _untilMenuExpanded(tester, false);
     await tester.runAsync(() async {
       await tester.sendKeyEvent(LogicalKeyboardKey.f6);
       await Future<void>.delayed(const Duration(milliseconds: 30));
     });
-    await tester.pump();
-    expect(
-        tester.widget<FloatingGameMenu>(find.byType(FloatingGameMenu)).expanded,
-        false);
+    await _untilMenuExpanded(tester, false);
     final starts = audio.starts;
     await tester.runAsync(() async {
       await tester.sendKeyEvent(LogicalKeyboardKey.f5);
       await Future<void>.delayed(const Duration(milliseconds: 30));
     });
+    await tester.runAsync(() => waitFor(() => audio.starts == starts + 1));
     await tester.pump();
     expect(audio.starts, starts + 1);
 
