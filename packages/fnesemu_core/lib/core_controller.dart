@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:core';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'core_factory.dart';
@@ -169,6 +170,10 @@ class CoreController {
   static const frameYieldUs =
       int.fromEnvironment('FRAME_YIELD_US', defaultValue: 0);
 
+  /// The lag behind the real time that [run] catches up. It is shorter than
+  /// the audio that the app buffers before it starts to play.
+  static const catchUpUs = 50000;
+
   /// runs emulation continuously
   Future<void> run() {
     debugger.cancelExecution();
@@ -183,12 +188,14 @@ class CoreController {
     final fpsCounter =
         FrameCounter(duration: const Duration(milliseconds: 500));
 
-    // the emulation proceeds by the real time elapsed. when the core is slower
-    // than the real time, the clocks behind are dropped instead of being
-    // caught up later: the emulation slows down and the UI keeps running.
+    // the emulation proceeds by the real time elapsed. a lag of up to
+    // [catchUpUs], as after a stall of the host, is caught up by running the
+    // frames without waiting, so the audio stays continuous. when the core is
+    // slower than that, the clocks behind are dropped instead: the emulation
+    // slows down and the UI keeps running.
     final watch = Stopwatch()..start();
     int lastUs = 0;
-    final framePacer = FramePacer();
+    final framePacer = FramePacer(maxLagUs: catchUpUs);
     double targetClocks = _currentCpuClocks.toDouble();
 
     _state.running = true;
@@ -236,10 +243,12 @@ class CoreController {
           await _yieldEventLoop();
         }
 
-        // keeps up to 1 frame behind
+        // keeps up to [catchUpUs], and at least 1 frame, behind
+        final maxBehind =
+            max(clocksInFrame, catchUpUs * clocksPerUs).toDouble();
         final behind = targetClocks - _currentCpuClocks;
-        if (behind > clocksInFrame) {
-          targetClocks = (_currentCpuClocks + clocksInFrame).toDouble();
+        if (behind > maxBehind) {
+          targetClocks = _currentCpuClocks + maxBehind;
         }
       }
     } finally {

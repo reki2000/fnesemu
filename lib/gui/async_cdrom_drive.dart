@@ -23,10 +23,13 @@ class _SubcodeCacheEntry {
 ///
 /// - the TOC is read when a disc is inserted by [insert], and kept on memory
 /// - a missing sector is read with the [firstReadSectors] sectors from it
-///   first, then [readAheadSectors] sectors are read ahead separately
+///   first, then the [readAheadSectors] sectors after it are read ahead, in
+///   reads of [firstReadSectors] one after another. A CHD decompresses on
+///   the thread of the core, so a small read stalls the frames less.
 /// - read sectors are cached for [cacheLifetime]
 class AsyncCdromDrive implements CdromDrive, CdromSubcodeDrive {
-  static const readAheadSectors = 75;
+  /// a second at double speed
+  static const readAheadSectors = 150;
 
   /// a CD hunk of a CHD file has 8 sectors
   static const firstReadSectors = 8;
@@ -51,6 +54,9 @@ class AsyncCdromDrive implements CdromDrive, CdromSubcodeDrive {
 
   final _cache = <int, _CacheEntry>{};
   final _inflight = <int, Future<void>>{};
+
+  /// the read-ahead being read, at most one at a time
+  Future<void>? _readingAhead;
   final _subcodeCache = <int, _SubcodeCacheEntry>{};
   final _subcodeInflight = <int, Future<void>>{};
   DateTime _lastSweep = DateTime.fromMillisecondsSinceEpoch(0);
@@ -204,6 +210,7 @@ class AsyncCdromDrive implements CdromDrive, CdromSubcodeDrive {
     }
     _cache.clear();
     _inflight.clear();
+    _readingAhead = null;
     _subcodeCache.clear();
     _subcodeInflight.clear();
     _waitSubcodeLba = null;
@@ -301,24 +308,27 @@ class AsyncCdromDrive implements CdromDrive, CdromSubcodeDrive {
     _readAhead(lba);
   }
 
-  /// starts reading ahead when less than half of the read-ahead window is
-  /// cached or being read
+  /// starts reading the first sector of the read-ahead window that is not
+  /// cached or being read, unless a read-ahead is being read
   void _readAhead(int lba) {
+    if (_readingAhead != null) return;
     final image = _image!;
     final end = (lba + 1 + readAheadSectors).clamp(0, image.totalSectors);
 
     for (int s = lba + 1; s < end; s++) {
       if (_isCached(s) || _inflight.containsKey(s)) continue;
-      if (s - lba <= readAheadSectors ~/ 2) {
-        _load(s, readAheadSectors);
-      }
+      final future = _load(s, firstReadSectors);
+      _readingAhead = future;
+      future.whenComplete(() {
+        if (identical(_readingAhead, future)) _readingAhead = null;
+      });
       return;
     }
   }
 
   /// reads [count] sectors from [lba] in the background, skipping the sectors
   /// already cached or being read
-  void _load(int lba, int count) {
+  Future<void> _load(int lba, int count) {
     final image = _image!;
     final discId = _discId;
 
@@ -361,6 +371,7 @@ class AsyncCdromDrive implements CdromDrive, CdromSubcodeDrive {
     for (int s = lba; s < end; s++) {
       _inflight[s] = future;
     }
+    return future;
   }
 
   /// removes expired sectors, at most once per second
