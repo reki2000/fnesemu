@@ -348,7 +348,9 @@ class Ps2 extends Core {
 
   // ---- state ----
 
-  static const _stateVersion = 4;
+  /// Version 5 adds the SPU2 noise, sweep and reverb state; a version 4
+  /// state loads with those reset.
+  static const _stateVersion = 5;
 
   /// The BIOS bytes and the disc TOC. The disc contents beyond the TOC are
   /// not compared, so a state only fits the disc it was saved with.
@@ -393,7 +395,8 @@ class Ps2 extends Core {
   /// reset it before running.
   @override
   void loadState(Uint8List state) {
-    final s = StateReader(state, 'ps2', _stateVersion, _media);
+    final s = StateReader(state, 'ps2', _stateVersion, _media,
+        minimumVersion: 4);
     s.section('ps2');
     final v = s.fields(7, 'ps2');
     _idle.reset();

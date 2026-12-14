@@ -1,4 +1,4 @@
-import 'package:fnesemu_core/src/core/ps/spu/reverb.dart';
+import 'package:fnesemu_core/src/components/spu/reverb_fir.dart';
 import 'package:test/test.dart';
 
 import '../../support/aggregated_cases.dart';
