@@ -16,6 +16,34 @@ void _block(Spu2 s, int at, int flags, int nibble) {
   }
 }
 
+/// plays voice 0 of core 0 from a looping block at 0x5000 at full volume
+/// through both cores
+Spu2 _playing(int nibble, {int attr = 0x8000, int non = 0}) {
+  final s = Spu2();
+  _block(s, 0x5000, 3, nibble);
+  _w(s, 0x19a, attr);
+  _w(s, 0x760, 0x3fff);
+  _w(s, 0x762, 0x3fff);
+  _w(s, 0x788, 0x3fff);
+  _w(s, 0x78a, 0x3fff);
+  _w(s, 0x184, non);
+  _w(s, 0x188, 1);
+  _w(s, 0x190, 1);
+  _w(s, 0x000, 0x3fff);
+  _w(s, 0x002, 0x3fff);
+  _w(s, 0x004, 0x1000);
+  _w(s, 0x006, 0x00ff);
+  _w(s, 0x008, 0x0000);
+  _w(s, 0x1c0, 0);
+  _w(s, 0x1c2, 0x5000);
+  _w(s, 0x1a0, 1);
+  return s;
+}
+
+/// the left samples of the output buffer from [from] to [to]
+List<double> _left(Spu2 s, int from, int to) =>
+    [for (var i = from; i < to; i++) s.output[2 * i]];
+
 void main() {
   final agg = AggregatedCases();
 
@@ -83,6 +111,37 @@ void main() {
       final left = s.output[2 * 9];
       expect(left > 0, positive, reason: 'nibble $nibble gave $left');
     }
+  });
+
+  agg.add('a voice with NON plays the noise of its core', () {
+    // the fastest noise clock: shift 15, step 3
+    final s = _playing(0, attr: 0xbf00, non: 1);
+    s.advance(Spu2.clocksPerSample * 200);
+    final noisy = _left(s, 100, 200);
+    expect(noisy.any((x) => x > 0), isTrue);
+    expect(noisy.any((x) => x < 0), isTrue);
+    expect(_r(s, 0x184), 1);
+
+    final quiet = _playing(0, attr: 0xbf00);
+    quiet.advance(Spu2.clocksPerSample * 200);
+    expect(_left(quiet, 100, 200).every((x) => x == 0), isTrue);
+  });
+
+  agg.add('a slow noise clock holds the noise level longer', () {
+    int changes(int attr) {
+      final s = _playing(0, attr: attr, non: 1);
+      s.advance(Spu2.clocksPerSample * 400);
+      final l = _left(s, 100, 400);
+      var n = 0;
+      for (var i = 1; i < l.length; i++) {
+        if (l[i] != l[i - 1]) n++;
+      }
+      return n;
+    }
+
+    // shift 15 changes the level every sample, shift 8 every 128/7 samples
+    // or so; the envelope is at its sustain level by then
+    expect(changes(0xbf00), greaterThan(changes(0xa300) * 4));
   });
 
   agg.add('a voice read at the interrupt address raises the interrupt', () {

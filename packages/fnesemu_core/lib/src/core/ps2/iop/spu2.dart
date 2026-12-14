@@ -1,15 +1,18 @@
 import 'dart:typed_data';
 
 import '../../../components/spu/adpcm.dart';
+import '../../../components/spu/noise.dart';
 import '../state.dart';
 
 /// SPU2 has two cores of 24 voices sharing 2 MiB of sound RAM. Voices use
 /// 16-byte ADPCM blocks with 28 samples, ADSR envelopes and four-point
 /// Gaussian interpolation. Registers follow the libsd header and ps2tek
-/// AutoDMA page. Reverb, noise, volume sweeps, MMIX switches and core input
-/// volumes are not modelled; a sweep jumps to its end value. Core 0 always
-/// mixes into core 1, and AutoDMA always mixes into its own core. IRQINFO
-/// read effects and the STATX bit order remain unverified.
+/// AutoDMA page. A voice with its NON bit set plays the noise generator of
+/// its core, clocked by ATTR bits 8 to 13 as on the PS1 SPU. Reverb, volume
+/// sweeps, MMIX switches and core input volumes are not modelled; a sweep
+/// jumps to its end value. Core 0 always mixes into core 1, and AutoDMA
+/// always mixes into its own core. IRQINFO read effects and the STATX bit
+/// order remain unverified.
 class Spu2 {
   static const base = 0x1f900000, end = 0x1f900800;
   static const sampleHz = 48000;
@@ -181,6 +184,10 @@ class Spu2 {
         core.pmon = (core.pmon & 0xff0000) | value;
       case 0x182:
         core.pmon = (core.pmon & 0xffff) | (value & 0xff) << 16;
+      case 0x184:
+        core.non = (core.non & 0xff0000) | value;
+      case 0x186:
+        core.non = (core.non & 0xffff) | (value & 0xff) << 16;
       case 0x188:
         core.vmixl = (core.vmixl & 0xff0000) | value;
       case 0x18a:
@@ -342,6 +349,13 @@ class Spu2 {
         var m = c.activeMask;
         final voices = c.voices;
         final pmon = c.pmon;
+        final non = c.non;
+        // the noise runs while the core has voices playing; its phase is
+        // not audible otherwise
+        final noise = c.noise;
+        final attr = c.attr;
+        noise.clock((attr >> 10) & 0xf, (attr >> 8) & 3);
+        final noiseLevel = noise.level.toSigned(16);
         final vmixl = c.vmixl;
         final vmixr = c.vmixr;
         for (var i = 0; m != 0; i++) {
@@ -352,7 +366,8 @@ class Spu2 {
           }
           m &= ~bit;
           final v = voices[i];
-          final s = v.clock(this, pmon & bit != 0 && i > 0, prev);
+          final s = v.clock(
+              this, pmon & bit != 0 && i > 0, prev, non & bit != 0, noiseLevel);
           if (v.phase == Spu2Voice.off) c.activeMask &= ~bit;
           if (v.endReached) {
             v.endReached = false;
@@ -398,8 +413,11 @@ class Spu2Core {
   /// the other registers of the core read back as written
   final regs = Uint16List(0x200);
   int attr = 0, irqa = 0, tsa = 0, admaCtrl = 0, endx = 0;
-  int pmon = 0, vmixl = 0, vmixr = 0;
+  int pmon = 0, non = 0, vmixl = 0, vmixr = 0;
   int mvolxL = 0, mvolxR = 0;
+
+  /// the noise generator of the core
+  final noise = SpuNoise();
 
   /// whether every voice is off, kept by the key-on path and by the
   /// sample loop, so an idle core costs only its master volume scaling
@@ -425,6 +443,8 @@ class Spu2Core {
     for (final v in voices) {
       v.saveState(w);
     }
+    // since state version 5
+    w.ints([non, noise.level, noise.timer]);
   }
 
   void loadState(StateReader s) {
@@ -452,6 +472,16 @@ class Spu2Core {
     }
     activeMask = mask;
     voicesIdle = mask == 0;
+    if (s.version >= 5) {
+      final x = s.fields(3, 'spu2 core effects');
+      non = x[0];
+      noise.level = x[1];
+      noise.timer = x[2];
+    } else {
+      // a version 4 state kept NON only in the register mirror
+      non = regs[0x184 >> 1] | (regs[0x186 >> 1] & 0xff) << 16;
+      noise.reset();
+    }
   }
 
   void reset() {
@@ -460,7 +490,8 @@ class Spu2Core {
     }
     regs.fillRange(0, regs.length, 0);
     attr = irqa = tsa = admaCtrl = endx = 0;
-    pmon = vmixl = vmixr = mvolxL = mvolxR = 0;
+    pmon = non = vmixl = vmixr = mvolxL = mvolxR = 0;
+    noise.reset();
     activeMask = 0;
     voicesIdle = true;
     setAdmaCtrl(0);
@@ -615,8 +646,10 @@ class Spu2Voice {
 
   bool _pendingDecode = false;
 
-  /// the next sample before the volume
-  int clock(Spu2 spu, bool modulated, int previous) {
+  /// The next sample before the volume. With [noise] set the voice plays
+  /// [noiseLevel] in place of its ADPCM samples, which still advance.
+  int clock(
+      Spu2 spu, bool modulated, int previous, bool noise, int noiseLevel) {
     if (_pendingDecode) {
       _pendingDecode = false;
       _decode(spu);
@@ -634,10 +667,15 @@ class Spu2Voice {
       _endBlock();
       _decode(spu);
     }
-    final i = _index + 4;
-    final g = _counter >> 4 & 0xff;
-    final s = spuGaussian(
-        _samples[i], _samples[i - 1], _samples[i - 2], _samples[i - 3], g);
+    final int s;
+    if (noise) {
+      s = noiseLevel;
+    } else {
+      final i = _index + 4;
+      final g = _counter >> 4 & 0xff;
+      s = spuGaussian(
+          _samples[i], _samples[i - 1], _samples[i - 2], _samples[i - 3], g);
+    }
     _envelope();
     return s * envx >> 15;
   }

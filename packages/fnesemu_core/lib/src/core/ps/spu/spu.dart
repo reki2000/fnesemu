@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../components/spu/noise.dart';
 import '../../../util/debug.dart';
 import '../../../util/double.dart';
 import '../../../util/int.dart';
@@ -44,8 +45,7 @@ class Spu {
     _fifoAddr = 0;
     _irqAddr = 0;
     fifoWriteCount = 0;
-    noiseLevel = 1;
-    _noiseTimer = 0;
+    _noise.reset();
     _control = 0;
     _status = 0;
     irqEnabled = false;
@@ -134,25 +134,10 @@ class Spu {
   static int _mainVolume(int reg) => reg.bit15 ? 0x7fff : reg.shl1.rel16;
 
   // noise generator
-  int noiseLevel = 1;
-  int _noiseTimer = 0;
+  final _noise = SpuNoise();
+  int get noiseLevel => _noise.level;
 
-  void _clockNoise() {
-    _noiseTimer -= noiseFreqStep + 4;
-    if (_noiseTimer < 0) {
-      final parity = (noiseLevel.shr15 ^
-              noiseLevel.shr12 ^
-              noiseLevel.shr11 ^
-              noiseLevel.shr10 ^
-              1)
-          .mask1;
-      noiseLevel = (noiseLevel.shl1 | parity).mask16;
-      _noiseTimer += 0x20000 >> noiseFreqShift;
-      if (_noiseTimer < 0) {
-        _noiseTimer += 0x20000 >> noiseFreqShift;
-      }
-    }
-  }
+  void _clockNoise() => _noise.clock(noiseFreqShift, noiseFreqStep);
 
   int _status = 0;
   int get status => _status;
@@ -353,7 +338,7 @@ class Spu {
     w.section('ps-spu');
     w.bytes(ram);
     w.ints([
-      counter, captureIndex, noiseLevel, _noiseTimer, _status, _control, //
+      counter, captureIndex, _noise.level, _noise.timer, _status, _control, //
       mainVolumeLeft, mainVolumeRight, cdAudioInputLeft, cdAudioInputRight, //
       externalInputLeft, externalInputRight, noiseFreqShift, noiseFreqStep, //
       fifoMode, fifoAddr, _fifoAddr, irqAddr, _irqAddr, fifoWriteCount,
@@ -376,8 +361,8 @@ class Spu {
     final v = s.fields(20, 'ps spu');
     counter = v[0];
     captureIndex = v[1];
-    noiseLevel = v[2];
-    _noiseTimer = v[3];
+    _noise.level = v[2];
+    _noise.timer = v[3];
     _status = v[4];
     _control = v[5];
     mainVolumeLeft = v[6];
