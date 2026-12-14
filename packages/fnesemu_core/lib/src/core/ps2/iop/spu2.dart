@@ -8,11 +8,11 @@ import '../state.dart';
 /// 16-byte ADPCM blocks with 28 samples, ADSR envelopes and four-point
 /// Gaussian interpolation. Registers follow the libsd header and ps2tek
 /// AutoDMA page. A voice with its NON bit set plays the noise generator of
-/// its core, clocked by ATTR bits 8 to 13 as on the PS1 SPU. Reverb, volume
-/// sweeps, MMIX switches and core input volumes are not modelled; a sweep
-/// jumps to its end value. Core 0 always mixes into core 1, and AutoDMA
-/// always mixes into its own core. IRQINFO read effects and the STATX bit
-/// order remain unverified.
+/// its core, clocked by ATTR bits 8 to 13 as on the PS1 SPU. Voice and
+/// master volumes sweep as described for the PS1 SPU. Reverb, MMIX switches
+/// and core input volumes are not modelled. Core 0 always mixes into core
+/// 1, and AutoDMA always mixes into its own core. IRQINFO read effects and
+/// the STATX bit order remain unverified.
 class Spu2 {
   static const base = 0x1f900000, end = 0x1f900800;
   static const sampleHz = 48000;
@@ -98,8 +98,8 @@ class Spu2 {
       if (o < 0x7b0) {
         final c = cores[(o - 0x760) ~/ 0x28];
         final r = (o - 0x760) % 0x28;
-        if (r == 0x10) return c.mvolxL;
-        if (r == 0x12) return c.mvolxR;
+        if (r == 0x10) return c.mvolL.level & 0xffff;
+        if (r == 0x12) return c.mvolR.level & 0xffff;
       }
       return _common[(o - 0x760) >> 1];
     }
@@ -151,8 +151,8 @@ class Spu2 {
       if (o < 0x7b0) {
         final c = cores[(o - 0x760) ~/ 0x28];
         final r = (o - 0x760) % 0x28;
-        if (r == 0) c.mvolxL = Spu2Voice.volume(value, c.mvolxL);
-        if (r == 2) c.mvolxR = Spu2Voice.volume(value, c.mvolxR);
+        if (r == 0) c.mvolL.write(value);
+        if (r == 2) c.mvolR.write(value);
       }
       return;
     }
@@ -339,9 +339,12 @@ class Spu2 {
       final c = cores[ci];
       var l = left, r = right;
       left = right = 0;
+      final mvolL = c.mvolL, mvolR = c.mvolR;
+      if (mvolL.sweeping) mvolL.clock();
+      if (mvolR.sweeping) mvolR.clock();
       if (c.voicesIdle && !c.admaActive) {
-        left = l * c.mvolxL >> 15;
-        right = r * c.mvolxR >> 15;
+        left = l * mvolL.level >> 15;
+        right = r * mvolR.level >> 15;
         continue;
       }
       if (!c.voicesIdle) {
@@ -374,8 +377,11 @@ class Spu2 {
             c.endx |= bit;
           }
           prev = s;
-          if (vmixl & bit != 0) l += s * v.volxL >> 15;
-          if (vmixr & bit != 0) r += s * v.volxR >> 15;
+          final volL = v.left, volR = v.right;
+          if (vmixl & bit != 0) l += s * volL.level >> 15;
+          if (vmixr & bit != 0) r += s * volR.level >> 15;
+          if (volL.sweeping) volL.clock();
+          if (volR.sweeping) volR.clock();
         }
         if (c.activeMask == 0) c.voicesIdle = true;
       }
@@ -389,8 +395,8 @@ class Spu2 {
           if (c.admaFree < 2) c.admaFree++;
         }
       }
-      left = l * c.mvolxL >> 15;
-      right = r * c.mvolxR >> 15;
+      left = l * mvolL.level >> 15;
+      right = r * mvolR.level >> 15;
     }
     final out = output;
     out[_outputIndex] = _clip(left) / 0x8000;
@@ -414,7 +420,9 @@ class Spu2Core {
   final regs = Uint16List(0x200);
   int attr = 0, irqa = 0, tsa = 0, admaCtrl = 0, endx = 0;
   int pmon = 0, non = 0, vmixl = 0, vmixr = 0;
-  int mvolxL = 0, mvolxR = 0;
+
+  /// MVOLL and MVOLR; MVOLXL and MVOLXR read their levels
+  final mvolL = Spu2Volume(), mvolR = Spu2Volume();
 
   /// the noise generator of the core
   final noise = SpuNoise();
@@ -436,8 +444,8 @@ class Spu2Core {
   void saveState(StateWriter w) {
     w.typed(regs);
     w.ints([
-      attr, irqa, tsa, admaCtrl, endx, pmon, vmixl, vmixr, mvolxL, //
-      mvolxR, admaPos, admaPlayHalf, admaWriteHalf, admaFree
+      attr, irqa, tsa, admaCtrl, endx, pmon, vmixl, vmixr, mvolL.level, //
+      mvolR.level, admaPos, admaPlayHalf, admaWriteHalf, admaFree
     ]);
     w.boolean(admaActive);
     for (final v in voices) {
@@ -445,6 +453,12 @@ class Spu2Core {
     }
     // since state version 5
     w.ints([non, noise.level, noise.timer]);
+    mvolL.saveState(w);
+    mvolR.saveState(w);
+    for (final v in voices) {
+      v.left.saveState(w);
+      v.right.saveState(w);
+    }
   }
 
   void loadState(StateReader s) {
@@ -458,8 +472,8 @@ class Spu2Core {
     pmon = v[5];
     vmixl = v[6];
     vmixr = v[7];
-    mvolxL = v[8];
-    mvolxR = v[9];
+    mvolL.level = v[8];
+    mvolR.level = v[9];
     admaPos = v[10];
     admaPlayHalf = v[11];
     admaWriteHalf = v[12];
@@ -477,10 +491,23 @@ class Spu2Core {
       non = x[0];
       noise.level = x[1];
       noise.timer = x[2];
+      mvolL.loadState(s);
+      mvolR.loadState(s);
+      for (final v in voices) {
+        v.left.loadState(s);
+        v.right.loadState(s);
+      }
     } else {
       // a version 4 state kept NON only in the register mirror
       non = regs[0x184 >> 1] | (regs[0x186 >> 1] & 0xff) << 16;
       noise.reset();
+      // a version 4 state jumped every sweep to its end value
+      mvolL.stop();
+      mvolR.stop();
+      for (final v in voices) {
+        v.left.stop();
+        v.right.stop();
+      }
     }
   }
 
@@ -490,7 +517,9 @@ class Spu2Core {
     }
     regs.fillRange(0, regs.length, 0);
     attr = irqa = tsa = admaCtrl = endx = 0;
-    pmon = non = vmixl = vmixr = mvolxL = mvolxR = 0;
+    pmon = non = vmixl = vmixr = 0;
+    mvolL.reset();
+    mvolR.reset();
     noise.reset();
     activeMask = 0;
     voicesIdle = true;
@@ -519,8 +548,9 @@ class Spu2Core {
 class Spu2Voice {
   static const off = 0, attack = 1, decay = 2, sustain = 3, release = 4;
 
-  int volL = 0, volR = 0, pitch = 0, adsr1 = 0, adsr2 = 0;
-  int envx = 0, volxL = 0, volxR = 0;
+  /// VOLL and VOLR; VOLXL and VOLXR read their levels
+  final left = Spu2Volume(), right = Spu2Volume();
+  int pitch = 0, adsr1 = 0, adsr2 = 0, envx = 0;
   int ssa = 0, lsa = 0, nax = 0;
 
   /// LSA was written after the key on, so the start flags do not set it
@@ -539,7 +569,8 @@ class Spu2Voice {
 
   void saveState(StateWriter w) {
     w.ints([
-      volL, volR, pitch, adsr1, adsr2, envx, volxL, volxR, ssa, lsa, //
+      left.reg, right.reg, pitch, adsr1, adsr2, envx, left.level, //
+      right.level, ssa, lsa,
       nax, phase, _envCycles, _counter, _index, _hist1, _hist2, _flags
     ]);
     for (final b in [lsaSet, endReached, _pendingDecode]) {
@@ -550,14 +581,14 @@ class Spu2Voice {
 
   void loadState(StateReader s) {
     final v = s.fields(18, 'spu2 voice');
-    volL = v[0];
-    volR = v[1];
+    left.reg = v[0];
+    right.reg = v[1];
     pitch = v[2];
     adsr1 = v[3];
     adsr2 = v[4];
     envx = v[5];
-    volxL = v[6];
-    volxR = v[7];
+    left.level = v[6];
+    right.level = v[7];
     ssa = v[8];
     lsa = v[9];
     nax = v[10];
@@ -575,7 +606,9 @@ class Spu2Voice {
   }
 
   void reset() {
-    volL = volR = pitch = adsr1 = adsr2 = envx = volxL = volxR = 0;
+    left.reset();
+    right.reset();
+    pitch = adsr1 = adsr2 = envx = 0;
     ssa = lsa = nax = 0;
     lsaSet = false;
     phase = off;
@@ -585,24 +618,22 @@ class Spu2Voice {
   }
 
   int read(int reg) => switch (reg) {
-        0 => volL,
-        1 => volR,
+        0 => left.reg,
+        1 => right.reg,
         2 => pitch,
         3 => adsr1,
         4 => adsr2,
         5 => envx,
-        6 => volxL,
-        _ => volxR,
+        6 => left.level & 0xffff,
+        _ => right.level & 0xffff,
       };
 
   void write(int reg, int value) {
     switch (reg) {
       case 0:
-        volL = value;
-        volxL = volume(value, volxL);
+        left.write(value);
       case 1:
-        volR = value;
-        volxR = volume(value, volxR);
+        right.write(value);
       case 2:
         pitch = value;
       case 3:
@@ -612,20 +643,10 @@ class Spu2Voice {
       case 5:
         envx = value & 0x7fff;
       case 6:
-        volxL = value;
+        left.level = value.toSigned(16);
       case 7:
-        volxR = value;
+        right.level = value.toSigned(16);
     }
-  }
-
-  /// The current volume after a write of [value] to a volume register. A
-  /// fixed volume holds 15 bits; a sweep jumps to its end value.
-  static int volume(int value, int current) {
-    if (value & 0x8000 == 0) return ((value << 1) & 0xffff).toSigned(16);
-    final decrease = value & 0x2000 != 0;
-    final negative = value & 0x1000 != 0;
-    if (decrease) return 0;
-    return negative ? -0x8000 : 0x7fff;
   }
 
   void keyOn() {
@@ -767,4 +788,95 @@ class Spu2Voice {
     envx = v;
   }
 
+}
+
+/// A volume register with its current level. A write with bit 15 clear
+/// sets a fixed level of 15 bits; one with bit 15 set starts a sweep from
+/// the current level, stepped once per sample like the ADSR envelope:
+/// bit 14 exponential, bit 13 decrease, bit 12 negative phase, bits 0 to 6
+/// the rate. An increase goes to 0x7fff, or to -0x8000 with the negative
+/// phase; a decrease goes to 0. The direction of a negative phase follows
+/// the PS1 SPU notes, which leave it partly unverified.
+class Spu2Volume {
+  /// the written register value
+  int reg = 0;
+
+  /// the current signed level
+  int level = 0;
+
+  /// true while a sweep has not reached its end value
+  bool sweeping = false;
+  int _cycles = 0;
+
+  void reset() {
+    reg = level = _cycles = 0;
+    sweeping = false;
+  }
+
+  /// leaves the level where it is
+  void stop() {
+    sweeping = false;
+    _cycles = 0;
+  }
+
+  void saveState(StateWriter w) =>
+      w.ints([reg, level, _cycles, sweeping ? 1 : 0]);
+
+  void loadState(StateReader s) {
+    final v = s.fields(4, 'spu2 volume');
+    reg = v[0];
+    level = v[1];
+    _cycles = v[2];
+    sweeping = v[3] != 0;
+  }
+
+  void write(int value) {
+    reg = value;
+    _cycles = 0;
+    if (value & 0x8000 == 0) {
+      level = ((value << 1) & 0xffff).toSigned(16);
+      sweeping = false;
+    } else {
+      sweeping = true;
+    }
+  }
+
+  /// one sweep step for a sample
+  void clock() {
+    final v = reg;
+    final rate = v & 0x7f;
+    final exponential = v & 0x4000 != 0;
+    final decrease = v & 0x2000 != 0;
+    final negative = v & 0x1000 != 0;
+    final shift = rate >> 2;
+    var cycles = shift > 11 ? 1 << (shift - 11) : 1;
+    var l = level;
+    if (exponential && !decrease && (l > 0x6000 || l < -0x6000)) {
+      cycles <<= 2;
+    }
+    if (++_cycles < cycles) return;
+    _cycles = 0;
+    int step;
+    if (exponential && decrease) {
+      // the phase does not matter: the level decays toward 0
+      step = (-8 + (rate & 3)) << (shift < 11 ? 11 - shift : 0);
+      step = step * l >> 15;
+      if (step == 0) step = l > 0 ? -1 : (l < 0 ? 1 : 0);
+    } else {
+      step = 7 - (rate & 3);
+      if (decrease != negative) step = ~step;
+      if (shift < 11) step <<= 11 - shift;
+    }
+    final before = l;
+    l += step;
+    if (l > 0x7fff) l = 0x7fff;
+    if (l < -0x8000) l = -0x8000;
+    if (decrease && ((before >= 0 && l <= 0) || (before <= 0 && l >= 0))) {
+      l = 0;
+      sweeping = false;
+    } else if (l == 0x7fff || l == -0x8000) {
+      sweeping = false;
+    }
+    level = l;
+  }
 }
