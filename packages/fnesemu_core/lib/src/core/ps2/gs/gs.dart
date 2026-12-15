@@ -236,7 +236,7 @@ class Gs {
     _compute?.detach();
     syncRequested = false;
     _compute = null;
-    _shown = null;
+    _frozen = false;
     _computeSink = sink;
     if (sink == null) return;
     try {
@@ -275,11 +275,12 @@ class Gs {
   int _pendingGeneration = 0;
 
   // The picture of the last vblank while the GPU draws it: the display
-  // registers and the field then. [_shown] is the progressive picture that
-  // [showPicture] made from it.
+  // registers and the field then. [_frozen] says that the progressive picture
+  // of the field output is the one that [showPicture] made from it, and not
+  // a read of the memory as it is.
   _Display? _pending;
   int _pendingParity = 0;
-  ImageBuffer? _shown;
+  bool _frozen = false;
 
   int _pendingInterrupts = 0;
 
@@ -439,7 +440,7 @@ class Gs {
       _hold(held[k], held[k + 1], held[k + 2]);
     }
     _pending = null;
-    _shown = null;
+    _frozen = false;
     // the GPU takes the loaded memory
     _compute?.attach();
   }
@@ -449,7 +450,7 @@ class Gs {
     _field = 0;
     _fields.reset();
     _pending = null;
-    _shown = null;
+    _frozen = false;
     csr = 0;
     imr = 0xff00;
     _pendingInterrupts = 0;
@@ -1226,11 +1227,15 @@ class Gs {
   /// before 1) at the size of its display rectangle. Completed interlaced
   /// fields retain the other parity; merge circuits remain unimplemented.
   ImageBuffer image() {
-    if (smode2 & 1 != 0) {
-      final shown = _fields.picture;
-      if (shown != null) return shown;
+    final shown = _fields.picture;
+    if (shown != null) {
+      // the fields that completed, or the picture that [showPicture] made
+      if (smode2 & 1 != 0 ? _fields.hasFields : _frozen && !_fields.hasFields) {
+        return shown;
+      }
     }
-    return _shown ?? _readImage(_field, _display) ?? _fields.image!;
+    _readImage(_field, _display);
+    return _fields.picture!;
   }
 
   /// Makes the picture of the vblank that the GPU has drawn since, from the
@@ -1240,21 +1245,20 @@ class Gs {
     if (display == null) return;
     _pending = null;
     _compute?.takeMemory();
-    // an interlaced field is read straight into the plane that the field
-    // output gives for it
+    // the picture is read straight into the plane or the surface that the
+    // field output gives for it
     final interlaced = display.smode2 & 1 != 0;
     Uint32List? into;
-    if (interlaced) {
-      final scan = _scan(display);
-      if (scan != null) {
-        into = _fields.beginField(
-            scan.width, scan.height, 320, scan.height);
-      }
+    final scan = _scan(display);
+    if (scan != null && GsPsm.isValid(scan.psm)) {
+      into = interlaced
+          ? _fields.beginField(scan.width, scan.height, 320, scan.height)
+          : _fields.beginPicture(scan.width, scan.height, 320, scan.height);
     }
     final taken = _compute?.takeDisplay(into);
-    final image = _readImage(_pendingParity, display, taken,
+    _readImage(_pendingParity, display, taken,
         _pendingGeneration == _scanGeneration);
-    _shown = interlaced ? null : image;
+    _frozen = !interlaced;
   }
 
   /// What the picture of [display] reads, or null when it is empty.
@@ -1293,16 +1297,19 @@ class Gs {
     );
   }
 
-  /// Makes the picture of [display]. [pixels] are the converted pixels of
-  /// the picture when the GPU made them, [width] * [height] of them. An
-  /// interlaced field goes to the field output and the result is null; any
-  /// other picture is returned.
-  ImageBuffer? _readImage(int parity, _Display display,
+  static final _blank = ImageBuffer.empty();
+
+  /// Makes the picture of [display] in the field output: an interlaced one is
+  /// a field, any other is the progressive picture. [pixels] are the
+  /// converted pixels of the picture when the GPU made them into the target
+  /// that the output gave, [width] * [height] of them; without them the
+  /// memory is read into that target here.
+  void _readImage(int parity, _Display display,
       [Uint32List? pixels, bool completed = false]) {
     final scan = _scan(display);
     if (scan == null) {
-      _fields.reset();
-      return ImageBuffer.empty();
+      _fields.publishPicture(_blank);
+      return;
     }
     final (
       :width,
@@ -1317,18 +1324,17 @@ class Gs {
       :consecutive,
     ) = scan;
     if (!GsPsm.isValid(psm)) {
-      _fields.reset();
-      return ImageBuffer(width, height, Uint32List(width * height));
+      _fields.beginPicture(width, height, width, height)
+          .fillRange(0, width * height, 0);
+      _fields.commitPicture();
+      return;
     }
     final size = width * height;
-    final Uint32List out;
     final converted = pixels != null && pixels.length == size;
-    if (interlaced) {
-      out = _fields.beginField(width, height, 320, height);
-      if (converted && !identical(pixels, out)) out.setRange(0, size, pixels);
-    } else {
-      out = converted ? pixels : Uint32List(size);
-    }
+    final out = interlaced
+        ? _fields.beginField(width, height, 320, height)
+        : _fields.beginPicture(width, height, 320, height);
+    if (converted && !identical(pixels, out)) out.setRange(0, size, pixels);
     // FFMD=0 reads alternating source rows; FFMD=1 reads consecutive rows.
     final mem = this.mem;
     // the layout is looked up per row: a row of a page takes its units from
@@ -1377,17 +1383,13 @@ class Gs {
         }
       }
     }
-    if (interlaced) {
-      if (completed) {
-        _fields.commitField(parity);
-      } else {
-        _fields.publishRawField(parity);
-      }
-      return null;
+    if (!interlaced) {
+      _fields.commitPicture();
+    } else if (completed) {
+      _fields.commitField(parity);
+    } else {
+      _fields.publishRawField(parity);
     }
-    _fields.reset();
-    return ImageBuffer(width, height, out,
-        displayWidth_: 320, displayHeight: height);
   }
 
   static int _displayColor(int psm, int raw) {

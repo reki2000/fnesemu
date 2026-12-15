@@ -28,7 +28,7 @@ class N64Bus {
 
   /// [video] is the output of the interlaced fields, or a new one.
   N64Bus({Uint8List? ram, FieldProducer? video})
-      : this._(ram ?? Uint8List(0x800000), video ?? createFieldOutput().producer);
+      : this._(ram ?? Uint8List(0x800000), video ?? createFieldOutput(allocate: hostWords).producer);
 
   N64Bus._(this.ram, this._fields) : ramData = ByteData.sublistView(ram);
   final sp = Uint8List(0x2000);
@@ -905,20 +905,17 @@ class N64Bus {
     return (origin, (lastSourceY * stride + sourceWidth) * size);
   }
 
-  /// VI raw scanout, with alternating fields but without video filtering.
-  ImageBuffer image() => vi[0] & 0x40 != 0 && _fields.hasImage
-      ? _fields.image!
-      : _readImage() ?? _fields.image!;
-
-  /// The picture to show.
+  /// The picture to show: the fields that the output holds when VI scans
+  /// interlaced, and otherwise the scanout, read now.
   ImageBuffer picture() {
-    final shown = vi[0] & 0x40 != 0 ? _fields.picture : null;
-    return shown ?? _readImage() ?? _fields.image!;
+    if (vi[0] & 0x40 != 0 && _fields.hasFields) return _fields.picture!;
+    _readImage();
+    return _fields.picture!;
   }
 
-  /// Reads the VI scanout. An interlaced field goes to the field output and
-  /// the result is null; any other picture is returned.
-  ImageBuffer? _readImage({bool completed = false}) {
+  /// Reads the VI scanout into the field output: an interlaced field is a
+  /// field, any other picture is the progressive picture.
+  void _readImage({bool completed = false}) {
     final interlaced = vi[0] & 0x40 != 0;
     final mode = vi[0].mask2;
     final stride = vi[2].mask12;
@@ -936,13 +933,15 @@ class N64Bus {
         height <= 0 ||
         width > 640 ||
         height > 576) {
-      _fields.reset();
-      return ImageBuffer(320, 240, hostWords(320 * 240));
+      // the picture is black, which a surface that was used holds no more
+      _fields.beginPicture(320, 240, 320, 240).fillRange(0, 320 * 240, 0);
+      _fields.commitPicture();
+      return;
     }
     final output = interlaced
         ? _fields.beginField(
             width, height, ((hEnd - hStart) ~/ 2).clamp(1, 4096), height)
-        : hostWords(width * height);
+        : _fields.beginPicture(width, height, width, height);
     final origin = vi[1].mask24;
     final size = mode == 2 ? 2 : 4;
     // ByteData reads are faster than byte reads, above all on the RDRAM of
@@ -966,8 +965,8 @@ class N64Bus {
       } else if ((end - 1) * size > room) {
         end = room ~/ size + 1;
       }
-      // a field plane is reused, so the pixels that are not read are cleared
-      if (interlaced && end < width) output.fillRange(out + end, out + width, 0);
+      // a surface is reused, so the pixels that are not read are cleared
+      if (end < width) output.fillRange(out + end, out + width, 0);
       if (size == 2) {
         for (var x = 0, source = row; x < end; x++, source += 2) {
           final color = data.getUint16(source);
@@ -984,14 +983,11 @@ class N64Bus {
       }
     }
     if (!interlaced) {
-      _fields.reset();
-      return ImageBuffer(width, height, output);
-    }
-    if (completed) {
+      _fields.commitPicture();
+    } else if (completed) {
       _fields.commitField(_viField);
     } else {
       _fields.publishRawField(_viField);
     }
-    return null;
   }
 }

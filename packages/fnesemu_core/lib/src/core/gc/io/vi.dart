@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../../types.dart';
 import '../../../util/state.dart';
 import '../bus.dart';
@@ -28,7 +29,8 @@ class GcVi extends GcHalfDevice {
   /// The current line of the frame, 1..[frameLines].
   int line = 1;
 
-  ImageBuffer _image = ImageBuffer.empty();
+  // the screen image is the progressive picture of this output
+  final FieldProducer _video;
   Uint32List _pixels = Uint32List(0);
 
   /// The source words of each line of [_pixels] that [_scanWords]
@@ -45,8 +47,9 @@ class GcVi extends GcHalfDevice {
   final _clamp8 = Uint8List(768);
   static const _clampBias = 256;
 
-  GcVi(this.bus, this.pi)
-      : _words = bus.ram.buffer
+  GcVi(this.bus, this.pi, {FieldProducer? video})
+      : _video = video ?? createFieldOutput().producer,
+        _words = bus.ram.buffer
             .asUint32List(bus.ram.offsetInBytes, bus.ram.length >> 2) {
     for (var i = 0; i < _clamp8.length; i++) {
       final v = i - _clampBias;
@@ -142,12 +145,14 @@ class GcVi extends GcHalfDevice {
     if (fieldLines == 0 || fieldLines > 300) fieldLines = 240;
     final interlaced = _regs[0x02 >> 1] & 4 == 0;
     final height = interlaced ? fieldLines * 2 : fieldLines;
-    if (_image.width != width || _image.height != height) {
-      _pixels = Uint32List(width * height);
+    // the same pixels while the shape stays, so that the lines that did not
+    // change are not converted again; a new surface starts the cache again
+    final surface = _video.beginPicture(
+        width, height, width, interlaced ? height : height * 2);
+    if (!identical(surface, _pixels)) {
+      _pixels = surface;
       _sources = Uint32List(width * height >> 1);
       _scanned = Uint8List(height);
-      _image = ImageBuffer(width, height, _pixels,
-          displayHeight: interlaced ? null : height * 2);
     }
     final top = _fieldAddress(0x1c), bottom = _fieldAddress(0x24);
     final span = (interlaced ? (height + 1) >> 1 : height) * stride;
@@ -158,7 +163,8 @@ class GcVi extends GcHalfDevice {
       final source = field + (interlaced ? y >> 1 : y) * stride;
       _scanLine(source, y, width);
     }
-    return _image;
+    _video.commitPicture();
+    return _video.picture!;
   }
 
   /// Converts one line of YCbCr 4:2:2 pairs (Y1 Cb Y2 Cr) to RGBA.

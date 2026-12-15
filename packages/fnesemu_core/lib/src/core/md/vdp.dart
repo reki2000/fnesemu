@@ -178,7 +178,14 @@ class Vdp {
     for (final b in [h32, ntsc, pal30, _is1st, trackOpacity, _opaque != null]) {
       w.boolean(b);
     }
-    w.ints(_video.rawPixels);
+    // the picture, then the pixels after it in the allocation that it may not
+    // reach (a filtered picture is exactly its rows)
+    final shown = _video.picture!.buffer;
+    if (shown.length == _buffer.length) {
+      w.ints(shown);
+    } else {
+      w.ints(Uint32List.fromList(_buffer)..setRange(0, shown.length, shown));
+    }
     if (_opaque case final opaque?) w.bytes(opaque);
     line.saveState(w);
   }

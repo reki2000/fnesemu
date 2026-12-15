@@ -122,7 +122,7 @@ class DcGpu {
       _activeSof2,
       ..._memoryTiming
     ]);
-    _saveImage(writer, _fieldPresented ? _fields.image! : _presented);
+    _saveImage(writer, _fields.picture ?? _blank);
     writer.boolean(_scanning != null);
     if (_scanning != null) _saveImage(writer, _completeScan(_scanning!));
     _saveComponents(writer);
@@ -174,7 +174,7 @@ class DcGpu {
     _activeSof1 = v[9];
     _activeSof2 = v[10];
     _memoryTiming.setAll(0, v.sublist(11));
-    _presented = presented;
+    _fields.publishPicture(presented);
     _scanning = scanning;
     _scanStaged = false;
     _scanFilled = 1 << 30;
@@ -203,9 +203,9 @@ class DcGpu {
     _startY = staged._startY;
     _activeSof1 = staged._activeSof1;
     _activeSof2 = staged._activeSof2;
-    _presented = staged._presented;
     _fieldPresented = false;
     _fields.reset();
+    _fields.publishPicture(staged._fields.picture ?? _blank);
     _scanStaged = false;
     _scanning = staged._scanning;
     // A scan that was skipped when the state was taken resumes as any other
@@ -214,6 +214,7 @@ class DcGpu {
     _scanSkipped = false;
     _spareIsLatest = false;
     _scanSource = null;
+    _scanSourceLatest = false;
     _scanFilled = staged._scanFilled;
     _scanBorder = staged._scanBorder;
     _spareBuffer = null;
@@ -286,21 +287,26 @@ class DcGpu {
     ta.accept(bytes);
   }
 
-  ImageBuffer _presented = ImageBuffer.empty();
+  static final _blank = ImageBuffer.empty();
   ImageBuffer? _scanning;
 
   // The fields of an interlaced scanout are kept by [_fields]: a scan that
   // starts while the output is interlaced converts straight into its staging
-  // plane ([_scanStaged]), and the presented picture is then the one of
-  // [_fields] ([_fieldPresented]) instead of [_presented].
+  // plane ([_scanStaged]). The presented picture is the one of [_fields]
+  // whatever it is made of; [_fieldPresented] says that it is made of fields.
   final FieldProducer _fields;
+
+  // the picture of a read of the frame buffer by the host while the display
+  // does not run, apart from the timed presentation of [_fields]
+  final FieldProducer _capture = createFieldOutput().producer;
   bool _fieldPresented = false, _scanStaged = false;
 
   // The buffer that the scan after a field takes in the earlier versions is
   // the buffer of that field: [_spareIsLatest] says it is the latest field of
   // [_fields], which is not copied until a scan needs it. [_scanSource] is
-  // what the scan under way would have started from.
-  bool _spareIsLatest = false;
+  // what the scan under way would have started from, and [_scanSourceLatest]
+  // says that it is the latest field of [_fields].
+  bool _spareIsLatest = false, _scanSourceLatest = false;
   Uint32List? _scanSource;
 
   /// The rows of [_scanning] below [_scanFilled] hold their pixels; the
@@ -313,14 +319,14 @@ class DcGpu {
   /// [field], as the rows of the other parity.
   void _adoptPresented(ImageBuffer field) {
     if (_fieldPresented) return;
-    final shown = _presented;
-    if (shown.width == field.width &&
+    final shown = _fields.picture;
+    if (shown != null &&
+        shown.width == field.width &&
         shown.height == field.height * 2 &&
         shown.displayWidth == field.displayWidth &&
         shown.displayHeight == (field.displayHeight ?? field.height)) {
       _fields.loadWoven(shown);
     }
-    _presented = ImageBuffer.empty();
   }
 
   /// The rows of a skipped scan that were not written hold the pixels of the
@@ -329,7 +335,11 @@ class DcGpu {
   /// buffer, and the staging plane that holds the scan is not it.
   void _keepSkippedRows(ImageBuffer frame, int row) {
     final from = row * frame.width, source = _scanSource;
-    if (source == null) {
+    if (_scanSourceLatest) {
+      if (!_fields.copyLatestField(frame.buffer, from)) {
+        frame.buffer.fillRange(from, frame.buffer.length, 0);
+      }
+    } else if (source == null) {
       frame.buffer.fillRange(from, frame.buffer.length, 0);
     } else {
       frame.buffer.setRange(from, frame.buffer.length, source, from);
@@ -341,8 +351,7 @@ class DcGpu {
   int _scanStartY = 0;
   int _startY = 0x00150015;
   int _activeSof1 = 0, _activeSof2 = 0;
-  ImageBuffer get presentedImage =>
-      _fieldPresented ? _fields.picture ?? _presented : _presented;
+  ImageBuffer get presentedImage => _fields.picture ?? _blank;
 
   void _finishField(bool field2) {
     final metrics = RenderMetrics.active;
@@ -369,6 +378,7 @@ class DcGpu {
     _scanning = null;
     _scanStaged = false;
     _scanSource = null;
+    _scanSourceLatest = false;
     if (staged && spg.interlaced && field.buffer.isNotEmpty) {
       // the field is in the staging plane already
       _adoptPresented(field);
@@ -376,18 +386,16 @@ class DcGpu {
       _fieldPresented = true;
       _spareIsLatest = true;
     } else if (!spg.interlaced || field.buffer.isEmpty) {
-      final previous =
-          _fieldPresented ? _fields.image!.buffer : _presented.buffer;
+      final previous = _fields.picture?.buffer ?? _blank.buffer;
       _fieldPresented = false;
-      _fields.reset();
       // a field of the staging plane is kept by the picture, as a copy
       // (and its plane is not committed, whatever the output holds)
-      _presented = staged && field.buffer.isNotEmpty
+      _fields.publishPicture(staged && field.buffer.isNotEmpty
           ? ImageBuffer(field.width, field.height,
               Uint32List.fromList(field.buffer),
               displayWidth_: field.displayWidth,
               displayHeight: field.displayHeight)
-          : field;
+          : field);
       // The image before last is no longer presented; its buffer takes the
       // next field.
       _spareIsLatest = false;
@@ -463,13 +471,13 @@ class DcGpu {
     ta.reset();
     yuv.reset();
     render.reset();
-    _presented = ImageBuffer.empty();
     _fieldPresented = false;
     _fields.reset();
     _scanStaged = false;
     _scanSkipped = false;
     _spareIsLatest = false;
     _scanSource = null;
+    _scanSourceLatest = false;
     _scanning = null;
     _spareBuffer = null;
     _scanStartY = 0;
@@ -662,25 +670,22 @@ class DcGpu {
     if (_scanning == null) {
       _scanStartY = firstLine;
       final length = sourceWidth * sourceHeight * lineRepeat;
-      final latest = _spareIsLatest ? _fields.latestField : null;
-      var spare = _spareBuffer ?? latest;
+      var spare = _spareBuffer;
       if (spare != null && spare.length != length) spare = null;
+      final latest = spare == null && _spareBuffer == null && _spareIsLatest;
       _spareBuffer = null;
       _spareIsLatest = false;
       // an interlaced field is converted straight into the staging plane
       _scanStaged = spg.interlaced;
       _scanSource = spare;
+      _scanSourceLatest = latest;
       _scanning = ImageBuffer(
           sourceWidth,
           sourceHeight * lineRepeat,
           _scanStaged
               ? _fields.beginField(sourceWidth, sourceHeight * lineRepeat,
                   sourceWidth * pixelRepeat, sourceHeight * lineRepeat)
-              : spare == null
-                  ? Uint32List(length)
-                  : identical(spare, latest)
-                      ? Uint32List.fromList(spare)
-                      : spare,
+              : spare ?? _scanBase(length, latest),
           displayWidth_: sourceWidth * pixelRepeat,
           displayHeight: sourceHeight * lineRepeat);
       _scanFilled = 0;
@@ -825,6 +830,14 @@ class DcGpu {
     }
   }
 
+  // the buffer of a scan that is not staged: the latest field when it holds
+  // the pixels that the scan keeps, and zeros otherwise
+  Uint32List _scanBase(int length, bool latest) {
+    final base = Uint32List(length);
+    if (latest) _fields.copyLatestField(base);
+    return base;
+  }
+
   /// Gives the rows of [frame] from [_scanFilled] up to [row] the border.
   void _fillScanRows(ImageBuffer frame, int row) {
     if (_scanFilled >= row) return;
@@ -893,7 +906,10 @@ class DcGpu {
   ImageBuffer image({bool field2 = false}) => _image(field2: field2);
 
   ImageBuffer _image({bool field2 = false}) {
-    if (_readControl & 1 == 0) return ImageBuffer.empty();
+    if (_readControl & 1 == 0) {
+      _capture.publishPicture(_blank);
+      return _blank;
+    }
     final depth = (_readControl >> 2) & 3;
     final bytesPerPixel = depth < 2 ? 2 : depth + 1;
     final words = (_size & 1023) + 1;
@@ -903,7 +919,11 @@ class DcGpu {
     final second = _selectSecond(field2);
     final start = second ? _sof2 : _sof1;
     final concat = (_readControl >> 4) & 7;
-    final pixels = Uint32List(width * height);
+    final pixels = _capture.beginPicture(
+        width,
+        height,
+        width * (_videoControl & 0x100 != 0 ? 2 : 1),
+        height * (_readControl & 2 != 0 ? 2 : 1));
     final blank = _videoControl & 8 != 0;
     final border =
         _color((_border >> 16) & 255, (_border >> 8) & 255, _border & 255);
@@ -918,8 +938,7 @@ class DcGpu {
         pixels[y * width + x] = blank ? border : _pixel(address, depth, concat);
       }
     }
-    return ImageBuffer(width, height, pixels,
-        displayWidth_: width * (_videoControl & 0x100 != 0 ? 2 : 1),
-        displayHeight: height * (_readControl & 2 != 0 ? 2 : 1));
+    _capture.commitPicture();
+    return _capture.picture!;
   }
 }

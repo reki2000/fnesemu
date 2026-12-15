@@ -433,10 +433,23 @@ class Md extends Core {
 
   /// returns screen buffer as hSize x vSize argb
   @override
-  ImageBuffer imageBuffer() =>
-      (expansion?.enabled == true && expansion?.released == true)
-          ? ImageBuffer(320, 224, expansion!.video.output)
-          : vdp.imageBuffer;
+  ImageBuffer imageBuffer() {
+    if (expansion?.enabled == true && expansion?.released == true) {
+      // the composite of the expansion is shown by reference, as the
+      // progressive picture of an output of its own; the picture of the VDP
+      // stays what the state of the VDP holds
+      final output = expansion!.video.output;
+      if (!identical(_compositeSource, output)) {
+        _compositeSource = output;
+        _composite.producer.publishPicture(ImageBuffer(320, 224, output));
+      }
+      return _composite.producer.picture!;
+    }
+    return vdp.imageBuffer;
+  }
+
+  final _composite = createFieldOutput();
+  Uint32List? _compositeSource;
 
   // call this after rendering audio
   void Function(AudioBuffer) _onAudio = (_) {};

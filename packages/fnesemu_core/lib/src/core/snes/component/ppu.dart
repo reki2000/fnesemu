@@ -31,8 +31,6 @@ class Ppu {
   /// The output picture holds both fields in interlaced modes.
   int width = widthNormal;
 
-  /// the raw output picture, with the rows of the field being drawn
-  Uint32List get buffer => _video.rawPixels;
   int setini = 0;
   bool _oddField = false;
   bool get oddField => _oddField;
@@ -471,8 +469,7 @@ class Ppu {
     w.bytes(vram);
     w.bytes(cgram);
     w.bytes(oam);
-    final raw = _video.rawPixels;
-    w.bytes(Uint8List.view(raw.buffer, raw.offsetInBytes, raw.lengthInBytes));
+    w.bytes(_video.picture!.bytes);
   }
 
   /// Restores the state written by [saveState] into the existing buffers.

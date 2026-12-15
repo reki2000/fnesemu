@@ -11,7 +11,7 @@ void main() {
     ppu.write(0x2100, 0x0f);
     ppu.cgram[0] = 0x1f;
     ppu.renderScanline(1);
-    final first = ppu.buffer[0];
+    final first = ppu.picture.buffer[0];
     ppu.oddField = true;
     ppu.cgram[0] = 0;
     ppu.cgram[1] = 0x7c;

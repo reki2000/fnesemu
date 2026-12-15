@@ -23,7 +23,7 @@ void main() {
   });
 
   test('scanout pixels use host storage for image decoding', () {
-    final image = N64Bus().image();
+    final image = N64Bus().picture();
     final js = image.buffer.toJS;
     js.toDart[0] = 0x12345678;
     expect(image.buffer[0], 0x12345678);
