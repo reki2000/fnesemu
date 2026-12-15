@@ -444,4 +444,67 @@ void main() {
       });
     }
   });
+
+  group('the planes of the fields', () {
+    // converts a field of the value [v] straight into the plane and commits
+    void put(FieldOutput f, int parity, int v, {bool completed = true}) {
+      final plane = f.beginField(_w, _rows, 8, _rows);
+      plane.fillRange(0, plane.length, _gray(v));
+      f.commitField(parity, completed: completed);
+    }
+
+    test('an abandoned field changes nothing', () {
+      final f = FieldOutput()..mode = Deinterlace.adaptive;
+      put(f, 0, 10);
+      put(f, 1, 20);
+      put(f, 0, 30);
+      put(f, 1, 40);
+      // E4 starts and never completes: the plane is written, not committed
+      f.beginField(_w, _rows, 8, _rows).fillRange(0, _w * _rows, _gray(99));
+      final picture = Uint32List.fromList(f.picture!.buffer);
+      expect(_column(f.image!), [
+        _gray(30), _gray(40), _gray(30), _gray(40), _gray(30), _gray(40)
+      ]);
+      // the filter still compares O3 with O1: the odd rows moved, so the
+      // rows between the even ones are the bob of them
+      put(f, 0, 30);
+      expect(picture, isNotEmpty);
+      expect(_column(f.picture!)[1], _gray(30));
+    });
+
+    test('the raw picture is not changed by the filter and is read lazily', () {
+      final f = FieldOutput()..mode = Deinterlace.bob;
+      put(f, 0, 100);
+      put(f, 1, 200);
+      final image = f.image!;
+      final raw = Uint32List.fromList(image.buffer);
+      f.picture;
+      expect(f.image!.buffer, raw);
+      expect(identical(f.image, image), isTrue);
+      put(f, 0, 50);
+      expect(_column(f.image!)[0], _gray(50));
+      expect(_column(f.image!)[1], _gray(200));
+    });
+
+    test('a field that did not complete is raw only', () {
+      final f = FieldOutput()..mode = Deinterlace.bob;
+      put(f, 0, 100);
+      put(f, 1, 200, completed: false);
+      expect(_column(f.image!)[1], _gray(200));
+      expect(_column(f.picture!)[1], _gray(100));
+    });
+
+    test('the state is the woven rows in the legacy layout', () {
+      final f = FieldOutput();
+      put(f, 0, 1);
+      put(f, 1, 2);
+      final legacy = FieldOutput()
+        ..writeField(_field((y) => _gray(1)), 0)
+        ..writeField(_field((y) => _gray(2)), 1);
+      expect(_state(f), _state(legacy));
+      final loaded = FieldOutput()..loadState(StateReader(_state(f), 't', 1, 0));
+      expect(loaded.image!.buffer, f.image!.buffer);
+      expect(_state(loaded), _state(f));
+    });
+  });
 }

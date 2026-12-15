@@ -101,6 +101,16 @@ class StateWriter {
     _length += length;
   }
 
+  /// Writes the length of a byte array and returns the bytes of the array to
+  /// fill, as [bytes] would copy them. Fill it before writing anything else.
+  Uint8List bytesSlot(int length) {
+    int32(length);
+    _reserve(length);
+    final slot = Uint8List.sublistView(_buffer, _length, _length + length);
+    _length += length;
+    return slot;
+  }
+
   void ints(List<int> values) {
     int32(values.length);
     for (final v in values) {
