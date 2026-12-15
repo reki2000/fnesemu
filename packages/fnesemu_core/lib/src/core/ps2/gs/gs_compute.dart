@@ -1650,13 +1650,16 @@ class GsCompute implements GsResidentSink {
         for (var k = 0; k < v.length && ok; k++) {
           for (var j = pairs ? 0 : k; j < (pairs ? v.length : k + 1); j++) {
             final q = v[j].q;
-            // the renderers saturate the coordinates before they wrap them
-            final u = (v[k].s / q * su).clamp(-32768.0, 32768.0);
-            final t = (v[k].t / q * sv).clamp(-32768.0, 32768.0);
-            if (!(q > 0 && u == u && t == t)) {
+            final ru = v[k].s / q * su, rt = v[k].t / q * sv;
+            // a NaN, which the renderers take as 0, would pass a clamp as
+            // its upper bound: such a primitive takes the whole range
+            if (!(q > 0 && ru.isFinite && rt.isFinite)) {
               ok = false;
               break;
             }
+            // the renderers saturate the coordinates before they wrap them
+            final u = ru.clamp(-32768.0, 32768.0);
+            final t = rt.clamp(-32768.0, 32768.0);
             if (u < umin) umin = u;
             if (u > umax) umax = u;
             if (t < tmin) tmin = t;

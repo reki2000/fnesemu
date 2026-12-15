@@ -1070,6 +1070,19 @@ void main() {
       expect(rasters(gs), 2);
     });
 
+    test('a texture coordinate that is NaN reads texel 0', () {
+      // the renderers take a NaN coordinate as 0, the texel that A wrote
+      final gs = setup(clamp: 1 | 1 << 2);
+      solid(gs, 0, 0);
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4);
+      for (final k in [0, 1]) {
+        gs.writeRegister(0x01, 0x00ffffff | bits(1) << 32);
+        gs.writeRegister(0x02, 0x7fc00000);
+        gs.writeRegister(0x05, (16 + k) * 16 | k * 16 << 16);
+      }
+      expect(rasters(gs), 2);
+    });
+
     test('an inverted region clamp takes the maximum above the minimum', () {
       for (final (min, u) in [(8, 8), (64, 64)]) {
         final gs = setup(clamp: 2 | 1 << 2 | min << 4);
