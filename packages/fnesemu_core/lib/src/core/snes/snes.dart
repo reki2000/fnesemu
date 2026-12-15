@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import '../../cdrom_drive.dart';
 import '../../core.dart';
+import '../../field_output.dart'
+    show FieldOutputConfig, FieldOutputHandles, createFieldOutput;
 import '../../pad_button.dart';
 import '../../sram.dart';
 import '../../types.dart';
@@ -39,11 +41,11 @@ class Snes extends Core {
   @override
   List<DebugPatternTable> get patternTables => ppu.debugPatternTables;
 
-  Snes() : this._(Bus());
+  Snes() : this._(Bus(), createFieldOutput());
 
-  Snes._(this.bus)
+  Snes._(this.bus, this._video)
       : cpu = Cpu(bus),
-        ppu = Ppu(),
+        ppu = Ppu(video: _video.producer),
         dma = Dma(bus),
         apu = Apu() {
     bus.pad.source = padPort;
@@ -63,6 +65,10 @@ class Snes extends Core {
   final Bus bus;
   final Cpu cpu;
   final Ppu ppu;
+  final FieldOutputHandles _video;
+
+  @override
+  List<FieldOutputConfig> get fieldOutputs => [_video.config];
   final Dma dma;
   final Apu apu;
 
@@ -226,8 +232,7 @@ class Snes extends Core {
   /// returns screen buffer as 256x224 rgba (modes 0/1/3 + sprites render;
   /// other modes show backdrop only - see Ppu's class doc)
   @override
-  ImageBuffer imageBuffer() => ImageBuffer(ppu.width, ppu.outputHeight, ppu.buffer,
-      displayWidth_: Ppu.widthNormal, displayHeight: ppu.displayLines);
+  ImageBuffer imageBuffer() => ppu.picture;
 
   @override
   void onAudio(void Function(AudioBuffer) onAudio) {

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../../../field_output.dart' show FieldProducer, createFieldOutput;
+import '../../../types.dart';
 import '../../../util/int.dart';
 import '../../../util/state.dart';
 
@@ -26,22 +28,89 @@ class Ppu {
   static const height = 224;
 
   /// current scanline-buffer width: 256 normally, 512 in BG modes 5/6.
-  /// The output buffer holds both fields in interlaced modes.
+  /// The output picture holds both fields in interlaced modes.
   int width = widthNormal;
 
-  Uint32List buffer = Uint32List(widthNormal * height);
+  /// the raw output picture, with the rows of the field being drawn
+  Uint32List get buffer => _video.rawPixels;
   int setini = 0;
-  bool oddField = false;
+  bool _oddField = false;
+  bool get oddField => _oddField;
+
+  /// the field changes: a scan of the other field that is under way stops
+  set oddField(bool value) {
+    if (value == _oddField) return;
+    _oddField = value;
+    if (_scanOpen) {
+      _scanOpen = false;
+      _video.abandonScan();
+    }
+  }
+
   bool get interlaced => setini.bit0;
   int get displayLines => setini.bit2 ? 239 : height;
   int get outputHeight => displayLines * (interlaced ? 2 : 1);
 
+  /// the picture to show
+  ImageBuffer get picture => _video.picture!;
+
   void resizeOutput() {
     final nextWidth = bgMode == 5 || bgMode == 6 ? widthHires : widthNormal;
     final length = nextWidth * outputHeight;
-    if (width != nextWidth || buffer.length != length) {
+    if (width != nextWidth || _rawWidth * _rawHeight != length) {
       width = nextWidth;
-      buffer = Uint32List(length)..fillRange(0, length, 0xff000000);
+      _configureRaw(clear: true);
+    }
+  }
+
+  final FieldProducer _video;
+
+  // the geometry that the raw picture of [_video] has, and the scan of the
+  // field under way: output row y of it is at _outBase + y * _outStride of
+  // [out]
+  int _rawWidth = 0, _rawHeight = 0;
+  bool _scanOpen = false;
+  int _outBase = 0, _outStride = 0;
+
+  /// the list that the rows of the field under way are written into
+  Uint32List out = _noPixels;
+  static final _noPixels = Uint32List(0);
+
+  /// Gives the picture the geometry of the registers now, ending the scan
+  /// under way. A new geometry is a new picture of opaque black, whatever
+  /// its length.
+  Uint32List _configureRaw({bool clear = false}) {
+    _scanOpen = false;
+    out = _noPixels;
+    _rawWidth = width;
+    _rawHeight = outputHeight;
+    return _video.configureRaw(width, outputHeight, widthNormal, displayLines,
+        clear: clear);
+  }
+
+  /// the index in [out] of the output row [y] of the field, which starts the
+  /// scan of the field when it is the first row drawn
+  @pragma('vm:prefer-inline')
+  int beginRow(int y) {
+    if (!_scanOpen) {
+      final target = _video.beginScan(
+          interlaced: interlaced, parity: oddField ? 1 : 0, firstRow: y);
+      out = target.buffer;
+      _outBase = target.offset;
+      _outStride = target.stride;
+      _scanOpen = true;
+    }
+    return _outBase + y * _outStride;
+  }
+
+  /// the output row [y] is drawn; the last one completes the field, before
+  /// the HDMA of the line
+  @pragma('vm:prefer-inline')
+  void endRow(int y) {
+    _video.scanRows(y + 1);
+    if (y == displayLines - 1) {
+      _scanOpen = false;
+      _video.endScan();
     }
   }
 
@@ -114,7 +183,9 @@ class Ppu {
     }
   }
 
-  Ppu() {
+  /// [video] is the output of the picture, or a new one.
+  Ppu({FieldProducer? video})
+      : _video = video ?? createFieldOutput().producer {
     reset();
   }
 
@@ -122,8 +193,7 @@ class Ppu {
     width = widthNormal;
     setini = 0;
     oddField = false;
-    buffer = Uint32List(widthNormal * height);
-    buffer.fillRange(0, buffer.length, 0xff000000);
+    _configureRaw(clear: true);
     brightness = 0;
     forcedBlank = true;
     bgMode = 0;
@@ -398,7 +468,8 @@ class Ppu {
     w.bytes(vram);
     w.bytes(cgram);
     w.bytes(oam);
-    w.bytes(Uint8List.view(buffer.buffer, 0, buffer.lengthInBytes));
+    final raw = _video.rawPixels;
+    w.bytes(Uint8List.view(raw.buffer, raw.offsetInBytes, raw.lengthInBytes));
   }
 
   /// Restores the state written by [saveState] into the existing buffers.
@@ -482,11 +553,12 @@ class Ppu {
     windowLineReady = 0;
     s.bytesInto(oam);
     final image = s.bytes();
-    if (image.length == buffer.lengthInBytes) {
-      Uint8List.view(buffer.buffer, 0, buffer.lengthInBytes).setAll(0, image);
-    } else {
-      buffer = Uint32List(image.length ~/ 4);
-      Uint8List.view(buffer.buffer).setAll(0, image);
+    final raw = _configureRaw(clear: true);
+    // a picture of another size is not of the registers: it is the black
+    // one that the next line would make of it
+    if (image.length == raw.lengthInBytes) {
+      Uint8List.view(raw.buffer, raw.offsetInBytes, raw.lengthInBytes)
+          .setAll(0, image);
     }
   }
 
