@@ -66,10 +66,18 @@ class FieldOutput {
   int _serial = 0, _composed = -1, _lastParity = -1;
   int _version = 0;
 
+  // the parity of the last completed field; the filter does not clear it
+  int _latestParity = -1;
+
   // the scratch of the filter
   Uint32List _zeroWords = Uint32List(0);
   Uint8List _zeroRows = Uint8List(0);
   Uint32List _columnWords = Uint32List(0);
+
+  /// the plane of the field that completed last, or null before one
+  Uint32List? get latestField => _latestParity < 0
+      ? null
+      : (_latestParity == 0 ? _even : _odd).cur;
 
   /// whether a field has been committed or loaded since the last reset
   bool get hasImage => _hasPlanes;
@@ -120,6 +128,7 @@ class FieldOutput {
 
   void reset() {
     _hasPlanes = false;
+    _latestParity = -1;
     _weave = null;
     _display = null;
     _stage = _none;
@@ -238,7 +247,7 @@ class FieldOutput {
     mine.prevValid = mine.hasLatest && _mode == Deinterlace.adaptive;
     mine.hasLatest = true;
     _serial++;
-    _lastParity = parity;
+    _lastParity = _latestParity = parity;
     _shown = true;
   }
 
