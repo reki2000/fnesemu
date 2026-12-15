@@ -365,8 +365,11 @@ class Vdp {
         case 12:
           h32 = value & 0x81 != 0x81;
           width = h32 ? 256 : 320;
+          final wasInterlaced = isInterlaced;
           interlaceMode = value.shr1.mask2;
-          resizeOutput();
+          // the double lines of mode 3 change what the lines show, whatever
+          // the shape of the output: the field under way ends raw
+          resizeOutput(force: wasInterlaced != isInterlaced);
         case 0x17:
           if (!reg[0x17].bit7) {
             _dmaMode = _dmaModeM2V;

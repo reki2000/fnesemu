@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:fnesemu_core/src/core/md/vdp.dart';
 import 'package:fnesemu_core/src/core/md/vdp_renderer.dart';
 import 'package:fnesemu_core/src/field_output.dart';
+import 'package:fnesemu_core/src/types.dart';
 import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
@@ -110,7 +111,92 @@ void main() {
         final expected = _save(a);
         expect(_save(b), expected, reason: 'b at $step');
         expect(_save(c), expected, reason: 'c at $step');
+        // a progressive output is shown as it is, in every mode
+        if (!a.interlacedOutput) {
+          expect(b.imageBuffer.buffer, a.imageBuffer.buffer,
+              reason: 'b shown at $step');
+          expect(c.imageBuffer.buffer, a.imageBuffer.buffer,
+              reason: 'c shown at $step');
+        }
       }
+    });
+  }
+
+  // the rows of the parity [p] of the logical picture, as a packed field
+  ImageBuffer rowsOf(Vdp v, FieldProducer out, int p) {
+    final raw = v.imageBuffer;
+    final w = raw.width, rows = raw.height ~/ 2;
+    final field = Uint32List(w * rows);
+    final all = out.rawPixels;
+    for (var k = 0; k < rows; k++) {
+      field.setRange(k * w, (k + 1) * w, all, (k * 2 + p) * w);
+    }
+    return ImageBuffer(w, rows, field, displayWidth_: 320, displayHeight: 224);
+  }
+
+  // one frame ends after row 223 of its field
+  void toRow(Vdp v, int row) {
+    while (v.vCounter - 2 != row) {
+      _lines(v, 1);
+    }
+  }
+
+  for (final mode in [Deinterlace.bob, Deinterlace.adaptive]) {
+    for (final (from, to) in [(0x8c02, 0x8c06), (0x8c06, 0x8c02)]) {
+      test('a switch of the interlace mode $from to $to in a field, $mode',
+          () {
+        final out = createFieldOutput(fill: 0);
+        out.config.mode = mode;
+        final v = _vdp(3, out.producer);
+        _ctrl(v, 0x8100 | 0x44);
+        _ctrl(v, from);
+        _lines(v, 262 * 3 + 20);
+        toRow(v, 223);
+        _lines(v, 1);
+        // the field is written up to row 112, the mode changes, the rest of
+        // the field goes on
+        toRow(v, 112);
+        _ctrl(v, to);
+        toRow(v, 223);
+        final raw = Uint32List.fromList(out.producer.rawPixels);
+        final w = v.width, h = v.outputHeight;
+        // it is raw: no row of it is filtered, no history of before is used
+        expect(v.imageBuffer.buffer.sublist(0, w * h),
+            raw.sublist(0, w * h));
+        // the fields after it are filtered as the plain fields are
+        final ref = FieldOutput(fill: 0);
+        ref.mode = mode;
+        var parity = v.oddFrame ? 1 : 0;
+        // the field before the next one: its rows are raw
+        ref.writeField(rowsOf(v, out.producer, parity), parity, completed: false);
+        for (var n = 0; n < 3; n++) {
+          toRow(v, 0);
+          parity = v.oddFrame ? 1 : 0;
+          toRow(v, 223);
+          ref.writeField(rowsOf(v, out.producer, parity), parity);
+          expect(v.imageBuffer.buffer.sublist(0, w * h),
+              ref.picture!.buffer.sublist(0, w * h),
+              reason: 'field $n');
+        }
+      });
+    }
+
+    test('a write that keeps the interlace mode changes nothing, $mode', () {
+      final a = createFieldOutput(fill: 0), b = createFieldOutput(fill: 0);
+      a.config.mode = mode;
+      b.config.mode = mode;
+      final x = _vdp(4, a.producer), y = _vdp(4, b.producer);
+      for (final v in [x, y]) {
+        _ctrl(v, 0x8100 | 0x44);
+        _ctrl(v, 0x8c06);
+        _lines(v, 262 * 3 + 20);
+        toRow(v, 112);
+      }
+      _ctrl(x, 0x8c06); // the same value
+      _ctrl(x, 0x8c06);
+      toRow(x, 223);
+      toRow(y, 223);
+      expect(_save(x), _save(y));
     });
   }
 }
