@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/field_output.dart';
@@ -334,5 +335,88 @@ void main() {
       // everything moved by more than the margin since the field before
       expect(f.picture!.buffer, bob.picture!.buffer);
     });
+  });
+
+  group('the adaptive filter against a plain model', () {
+    // One pixel at a time: the luma change against the field of the parity
+    // before is a motion bit when it exceeds 4; a missing pixel is the bob
+    // when a bit is set in the rows around it, in the woven row or in the
+    // pixel on either side.
+    int luma(int c) =>
+        ((c & 255) + ((c >> 8) & 255) * 2 + ((c >> 16) & 255)) >> 2;
+    int average(int p, int q) {
+      var r = 0;
+      for (var s = 0; s < 32; s += 8) {
+        r |= ((((p >> s) & 255) + ((q >> s) & 255) + 1) >> 1) << s;
+      }
+      return r;
+    }
+
+    for (final width in [1, 2, 3, 4, 7, 8, 13, 64, 70]) {
+      test('matches on random fields, width $width', () {
+        final random = Random(width);
+        const rows = 6;
+        final f = FieldOutput()..mode = Deinterlace.adaptive;
+        final raw = List<int>.filled(width * rows * 2, 0xff000000);
+        final lumas = <List<int>?>[null, null];
+        final bits = <List<int>?>[null, null];
+        final last = <List<int>?>[null, null];
+        for (var n = 0; n < 40; n++) {
+          final p = n & 1, before = last[p];
+          // a pixel stays, moves a little or is new
+          final pixels = [
+            for (var i = 0; i < width * rows; i++)
+              before != null && random.nextInt(3) > 0
+                  ? (random.nextInt(4) == 0
+                      ? 0xff000000 |
+                          ((before[i] & 0xffffff) +
+                                  (random.nextInt(9) - 4) * 0x010101)
+                              .clamp(0x040404, 0xfbfbfb)
+                      : before[i])
+                  : 0xff000000 | random.nextInt(0x1000000)
+          ];
+          last[p] = pixels;
+          f.writeField(
+              ImageBuffer(width, rows, Uint32List.fromList(pixels)), p);
+
+          final now = [for (final c in pixels) luma(c)];
+          final old = lumas[p];
+          final mine = old == null
+              ? null
+              : [
+                  for (var i = 0; i < now.length; i++)
+                    (now[i] - old[i]).abs() > 4 ? 1 : 0
+                ];
+          final theirs = bits[1 - p];
+          for (var k = 0; k < rows; k++) {
+            for (var x = 0; x < width; x++) {
+              raw[(k * 2 + p) * width + x] = pixels[k * width + x];
+            }
+          }
+          final expected = List<int>.of(raw);
+          for (var k = 0; k < rows; k++) {
+            var above = p == 0 ? k : k - 1, below = p == 0 ? k + 1 : k;
+            if (above < 0) above = below;
+            if (below >= rows) below = above;
+            for (var x = 0; x < width; x++) {
+              var moved = mine == null;
+              for (var c = x - 1; c <= x + 1 && !moved; c++) {
+                if (c < 0 || c >= width) continue;
+                moved = mine![above * width + c] == 1 ||
+                    mine[below * width + c] == 1 ||
+                    (theirs != null && theirs[k * width + c] == 1);
+              }
+              if (moved) {
+                expected[(k * 2 + 1 - p) * width + x] = average(
+                    pixels[above * width + x], pixels[below * width + x]);
+              }
+            }
+          }
+          lumas[p] = now;
+          bits[p] = mine;
+          expect(f.picture!.buffer, expected, reason: 'field $n');
+        }
+      });
+    }
   });
 }

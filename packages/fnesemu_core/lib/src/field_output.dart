@@ -56,12 +56,15 @@ class FieldOutput {
 
   ImageBuffer? _display;
   bool _shown = false;
-  // the luma of the last field of each parity, and the change of each of its
-  // pixels against the field of its parity before (valid when _diffValid)
-  final _latest = <Uint8List?>[null, null];
-  // one byte per pixel, rows padded to a multiple of 4 bytes, with the words
-  // of the same bytes
+  // The luma of the last field of each parity, a word per pixel, and the
+  // change of each of its pixels against the field of its parity before (valid
+  // when _diffValid). The words of the luma are also read two at a time.
+  final _latest = <Uint32List?>[null, null];
+  final _latest64 = <Int64List?>[null, null];
+  // one byte per pixel, rows padded to a multiple of 4 bytes, with the same
+  // bytes as 16-bit and 32-bit words
   final _diff = <Uint8List?>[null, null];
+  final _diff16 = <Uint16List?>[null, null];
   final _diffWords = <Uint32List?>[null, null];
   final _rowMoved = <Uint8List?>[null, null];
   final _has = [false, false];
@@ -71,6 +74,7 @@ class FieldOutput {
   Uint8List _zeroRows = Uint8List(0);
   // the pixels of a row that moved, with a word of zeros on each side
   Uint32List _columnWords = Uint32List(0);
+  final _noPairs = Int64List(0);
 
   void reset() {
     image = null;
@@ -118,11 +122,32 @@ class FieldOutput {
   // the noise of dithering.
   static const _threshold = 4;
 
+  // The masks of the two-pixel form of the luma and of the change test: a
+  // 32-bit lane per pixel. A lane holds z = change + 256, and moved is
+  // z >= 256 + _threshold + 1 or z <= 256 - _threshold - 1, which bit 15 of
+  // z + _above and of _below - z tell.
+  static const _lanes00ff = 0x00ff00ff00ff00ff;
+  static const _lanes01ff = 0x000001ff000001ff;
+  static const _lanes01fe = 0x000001fe000001fe;
+  static const _lanes00ffLow = 0x000000ff000000ff;
+  static const _lanes0100 = 0x0000010000000100;
+  static const _above = 0x00007efb00007efb; // 0x8000 - 261
+  static const _below = 0x000080fb000080fb; // 0x8000 + 251
+  static const _laneBits = 0x0000000100000001;
+  static const _evenBytes = ~0x0101010101010101;
+
   /// the pixel of the weave, or the bob of the two around it when the low bit
   /// of [moved] is set
   static int _pick(int w, int p, int q, int moved) {
     final bob = (p | q) - (((p ^ q) & 0xfefefefe) >> 1);
     return w ^ ((w ^ bob) & -(moved & 1));
+  }
+
+  /// [_pick] for two pixels, whose bits are bit 0 and bit 8 of [moved]
+  static int _pickPair(int w, int p, int q, int moved) {
+    final bob = (p | q) - (((p ^ q) & _evenBytes) >>> 1);
+    final lanes = (moved & 1) | ((moved & 0x100) << 24);
+    return w ^ ((w ^ bob) & (lanes * 0xffffffff));
   }
 
   static int _luma(int c) =>
@@ -145,10 +170,13 @@ class FieldOutput {
     }
     final adaptiveMode = _mode == Deinterlace.adaptive;
     if (adaptiveMode && _latest[parity]?.length != size) {
-      _latest[parity] = Uint8List(size);
+      final luma = Uint32List(size);
+      _latest[parity] = luma;
+      _latest64[parity] = size.isEven ? luma.buffer.asInt64List() : null;
       final words = Uint32List(rows * stride ~/ 4);
       _diffWords[parity] = words;
       _diff[parity] = words.buffer.asUint8List();
+      _diff16[parity] = words.buffer.asUint16List();
       _rowMoved[parity] = Uint8List(rows);
       _has[parity] = false;
       _diffValid[parity] = false;
@@ -167,24 +195,56 @@ class FieldOutput {
     final out = shown.buffer, fresh = field.buffer, weave = raw.buffer;
     final other = 1 - parity;
     final adaptive = adaptiveMode && _has[parity];
-    final latest = _latest[parity], diff = _diff[parity];
-    final moved = _rowMoved[parity];
+    // two pixels at a time when the rows start on a 64-bit boundary
+    final pairs = width.isEven &&
+        ((fresh.offsetInBytes | weave.offsetInBytes | out.offsetInBytes) & 7) ==
+            0;
+    final fresh64 = pairs
+        ? fresh.buffer.asInt64List(fresh.offsetInBytes, size >> 1)
+        : _noPairs;
+    final weave64 = pairs
+        ? weave.buffer.asInt64List(weave.offsetInBytes, size)
+        : _noPairs;
+    final out64 =
+        pairs ? out.buffer.asInt64List(out.offsetInBytes, size) : _noPairs;
+    final latest = _latest[parity], moved = _rowMoved[parity];
     if (adaptive) {
       // 1 where the luma of a pixel of this field changed by more than the
-      // threshold, as the rows of the field are written
-      final before = latest!, bits = diff!, rowBits = moved!;
-      for (var k = 0; k < rows; k++) {
-        var any = 0;
-        final row = k * width, bitRow = k * stride;
-        for (var x = 0; x < width; x++) {
-          final l = _luma(fresh[row + x]);
-          final d = l - before[row + x];
-          before[row + x] = l;
-          final bit = ((_threshold - (d < 0 ? -d : d)) >> 63) & 1;
-          bits[bitRow + x] = bit;
-          any |= bit;
+      // threshold
+      final rowBits = moved!;
+      if (pairs) {
+        final history = _latest64[parity]!, bits = _diff16[parity]!;
+        for (var k = 0; k < rows; k++) {
+          var any = 0;
+          var j = (k * width) >> 1, o = (k * stride) >> 1;
+          for (final end = j + (width >> 1); j < end; j++, o++) {
+            final v = fresh64[j];
+            var t = v & _lanes00ff;
+            t = (t + (t >> 16)) & _lanes01ff;
+            final l = ((t + ((v >> 7) & _lanes01fe)) >> 2) & _lanes00ffLow;
+            final z = l + _lanes0100 - history[j];
+            history[j] = l;
+            final r = (((z + _above) | (_below - z)) >> 15) & _laneBits;
+            bits[o] = (r | (r >> 24)) & 0x0101;
+            any |= r;
+          }
+          rowBits[k] = any == 0 ? 0 : 1;
         }
-        rowBits[k] = any;
+      } else {
+        final before = latest!, bits = _diff[parity]!;
+        for (var k = 0; k < rows; k++) {
+          var any = 0;
+          final row = k * width, bitRow = k * stride;
+          for (var x = 0; x < width; x++) {
+            final l = _luma(fresh[row + x]);
+            final d = l - before[row + x];
+            before[row + x] = l;
+            final bit = ((_threshold - (d < 0 ? -d : d)) >> 63) & 1;
+            bits[bitRow + x] = bit;
+            any |= bit;
+          }
+          rowBits[k] = any;
+        }
       }
     }
     // the change of the rows of the other field, from when they arrived
@@ -204,9 +264,17 @@ class FieldOutput {
       if (below >= rows) below = above;
       final a = above * width, b = below * width;
       if (!adaptive) {
-        for (var x = 0; x < width; x++) {
-          final p = fresh[a + x], q = fresh[b + x];
-          out[missing + x] = (p | q) - (((p ^ q) & 0xfefefefe) >> 1);
+        if (pairs) {
+          final ja = a >> 1, jb = b >> 1, jm = missing >> 1;
+          for (var j = 0; j < width >> 1; j++) {
+            final p = fresh64[ja + j], q = fresh64[jb + j];
+            out64[jm + j] = (p | q) - (((p ^ q) & _evenBytes) >>> 1);
+          }
+        } else {
+          for (var x = 0; x < width; x++) {
+            final p = fresh[a + x], q = fresh[b + x];
+            out[missing + x] = (p | q) - (((p ^ q) & 0xfefefefe) >> 1);
+          }
         }
         continue;
       }
@@ -224,6 +292,7 @@ class FieldOutput {
             diffWords![ga + g] | diffWords[gb + g] | otherWords[go + g];
       }
       column[0] = column[groups + 1] = 0;
+      final jm = missing >> 1, ja = a >> 1, jb = b >> 1;
       for (var g = 0, x = 0; g < groups; g++, x += 4) {
         final c = column[g + 1];
         final d = c |
@@ -232,7 +301,19 @@ class FieldOutput {
             (column[g] >> 24) |
             ((column[g + 2] & 0xff) << 24);
         final at = missing + x;
-        if (x + 4 > width) {
+        if (pairs) {
+          final j = jm + (x >> 1), q = ja + (x >> 1), r = jb + (x >> 1);
+          if (d == 0) {
+            out64[j] = weave64[j];
+            if (x + 4 <= width) out64[j + 1] = weave64[j + 1];
+          } else {
+            out64[j] = _pickPair(weave64[j], fresh64[q], fresh64[r], d);
+            if (x + 4 <= width) {
+              out64[j + 1] = _pickPair(
+                  weave64[j + 1], fresh64[q + 1], fresh64[r + 1], d >> 16);
+            }
+          }
+        } else if (x + 4 > width) {
           for (var i = 0, s = d; x + i < width; i++, s >>= 8) {
             out[at + i] =
                 _pick(weave[at + i], fresh[a + x + i], fresh[b + x + i], s);
