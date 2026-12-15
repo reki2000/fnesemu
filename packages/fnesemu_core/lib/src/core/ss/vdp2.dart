@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../state.dart';
 import '../../types.dart';
 import '../../util/int.dart';
@@ -54,10 +55,15 @@ class _MapCfg {
 class Vdp2 {
   late Vdp1 vdp1;
 
-  Vdp2() : this._(Uint8List(0x80000), Uint8List(0x1000));
-  Vdp2._(this.vram, this.cram)
+  /// [video] is the output of the picture, or a new one.
+  Vdp2({FieldProducer? video})
+      : this._(Uint8List(0x80000), Uint8List(0x1000),
+            video ?? createFieldOutput(fill: 0).producer);
+  Vdp2._(this.vram, this.cram, this._video)
       : vramData = ByteData.sublistView(vram),
-        cramData = ByteData.sublistView(cram);
+        cramData = ByteData.sublistView(cram) {
+    _configureRaw(320, 224);
+  }
   final Uint8List vram;
   final ByteData vramData;
   final Uint8List cram;
@@ -80,13 +86,50 @@ class Vdp2 {
   static const maxWidth = 704;
   static const maxHeight = 256;
 
-  var _frameBuffer = Uint32List(320 * 224);
+  // the output of the picture, and the geometry that its raw picture has
+  final FieldProducer _video;
   int _fbWidth = 320;
   int _fbHeight = 224;
 
-  ImageBuffer get imageBuffer => ImageBuffer(_fbWidth, _fbHeight, _frameBuffer,
-      displayWidth_: _fbWidth >= 640 ? _fbWidth ~/ 2 : _fbWidth,
-      displayHeight: displayLines);
+  // the scan of the picture under way: row k of it is at
+  // _outBase + k * _outStride of _out, and _scanNext is the row that comes
+  bool _scanOpen = false, _scanInterlaced = false;
+  int _scanParity = 0, _scanNext = 0;
+  // the density in which the rows of the picture were sampled
+  bool _sampledDouble = false;
+  Uint32List _out = _noPixels;
+  int _outBase = 0, _outStride = 0;
+  static final _noPixels = Uint32List(0);
+
+  /// Gives the picture a new shape now, cleared unless [keep], ending the
+  /// scan under way.
+  Uint32List _configureRaw(int w, int h, {bool keep = false}) {
+    _scanOpen = false;
+    _fbWidth = w;
+    _fbHeight = h;
+    _sampledDouble = doubleDensity;
+    return _video.configureRaw(
+        w, h, w >= 640 ? w ~/ 2 : w, h > maxHeight ? h >> 1 : h,
+        clear: !keep);
+  }
+
+  void _beginScan(bool interlaced, int parity, int row) {
+    if (_scanOpen) _video.abandonScan();
+    final target = _video.beginScan(
+        interlaced: interlaced, parity: parity, firstRow: row);
+    _out = target.buffer;
+    _outBase = target.offset;
+    _outStride = target.stride;
+    _scanOpen = true;
+    _scanInterlaced = interlaced;
+    _scanParity = parity;
+  }
+
+  ImageBuffer get imageBuffer {
+    final picture = _video.picture!;
+    return ImageBuffer(picture.width, picture.height, picture.buffer,
+        displayWidth_: picture.displayWidth, displayHeight: displayLines);
+  }
 
   /// Saves VRAM, CRAM, registers, timing flags and the current output.
   /// Decoded colors and cell caches are rebuilt on load.
@@ -99,8 +142,8 @@ class Vdp2 {
     for (final b in [vblank, hblank, oddField]) {
       w.boolean(b);
     }
-    w.bytes(_frameBuffer.buffer
-        .asUint8List(_frameBuffer.offsetInBytes, _frameBuffer.lengthInBytes));
+    final raw = _video.rawPixels;
+    w.bytes(raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes));
   }
 
   void loadState(StateReader s) {
@@ -111,13 +154,11 @@ class Vdp2 {
     final v = s.fields(4, 'vdp2');
     line = v[0];
     frame = v[1];
-    _fbWidth = v[2];
-    _fbHeight = v[3];
+    final fbWidth = v[2], fbHeight = v[3];
     vblank = s.boolean();
     hblank = s.boolean();
     oddField = s.boolean();
-    _frameBuffer = Uint32List(_fbWidth * _fbHeight);
-    s.bytesInto(_frameBuffer.buffer.asUint8List());
+    s.bytesInto(_configureRaw(fbWidth, fbHeight).buffer.asUint8List());
     _cramMask = cramMode == 1 ? 0x7ff : 0x3ff;
     _rebuildColors();
     _lastCellKey = -1;
@@ -130,9 +171,7 @@ class Vdp2 {
     hblank = false;
     frame = 0;
     oddField = false;
-    _fbWidth = 320;
-    _fbHeight = 224;
-    _frameBuffer = Uint32List(_fbWidth * _fbHeight);
+    _configureRaw(320, 224);
   }
 
   // register accessors
@@ -254,24 +293,49 @@ class Vdp2 {
     final h = height;
 
     if (w != _fbWidth || h != _fbHeight) {
-      _fbWidth = w;
-      _fbHeight = h;
-      _frameBuffer = Uint32List(w * h);
+      _configureRaw(w, h);
+    } else if (doubleDensity != _sampledDouble) {
+      // The rows are sampled in another density in the same shape: the
+      // pixels stay, but the field that mixes both, and the fields before
+      // it, are not filtered together.
+      _configureRaw(w, h, keep: true);
     }
 
     if (y >= h) {
       return;
     }
 
-    final out = y * w;
+    // an interlaced picture is scanned as fields of the rows of one parity,
+    // in single and double density alike
+    final fields = interlaced;
+    final row = fields ? y >> 1 : y, parity = fields ? y & 1 : 0;
+    if (!_scanOpen ||
+        row != _scanNext ||
+        parity != _scanParity ||
+        fields != _scanInterlaced) {
+      _beginScan(fields, parity, row);
+    }
+    final out = _outBase + row * _outStride;
     // Single-density fields sample the same logical rows at alternating positions.
-    if (interlaced && !doubleDensity) y >>= 1;
+    if (fields && !doubleDensity) y >>= 1;
 
     if (!displayOn) {
-      _frameBuffer.fillRange(out, out + w, 0xff000000);
-      return;
+      _out.fillRange(out, out + w, 0xff000000);
+    } else {
+      _renderOn(y, w, out);
     }
 
+    _scanNext = row + 1;
+    _video.scanRows(row + 1);
+    if (row == displayLines - 1) {
+      // the last visible line ends the field
+      _scanOpen = false;
+      _video.endScan();
+    }
+  }
+
+  // renders the layers of the logical line [y] to [out] of the scan
+  void _renderOn(int y, int w, int out) {
     final bgon = reg(0x20);
     _activeCount = 0;
 
@@ -1000,7 +1064,7 @@ class Vdp2 {
     final hasOff = _anyOffset;
     final back = hasOff ? _offset(6, _backColor(y)) : _backColor(y);
     final additive = reg(0xec).bit8;
-    final fbuf = _frameBuffer;
+    final fbuf = _out;
     final n = _activeCount;
 
     if (n == 0) {

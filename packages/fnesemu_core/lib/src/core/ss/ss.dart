@@ -6,6 +6,7 @@ import '../../cdrom_drive.dart';
 import '../../components/m68k/disasm.dart';
 import '../../components/sh2/jit/jit.dart';
 import '../../core.dart';
+import '../../field_output.dart' show FieldOutputConfig, createFieldOutput;
 import '../../pad_button.dart';
 import '../../sram.dart';
 import '../../state.dart';
@@ -80,7 +81,11 @@ class Ss extends Core {
   late final Smpc smpc;
   late final Scu scu;
   final vdp1 = Vdp1();
-  final vdp2 = Vdp2();
+  late final vdp2 = Vdp2(video: _video.producer);
+  final _video = createFieldOutput(fill: 0);
+
+  @override
+  List<FieldOutputConfig> get fieldOutputs => [_video.config];
   final scsp = Scsp();
   final cdblock = CdBlock();
 
