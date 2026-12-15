@@ -247,6 +247,12 @@ void main() {
         expect(restored.gpu.presentedImage.buffer,
             original.gpu.presentedImage.buffer,
             reason: 'at $clocks');
+        if (clocks == 800) {
+          // the bob of the field of 0x30 and 0x40: the missing rows are the
+          // average of the rows around them, or the last row repeated
+          expect(original.gpu.presentedImage.buffer,
+              [0xff303030, 0xff383838, 0xff404040, 0xff404040]);
+        }
         // and the next field, which both make with the mode
         for (final bus in buses) {
           final fields = bus.gpu.spg.completedFields;
