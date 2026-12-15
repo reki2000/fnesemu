@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'cdrom_drive.dart';
 import 'compute_sink.dart';
 import 'core_debug.dart';
+import 'field_output.dart' show Deinterlace;
 import 'media_decoder.dart';
 import 'pad_button.dart';
 import 'pad_source.dart';
@@ -70,6 +71,10 @@ class Core extends CoreDebug {
   /// runs the video chip on the host GPU in the cores that support it;
   /// null draws in the core. other cores ignore it
   set computeSink(ComputeSink? sink) {}
+
+  /// how the cores that show interlaced fields fill the missing rows of the
+  /// picture; other cores ignore it
+  set deinterlace(Deinterlace mode) {}
 
   /// Prepares reusable compute resources before BIOS and media loading.
   /// Cores that need loaded media defer attachment to [computeSink].

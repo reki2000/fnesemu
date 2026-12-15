@@ -11,6 +11,7 @@ export 'src/compute_sink.dart';
 export 'src/core.dart';
 export 'src/core_debug.dart';
 export 'src/core_module.dart' show BiosFile, BiosSetup, BiosUpdates, CoreSystem;
+export 'src/field_output.dart' show Deinterlace;
 export 'src/media_decoder.dart';
 export 'src/pad_button.dart';
 export 'src/pad_source.dart';

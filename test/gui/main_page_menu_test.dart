@@ -339,4 +339,42 @@ void main() {
     await toggle();
     expect(storage.setting('reset_on_disc_change'), '1');
   });
+
+  testWidgets('Setup selects how interlaced pictures are filled',
+      (tester) async {
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late Storage storage;
+    await tester.runAsync(() async {
+      storage = await Storage.open(
+          store: await BlobStore.open(factory: newIdbFactoryMemory()));
+    });
+    addTearDown(storage.dispose);
+    await tester.pumpWidget(MaterialApp(
+        home: MainPage(
+            storage: storage,
+            soundPlayer: SoundPlayer(audioStream: FakeAudioStream()))));
+
+    // adaptive by default, and nothing is stored for it
+    await tester.tap(find.byTooltip('Setup'));
+    await tester.pumpAndSettle();
+    expect(find.text('Deinterlace'), findsOneWidget);
+    expect(find.text('Adaptive'), findsOneWidget);
+    expect(storage.setting('deinterlace'), isNull);
+
+    await tester.tap(find.text('Deinterlace'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bob'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)));
+    await tester.pumpAndSettle();
+    expect(storage.setting('deinterlace'), 'bob');
+
+    await tester.tap(find.byTooltip('Setup'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bob'), findsOneWidget);
+    expect(find.text('Adaptive'), findsNothing);
+  });
 }

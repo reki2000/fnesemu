@@ -14,6 +14,7 @@ import 'package:fnesemu_core/src/core/ps/ps.dart';
 import 'package:fnesemu_core/src/core/ps2/ps2.dart';
 import 'package:fnesemu_core/src/core/psp/psp.dart';
 import 'package:fnesemu_core/src/core/ss/ss.dart';
+import 'package:fnesemu_core/src/field_output.dart';
 import 'package:fnesemu_core/src/input_sequence.dart';
 import 'package:fnesemu_core/src/pad_button.dart';
 import 'package:fnesemu_core/src/pad_source.dart';
@@ -41,7 +42,8 @@ const mediaValued = {
   "--dc-profile",
   "--dc-drive-format",
   "--dc-boot-disc",
-  "--32x-slice-clocks"
+  "--32x-slice-clocks",
+  "--deinterlace"
 };
 const mediaFlags = {
   "--fast-boot",
@@ -85,7 +87,15 @@ const mediaUsage = """
   --media-decoder    decodes the movies and music of the media with
                      mp_media_decoder (psp)
   --gpu              runs the video chips on the compute GPU as the app does
-                     (ps2, dc, psp, n64, gc); FNESEMU_GPU_ADAPTER picks the adapter""";
+                     (ps2, dc, psp, n64, gc); FNESEMU_GPU_ADAPTER picks the adapter
+  --deinterlace M    weave (default), bob or adaptive: how ps2 and n64 fill the
+                     missing rows of an interlaced picture""";
+
+/// the value of --deinterlace
+Deinterlace parseDeinterlace(String? value) => value == null
+    ? Deinterlace.weave
+    : Deinterlace.values.asNameMap()[value] ??
+        (throw UsageError("--deinterlace is weave, bob or adaptive: $value"));
 
 /// the core name and the media files of the positional arguments
 (String, List<String>) coreAndFiles(Options o) {
@@ -330,6 +340,7 @@ class Session {
     final exe = o["--exe"];
     if (exe != null) core.setRom(File(exe).readAsBytesSync());
     if (o.flag("--media-decoder")) core.mediaDecoder = openMediaDecoder();
+    core.deinterlace = parseDeinterlace(o["--deinterlace"]);
 
     final session =
         Session._(name, core, drive, pad, buttons, o.flag("--frame-runner"))

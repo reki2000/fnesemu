@@ -107,7 +107,7 @@ class MainPage extends StatefulWidget {
 
 enum _DiscAction { eject, empty, select }
 
-enum _SetupAction { gpu, resetOnDiscChange, benchmark }
+enum _SetupAction { gpu, deinterlace, resetOnDiscChange, benchmark }
 
 enum _StateAction { save, load }
 
@@ -203,6 +203,37 @@ class MainPageState extends State<MainPage> {
 
   String get _gpuSetting => _storage.setting(_gpuKey) ?? "compute";
 
+  static const _deinterlaceKey = "deinterlace";
+
+  /// how the cores fill the missing rows of an interlaced picture; adaptive
+  /// until the user selects another
+  Deinterlace get _deinterlace =>
+      Deinterlace.values.asNameMap()[_storage.setting(_deinterlaceKey)] ??
+      Deinterlace.adaptive;
+
+  static String _deinterlaceName(Deinterlace mode) => switch (mode) {
+        Deinterlace.weave => 'Weave',
+        Deinterlace.bob => 'Bob',
+        Deinterlace.adaptive => 'Adaptive',
+      };
+
+  Future<void> _selectDeinterlace() async {
+    final selected = await showDialog<Deinterlace>(
+        context: context,
+        builder: (context) => SimpleDialog(
+                title: const Text('Deinterlace'),
+                children: [
+                  for (final mode in Deinterlace.values)
+                    SimpleDialogOption(
+                        onPressed: () => Navigator.pop(context, mode),
+                        child: Text(_deinterlaceName(mode) +
+                            (mode == _deinterlace ? '  (current)' : ''))),
+                ]));
+    if (selected == null) return;
+    await _storage.setSetting(_deinterlaceKey, selected.name);
+    _controller.deinterlace = selected;
+  }
+
   static const _resetOnDiscChangeKey = "reset_on_disc_change";
 
   /// whether a disc inserted from the list resets the system and closes the
@@ -252,6 +283,7 @@ class MainPageState extends State<MainPage> {
     final mediaDecoder = openMediaDecoder();
     _log.info("media decoders: ${mediaDecoder.name}");
     _controller.mediaDecoder = mediaDecoder;
+    _controller.deinterlace = _deinterlace;
     _keyHandler = KeyHandler(controller: _controller, input: _padInput);
     _gamepadInput = GamepadInput(controller: _controller, input: _padInput)
       ..start();
@@ -392,6 +424,9 @@ class MainPageState extends State<MainPage> {
       {bool printResults = false}) async {
     _benchmarkStatus.value = 'loading';
     setState(() => _menuOpen = false);
+    // the scenes are timed without the filter, so that results compare
+    // between builds and settings
+    _controller.deinterlace = Deinterlace.weave;
     final List<BenchResult> results;
     final Map<String, Object?> host;
     BenchArchive? archive;
@@ -406,6 +441,7 @@ class MainPageState extends State<MainPage> {
       _disableKeyHandler();
       results = await run.run(scenes);
     } finally {
+      _controller.deinterlace = _deinterlace;
       await archive?.close();
       _benchmark = null;
       _benchmarkStatus.value = null;
@@ -1294,6 +1330,7 @@ class MainPageState extends State<MainPage> {
                     onSelected: (item) => _menuAction(() async => switch (item) {
                           BiosSetup() => _selectBios(item),
                           _SetupAction.benchmark => _selectBenchmark(),
+                          _SetupAction.deinterlace => _selectDeinterlace(),
                           _SetupAction.resetOnDiscChange =>
                             _toggleResetOnDiscChange(),
                           _ => _selectGpu(),
@@ -1309,6 +1346,12 @@ class MainPageState extends State<MainPage> {
                               title: const Text('GPU'),
                               subtitle: Text(_rendererName),
                               trailing: const Icon(Icons.memory))),
+                      PopupMenuItem(
+                          value: _SetupAction.deinterlace,
+                          child: ListTile(
+                              title: const Text('Deinterlace'),
+                              subtitle: Text(_deinterlaceName(_deinterlace)),
+                              trailing: const Icon(Icons.view_headline))),
                       PopupMenuItem(
                           value: _SetupAction.resetOnDiscChange,
                           child: ListTile(

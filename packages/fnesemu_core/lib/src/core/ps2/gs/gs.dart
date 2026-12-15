@@ -265,6 +265,14 @@ class Gs {
 
   final _fields = FieldOutput();
 
+  /// how the missing rows of an interlaced picture are shown
+  set deinterlace(Deinterlace mode) => _fields.mode = mode;
+
+  /// Counts the changes of SMODE2 INT and FFMD, so that a field that the GPU
+  /// finishes after one is told from the fields of the new scanout.
+  int _scanGeneration = 0;
+  int _pendingGeneration = 0;
+
   // The picture of the last vblank while the GPU draws it: the display
   // registers and the field then. [_shown] is the progressive picture that
   // [showPicture] made from it.
@@ -509,7 +517,10 @@ class Gs {
       case 0x0010:
         smode1 = value;
       case 0x0020:
-        if ((smode2 ^ value) & 3 != 0) _fields.reset();
+        if ((smode2 ^ value) & 3 != 0) {
+          _fields.reset();
+          _scanGeneration++;
+        }
         smode2 = value;
       case 0x0030:
         srfsh = value;
@@ -611,9 +622,10 @@ class Gs {
       compute.vblank(_field);
       _pending = display;
       _pendingParity = _field;
+      _pendingGeneration = _scanGeneration;
     } else {
       residentSink?.vblank(_field);
-      if (smode2 & 1 != 0) _readImage(_field, _display);
+      if (smode2 & 1 != 0) _readImage(_field, _display, null, true);
     }
     _field ^= 1;
     _event(csrVsint);
@@ -1215,7 +1227,8 @@ class Gs {
   /// before 1) at the size of its display rectangle. Completed interlaced
   /// fields retain the other parity; merge circuits remain unimplemented.
   ImageBuffer image() {
-    if (smode2 & 1 != 0 && _fields.image != null) return _fields.image!;
+    final shown = _fields.picture;
+    if (smode2 & 1 != 0 && shown != null) return shown;
     return _shown ?? _readImage(_field, _display);
   }
 
@@ -1231,7 +1244,8 @@ class Gs {
     final interlaced = display.smode2 & 1 != 0;
     final taken = _compute?.takeDisplay(interlaced ? _fieldPixels : null);
     if (interlaced && taken != null) _fieldPixels = taken;
-    final image = _readImage(_pendingParity, display, taken);
+    final image = _readImage(_pendingParity, display, taken,
+        _pendingGeneration == _scanGeneration);
     _shown = display.smode2 & 1 != 0 ? null : image;
   }
 
@@ -1273,7 +1287,8 @@ class Gs {
 
   /// Makes the picture of [display]. [pixels] are the converted pixels of
   /// the picture when the GPU made them, [width] * [height] of them.
-  ImageBuffer _readImage(int parity, _Display display, [Uint32List? pixels]) {
+  ImageBuffer _readImage(int parity, _Display display,
+      [Uint32List? pixels, bool completed = false]) {
     final scan = _scan(display);
     if (scan == null) {
       _fields.reset();
@@ -1349,7 +1364,9 @@ class Gs {
     }
     final field = ImageBuffer(width, height, out,
         displayWidth_: 320, displayHeight: height);
-    if (interlaced) return _fields.writeField(field, parity);
+    if (interlaced) {
+      return _fields.writeField(field, parity, completed: completed);
+    }
     _fields.reset();
     return field;
   }

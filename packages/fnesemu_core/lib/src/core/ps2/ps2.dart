@@ -6,6 +6,7 @@ import '../../cdrom_drive.dart';
 import '../../components/mips/r3000_disasm.dart';
 import '../../compute_sink.dart';
 import '../../core.dart';
+import '../../field_output.dart' show Deinterlace;
 import '../../pad_button.dart';
 import '../../sram.dart';
 import '../../trace_flow.dart';
@@ -210,6 +211,7 @@ class Ps2 extends Core {
     io.intc.upcoming = _upcomingIntc;
     io.gs.vblankUpcoming = () => _upcomingIntc() == 1 << Intc.vblankStart;
     io.gs.computeSink = _computeSink;
+    io.gs.deinterlace = _deinterlace;
     io.onBeforeTimingAccess = _syncDevicesIfDeferred;
     io.onAfterTimingWrite = _shortenDeviceQuantum;
     io.onAfterIopRamWrite = _onIopRamWrite;
@@ -253,6 +255,14 @@ class Ps2 extends Core {
   ImageBuffer imageBuffer() => io.gs.image();
 
   ComputeSink? _computeSink;
+
+  Deinterlace _deinterlace = Deinterlace.weave;
+
+  @override
+  set deinterlace(Deinterlace mode) {
+    _deinterlace = mode;
+    io.gs.deinterlace = mode;
+  }
 
   @override
   set computeSink(ComputeSink? sink) {
