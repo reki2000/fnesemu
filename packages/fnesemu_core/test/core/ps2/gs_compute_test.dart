@@ -962,10 +962,16 @@ void main() {
     final mem = Gs().mem;
     for (final (psm, shift, cw, ch) in [
       (GsPsm.ct32, 0, 3, 1),
+      (GsPsm.ct24, 0, 3, 1),
       (GsPsm.z32, 0, 3, 1),
+      (GsPsm.z24, 0, 3, 1),
+      (GsPsm.t8h, 0, 3, 1),
+      (GsPsm.t4hl, 0, 3, 1),
+      (GsPsm.t4hh, 0, 3, 1),
       (GsPsm.ct16, 1, 4, 1),
       (GsPsm.ct16s, 1, 4, 1),
       (GsPsm.z16, 1, 4, 1),
+      (GsPsm.z16s, 1, 4, 1),
       (GsPsm.t8, 2, 4, 2),
       (GsPsm.t4, 3, 5, 2),
     ]) {
@@ -986,6 +992,99 @@ void main() {
       }
       expect(columns.length, 128, reason: 'psm $psm');
     }
+  });
+
+  group('draws that read and write the same pages without the same columns',
+      () {
+    int bits(double f) => (ByteData(4)..setFloat32(0, f)).getUint32(0);
+
+    // a CT32 texture of 64 x 32 texels at page 0, the page of the frame
+    Gs setup({int clamp = 0}) {
+      final gs = _gs()..computeSink = _Sink();
+      gs.writeRegister(0x06, 1 << 14 | 6 << 26 | 5 << 30 | 1 << 35);
+      if (clamp != 0) gs.writeRegister(0x08, clamp);
+      return gs;
+    }
+
+    // a sprite of 1 x 1 pixels at (x, y), without a texture
+    void solid(Gs gs, int x, int y) {
+      gs.writeRegister(0x00, Gs.primSprite);
+      gs.writeRegister(0x01, 0x000000ff);
+      gs.writeRegister(0x05, x * 16 | y * 16 << 16);
+      gs.writeRegister(0x05, (x + 1) * 16 | (y + 1) * 16 << 16);
+    }
+
+    // a sprite of 1 x 1 pixels at (x, y) with the texel (u, v) in 1/16
+    void fst(Gs gs, int x, int y, int u, int v) {
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4 | 1 << 8);
+      for (final k in [0, 1]) {
+        gs.writeRegister(0x03, u | v << 16);
+        gs.writeRegister(0x05, (x + k) * 16 | (y + k) * 16 << 16);
+      }
+    }
+
+    int rasters(Gs gs) {
+      gs.vblank();
+      return gs.compute!.stepCounts['raster']!;
+    }
+
+    // A writes a column of page 0. B reads another one of it and writes
+    // page 1. C reads the column of A.
+    void abc(Gs gs, {bool repeatB = false}) {
+      solid(gs, 0, 0);
+      fst(gs, 0, 32, 8 * 16, 0);
+      if (repeatB) fst(gs, 0, 32, 8 * 16, 0);
+    }
+
+    test('a draw that reads what an earlier draw wrote splits the batch', () {
+      final gs = setup();
+      abc(gs);
+      fst(gs, 0, 0, 0, 0);
+      expect(rasters(gs), 2);
+    });
+
+    test('and so does one after a draw that repeats the one before', () {
+      final gs = setup();
+      abc(gs, repeatB: true);
+      fst(gs, 0, 0, 0, 0);
+      expect(rasters(gs), 2);
+    });
+
+    test('a draw that writes what an earlier one reads live splits it', () {
+      final gs = setup();
+      abc(gs);
+      solid(gs, 8, 0);
+      expect(rasters(gs), 2);
+    });
+
+    test('a texture coordinate beyond 32768 wraps from 32768', () {
+      // S = 512.5 of a texture of 64 texels is the texel 32800
+      final gs = setup(clamp: 3 | 1 << 2 | 63 << 4);
+      solid(gs, 0, 0);
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4);
+      for (final k in [0, 1]) {
+        gs.writeRegister(0x01, 0x00ffffff | bits(1) << 32);
+        gs.writeRegister(0x02, bits(512.5) | 0);
+        gs.writeRegister(0x05, (16 + k) * 16 | k * 16 << 16);
+      }
+      expect(rasters(gs), 2);
+    });
+
+    test('an inverted region clamp takes the maximum above the minimum', () {
+      for (final (min, u) in [(8, 8), (64, 64)]) {
+        final gs = setup(clamp: 2 | 1 << 2 | min << 4);
+        solid(gs, 0, 0);
+        fst(gs, 16, 0, u * 16, 0);
+        expect(rasters(gs), 2, reason: 'MINU $min');
+      }
+    });
+
+    test('and the rows of an inverted region clamp too', () {
+      final gs = setup(clamp: 1 | 2 << 2 | 8 << 24);
+      solid(gs, 0, 0);
+      fst(gs, 16, 0, 0, 8 * 16);
+      expect(rasters(gs), 2);
+    });
   });
 
   group('a texture that no draw wrote is taken whole', () {

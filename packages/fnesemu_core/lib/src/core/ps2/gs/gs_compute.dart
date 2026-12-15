@@ -1284,6 +1284,7 @@ class GsCompute implements GsResidentSink {
     // together, so such a primitive meets none of them either.
     if (_batchCount > 0 &&
         !_batchSnap.any &&
+        !_colRelaxed &&
         frame == _batchFrame &&
         !(usesZ && _batchUsesZ && zbuf != _batchZ) &&
         _rectCovered(
@@ -1336,10 +1337,11 @@ class GsCompute implements GsResidentSink {
       }
     }
 
+    var relaxed = false;
     if (_batchCount > 0 &&
         (frame != _batchFrame ||
             usesZ && _batchUsesZ && zbuf != _batchZ ||
-            _tex.meets(_batchWrites) && !_columnsFree(c, attrs) ||
+            (relaxed = _tex.meets(_batchWrites)) && !_columnsFree(c, attrs) ||
             _target.meets(_batchLive))) {
       _close(materialize: false);
       // nothing of this run is open here, so the GPU can start on it
@@ -1347,6 +1349,9 @@ class GsCompute implements GsResidentSink {
         _submit(wait: false);
       }
     }
+    // The batch now reads pages that it wrote, so the shortcuts that rest on
+    // a batch without such pages are off until it is closed.
+    if (relaxed && _batchCount > 0) _colRelaxed = true;
     final snap = _tex.meets(_target);
     if (snap) _batchSnap.addAll(_tex);
     if (_batchCount == 0) {
@@ -1377,7 +1382,7 @@ class GsCompute implements GsResidentSink {
     }
     if (attrs & 0x10 != 0) _noteTexCovered(key);
     _batchCount++;
-    if (snap) {
+    if (snap || _colRelaxed) {
       _fastEpoch = -1;
       _covFastEpoch = -1;
     } else {
@@ -1645,8 +1650,10 @@ class GsCompute implements GsResidentSink {
         for (var k = 0; k < v.length && ok; k++) {
           for (var j = pairs ? 0 : k; j < (pairs ? v.length : k + 1); j++) {
             final q = v[j].q;
-            final u = v[k].s / q * su, t = v[k].t / q * sv;
-            if (!(q > 0 && u < 1e8 && u > -1e8 && t < 1e8 && t > -1e8)) {
+            // the renderers saturate the coordinates before they wrap them
+            final u = (v[k].s / q * su).clamp(-32768.0, 32768.0);
+            final t = (v[k].t / q * sv).clamp(-32768.0, 32768.0);
+            if (!(q > 0 && u == u && t == t)) {
               ok = false;
               break;
             }
@@ -1835,7 +1842,9 @@ class GsCompute implements GsResidentSink {
       }
       // the taps of the pixels move in one direction, so a merge with the
       // last interval is enough
-      if (count > 0 && lo <= t[2 * count - 1] + 1 && hi >= t[2 * count - 2] - 1) {
+      if (count > 0 &&
+          lo <= t[2 * count - 1] + 1 &&
+          hi >= t[2 * count - 2] - 1) {
         if (lo < t[2 * count - 2]) t[2 * count - 2] = lo;
         if (hi > t[2 * count - 1]) t[2 * count - 1] = hi;
       } else {
@@ -1847,11 +1856,14 @@ class GsCompute implements GsResidentSink {
     final size2 = 1 << bits;
     final w = _wrapped;
     var wn = 0;
+    var over = false;
     void add(int x, int y) {
       if (wn < 140) {
         w[2 * wn] = x;
         w[2 * wn + 1] = y;
         wn++;
+      } else {
+        over = true;
       }
     }
 
@@ -1874,13 +1886,16 @@ class GsCompute implements GsResidentSink {
         case 1:
           add(clampTo(lo), clampTo(hi));
         case 2:
-          // the shader clamps to the maximum and then to the minimum
-          int region(int c) {
-            final r = c > mx ? mx : c;
-            return r < mn ? mn : r;
+          // as the shader: the coordinate against the minimum first, so
+          // inverted bounds give the minimum below it and the maximum above
+          int region(int c) => c < mn ? mn : (c > mx ? mx : c);
+          final x = region(lo), y = region(hi);
+          if (x <= y) {
+            add(x, y);
+          } else {
+            add(y, y);
+            add(x, x);
           }
-
-          add(region(lo), region(hi));
         default:
           if (hi - lo > 120) return 0;
           for (var c = lo; c <= hi; c++) {
@@ -1889,6 +1904,7 @@ class GsCompute implements GsResidentSink {
           }
       }
     }
+    if (over) return 0;
     // sort by first texel and merge
     for (var i = 1; i < wn; i++) {
       final x = w[2 * i], y = w[2 * i + 1];
@@ -1941,8 +1957,13 @@ class GsCompute implements GsResidentSink {
   /// whether every primitive of the batch has gone through [_noteColumns]
   bool _colValid = true;
 
+  /// whether a primitive of the batch reads pages that it wrote, on other
+  /// columns
+  bool _colRelaxed = false;
+
   void _clearColumns() {
     _colValid = true;
+    _colRelaxed = false;
     _colCoarse.clear();
     _clearColumnSet(_colWrites, _colPages);
   }
@@ -2068,10 +2089,10 @@ class GsCompute implements GsResidentSink {
           hi < 0 ? 0 : (hi >= size ? size - 1 : hi)
         );
       case 2:
-        return (
-          lo < min ? min : (lo > max ? max : lo),
-          hi < min ? min : (hi > max ? max : hi)
-        );
+        // with the bounds inverted the results are the two bounds
+        final a = lo < min ? min : (lo > max ? max : lo);
+        final b = hi < min ? min : (hi > max ? max : hi);
+        return a <= b ? (a, b) : (b, a);
       default:
         if (lo >= 0 && hi - lo < 256) {
           var a = 1 << 20, b = -1;
