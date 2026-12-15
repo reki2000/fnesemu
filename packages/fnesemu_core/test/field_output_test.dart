@@ -743,4 +743,37 @@ void main() {
       expect(made, 1);
     });
   });
+
+  group('the carry over of rows and the drop of fields', () {
+    test('carryOverRows gives the open field the rows of the latest field',
+        () {
+      final f = FieldOutput();
+      expect(f.carryOverRows(0), isFalse);
+      f.writeField(_field((y) => _gray(10 + y)), 0);
+      // no field is open
+      expect(f.carryOverRows(0), isFalse);
+      final stage = f.beginField(_w, _rows, 8, _rows);
+      stage.fillRange(0, stage.length, 0);
+      expect(f.carryOverRows(2), isTrue);
+      expect(stage.sublist(0, 2 * _w).every((v) => v == 0), isTrue);
+      expect(stage[2 * _w], _gray(12));
+      // another shape is left alone
+      f.beginField(_w, _rows + 1, 8, _rows + 1);
+      expect(f.carryOverRows(0), isFalse);
+    });
+
+    test('dropFields keeps the progressive picture and forgets the fields',
+        () {
+      final f = FieldOutput();
+      final image = ImageBuffer(8, 4, Uint32List(32));
+      f.publishPicture(image);
+      f.dropFields();
+      expect(identical(f.picture, image), isTrue);
+      f.writeField(_field((y) => _gray(y)), 0);
+      expect(f.hasFields, isTrue);
+      f.dropFields();
+      expect(f.hasFields, isFalse);
+      expect(f.picture, isNull);
+    });
+  });
 }

@@ -236,6 +236,58 @@ void main() {
     expect(gs.mem.read(GsPsm.ct32, 0, 1, 1, 1), 0x00554433);
   });
 
+  group('a progressive picture that the vblank made', () {
+    // a 64 x 32 display of a GPU that gives its picture at the next vblank,
+    // shown at two vblanks; pixel 5 holds 5
+    Gs shown() {
+      final gs = _gs();
+      gs.mem.write(GsPsm.ct32, 0, 1, 5, 0, 5);
+      gs.computeSink = _Sink();
+      gs.compute!.gpuDisplay = false;
+      gs.writePrivileged(0x12000000, 1); // PMODE EN1
+      gs.writePrivileged(0x12000070, 1 << 9); // DISPFB1: FBW 1
+      gs.writePrivileged(0x12000080, (63 << 32) | (31 << 44)); // 64x32
+      gs.vblank();
+      gs.vblank();
+      expect(gs.image().buffer[5], 0xff000005);
+      return gs;
+    }
+
+    for (final (name, value) in [
+      ('the frame mode of the field', 2),
+      ('an interlace on', 1),
+      ('an interlace on with the frame mode', 3),
+    ]) {
+      test('$name changes the fields and keeps it until the next vblank', () {
+        final gs = shown();
+        // a read of the memory would show this
+        gs.mem.write(GsPsm.ct32, 0, 1, 5, 0, 0x123456);
+        gs.writePrivileged(0x12000020, value);
+        final image = gs.image();
+        expect(image.buffer[5], 0xff000005);
+        expect((image.width, image.height), (64, 32));
+        expect(identical(gs.image(), image), isTrue);
+      });
+    }
+
+    test('an interlace that goes off again keeps it', () {
+      final gs = shown();
+      gs.mem.write(GsPsm.ct32, 0, 1, 5, 0, 0x123456);
+      gs.writePrivileged(0x12000020, 1);
+      gs.writePrivileged(0x12000020, 0);
+      expect(gs.image().buffer[5], 0xff000005);
+    });
+
+    test('the next vblank makes the picture of the new mode', () {
+      final gs = shown();
+      gs.writePrivileged(0x12000020, 1);
+      gs.vblank();
+      gs.vblank();
+      // a field of 16 rows now
+      expect(gs.image().height, 32);
+    });
+  });
+
   group('on a sink that does not wait', () {
     test('vblank prefetches display asynchronously and shows it on the next vblank',
         () async {

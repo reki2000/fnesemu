@@ -336,7 +336,7 @@ class DcGpu {
   void _keepSkippedRows(ImageBuffer frame, int row) {
     final from = row * frame.width, source = _scanSource;
     if (_scanSourceLatest) {
-      if (!_fields.copyLatestField(frame.buffer, from)) {
+      if (!_fields.carryOverRows(row)) {
         frame.buffer.fillRange(from, frame.buffer.length, 0);
       }
     } else if (source == null) {
@@ -676,7 +676,8 @@ class DcGpu {
       _spareBuffer = null;
       _spareIsLatest = false;
       // an interlaced field is converted straight into the staging plane
-      _scanStaged = spg.interlaced;
+      // (as is a progressive one that keeps the rows of the field before it)
+      _scanStaged = spg.interlaced || latest;
       _scanSource = spare;
       _scanSourceLatest = latest;
       _scanning = ImageBuffer(
@@ -685,7 +686,7 @@ class DcGpu {
           _scanStaged
               ? _fields.beginField(sourceWidth, sourceHeight * lineRepeat,
                   sourceWidth * pixelRepeat, sourceHeight * lineRepeat)
-              : spare ?? _scanBase(length, latest),
+              : spare ?? Uint32List(length),
           displayWidth_: sourceWidth * pixelRepeat,
           displayHeight: sourceHeight * lineRepeat);
       _scanFilled = 0;
@@ -830,14 +831,6 @@ class DcGpu {
     }
   }
 
-  // the buffer of a scan that is not staged: the latest field when it holds
-  // the pixels that the scan keeps, and zeros otherwise
-  Uint32List _scanBase(int length, bool latest) {
-    final base = Uint32List(length);
-    if (latest) _fields.copyLatestField(base);
-    return base;
-  }
-
   /// Gives the rows of [frame] from [_scanFilled] up to [row] the border.
   void _fillScanRows(ImageBuffer frame, int row) {
     if (_scanFilled >= row) return;
@@ -908,7 +901,7 @@ class DcGpu {
   ImageBuffer _image({bool field2 = false}) {
     if (_readControl & 1 == 0) {
       _capture.publishPicture(_blank);
-      return _blank;
+      return _capture.picture!;
     }
     final depth = (_readControl >> 2) & 3;
     final bytesPerPixel = depth < 2 ? 2 : depth + 1;

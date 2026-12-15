@@ -518,7 +518,9 @@ class Gs {
         smode1 = value;
       case 0x0020:
         if ((smode2 ^ value) & 3 != 0) {
-          _fields.reset();
+          // the fields before the change are of no use; the progressive
+          // picture that is shown stays until the next vblank
+          _fields.dropFields();
           _scanGeneration++;
         }
         smode2 = value;
@@ -1229,10 +1231,9 @@ class Gs {
   ImageBuffer image() {
     final shown = _fields.picture;
     if (shown != null) {
-      // the fields that completed, or the picture that [showPicture] made
-      if (smode2 & 1 != 0 ? _fields.hasFields : _frozen && !_fields.hasFields) {
-        return shown;
-      }
+      // the picture that [showPicture] made of a progressive scan, or the
+      // fields that completed
+      if (_frozen || (smode2 & 1 != 0 && _fields.hasFields)) return shown;
     }
     _readImage(_field, _display);
     return _fields.picture!;

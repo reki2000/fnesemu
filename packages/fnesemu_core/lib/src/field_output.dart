@@ -121,6 +121,11 @@ abstract interface class FieldProducer {
   /// makes a completed field of the rows that a buffer holds
   void writeField(ImageBuffer field, int parity);
   void reset();
+
+  /// Forgets the fields, their history and the field under way, and keeps the
+  /// progressive picture that is shown (a change of the video mode makes the
+  /// fields before it useless, not the picture on the screen).
+  void dropFields();
   bool get hasImage;
 
   /// Seeds the fields from a full-height picture, such as a progressive one
@@ -128,11 +133,12 @@ abstract interface class FieldProducer {
   /// ignored when the picture is not a weave (of an odd height).
   void loadWoven(ImageBuffer woven);
 
-  /// Copies the plane of the field that completed last into [into] from
-  /// element [from] on, when it has the length of [into]; false otherwise.
-  /// A producer whose output shows only part of a scan takes the rest from
-  /// the field before it with this.
-  bool copyLatestField(Uint32List into, [int from = 0]);
+  /// Gives the rows of the field under way (the plane of [beginField]) from
+  /// [row] on the pixels of the field that completed last, when the plane has
+  /// its shape; false otherwise and nothing changes. A producer whose scan
+  /// ended before it wrote them keeps the rest of the picture with this. It
+  /// writes only the plane that the output handed out.
+  bool carryOverRows(int row);
 
   /// the picture is made of fields (one has been committed since the last
   /// reset or a progressive picture), not of a progressive picture
@@ -300,6 +306,18 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
     _dropPlanes();
     _stage = _none;
     _stageWidth = _stageRows = 0;
+  }
+
+  @override
+  void dropFields() {
+    final still = _still;
+    _open = false;
+    _scanOpen = false;
+    _takeMode();
+    _dropPlanes();
+    _stage = _none;
+    _stageWidth = _stageRows = 0;
+    _still = still;
   }
 
   // Drops the pictures and the history, and keeps what belongs to the field
@@ -922,11 +940,12 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   }
 
   @override
-  bool copyLatestField(Uint32List into, [int from = 0]) {
-    if (_latestParity < 0) return false;
+  bool carryOverRows(int row) {
+    if (!_open || _latestParity < 0) return false;
     final plane = (_latestParity == 0 ? _even : _odd).cur;
-    if (plane.length != into.length) return false;
-    into.setRange(from, into.length, plane, from);
+    if (plane.length != _stage.length) return false;
+    final from = row * _stageWidth;
+    _stage.setRange(from, _stage.length, plane, from);
     return true;
   }
 
