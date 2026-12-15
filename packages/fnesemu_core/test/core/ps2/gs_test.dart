@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:fnesemu_core/src/core/ps2/gif.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs_memory.dart';
-import 'package:fnesemu_core/src/field_output.dart' show Deinterlace;
+import 'package:fnesemu_core/src/field_output.dart';
 import 'package:test/test.dart';
 
 import '../../support/aggregated_cases.dart';
@@ -22,8 +22,8 @@ int _frame(int fbp, int fbw, int psm, [int mask = 0]) =>
     fbp | (fbw << 16) | (psm << 24) | (mask << 32);
 
 /// a GS with a 64x64 CT32 frame at block 0 and nothing else enabled
-Gs _gs({int psm = GsPsm.ct32}) {
-  final gs = Gs();
+Gs _gs({int psm = GsPsm.ct32, FieldOutput? output}) {
+  final gs = Gs(output: output);
   gs.writeRegister(0x4c, _frame(0, 1, psm));
   gs.writeRegister(0x18, _offset | (_offset << 32));
   gs.writeRegister(0x40, 63 << 16 | 63 << 48);
@@ -695,9 +695,9 @@ void main() {
     });
 
     agg.add('a read before a completed field shows the raw picture', () {
-      final gs = _gs();
+      final output = FieldOutput()..mode = Deinterlace.bob;
+      final gs = _gs(output: output);
       _sprite(gs, 0, 0, 64, 8, _rgba(9, 8, 7));
-      gs.deinterlace = Deinterlace.bob;
       gs.writePrivileged(0x12000000, 1);
       gs.writePrivileged(0x12000020, 1); // SMODE2: interlaced
       gs.writePrivileged(0x12000070, 0 | (1 << 9));
@@ -712,7 +712,7 @@ void main() {
       image = gs.image();
       expect(image.buffer[64], raw);
       // the weave mode shows the raw rows again
-      gs.deinterlace = Deinterlace.weave;
+      output.mode = Deinterlace.weave;
       expect(gs.image().buffer[64], 0xff000000);
     });
 

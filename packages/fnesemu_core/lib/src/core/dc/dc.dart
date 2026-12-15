@@ -80,8 +80,12 @@ class Dc extends Core {
   final (Sh4Jit?, DcArmJit?) _jits;
   Sh4Jit? get _jit => _jits.$1;
   DcArmJit? get _armJit => _jits.$2;
-  late final bus =
-      DcBus(ram: _jit?.ram, storeQueues: _jit?.storeQueues, armJit: _armJit);
+  final _video = FieldOutput();
+  late final bus = DcBus(
+      ram: _jit?.ram,
+      storeQueues: _jit?.storeQueues,
+      armJit: _armJit,
+      video: _video);
   late final cpu = Sh4(bus, jit: _jit);
   int _compiledClocks = 0;
   Uint8List? _program;
@@ -729,7 +733,7 @@ class Dc extends Core {
   }
 
   @override
-  set deinterlace(Deinterlace mode) => bus.gpu.deinterlace = mode;
+  List<FieldOutputConfig> get fieldOutputs => [_video];
 
   @override
   ImageBuffer imageBuffer() =>

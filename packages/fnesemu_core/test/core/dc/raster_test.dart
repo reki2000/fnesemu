@@ -225,8 +225,7 @@ void main() {
 
     test('saves the same state in every mode of the filter', () {
       Uint8List run(Deinterlace mode) {
-        final bus = DcBus();
-        bus.gpu.deinterlace = mode;
+        final bus = DcBus(video: FieldOutput()..mode = mode);
         scan(bus);
         rows(bus, 0, 0x101010, 0x202020);
         bus.tickMasterClocks(1350);
@@ -240,7 +239,7 @@ void main() {
     });
 
     test('shows the bob of its latest field when asked to', () {
-      bus.gpu.deinterlace = Deinterlace.bob;
+      bus = DcBus(video: FieldOutput()..mode = Deinterlace.bob);
       interlaced(bus);
       expect(bus.gpu.presentedImage.buffer,
           [0xff101010, 0xff101010, 0xff181818, 0xff202020]);

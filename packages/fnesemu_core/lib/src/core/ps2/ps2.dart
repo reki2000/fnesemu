@@ -6,7 +6,7 @@ import '../../cdrom_drive.dart';
 import '../../components/mips/r3000_disasm.dart';
 import '../../compute_sink.dart';
 import '../../core.dart';
-import '../../field_output.dart' show Deinterlace;
+import '../../field_output.dart';
 import '../../pad_button.dart';
 import '../../sram.dart';
 import '../../trace_flow.dart';
@@ -202,7 +202,10 @@ class Ps2 extends Core {
   }
 
   EeIo _newIo() {
-    final io = EeIo(bus, vu0: jit?.newVu0(vu0Jit), vu1: vuJit?.newVu());
+    // the output of the fields stays, empty, when the GS is replaced
+    _video.reset();
+    final io = EeIo(bus,
+        vu0: jit?.newVu0(vu0Jit), vu1: vuJit?.newVu(), video: _video);
     bus.io = io;
     cpu
       ..vu0 = io.vu0
@@ -211,7 +214,6 @@ class Ps2 extends Core {
     io.intc.upcoming = _upcomingIntc;
     io.gs.vblankUpcoming = () => _upcomingIntc() == 1 << Intc.vblankStart;
     io.gs.computeSink = _computeSink;
-    io.gs.deinterlace = _deinterlace;
     io.onBeforeTimingAccess = _syncDevicesIfDeferred;
     io.onAfterTimingWrite = _shortenDeviceQuantum;
     io.onAfterIopRamWrite = _onIopRamWrite;
@@ -256,13 +258,10 @@ class Ps2 extends Core {
 
   ComputeSink? _computeSink;
 
-  Deinterlace _deinterlace = Deinterlace.weave;
+  final _video = FieldOutput();
 
   @override
-  set deinterlace(Deinterlace mode) {
-    _deinterlace = mode;
-    io.gs.deinterlace = mode;
-  }
+  List<FieldOutputConfig> get fieldOutputs => [_video];
 
   @override
   set computeSink(ComputeSink? sink) {

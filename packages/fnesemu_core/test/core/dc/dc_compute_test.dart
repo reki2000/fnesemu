@@ -298,10 +298,9 @@ void main() {
     /// the rows 10 and 20, starts a render, and runs [clocks] more with the
     /// results not yet arrived: the scan of that time skips its rows.
     Future<void> skipping(int clocks, {Deinterlace? mode}) async {
-      bus = DcBus();
+      bus = DcBus(video: FieldOutput()..mode = mode ?? Deinterlace.weave);
       sink = _Sink(waits: false);
       bus.gpu.render.compute = DcCompute(sink, bus.gpu.render.memory);
-      if (mode != null) bus.gpu.deinterlace = mode;
       interlaced();
       bus.tickMasterClocks(1000);
       bus.write32(0xa5000000, 0x00303030);
