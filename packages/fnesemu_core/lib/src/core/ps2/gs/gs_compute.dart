@@ -1809,6 +1809,20 @@ class GsCompute implements GsResidentSink {
     return true;
   }
 
+  int _wrapCount = 0;
+  bool _wrapOver = false;
+
+  void _addRun(int x, int y) {
+    final n = _wrapCount;
+    if (n < 140) {
+      _wrapped[2 * n] = x;
+      _wrapped[2 * n + 1] = y;
+      _wrapCount = n + 1;
+    } else {
+      _wrapOver = true;
+    }
+  }
+
   /// Sets [out] to the runs (first, last) of texels, up to four, that the
   /// [n] pixels from [p0] of one axis of a sprite read, and returns their
   /// number, or 0 when it takes none of the cases it knows. The texel
@@ -1858,56 +1872,47 @@ class GsCompute implements GsResidentSink {
     }
     final size2 = 1 << bits;
     final w = _wrapped;
-    var wn = 0;
-    var over = false;
-    void add(int x, int y) {
-      if (wn < 140) {
-        w[2 * wn] = x;
-        w[2 * wn + 1] = y;
-        wn++;
-      } else {
-        over = true;
-      }
-    }
-
-    int clampTo(int c) => c < 0 ? 0 : (c >= size2 ? size2 - 1 : c);
+    _wrapCount = 0;
+    _wrapOver = false;
     for (var i = 0; i < count; i++) {
       final lo = t[2 * i], hi = t[2 * i + 1];
       switch (mode) {
         case 0:
           if (hi - lo + 1 >= size2) {
-            add(0, size2 - 1);
+            _addRun(0, size2 - 1);
           } else {
             final x = lo & (size2 - 1), y = hi & (size2 - 1);
             if (x <= y) {
-              add(x, y);
+              _addRun(x, y);
             } else {
-              add(x, size2 - 1);
-              add(0, y);
+              _addRun(x, size2 - 1);
+              _addRun(0, y);
             }
           }
         case 1:
-          add(clampTo(lo), clampTo(hi));
+          _addRun(lo < 0 ? 0 : (lo >= size2 ? size2 - 1 : lo),
+              hi < 0 ? 0 : (hi >= size2 ? size2 - 1 : hi));
         case 2:
           // as the shader: the coordinate against the minimum first, so
           // inverted bounds give the minimum below it and the maximum above
-          int region(int c) => c < mn ? mn : (c > mx ? mx : c);
-          final x = region(lo), y = region(hi);
+          final x = lo < mn ? mn : (lo > mx ? mx : lo);
+          final y = hi < mn ? mn : (hi > mx ? mx : hi);
           if (x <= y) {
-            add(x, y);
+            _addRun(x, y);
           } else {
-            add(y, y);
-            add(x, x);
+            _addRun(y, y);
+            _addRun(x, x);
           }
         default:
           if (hi - lo > 120) return 0;
           for (var c = lo; c <= hi; c++) {
             final x = (c & mn) | mx;
-            add(x, x);
+            _addRun(x, x);
           }
       }
     }
-    if (over) return 0;
+    final wn = _wrapCount;
+    if (_wrapOver) return 0;
     // sort by first texel and merge
     for (var i = 1; i < wn; i++) {
       final x = w[2 * i], y = w[2 * i + 1];
