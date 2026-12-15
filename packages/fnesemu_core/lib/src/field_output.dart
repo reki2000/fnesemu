@@ -174,10 +174,14 @@ class FieldOutput {
       mine.allocate(rows, groups, size, pairs);
       _has[parity] = false;
       _diffValid[parity] = false;
+    }
+    // the shared scratch follows the shape of each field on its own: two
+    // shapes can have the same number of words in different rows
+    if (adaptiveMode) {
       if (_zeroWords.length != rows * groups) {
         _zeroWords = Uint32List(rows * groups);
-        _zeroRows = Uint8List(rows);
       }
+      if (_zeroRows.length != rows) _zeroRows = Uint8List(rows);
       if (_columnWords.length != groups + 2) {
         _columnWords = Uint32List(groups + 2);
       }

@@ -308,6 +308,26 @@ void main() {
     });
   });
 
+  group('a shape with the same number of words in other rows', () {
+    // 640 x 112 and 320 x 224 take the same words of motion bits
+    ImageBuffer zero(int width, int rows) =>
+        ImageBuffer(width, rows, Uint32List(width * rows));
+
+    for (final resetBetween in [false, true]) {
+      test(resetBetween ? 'after a reset' : 'right after the other', () {
+        final f = FieldOutput()..mode = Deinterlace.adaptive;
+        f.writeField(zero(640, 112), 0);
+        if (resetBetween) f.reset();
+        final fresh = FieldOutput()..mode = Deinterlace.adaptive;
+        for (final p in [1, 0, 1]) {
+          f.writeField(zero(320, 224), p);
+          fresh.writeField(zero(320, 224), p);
+          expect(f.picture!.buffer, fresh.picture!.buffer);
+        }
+      });
+    }
+  });
+
   group('a row that is not a multiple of 4 pixels wide', () {
     ImageBuffer wide(int Function(int y, int x) value) {
       final pixels = Uint32List(7 * 3);

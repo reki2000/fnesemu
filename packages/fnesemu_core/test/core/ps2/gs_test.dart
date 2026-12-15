@@ -1,9 +1,9 @@
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/ps2/gif.dart';
-import 'package:fnesemu_core/src/field_output.dart' show Deinterlace;
 import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs_memory.dart';
+import 'package:fnesemu_core/src/field_output.dart' show Deinterlace;
 import 'package:test/test.dart';
 
 import '../../support/aggregated_cases.dart';

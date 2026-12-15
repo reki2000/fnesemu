@@ -8,7 +8,6 @@ import 'package:fnesemu_core/src/core/ps2/gif.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs_compute.dart' show primWords;
 import 'package:fnesemu_core/src/core/ps2/gs/gs_memory.dart';
-import 'package:fnesemu_core/src/field_output.dart' show Deinterlace;
 import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
