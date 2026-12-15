@@ -88,8 +88,8 @@ const mediaUsage = """
                      mp_media_decoder (psp)
   --gpu              runs the video chips on the compute GPU as the app does
                      (ps2, dc, psp, n64, gc); FNESEMU_GPU_ADAPTER picks the adapter
-  --deinterlace M    weave (default), bob or adaptive: how ps, snes, md, ss, ps2, n64 and dc fill the
-                     missing rows of an interlaced picture""";
+  --deinterlace M    weave (default), bob or adaptive: how ps, snes, md, ss, ps2,
+                     n64 and dc fill the missing rows of an interlaced picture""";
 
 /// the value of --deinterlace
 Deinterlace parseDeinterlace(String? value) => value == null
