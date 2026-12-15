@@ -235,13 +235,6 @@ void main() {
     // the backdrop changes with each field, so that the filters see motion
     const colors = [0x001f, 0x7c00, 0x03e0, 0x7fff, 0x0010, 0x4000];
     var count = 0;
-    void backdrop(Ppu ppu) {
-      final c = colors[count++ % colors.length];
-      ppu.write(0x2121, 0);
-      ppu.write(0x2122, c & 0xff);
-      ppu.write(0x2122, c >> 8);
-    }
-
     void lines(Ppu ppu, int from, int to) {
       for (var line = from; line <= to; line++) {
         ppu.renderScanline(line);
