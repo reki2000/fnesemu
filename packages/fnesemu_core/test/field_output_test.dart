@@ -134,15 +134,56 @@ void main() {
       expect(f.picture!.buffer, bob.picture!.buffer);
     });
 
-    test('blends a small motion between the weave and the bob', () {
+    test('ignores a change of luma within the noise margin', () {
+      Uint32List run(int change) {
+        final f = FieldOutput()..mode = Deinterlace.adaptive;
+        f.writeField(_field((y) => _gray(100)), 0);
+        f.writeField(_field((y) => _gray(200)), 1);
+        f.writeField(_field((y) => _gray(100 + change)), 0);
+        return Uint32List.fromList(f.picture!.buffer);
+      }
+
+      // the weave row between the fresh rows is the 200 of the other field
+      expect(run(3)[_w] & 0xff, 200);
+      expect(run(9)[_w] & 0xff, 109);
+    });
+
+    test('sees the motion of the woven rows alone', () {
       final f = FieldOutput()..mode = Deinterlace.adaptive;
-      f.writeField(_field((y) => _gray(100)), 0);
-      f.writeField(_field((y) => _gray(200)), 1);
-      // a luma change of 12: half way
-      f.writeField(_field((y) => _gray(112)), 0);
-      final v = f.picture!.buffer[_w] & 0xff;
-      // the weave is 200, the bob is 112
-      expect(v, inInclusiveRange(150, 162));
+      final bob = FieldOutput()..mode = Deinterlace.bob;
+      // the rows of parity 0 never change; the rows between them do
+      for (final (p, v) in [(0, 50), (1, 90), (0, 50), (1, 200)]) {
+        f.writeField(_field((y) => _gray(v + y)), p);
+      }
+      final last = _field((y) => _gray(50 + y));
+      f.writeField(last, 0);
+      bob.writeField(last, 0);
+      expect(f.picture!.buffer, bob.picture!.buffer);
+    });
+
+    test('spreads the motion to the pixel on each side', () {
+      final f = FieldOutput()..mode = Deinterlace.adaptive;
+      ImageBuffer field(int v, {int moved = -1}) {
+        final pixels = Uint32List(_w * _rows)
+          ..fillRange(0, _w * _rows, _gray(v));
+        if (moved >= 0) pixels[_w + moved] = _gray(v + 100);
+        return ImageBuffer(_w, _rows, pixels,
+            displayWidth_: 8, displayHeight: _rows);
+      }
+
+      f.writeField(field(60), 0);
+      f.writeField(field(70), 1);
+      // the pixel 2 of the row 1 of parity 0 moves; the weave row 1 of the
+      // picture is the row 0 of the other field (gray 70)
+      f.writeField(field(60, moved: 2), 0);
+      final row = [
+        for (var x = 0; x < _w; x++) f.picture!.buffer[_w * 3 + x] & 255
+      ];
+      // row 3 lies between the rows 1 and 2 of the field
+      expect(row[0], 70); // still: the weave
+      expect(row[1], isNot(70));
+      expect(row[2], isNot(70));
+      expect(row[3], isNot(70));
     });
 
     test('restarts on a scene cut', () {
@@ -262,6 +303,35 @@ void main() {
       final bob = FieldOutput()..mode = Deinterlace.bob;
       f.writeField(taller, 0);
       bob.writeField(taller, 0);
+      expect(f.picture!.buffer, bob.picture!.buffer);
+    });
+  });
+
+  group('a row that is not a multiple of 4 pixels wide', () {
+    ImageBuffer wide(int Function(int y, int x) value) {
+      final pixels = Uint32List(7 * 3);
+      for (var y = 0; y < 3; y++) {
+        for (var x = 0; x < 7; x++) {
+          pixels[y * 7 + x] = _gray(value(y, x));
+        }
+      }
+      return ImageBuffer(7, 3, pixels);
+    }
+
+    test('keeps a still picture and follows a moving one', () {
+      final f = FieldOutput()..mode = Deinterlace.adaptive;
+      final bob = FieldOutput()..mode = Deinterlace.bob;
+      for (final p in [0, 1, 0, 1]) {
+        f.writeField(wide((y, x) => 10 * y + x + 40 * p), p);
+      }
+      // still: the picture is the weave
+      expect(f.picture!.buffer, f.image!.buffer);
+      for (final (n, p) in [(0, 0), (1, 1), (2, 0), (3, 1)]) {
+        final field = wide((y, x) => 120 * p + 30 * y + x + 20 * n);
+        f.writeField(field, p);
+        bob.writeField(field, p);
+      }
+      // everything moved by more than the margin since the field before
       expect(f.picture!.buffer, bob.picture!.buffer);
     });
   });

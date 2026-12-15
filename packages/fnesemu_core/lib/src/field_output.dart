@@ -56,12 +56,21 @@ class FieldOutput {
 
   ImageBuffer? _display;
   bool _shown = false;
-  // the last field of each parity and whether it is there
-  final _history = <Uint32List?>[null, null];
-  final _hasHistory = [false, false];
+  // the luma of the last field of each parity, and the change of each of its
+  // pixels against the field of its parity before (valid when _diffValid)
+  final _latest = <Uint8List?>[null, null];
+  // one byte per pixel, rows padded to a multiple of 4 bytes, with the words
+  // of the same bytes
+  final _diff = <Uint8List?>[null, null];
+  final _diffWords = <Uint32List?>[null, null];
+  final _rowMoved = <Uint8List?>[null, null];
+  final _has = [false, false];
+  final _diffValid = [false, false];
   int _lastParity = -1;
-  Uint8List _motion = Uint8List(0);
-  Uint8List _still = Uint8List(0);
+  Uint32List _zeroWords = Uint32List(0);
+  Uint8List _zeroRows = Uint8List(0);
+  // the pixels of a row that moved, with a word of zeros on each side
+  Uint32List _columnWords = Uint32List(0);
 
   void reset() {
     image = null;
@@ -70,7 +79,7 @@ class FieldOutput {
 
   void _clearFilter() {
     _shown = false;
-    _hasHistory[0] = _hasHistory[1] = false;
+    _has[0] = _has[1] = _diffValid[0] = _diffValid[1] = false;
     _lastParity = -1;
   }
 
@@ -104,14 +113,24 @@ class FieldOutput {
     return current;
   }
 
-  // the weight of the bob for a luma difference: 0 up to 6, 256 from 18
-  static final _blend = Uint16List.fromList([
-    for (var d = 0; d < 256; d++)
-      d <= 6 ? 0 : (d >= 18 ? 256 : (d - 6) * 256 ~/ 12)
-  ]);
+  // A pixel moves when its luma changes by more than this against the field
+  // of its parity before. A still picture changes by none; the margin is for
+  // the noise of dithering.
+  static const _threshold = 4;
+
+  /// the pixel of the weave, or the bob of the two around it when the low bit
+  /// of [moved] is set
+  static int _pick(int w, int p, int q, int moved) {
+    final bob = (p | q) - (((p ^ q) & 0xfefefefe) >> 1);
+    return w ^ ((w ^ bob) & -(moved & 1));
+  }
+
+  static int _luma(int c) =>
+      ((c >> 16) & 255) + ((c >> 7) & 0x1fe) + (c & 255) >> 2;
 
   void _present(ImageBuffer raw, ImageBuffer field, int parity) {
-    final width = raw.width, rows = field.height;
+    final width = raw.width, rows = field.height, size = width * rows;
+    final stride = (width + 3) & ~3;
     var shown = _display;
     if (shown == null ||
         shown.width != raw.width ||
@@ -121,39 +140,60 @@ class FieldOutput {
       shown = _display = ImageBuffer(raw.width, raw.height,
           Uint32List(raw.width * raw.height),
           displayWidth_: raw.displayWidth, displayHeight: raw.displayHeight);
-      _hasHistory[0] = _hasHistory[1] = false;
+      _has[0] = _has[1] = _diffValid[0] = _diffValid[1] = false;
       _lastParity = -1;
     }
-    var history = _history[parity];
-    if (history == null || history.length != width * rows) {
-      history = _history[parity] = Uint32List(width * rows);
-      _hasHistory[parity] = false;
+    final adaptiveMode = _mode == Deinterlace.adaptive;
+    if (adaptiveMode && _latest[parity]?.length != size) {
+      _latest[parity] = Uint8List(size);
+      final words = Uint32List(rows * stride ~/ 4);
+      _diffWords[parity] = words;
+      _diff[parity] = words.buffer.asUint8List();
+      _rowMoved[parity] = Uint8List(rows);
+      _has[parity] = false;
+      _diffValid[parity] = false;
+      if (_zeroWords.length != words.length) {
+        _zeroWords = Uint32List(words.length);
+        _zeroRows = Uint8List(rows);
+      }
+      if (_columnWords.length != stride ~/ 4 + 2) {
+        _columnWords = Uint32List(stride ~/ 4 + 2);
+      }
     }
     // a field of the same parity twice in a row is a gap in the delivery
-    if (parity == _lastParity) _hasHistory[0] = _hasHistory[1] = false;
+    if (parity == _lastParity) {
+      _has[0] = _has[1] = _diffValid[0] = _diffValid[1] = false;
+    }
     final out = shown.buffer, fresh = field.buffer, weave = raw.buffer;
-    final adaptive = _mode == Deinterlace.adaptive && _hasHistory[parity];
+    final other = 1 - parity;
+    final adaptive = adaptiveMode && _has[parity];
+    final latest = _latest[parity], diff = _diff[parity];
+    final moved = _rowMoved[parity];
     if (adaptive) {
-      if (_motion.length < width * rows) {
-        _motion = Uint8List(width * rows);
-        _still = Uint8List(rows);
-      }
-      final motion = _motion, still = _still;
-      for (var y = 0; y < rows; y++) {
-        final base = y * width;
-        var peak = 0;
-        for (var x = base, end = base + width; x < end; x++) {
-          final a = fresh[x], b = history[x];
-          final d = (((a >> 16) & 255) + ((a >> 7) & 0x1fe) + (a & 255) >> 2) -
-              (((b >> 16) & 255) + ((b >> 7) & 0x1fe) + (b & 255) >> 2);
-          final m = d < 0 ? -d : d;
-          motion[x] = m;
-          if (m > peak) peak = m;
+      // 1 where the luma of a pixel of this field changed by more than the
+      // threshold, as the rows of the field are written
+      final before = latest!, bits = diff!, rowBits = moved!;
+      for (var k = 0; k < rows; k++) {
+        var any = 0;
+        final row = k * width, bitRow = k * stride;
+        for (var x = 0; x < width; x++) {
+          final l = _luma(fresh[row + x]);
+          final d = l - before[row + x];
+          before[row + x] = l;
+          final bit = ((_threshold - (d < 0 ? -d : d)) >> 63) & 1;
+          bits[bitRow + x] = bit;
+          any |= bit;
         }
-        still[y] = peak <= 6 ? 1 : 0;
+        rowBits[k] = any;
       }
     }
-    final blend = _blend, still = _still;
+    // the change of the rows of the other field, from when they arrived
+    final useOther = adaptive && _diffValid[other];
+    final otherWords = useOther ? _diffWords[other]! : _zeroWords;
+    final otherRows = useOther ? _rowMoved[other]! : _zeroRows;
+    final groups = stride >> 2;
+    final column = _columnWords;
+    final diffWords = _diffWords[parity];
     for (var k = 0; k < rows; k++) {
       final freshRow = (k * 2 + parity) * width;
       out.setRange(freshRow, freshRow + width, fresh, k * width);
@@ -162,10 +202,6 @@ class FieldOutput {
       var above = parity == 0 ? k : k - 1, below = parity == 0 ? k + 1 : k;
       if (above < 0) above = below;
       if (below >= rows) below = above;
-      if (adaptive && still[above] == 1 && still[below] == 1) {
-        out.setRange(missing, missing + width, weave, missing);
-        continue;
-      }
       final a = above * width, b = below * width;
       if (!adaptive) {
         for (var x = 0; x < width; x++) {
@@ -174,33 +210,57 @@ class FieldOutput {
         }
         continue;
       }
-      final motion = _motion;
-      for (var x = 0; x < width; x++) {
-        final ma = motion[a + x], mb = motion[b + x];
-        final t = blend[ma > mb ? ma : mb];
-        final w = weave[missing + x];
-        if (t == 0) {
-          out[missing + x] = w;
-          continue;
+      final rowBits = moved!;
+      if ((rowBits[above] | rowBits[below] | otherRows[k]) == 0) {
+        out.setRange(missing, missing + width, weave, missing);
+        continue;
+      }
+      // A pixel moves when a pixel of the rows around it or of the row
+      // between them moved, or the pixel on either side did. Four pixels of
+      // the masks are one word.
+      final ga = above * groups, gb = below * groups, go = k * groups;
+      for (var g = 0; g < groups; g++) {
+        column[g + 1] =
+            diffWords![ga + g] | diffWords[gb + g] | otherWords[go + g];
+      }
+      column[0] = column[groups + 1] = 0;
+      for (var g = 0, x = 0; g < groups; g++, x += 4) {
+        final c = column[g + 1];
+        final d = c |
+            ((c << 8) & 0xffffffff) |
+            (c >> 8) |
+            (column[g] >> 24) |
+            ((column[g + 2] & 0xff) << 24);
+        final at = missing + x;
+        if (x + 4 > width) {
+          for (var i = 0, s = d; x + i < width; i++, s >>= 8) {
+            out[at + i] =
+                _pick(weave[at + i], fresh[a + x + i], fresh[b + x + i], s);
+          }
+        } else if (d == 0) {
+          out[at] = weave[at];
+          out[at + 1] = weave[at + 1];
+          out[at + 2] = weave[at + 2];
+          out[at + 3] = weave[at + 3];
+        } else {
+          var s = d;
+          for (var i = 0; i < 4; i++, s >>= 8) {
+            out[at + i] =
+                _pick(weave[at + i], fresh[a + x + i], fresh[b + x + i], s);
+          }
         }
-        final p = fresh[a + x], q = fresh[b + x];
-        final bob = (p | q) - (((p ^ q) & 0xfefefefe) >> 1);
-        if (t == 256) {
-          out[missing + x] = bob;
-          continue;
-        }
-        final u = 256 - t;
-        final rb =
-            (((w & 0xff00ff) * u + (bob & 0xff00ff) * t) >> 8) & 0xff00ff;
-        final ag =
-            (((w >> 8) & 0xff00ff) * u + ((bob >> 8) & 0xff00ff) * t) &
-                0xff00ff00;
-        out[missing + x] = rb | ag;
       }
     }
-    if (_mode == Deinterlace.adaptive) {
-      history.setRange(0, width * rows, fresh);
-      _hasHistory[parity] = true;
+    if (adaptiveMode) {
+      if (!adaptive) {
+        // the first field of this parity: only its luma
+        final l = latest!;
+        for (var x = 0; x < size; x++) {
+          l[x] = _luma(fresh[x]);
+        }
+      }
+      _has[parity] = true;
+      _diffValid[parity] = adaptive;
     }
     _lastParity = parity;
     _shown = true;
