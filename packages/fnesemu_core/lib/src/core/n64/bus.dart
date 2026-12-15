@@ -906,17 +906,19 @@ class N64Bus {
   }
 
   /// VI raw scanout, with alternating fields but without video filtering.
-  ImageBuffer image() => vi[0] & 0x40 != 0 && _fields.image != null
+  ImageBuffer image() => vi[0] & 0x40 != 0 && _fields.hasImage
       ? _fields.image!
-      : _readImage();
+      : _readImage() ?? _fields.image!;
 
   /// The picture to show: the raw one, or the filtered one of [Deinterlace].
   ImageBuffer picture() {
-    final shown = _fields.picture;
-    return vi[0] & 0x40 != 0 && shown != null ? shown : _readImage();
+    final shown = vi[0] & 0x40 != 0 ? _fields.picture : null;
+    return shown ?? _readImage() ?? _fields.image!;
   }
 
-  ImageBuffer _readImage({bool completed = false}) {
+  /// Reads the VI scanout. An interlaced field goes to the field output and
+  /// the result is null; any other picture is returned.
+  ImageBuffer? _readImage({bool completed = false}) {
     final interlaced = vi[0] & 0x40 != 0;
     final mode = vi[0].mask2;
     final stride = vi[2].mask12;
@@ -937,7 +939,10 @@ class N64Bus {
       _fields.reset();
       return ImageBuffer(320, 240, hostWords(320 * 240));
     }
-    final output = hostWords(width * height);
+    final output = interlaced
+        ? _fields.beginField(
+            width, height, ((hEnd - hStart) ~/ 2).clamp(1, 4096), height)
+        : hostWords(width * height);
     final origin = vi[1].mask24;
     final size = mode == 2 ? 2 : 4;
     // ByteData reads are faster than byte reads, above all on the RDRAM of
@@ -961,6 +966,8 @@ class N64Bus {
       } else if ((end - 1) * size > room) {
         end = room ~/ size + 1;
       }
+      // a field plane is reused, so the pixels that are not read are cleared
+      if (interlaced && end < width) output.fillRange(out + end, out + width, 0);
       if (size == 2) {
         for (var x = 0, source = row; x < end; x++, source += 2) {
           final color = data.getUint16(source);
@@ -980,9 +987,7 @@ class N64Bus {
       _fields.reset();
       return ImageBuffer(width, height, output);
     }
-    final displayWidth = ((hEnd - hStart) ~/ 2).clamp(1, 4096);
-    return _fields.writeField(ImageBuffer(width, height, output,
-        displayWidth_: displayWidth, displayHeight: height), _viField,
-        completed: completed);
+    _fields.commitField(_viField, completed: completed);
+    return null;
   }
 }

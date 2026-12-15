@@ -444,4 +444,170 @@ void main() {
       });
     }
   });
+
+  group('the planes of the fields', () {
+    // converts a field of the value [v] straight into the plane and commits
+    void put(FieldOutput f, int parity, int v, {bool completed = true}) {
+      final plane = f.beginField(_w, _rows, 8, _rows);
+      plane.fillRange(0, plane.length, _gray(v));
+      f.commitField(parity, completed: completed);
+    }
+
+    test('an abandoned field changes nothing', () {
+      // E0 O1 E2 O3 with O1 = O3, then E4 starts and never completes
+      FieldOutput run(bool interrupted) {
+        final f = FieldOutput()..mode = Deinterlace.adaptive;
+        put(f, 0, 10);
+        put(f, 1, 20);
+        put(f, 0, 30);
+        put(f, 1, 20);
+        if (interrupted) {
+          f.beginField(_w, _rows, 8, _rows).fillRange(0, _w * _rows, _gray(99));
+        }
+        return f;
+      }
+      final control = run(false), f = run(true);
+      expect(f.picture!.buffer, control.picture!.buffer);
+      expect(f.image!.buffer, control.image!.buffer);
+      // the next completed field compares with the planes that were kept
+      put(f, 0, 30);
+      put(control, 0, 30);
+      expect(f.picture!.buffer, control.picture!.buffer);
+      expect(_column(f.picture!)[1], _gray(20));
+    });
+
+    test('the raw picture is not changed by the filter and is read lazily', () {
+      final f = FieldOutput()..mode = Deinterlace.bob;
+      put(f, 0, 100);
+      put(f, 1, 200);
+      final image = f.image!;
+      final raw = Uint32List.fromList(image.buffer);
+      f.picture;
+      expect(f.image!.buffer, raw);
+      expect(identical(f.image, image), isTrue);
+      put(f, 0, 50);
+      expect(_column(f.image!)[0], _gray(50));
+      expect(_column(f.image!)[1], _gray(200));
+    });
+
+    test('a field that did not complete is raw only', () {
+      final f = FieldOutput()..mode = Deinterlace.bob;
+      put(f, 0, 100);
+      put(f, 1, 200, completed: false);
+      expect(_column(f.image!)[1], _gray(200));
+      expect(_column(f.picture!)[1], _gray(100));
+    });
+
+    test('the state is the woven rows in the legacy layout', () {
+      final f = FieldOutput();
+      put(f, 0, 1);
+      put(f, 1, 2);
+      // the layout of the states of the earlier versions, written by hand: the
+      // size, then the bytes of the full-height picture
+      final woven = Uint32List(_w * _rows * 2);
+      for (var y = 0; y < _rows * 2; y++) {
+        woven.fillRange(y * _w, (y + 1) * _w, _gray(y.isEven ? 1 : 2));
+      }
+      final legacy = StateWriter('t', 1, 0)
+        ..ints([_w, _rows * 2, 8, _rows])
+        ..bytes(woven.buffer.asUint8List());
+      final old = legacy.take();
+      expect(_state(f), old);
+      final loaded = FieldOutput()..loadState(StateReader(old, 't', 1, 0));
+      expect(loaded.image!.buffer, woven);
+      expect(_state(loaded), old);
+      final empty = StateWriter('t', 1, 0)..ints(const []);
+      expect(_state(FieldOutput()), empty.take());
+    });
+  });
+
+  group('a change of the shape', () {
+    // commits a field of [w] x [rows] pixels, the pixel x of which is [v] or
+    // [v](x) when it is a function
+    void shape(FieldOutput f, int parity, int w, int rows, int Function(int) v,
+        {int dw = 8, int? dh}) {
+      final plane = f.beginField(w, rows, dw, dh ?? rows);
+      for (var k = 0; k < rows; k++) {
+        for (var x = 0; x < w; x++) {
+          plane[k * w + x] = _gray(v(x));
+        }
+      }
+      f.commitField(parity);
+    }
+
+    // three fields of one shape with a moving pixel, each one read
+    List<List<int>> warm(FieldOutput f, int w, int rows) {
+      final seen = <List<int>>[];
+      for (var i = 0; i < 3; i++) {
+        shape(f, i & 1, w, rows, (x) => x == i ? 200 : 40);
+        seen.add(List.of(f.picture!.buffer));
+      }
+      return seen;
+    }
+
+    test('with the same number of mask words does not read the old masks', () {
+      for (final (w1, r1, w2, r2) in [(8, 4, 4, 8), (5, 4, 3, 8), (6, 2, 12, 1)]) {
+        final f = FieldOutput()..mode = Deinterlace.adaptive;
+        warm(f, w1, r1);
+        final second = warm(f, w2, r2);
+        final fresh = warm(FieldOutput()..mode = Deinterlace.adaptive, w2, r2);
+        expect(second, fresh, reason: '${w1}x$r1 then ${w2}x$r2');
+      }
+    });
+
+    test('does not keep a motion bit at the edge of a narrower row', () {
+      FieldOutput run(bool first) {
+        final f = FieldOutput()..mode = Deinterlace.adaptive;
+        if (first) {
+          shape(f, 0, 4, 1, (x) => 16);
+          shape(f, 1, 4, 1, (x) => 80);
+          shape(f, 0, 4, 1, (x) => x == 3 ? 100 : 16);
+          f.picture;
+        }
+        shape(f, 0, 3, 1, (x) => 16);
+        shape(f, 1, 3, 1, (x) => 80);
+        shape(f, 0, 3, 1, (x) => x == 0 ? 100 : 16);
+        return f;
+      }
+      final a = run(true).picture!.buffer, b = run(false).picture!.buffer;
+      expect(a, b);
+      expect(b[3 + 2], _gray(80));
+    });
+
+    test('of a state load does not reuse the picture of another size', () {
+      for (final mode in [Deinterlace.bob, Deinterlace.adaptive]) {
+        for (final (w1, r1, w2, r2) in [(4, 1, 8, 2), (8, 2, 4, 1)]) {
+          final small = FieldOutput()..mode = mode;
+          shape(small, 0, w2, r2, (x) => 30);
+          shape(small, 1, w2, r2, (x) => 90);
+          final saved = _state(small);
+          final f = FieldOutput()..mode = mode;
+          warm(f, w1, r1);
+          f.loadState(StateReader(saved, 't', 1, 0));
+          shape(f, 0, w2, r2, (x) => 30);
+          shape(f, 1, w2, r2, (x) => 90);
+          shape(f, 0, w2, r2, (x) => 30);
+          final fresh = FieldOutput()..mode = mode;
+          shape(fresh, 0, w2, r2, (x) => 30);
+          shape(fresh, 1, w2, r2, (x) => 90);
+          shape(fresh, 0, w2, r2, (x) => 30);
+          final got = f.picture!;
+          expect([got.width, got.height], [w2, r2 * 2]);
+          expect(got.buffer, fresh.picture!.buffer);
+        }
+      }
+    });
+
+    test('of the display size only gives a picture of that size', () {
+      for (final mode in [Deinterlace.bob, Deinterlace.adaptive]) {
+        final f = FieldOutput()..mode = mode;
+        shape(f, 0, 4, 2, (x) => 10);
+        shape(f, 1, 4, 2, (x) => 20);
+        expect(f.picture!.displayWidth, 8);
+        shape(f, 0, 4, 2, (x) => 10, dw: 6, dh: 3);
+        final p = f.picture!;
+        expect([p.displayWidth, p.displayHeight], [6, 3]);
+      }
+    });
+  });
 }

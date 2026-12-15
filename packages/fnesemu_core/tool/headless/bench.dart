@@ -41,6 +41,11 @@ bench <core> <media...> [options]: times the frames after a warmup
                      the mean percentage of pixels that change from frame to
                      frame, and the percentage that differ between its first
                      and last frame (a static picture times little work)
+  --image-every N    read imageBuffer() on the 1st, (N+1)th, ... measured frame
+                     only, 0 for none (default 1, the gui reads it on every
+                     frame). --checksum, --hashes and --out read it on the
+                     frames they need whatever N is; "imageReads" in the
+                     result counts the reads of the measured frames
   --hashes FILE      write the image hash of every frame to FILE
   -o, --out DIR      write frame_NNNNN.png every --every frames, audio.wav and
                      state.txt
@@ -67,6 +72,7 @@ Future<void> bench(List<String> args) async {
     "--hashes",
     "--out",
     "--every",
+    "--image-every",
   }, flags: {
     ...mediaFlags,
     "--checksum",
@@ -86,10 +92,12 @@ Future<void> bench(List<String> args) async {
   final measure = o.integer("--measure", 600);
   final repetitions = o.integer("--repetitions", 1);
   final every = o.integer("--every", 300);
+  final imageEvery = o.integer("--image-every", 1);
   final outDir = o["--out"];
   final checksum = o.flag("--checksum");
   final motion = o.flag("--motion") ? Motion() : null;
   final hashes = o["--hashes"] == null ? null : StringBuffer();
+  if (imageEvery < 0) throw UsageError("--image-every takes 0 or more");
   if (measure <= 0 || repetitions <= 0 || warmup < 0) {
     throw UsageError("--measure and --repetitions take positive numbers");
   }
@@ -135,7 +143,7 @@ Future<void> bench(List<String> args) async {
     throw UsageError('--profile-exits requires native JIT');
   }
   if (outDir != null) Directory(outDir).createSync(recursive: true);
-  var imageHash = fnvBasis, audioHash = fnvBasis;
+  var imageHash = fnvBasis, audioHash = fnvBasis, imageReads = 0;
   if (checksum) {
     core.onAudio((buf) {
       if (outDir != null) s.record(buf);
@@ -226,9 +234,11 @@ Future<void> bench(List<String> args) async {
       // Warmup frames convert the image only when it is hashed or saved;
       // the conversion does not change the emulated state.
       final save = outDir != null && (s.frame + 1) % every == 0;
-      final image = timed || checksum || hashes != null || save
+      final shown = imageEvery > 0 && (s.frame - warmup) % imageEvery == 0;
+      final image = timed && shown || checksum || hashes != null || save
           ? (metrics == null ? core.imageBuffer() : metrics.run(core.imageBuffer))
           : null;
+      if (timed && image != null) imageReads++;
       timer.stop();
       metrics?.frame(timer.elapsedMicroseconds - start);
       if (!running) throw StateError("stopped at frame ${s.frame}");
@@ -295,6 +305,7 @@ Future<void> bench(List<String> args) async {
           "frames": measure,
           if (metrics != null) "gpuMetrics": metrics.report(core.computeStartupMetrics),
           "us": us,
+          "imageReads": imageReads,
           "msPerFrame": us / measure / 1000,
           "fps": us > 0 ? measure * 1000000 / us : null,
           "cpuUs": cpuUs,
@@ -305,6 +316,7 @@ Future<void> bench(List<String> args) async {
           if (checksum) "audioHash": audioHash.toRadixString(16),
           if (motion != null) ...motion.report(),
         }));
+        imageReads = 0;
       }
     }
   } finally {

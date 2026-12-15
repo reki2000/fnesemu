@@ -16,17 +16,26 @@ enum Deinterlace {
   adaptive,
 }
 
-/// Writes alternating rows without changing the physical display size.
+/// The fields of an interlaced picture, kept as one plane of rows per parity.
 ///
-/// [image] is the raw weave: the rows of the last field of each parity. It is
-/// what the state holds. With a [mode] other than [Deinterlace.weave], each
-/// completed field also makes [picture], the weave with the rows of the other
-/// field replaced by the bob or the adaptive filter. The filter keeps a copy
-/// of the last field of each parity, never the rows that it made, and none of
-/// it is saved.
+/// A producer converts a field straight into the plane that [beginField]
+/// gives, and [commitField] takes it as the latest field of its parity, so
+/// that no field is copied or allocated on the way. A field that is not
+/// committed, because it was abandoned or never completed, changes nothing.
+///
+/// Both pictures are made when they are read, and only then:
+/// - [image] is the raw weave, the rows of the latest field of each parity in
+///   a full-height buffer. It is what the state holds. A read refreshes only
+///   the parities that changed since the last one.
+/// - [picture] is the raw weave in [Deinterlace.weave] mode, and otherwise the
+///   weave with the rows of the other field replaced by the bob or the
+///   adaptive filter. It is made from the latest planes once per completed
+///   field that a read asks for, and never changes [image].
+///
+/// The filter needs the field before the latest of each parity. Only the
+/// adaptive mode keeps it, as a plane that the commit rotates, and none of it
+/// is saved.
 class FieldOutput {
-  ImageBuffer? image;
-
   Deinterlace _mode = Deinterlace.weave;
 
   Deinterlace get mode => _mode;
@@ -39,74 +48,207 @@ class FieldOutput {
     _clearFilter();
   }
 
-  /// The raw picture, and the filtered one when [mode] asks for it and a field
-  /// has completed since the filter was cleared.
-  ImageBuffer? get picture {
-    final raw = image, shown = _display;
-    if (_mode == Deinterlace.weave ||
-        !_shown ||
-        raw == null ||
-        shown == null ||
-        shown.width != raw.width ||
-        shown.height != raw.height) {
-      return raw;
-    }
-    return shown;
-  }
+  // the planes, of [_rows] rows of [_width] pixels
+  final _even = _Parity(), _odd = _Parity();
+  Uint32List _stage = _none;
+  int _stageWidth = 0, _stageRows = 0, _stageDisplayWidth = 0;
+  int _stageDisplayHeight = 0;
+  bool _hasPlanes = false;
+  int _width = 0, _rows = 0, _displayWidth = 0, _displayHeight = 0;
 
+  // the raw weave and which parities of it are out of date
+  ImageBuffer? _weave;
+  bool _weaveEvenOld = true, _weaveOddOld = true;
+
+  // the filtered picture, made for the completed field [_composed]
   ImageBuffer? _display;
   bool _shown = false;
-  // The state of the filter for the fields of one parity.
-  final _even = _Parity(), _odd = _Parity();
-  final _has = [false, false];
-  // whether the change of the last field of the parity is known
-  final _diffValid = [false, false];
-  int _lastParity = -1;
+  int _serial = 0, _composed = -1, _lastParity = -1;
+  int _version = 0;
+
+  // the scratch of the filter
   Uint32List _zeroWords = Uint32List(0);
   Uint8List _zeroRows = Uint8List(0);
-  // the pixels of a row that moved, with a word of zeros on each side
   Uint32List _columnWords = Uint32List(0);
-  final _none = Int64List(0);
+
+  /// whether a field has been committed or loaded since the last reset
+  bool get hasImage => _hasPlanes;
+
+  /// The raw weave, or null before a field. The buffer is the same object
+  /// until the shape of the fields changes.
+  ImageBuffer? get image {
+    if (!_hasPlanes) return null;
+    var weave = _weave;
+    final width = _width, rows = _rows;
+    if (weave == null) {
+      // both parities are copied below, so every pixel gets its value
+      weave = _weave = ImageBuffer(width, rows * 2,
+          Uint32List(width * rows * 2),
+          displayWidth_: _displayWidth, displayHeight: _displayHeight);
+      _weaveEvenOld = _weaveOddOld = true;
+    }
+    final pixels = weave.buffer;
+    if (_weaveEvenOld) {
+      _interleave(pixels, _even.raw, 0, width, rows);
+      _weaveEvenOld = false;
+    }
+    if (_weaveOddOld) {
+      _interleave(pixels, _odd.raw, 1, width, rows);
+      _weaveOddOld = false;
+    }
+    return weave;
+  }
+
+  static const black = 0xff000000;
+
+  static void _interleave(
+      Uint32List to, Uint32List plane, int parity, int width, int rows) {
+    for (var k = 0; k < rows; k++) {
+      final target = (k * 2 + parity) * width;
+      to.setRange(target, target + width, plane, k * width);
+    }
+  }
+
+  /// The raw weave, and the filtered picture when [mode] asks for it and a
+  /// field has completed since the filter was cleared. The filter runs here,
+  /// once for each completed field.
+  ImageBuffer? get picture {
+    if (_mode == Deinterlace.weave || !_shown || !_hasPlanes) return image;
+    if (_composed != _serial) _compose();
+    return _display;
+  }
 
   void reset() {
-    image = null;
+    _hasPlanes = false;
+    _weave = null;
+    _display = null;
+    _stage = _none;
+    _stageWidth = _stageRows = 0;
+    _even.drop();
+    _odd.drop();
     _clearFilter();
   }
 
   void _clearFilter() {
     _shown = false;
-    _has[0] = _has[1] = _diffValid[0] = _diffValid[1] = false;
+    _composed = -1;
     _lastParity = -1;
+    _even.hasLatest = _odd.hasLatest = false;
+    _even.prevValid = _odd.prevValid = false;
   }
 
-  /// Puts [field] into the rows of [parity] of the raw picture and returns
-  /// it. A [completed] field is one that the scanout has finished; it also
-  /// updates the filtered picture. A field made only to answer a read, or a
-  /// stale one, passes false and leaves the filter as it is.
-  ImageBuffer writeField(ImageBuffer field, int parity,
-      {bool completed = true}) {
+  /// The plane to convert the next field into: [rows] rows of [width] pixels.
+  /// The producer fills all of it and then calls [commitField]; the same
+  /// plane comes back until then, and nothing else reads or changes it.
+  /// [displayWidth] and [displayHeight] are the size of the picture on the
+  /// screen, which the weave keeps whatever its height.
+  Uint32List beginField(
+      int width, int rows, int displayWidth, int displayHeight) {
+    assert(width > 0 && rows > 0);
+    if (_stage.length != width * rows ||
+        _stageWidth != width ||
+        _stageRows != rows) {
+      _stage = Uint32List(width * rows);
+      _stageWidth = width;
+      _stageRows = rows;
+    }
+    _stageDisplayWidth = displayWidth;
+    _stageDisplayHeight = displayHeight;
+    return _stage;
+  }
+
+  /// Takes the plane of [beginField] as the latest field of [parity]. A
+  /// [completed] field is one that the scanout has finished; it also becomes
+  /// part of the history of the filter. A field made only to answer a read,
+  /// or a stale one, passes false and leaves the history as it is.
+  void commitField(int parity, {bool completed = true}) {
     assert(parity == 0 || parity == 1);
-    var current = image;
-    final width = field.width, height = field.height * 2;
-    final displayHeight = field.displayHeight ?? field.height;
-    if (current == null ||
-        current.width != width ||
-        current.height != height ||
-        current.displayWidth != field.displayWidth ||
-        current.displayHeight != displayHeight) {
-      current = image = ImageBuffer(width, height,
-          Uint32List(width * height)..fillRange(0, width * height, 0xff000000),
-          displayWidth_: field.displayWidth, displayHeight: displayHeight);
+    final width = _stageWidth, rows = _stageRows;
+    assert(_stage.length == width * rows && width > 0);
+    final mine = parity == 0 ? _even : _odd;
+    final other = parity == 0 ? _odd : _even;
+    if (!_hasPlanes ||
+        width != _width ||
+        rows != _rows ||
+        _stageDisplayWidth != _displayWidth ||
+        _stageDisplayHeight != _displayHeight) {
+      // a new shape: the other parity is black until its field comes
+      _width = width;
+      _rows = rows;
+      _displayWidth = _stageDisplayWidth;
+      _displayHeight = _stageDisplayHeight;
+      _hasPlanes = true;
+      _weave = null;
+      _display = null;
+      _clearFilter();
+      mine.cur = mine.raw = _stage;
+      mine.prev = _none;
+      other.cur = other.raw =
+          Uint32List(width * rows)..fillRange(0, width * rows, black);
+      other.prev = _none;
+      _stage = _none;
+      _stageWidth = _stageRows = 0;
+      _weaveEvenOld = _weaveOddOld = true;
+      mine.version = ++_version;
+      other.version = ++_version;
+      if (completed) _complete(mine, parity);
+      return;
     }
-    final pixels = current.buffer;
-    for (var y = 0; y < field.height; y++) {
-      final target = (y * 2 + parity) * width;
-      pixels.setRange(target, target + width, field.buffer, y * width);
+    if (!completed) {
+      // the picture of the field before is made before its rows change
+      if (_mode != Deinterlace.weave && _shown && _composed != _serial) {
+        _compose();
+      }
+      // only the raw rows change; the filter keeps the completed field
+      final old = mine.raw;
+      mine.raw = _stage;
+      _stage = identical(old, mine.cur) ? _none : old;
+      if (parity == 0) {
+        _weaveEvenOld = true;
+      } else {
+        _weaveOddOld = true;
+      }
+      return;
     }
-    if (completed && _mode != Deinterlace.weave) {
-      _present(current, field, parity);
+    if (parity == _lastParity) {
+      // a field of the same parity twice in a row is a gap in the delivery
+      _even.hasLatest = _odd.hasLatest = false;
+      _even.prevValid = _odd.prevValid = false;
     }
-    return current;
+    final oldCur = mine.cur;
+    mine.cur = mine.raw = _stage;
+    if (_mode == Deinterlace.adaptive) {
+      _stage = mine.prev;
+      mine.prev = oldCur;
+    } else {
+      _stage = oldCur;
+    }
+    _complete(mine, parity);
+    mine.version = ++_version;
+    if (parity == 0) {
+      _weaveEvenOld = true;
+    } else {
+      _weaveOddOld = true;
+    }
+  }
+
+  // a completed field is in [mine]; the field before it, when the filter has
+  // it, is the plane that [commitField] rotated
+  void _complete(_Parity mine, int parity) {
+    mine.prevValid = mine.hasLatest && _mode == Deinterlace.adaptive;
+    mine.hasLatest = true;
+    _serial++;
+    _lastParity = parity;
+    _shown = true;
+  }
+
+  /// Commits a packed [field] of the rows of [parity]: a convenience over
+  /// [beginField] for a producer that has the rows in a buffer already.
+  void writeField(ImageBuffer field, int parity, {bool completed = true}) {
+    final stage = beginField(field.width, field.height, field.displayWidth,
+        field.displayHeight ?? field.height);
+    stage.setRange(0, stage.length, field.buffer);
+    commitField(parity, completed: completed);
   }
 
   // A pixel moves when its luma changes by more than this against the field
@@ -145,39 +287,53 @@ class FieldOutput {
   static int _luma(int c) =>
       ((c >> 16) & 255) + ((c >> 7) & 0x1fe) + (c & 255) >> 2;
 
-  void _present(ImageBuffer raw, ImageBuffer field, int parity) {
-    final width = raw.width, rows = field.height, size = width * rows;
-    final stride = (width + 3) & ~3, groups = stride >> 2;
-    var shown = _display;
-    if (shown == null ||
-        shown.width != raw.width ||
-        shown.height != raw.height ||
-        shown.displayWidth != raw.displayWidth ||
-        shown.displayHeight != raw.displayHeight) {
-      shown = _display = ImageBuffer(raw.width, raw.height,
-          Uint32List(raw.width * raw.height),
-          displayWidth_: raw.displayWidth, displayHeight: raw.displayHeight);
-      _has[0] = _has[1] = _diffValid[0] = _diffValid[1] = false;
-      _lastParity = -1;
-    }
-    final adaptiveMode = _mode == Deinterlace.adaptive;
-    // two pixels at a time when the rows are an even number of pixels wide
-    final pairs = width.isEven;
+  /// the luma of two pixels, in a 32-bit lane each
+  static int _luma2(int v) {
+    var t = v & _lanes00ff;
+    t = (t + (t >> 16)) & _lanes01ff;
+    return ((t + ((v >> 7) & _lanes01fe)) >> 2) & _lanes00ffLow;
+  }
+
+  /// bit 0 of each lane of two pixels is set where the luma [l] differs from
+  /// [old] by more than the threshold
+  static int _change(int l, int old) {
+    final z = l + _lanes0100 - old;
+    return (((z + _above) | (_below - z)) >> 15) & _laneBits;
+  }
+
+  /// the bits of the two lanes of [r] as the bytes of 16 bits
+  static int _bytes(int r) => (r | (r >> 24)) & 0x0101;
+
+  // Makes [_display] from the latest planes: the rows of the field that
+  // completed last, and between them the bob of their neighbours, or the row
+  // of the other field where the adaptive filter finds the picture still.
+  void _compose() {
+    final width = _width, rows = _rows, size = width * rows;
+    final parity = _lastParity;
     final mine = parity == 0 ? _even : _odd;
     final theirs = parity == 0 ? _odd : _even;
-    if (adaptiveMode &&
-        (mine.rowMoved.length != rows ||
-            mine.bits.length != rows * groups ||
-            (pairs
-                ? mine.luma64.length != size >> 1
-                : mine.luma.length != size))) {
-      mine.allocate(rows, groups, size, pairs);
-      _has[parity] = false;
-      _diffValid[parity] = false;
+    var shown = _display;
+    if (shown == null ||
+        shown.width != width ||
+        shown.height != rows * 2 ||
+        shown.displayWidth != _displayWidth ||
+        shown.displayHeight != _displayHeight) {
+      shown = _display = ImageBuffer(width, rows * 2, Uint32List(size * 2),
+          displayWidth_: _displayWidth, displayHeight: _displayHeight);
     }
-    // the shared scratch follows the shape of each field on its own: two
-    // shapes can have the same number of words in different rows
-    if (adaptiveMode) {
+    final out = shown.buffer, fresh = mine.cur, weave = theirs.raw;
+    final padded = (width + 3) & ~3, groups = padded >> 2;
+    // two pixels at a time when the rows are an even number of pixels wide
+    final pairs = width.isEven;
+    final adaptive = _mode == Deinterlace.adaptive && mine.prevValid;
+    final useOther = adaptive && theirs.prevValid;
+    if (adaptive) {
+      mine.makeBits(width, rows, groups);
+      mine.computeBits(width, rows, pairs);
+      if (useOther) {
+        theirs.makeBits(width, rows, groups);
+        theirs.computeBits(width, rows, pairs);
+      }
       if (_zeroWords.length != rows * groups) {
         _zeroWords = Uint32List(rows * groups);
       }
@@ -186,77 +342,18 @@ class FieldOutput {
         _columnWords = Uint32List(groups + 2);
       }
     }
-    // a field of the same parity twice in a row is a gap in the delivery
-    if (parity == _lastParity) {
-      _has[0] = _has[1] = _diffValid[0] = _diffValid[1] = false;
-    }
-    final out = shown.buffer, weave = raw.buffer;
-    var fresh = field.buffer;
-    // the rows of a pair are read as 64-bit words
-    if (pairs && fresh.offsetInBytes & 7 != 0) {
-      fresh = Uint32List.fromList(fresh);
-    }
-    final other = 1 - parity;
-    final adaptive = adaptiveMode && _has[parity];
-    final fresh64 = pairs
-        ? fresh.buffer.asInt64List(fresh.offsetInBytes, size >> 1)
-        : _none;
-    final weave64 =
-        pairs ? weave.buffer.asInt64List(weave.offsetInBytes, size) : _none;
-    final out64 =
-        pairs ? out.buffer.asInt64List(out.offsetInBytes, size) : _none;
-    final moved = mine.rowMoved, bits = mine.bits;
-    if (adaptive) {
-      // 1 where the luma of a pixel of this field changed by more than the
-      // threshold, a byte per pixel and four bytes in a word
-      if (pairs) {
-        final history = mine.luma64;
-        for (var k = 0; k < rows; k++) {
-          var any = 0;
-          var j = (k * width) >> 1, o = k * groups;
-          for (var g = width >> 2; g > 0; g--, j += 2, o++) {
-            final l0 = _luma2(fresh64[j]), l1 = _luma2(fresh64[j + 1]);
-            final r0 = _change(l0, history[j]);
-            final r1 = _change(l1, history[j + 1]);
-            history[j] = l0;
-            history[j + 1] = l1;
-            bits[o] = _bytes(r0) | (_bytes(r1) << 16);
-            any |= r0 | r1;
-          }
-          if (width & 2 != 0) {
-            final l0 = _luma2(fresh64[j]);
-            final r0 = _change(l0, history[j]);
-            history[j] = l0;
-            bits[o] = _bytes(r0);
-            any |= r0;
-          }
-          moved[k] = any == 0 ? 0 : 1;
-        }
-      } else {
-        final before = mine.luma, bytes = bits.buffer.asUint8List();
-        for (var k = 0; k < rows; k++) {
-          var any = 0;
-          final row = k * width, bitRow = k * stride;
-          for (var x = 0; x < width; x++) {
-            final l = _luma(fresh[row + x]);
-            final d = l - before[row + x];
-            before[row + x] = l;
-            final bit = ((_threshold - (d < 0 ? -d : d)) >> 63) & 1;
-            bytes[bitRow + x] = bit;
-            any |= bit;
-          }
-          moved[k] = any;
-        }
-      }
-    }
-    // the change of the rows of the other field, from when they arrived
-    final useOther = adaptive && _diffValid[other];
+    final fresh64 = pairs ? fresh.buffer.asInt64List() : _none64;
+    final weave64 = pairs ? weave.buffer.asInt64List() : _none64;
+    final out64 = pairs ? out.buffer.asInt64List() : _none64;
+    final bits = mine.bits, moved = mine.rowMoved;
     final otherWords = useOther ? theirs.bits : _zeroWords;
     final otherRows = useOther ? theirs.rowMoved : _zeroRows;
     final column = _columnWords;
+    final parityRow = parity * width;
     for (var k = 0; k < rows; k++) {
+      final own = k * width;
       final freshRow = (k * 2 + parity) * width;
-      out.setRange(freshRow, freshRow + width, fresh, k * width);
+      out.setRange(freshRow, freshRow + width, fresh, own);
       // the row of the other field between two rows of this one
       final missing = (k * 2 + 1 - parity) * width;
       var above = parity == 0 ? k : k - 1, below = parity == 0 ? k + 1 : k;
@@ -279,7 +376,7 @@ class FieldOutput {
         continue;
       }
       if ((moved[above] | moved[below] | otherRows[k]) == 0) {
-        out.setRange(missing, missing + width, weave, missing);
+        out.setRange(missing, missing + width, weave, own);
         continue;
       }
       // A pixel moves when a pixel of the rows around it or of the row
@@ -290,7 +387,7 @@ class FieldOutput {
         column[g + 1] = bits[ga + g] | bits[gb + g] | otherWords[go + g];
       }
       column[0] = column[groups + 1] = 0;
-      final jm = missing >> 1, ja = a >> 1, jb = b >> 1;
+      final jm = missing >> 1, ja = a >> 1, jb = b >> 1, jw = own >> 1;
       for (var g = 0, x = 0; g < groups; g++, x += 4) {
         final c = column[g + 1];
         final d = c |
@@ -301,83 +398,57 @@ class FieldOutput {
         final at = missing + x;
         if (pairs) {
           final j = jm + (x >> 1), q = ja + (x >> 1), r = jb + (x >> 1);
+          final h = jw + (x >> 1);
           if (d == 0) {
-            out64[j] = weave64[j];
-            if (x + 4 <= width) out64[j + 1] = weave64[j + 1];
+            out64[j] = weave64[h];
+            if (x + 4 <= width) out64[j + 1] = weave64[h + 1];
           } else {
-            out64[j] = _pickPair(weave64[j], fresh64[q], fresh64[r], d);
+            out64[j] = _pickPair(weave64[h], fresh64[q], fresh64[r], d);
             if (x + 4 <= width) {
               out64[j + 1] = _pickPair(
-                  weave64[j + 1], fresh64[q + 1], fresh64[r + 1], d >> 16);
+                  weave64[h + 1], fresh64[q + 1], fresh64[r + 1], d >> 16);
             }
           }
         } else if (x + 4 > width) {
           for (var i = 0, s = d; x + i < width; i++, s >>= 8) {
             out[at + i] =
-                _pick(weave[at + i], fresh[a + x + i], fresh[b + x + i], s);
+                _pick(weave[own + x + i], fresh[a + x + i], fresh[b + x + i], s);
           }
         } else if (d == 0) {
-          out[at] = weave[at];
-          out[at + 1] = weave[at + 1];
-          out[at + 2] = weave[at + 2];
-          out[at + 3] = weave[at + 3];
+          out[at] = weave[own + x];
+          out[at + 1] = weave[own + x + 1];
+          out[at + 2] = weave[own + x + 2];
+          out[at + 3] = weave[own + x + 3];
         } else {
           var s = d;
           for (var i = 0; i < 4; i++, s >>= 8) {
             out[at + i] =
-                _pick(weave[at + i], fresh[a + x + i], fresh[b + x + i], s);
+                _pick(weave[own + x + i], fresh[a + x + i], fresh[b + x + i], s);
           }
         }
       }
     }
-    if (adaptiveMode) {
-      if (!adaptive) {
-        // the first field of this parity: only its luma
-        if (pairs) {
-          final history = mine.luma64;
-          for (var j = 0; j < size >> 1; j++) {
-            history[j] = _luma2(fresh64[j]);
-          }
-        } else {
-          final l = mine.luma;
-          for (var x = 0; x < size; x++) {
-            l[x] = _luma(fresh[x]);
-          }
-        }
-      }
-      _has[parity] = true;
-      _diffValid[parity] = adaptive;
-    }
-    _lastParity = parity;
-    _shown = true;
+    assert(parityRow >= 0);
+    _composed = _serial;
   }
-
-  /// the luma of two pixels, in a 32-bit lane each
-  static int _luma2(int v) {
-    var t = v & _lanes00ff;
-    t = (t + (t >> 16)) & _lanes01ff;
-    return ((t + ((v >> 7) & _lanes01fe)) >> 2) & _lanes00ffLow;
-  }
-
-  /// bit 0 of each lane of two pixels is set where the luma [l] differs from
-  /// [old] by more than the threshold
-  static int _change(int l, int old) {
-    final z = l + _lanes0100 - old;
-    return (((z + _above) | (_below - z)) >> 15) & _laneBits;
-  }
-
-  /// the bits of the two lanes of [r] as the bytes of 16 bits
-  static int _bytes(int r) => (r | (r >> 24)) & 0x0101;
 
   void saveState(StateWriter w) {
-    final current = image;
-    if (current == null) {
+    if (!_hasPlanes) {
       w.ints(const []);
       return;
     }
-    w.ints([current.width, current.height, current.displayWidth,
-      current.displayHeight ?? current.height]);
-    w.bytes(current.bytes);
+    final width = _width, rows = _rows, rowBytes = width * 4;
+    w.ints([width, rows * 2, _displayWidth, _displayHeight]);
+    // the weave of the raw rows, in the order of its bytes, in one array
+    final slot = w.bytesSlot(rowBytes * rows * 2);
+    for (var parity = 0; parity < 2; parity++) {
+      final plane = (parity == 0 ? _even : _odd).raw;
+      final bytes = plane.buffer.asUint8List(plane.offsetInBytes, rowBytes * rows);
+      for (var k = 0; k < rows; k++) {
+        final target = (k * 2 + parity) * rowBytes;
+        slot.setRange(target, target + rowBytes, bytes, k * rowBytes);
+      }
+    }
   }
 
   void loadState(StateReader s) {
@@ -386,32 +457,128 @@ class FieldOutput {
       reset();
       return;
     }
-    if (size.length != 4 || size.any((n) => n <= 0 || n > 4096)) {
+    if (size.length != 4 ||
+        size.any((n) => n <= 0 || n > 4096) ||
+        size[1].isOdd) {
       throw const StateMismatch('field output dimensions');
     }
-    final pixels = Uint32List(size[0] * size[1]);
-    s.bytesInto(pixels.buffer.asUint8List());
-    image = ImageBuffer(size[0], size[1], pixels,
-        displayWidth_: size[2], displayHeight: size[3]);
-    _clearFilter();
+    final width = size[0], rows = size[1] ~/ 2, rowBytes = width * 4;
+    final bytes = s.bytes();
+    if (bytes.length != rowBytes * rows * 2) {
+      throw StateMismatch(
+          'array of ${bytes.length} bytes, expected ${rowBytes * rows * 2}');
+    }
+    reset();
+    for (var parity = 0; parity < 2; parity++) {
+      final plane = Uint32List(width * rows);
+      final into = plane.buffer.asUint8List();
+      for (var k = 0; k < rows; k++) {
+        final from = (k * 2 + parity) * rowBytes;
+        into.setRange(k * rowBytes, (k + 1) * rowBytes, bytes, from);
+      }
+      (parity == 0 ? _even : _odd).cur =
+          (parity == 0 ? _even : _odd).raw = plane;
+    }
+    _width = width;
+    _rows = rows;
+    _displayWidth = size[2];
+    _displayHeight = size[3];
+    _hasPlanes = true;
+    _weaveEvenOld = _weaveOddOld = true;
+    _even.version = ++_version;
+    _odd.version = ++_version;
   }
 }
 
-/// The last field of one parity as the filter keeps it: its luma, a 32-bit
-/// lane per pixel (two lanes in a 64-bit word for rows of an even width), and
-/// the change of each pixel against the field before as one byte per pixel,
-/// rows padded to a multiple of 4 bytes, four bytes in a word. The lists are
-/// only ever made here, so that the compiler knows their classes.
+final _none = Uint32List(0);
+final _none64 = Int64List(0);
+
+/// The planes of one parity: the latest field, and the one before it in the
+/// adaptive mode, with the change of each pixel against it, as one byte per
+/// pixel, rows padded to a multiple of 4 bytes, four bytes in a word. The
+/// lists are only ever made here, so that the compiler knows their classes.
 class _Parity {
-  Uint32List luma = Uint32List(0);
-  Int64List luma64 = Int64List(0);
-  Uint32List bits = Uint32List(0);
+  /// the latest field that completed, and the one before it; [raw] is the
+  /// latest field of any kind, the same list unless a field that did not
+  /// complete was written since
+  Uint32List cur = _none, prev = _none, raw = _none;
+  Uint32List bits = _none;
   Uint8List rowMoved = Uint8List(0);
 
-  void allocate(int rows, int groups, int size, bool pairs) {
-    luma = pairs ? Uint32List(0) : Uint32List(size);
-    luma64 = pairs ? Int64List(size >> 1) : Int64List(0);
-    bits = Uint32List(rows * groups);
-    rowMoved = Uint8List(rows);
+  /// the latest field is a completed one of the history of the filter
+  bool hasLatest = false;
+
+  /// the field before the latest one is in [prev]
+  bool prevValid = false;
+
+  /// the count of the changes of [cur], and of [cur] when [bits] was made
+  int version = 0, bitsVersion = -1;
+
+  void drop() {
+    cur = prev = raw = bits = _none;
+    rowMoved = Uint8List(0);
+    hasLatest = prevValid = false;
+    bitsVersion = -1;
+    bitsWidth = bitsRows = 0;
+  }
+
+  // the shape that [bits] was made for
+  int bitsWidth = 0, bitsRows = 0;
+
+  /// Makes the masks for the shape: they are cleared when the width or the
+  /// rows change, so that no bit of another shape stays in a padding byte.
+  void makeBits(int width, int rows, int groups) {
+    if (bitsWidth != width || bitsRows != rows) {
+      bits = Uint32List(rows * groups);
+      rowMoved = Uint8List(rows);
+      bitsWidth = width;
+      bitsRows = rows;
+      bitsVersion = -1;
+    }
+  }
+
+  /// 1 where the luma of a pixel of [cur] differs from [prev] by more than
+  /// the threshold, once for each field
+  void computeBits(int width, int rows, bool pairs) {
+    if (bitsVersion == version) return;
+    bitsVersion = version;
+    final padded = (width + 3) & ~3, groups = padded >> 2;
+    final now = cur, before = prev;
+    if (pairs) {
+      final now64 = now.buffer.asInt64List(), before64 = before.buffer.asInt64List();
+      for (var k = 0; k < rows; k++) {
+        var any = 0;
+        var j = (k * width) >> 1, o = k * groups;
+        for (var g = width >> 2; g > 0; g--, j += 2, o++) {
+          final r0 = FieldOutput._change(
+              FieldOutput._luma2(now64[j]), FieldOutput._luma2(before64[j]));
+          final r1 = FieldOutput._change(FieldOutput._luma2(now64[j + 1]),
+              FieldOutput._luma2(before64[j + 1]));
+          bits[o] = FieldOutput._bytes(r0) | (FieldOutput._bytes(r1) << 16);
+          any |= r0 | r1;
+        }
+        if (width & 2 != 0) {
+          final r0 = FieldOutput._change(
+              FieldOutput._luma2(now64[j]), FieldOutput._luma2(before64[j]));
+          bits[o] = FieldOutput._bytes(r0);
+          any |= r0;
+        }
+        rowMoved[k] = any == 0 ? 0 : 1;
+      }
+    } else {
+      final bytes = bits.buffer.asUint8List();
+      for (var k = 0; k < rows; k++) {
+        var any = 0;
+        final row = k * width, bitRow = k * padded;
+        for (var x = 0; x < width; x++) {
+          final d = FieldOutput._luma(now[row + x]) -
+              FieldOutput._luma(before[row + x]);
+          final bit = ((FieldOutput._threshold - (d < 0 ? -d : d)) >> 63) & 1;
+          bytes[bitRow + x] = bit;
+          any |= bit;
+        }
+        rowMoved[k] = any;
+      }
+    }
   }
 }

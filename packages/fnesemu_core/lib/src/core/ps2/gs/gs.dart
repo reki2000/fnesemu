@@ -280,8 +280,6 @@ class Gs {
   int _pendingParity = 0;
   ImageBuffer? _shown;
 
-  /// the pixels of the last interlaced field that the GPU converted
-  Uint32List? _fieldPixels;
   int _pendingInterrupts = 0;
 
   // general registers
@@ -1227,9 +1225,11 @@ class Gs {
   /// before 1) at the size of its display rectangle. Completed interlaced
   /// fields retain the other parity; merge circuits remain unimplemented.
   ImageBuffer image() {
-    final shown = _fields.picture;
-    if (smode2 & 1 != 0 && shown != null) return shown;
-    return _shown ?? _readImage(_field, _display);
+    if (smode2 & 1 != 0) {
+      final shown = _fields.picture;
+      if (shown != null) return shown;
+    }
+    return _shown ?? _readImage(_field, _display) ?? _fields.image!;
   }
 
   /// Makes the picture of the vblank that the GPU has drawn since, from the
@@ -1239,14 +1239,21 @@ class Gs {
     if (display == null) return;
     _pending = null;
     _compute?.takeMemory();
-    // an interlaced field is copied into the picture of both fields, so its
-    // pixels go to a list that the next field reuses
+    // an interlaced field is read straight into the plane that the field
+    // output gives for it
     final interlaced = display.smode2 & 1 != 0;
-    final taken = _compute?.takeDisplay(interlaced ? _fieldPixels : null);
-    if (interlaced && taken != null) _fieldPixels = taken;
+    Uint32List? into;
+    if (interlaced) {
+      final scan = _scan(display);
+      if (scan != null) {
+        into = _fields.beginField(
+            scan.width, scan.height, 320, scan.height);
+      }
+    }
+    final taken = _compute?.takeDisplay(into);
     final image = _readImage(_pendingParity, display, taken,
         _pendingGeneration == _scanGeneration);
-    _shown = display.smode2 & 1 != 0 ? null : image;
+    _shown = interlaced ? null : image;
   }
 
   /// What the picture of [display] reads, or null when it is empty.
@@ -1286,8 +1293,10 @@ class Gs {
   }
 
   /// Makes the picture of [display]. [pixels] are the converted pixels of
-  /// the picture when the GPU made them, [width] * [height] of them.
-  ImageBuffer _readImage(int parity, _Display display,
+  /// the picture when the GPU made them, [width] * [height] of them. An
+  /// interlaced field goes to the field output and the result is null; any
+  /// other picture is returned.
+  ImageBuffer? _readImage(int parity, _Display display,
       [Uint32List? pixels, bool completed = false]) {
     final scan = _scan(display);
     if (scan == null) {
@@ -1306,12 +1315,18 @@ class Gs {
       :interlaced,
       :consecutive,
     ) = scan;
-    final out = pixels != null && pixels.length == width * height
-        ? pixels
-        : Uint32List(width * height);
     if (!GsPsm.isValid(psm)) {
       _fields.reset();
-      return ImageBuffer(width, height, out);
+      return ImageBuffer(width, height, Uint32List(width * height));
+    }
+    final size = width * height;
+    final Uint32List out;
+    final converted = pixels != null && pixels.length == size;
+    if (interlaced) {
+      out = _fields.beginField(width, height, 320, height);
+      if (converted && !identical(pixels, out)) out.setRange(0, size, pixels);
+    } else {
+      out = converted ? pixels : Uint32List(size);
     }
     // FFMD=0 reads alternating source rows; FFMD=1 reads consecutive rows.
     final mem = this.mem;
@@ -1325,7 +1340,6 @@ class Gs {
     final words = mem.words;
     final is16 = psm == GsPsm.ct16 || psm == GsPsm.ct16s;
     final is32 = psm == GsPsm.ct32 || psm == GsPsm.ct24;
-    final converted = identical(out, pixels);
     for (var y = 0; y < (converted ? 0 : height); y++) {
       final sourceY = interlaced && !consecutive ? y * 2 + parity : y;
       final sy = dby + (interlaced ? sourceY ~/ (magv + 1) : sourceY);
@@ -1362,13 +1376,13 @@ class Gs {
         }
       }
     }
-    final field = ImageBuffer(width, height, out,
-        displayWidth_: 320, displayHeight: height);
     if (interlaced) {
-      return _fields.writeField(field, parity, completed: completed);
+      _fields.commitField(parity, completed: completed);
+      return null;
     }
     _fields.reset();
-    return field;
+    return ImageBuffer(width, height, out,
+        displayWidth_: 320, displayHeight: height);
   }
 
   static int _displayColor(int psm, int raw) {
