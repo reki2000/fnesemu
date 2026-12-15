@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../../types.dart';
 import '../../../util/debug.dart';
 import '../../../util/int.dart';
@@ -19,8 +20,39 @@ final _log = DebugLog('ps.gpu');
 class Gpu {
   final Bus bus;
 
-  Gpu(this.bus) {
+  /// [video] is the output of the picture, or a new one.
+  Gpu(this.bus, {FieldProducer? video})
+      : _video = video ?? createFieldOutput(fill: 0).producer {
     reset();
+  }
+
+  final FieldProducer _video;
+
+  // the geometry that the raw picture of [_video] has, and the scan of the
+  // picture under way: row k of it is at _outBase + k * _outStride
+  int _rawWidth = 0, _rawHeight = 0;
+  bool _scanOpen = false;
+  Uint32List _out = _noPixels;
+  int _outBase = 0, _outStride = 0;
+  static final _noPixels = Uint32List(0);
+
+  /// Gives the picture its geometry now, ending the scan under way.
+  Uint32List _configureRaw({bool clear = false}) {
+    _scanOpen = false;
+    _rawWidth = width;
+    _rawHeight = height;
+    return _video.configureRaw(width, height, 320, 240, clear: clear);
+  }
+
+  void _beginScan() {
+    final target = _video.beginScan(
+        interlaced: height == 480,
+        parity: isOddFrame ? 1 : 0,
+        firstRow: scanline);
+    _out = target.buffer;
+    _outBase = target.offset;
+    _outStride = target.stride;
+    _scanOpen = true;
   }
 
   static const xMask = 0x3ff;
@@ -35,11 +67,8 @@ class Gpu {
   int dotClockDivider =
       7 * 8; // 7* 10:256pix 8:320pix 7:368pix 5:512pix 4:640pix
   int height = 240; // 240p or 480i
-  Uint32List buffer = Uint32List(320 * 240);
-
   // 480i doubles the pixel rows, not the physical height of the TV picture.
-  ImageBuffer get imageBuffer => ImageBuffer(width, height, buffer,
-      displayWidth_: 320, displayHeight: 240);
+  ImageBuffer get imageBuffer => _video.picture!;
 
   static const scanlinesInFrame = 262; // ntsc
 
@@ -100,7 +129,7 @@ class Gpu {
     width = 320;
     height = 240;
     dotClockDivider = 7 * 8;
-    buffer = Uint32List(320 * 240);
+    _configureRaw(clear: true);
 
     textureMaskX = 0;
     textureMaskY = 0;
@@ -163,7 +192,7 @@ class Gpu {
       w.boolean(b);
     }
     w.bytes(frameBuffer);
-    w.typed(buffer);
+    w.typed(_video.rawPixels);
   }
 
   void loadState(StateReader s) {
@@ -214,8 +243,7 @@ class Gpu {
     irq1 = s.boolean();
     textureDisableAllowed = s.boolean();
     s.bytesInto(frameBuffer);
-    if (buffer.length != width * height) buffer = Uint32List(width * height);
-    s.typed(buffer);
+    s.typed(_configureRaw());
   }
 
   int readReg() {

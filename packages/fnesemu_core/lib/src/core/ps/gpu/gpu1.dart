@@ -66,9 +66,7 @@ extension Gpu1 on Gpu {
             7 * (value.bit6 ? 7 : [10, 8, 5, 4][displayMode.mask2]);
 
         height = (value & 0x24 == 0x24) ? 480 : 240;
-        if (buffer.length != width * height) {
-          buffer = Uint32List(width * height);
-        }
+        if (width != _rawWidth || height != _rawHeight) _configureRaw();
 
       case 0x09: // allow texture disable
         textureDisableAllowed = value.bit0;

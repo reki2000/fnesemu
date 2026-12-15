@@ -4,6 +4,7 @@ import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../cdrom_drive.dart';
 import '../../core.dart';
+import '../../field_output.dart' show FieldOutputConfig, createFieldOutput;
 import '../../pad_button.dart';
 import '../../sram.dart';
 import '../../trace_flow.dart';
@@ -46,6 +47,10 @@ class Ps extends Core {
   final Bus bus;
   late final R3000 cpu;
   late final Gpu gpu;
+  final _video = createFieldOutput(fill: 0);
+
+  @override
+  List<FieldOutputConfig> get fieldOutputs => [_video.config];
   late final Pad pad;
   late final MemoryCard memoryCard;
   late final MemoryCard memoryCard2;
@@ -84,7 +89,7 @@ class Ps extends Core {
   Ps._(this.jit, Uint8List? memoryCard2Image)
       : bus = Bus(mem: jit?.ram, rom: jit?.rom, scratchPad: jit?.scratchPad) {
     cpu = R3000(bus, regs: jit?.regs);
-    gpu = Gpu(bus);
+    gpu = Gpu(bus, video: _video.producer);
     pad = Pad()..source = padPort;
     memoryCard = MemoryCard();
 
