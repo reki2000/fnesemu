@@ -423,11 +423,14 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
     // a picture of the same length keeps its pixels, as the rows of the new
     // shape, whoever holds them now
     abandonScan();
-    final old = _hasPlanes || _direct ? image!.buffer : null;
     final size = width * height;
-    final pixels = old != null && !clear && old.length == size
-        ? old
-        : (Uint32List(size)..fillRange(0, size, fill));
+    // the pixels are read, from the planes when they own them, only when
+    // they are kept
+    final kept = !clear &&
+        (_hasPlanes || _direct) &&
+        (_direct ? _weave!.buffer.length : _width * _rows * 2) == size;
+    final pixels =
+        kept ? image!.buffer : (Uint32List(size)..fillRange(0, size, fill));
     _dropPlanes();
     _stage = _none;
     _stageWidth = _stageRows = 0;
@@ -442,8 +445,13 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
       {required bool interlaced, required int parity, int firstRow = 0}) {
     assert(_direct || _hasPlanes);
     assert(parity == 0 || parity == 1);
-    final raw = image!;
-    final width = raw.width, height = raw.height;
+    // the planes own the pixels in a filtered mode: the weave is not built
+    final width = _direct ? _weave!.width : _width;
+    final height = _direct ? _weave!.height : _rows * 2;
+    final displayWidth = _direct ? _weave!.displayWidth : _displayWidth;
+    final displayHeight = _direct
+        ? _weave!.displayHeight ?? height
+        : _displayHeight;
     _open = true;
     _scanOpen = true;
     _scanInterlaced = interlaced;
@@ -459,9 +467,8 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
           : ScanTarget(pixels, 0, width);
     }
     final rows = height ~/ 2;
-    _makePlanes(raw);
-    final stage = beginField(
-        width, rows, raw.displayWidth, raw.displayHeight ?? height);
+    _makePlanes(_direct ? _weave : null);
+    final stage = beginField(width, rows, displayWidth, displayHeight);
     if (firstRow > 0) {
       // the rows before the first one are as they are
       final mine = parity == 0 ? _even : _odd;
@@ -503,6 +510,10 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   void abandonScan() {
     if (!_scanOpen) return;
     _scanOpen = false;
+    // the field is not part of the history, and what was shown is no longer
+    // the latest picture
+    _clearFilter();
+    _display = null;
     if (_scanStaged) {
       // the rows that were written are the rows of the raw picture
       final mine = _scanParity == 0 ? _even : _odd;
@@ -548,8 +559,9 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   }
 
   // the planes take the rows of the weave, both parities, with no history
-  void _makePlanes(ImageBuffer raw) {
+  void _makePlanes(ImageBuffer? source) {
     if (!_direct && _hasPlanes) return;
+    final raw = source!;
     final width = raw.width, rows = raw.height ~/ 2;
     for (var parity = 0; parity < 2; parity++) {
       final plane = Uint32List(width * rows);

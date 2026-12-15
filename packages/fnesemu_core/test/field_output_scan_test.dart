@@ -74,4 +74,88 @@ void main() {
       });
     }
   }
+
+  for (final from in Deinterlace.values) {
+    for (final to in Deinterlace.values) {
+      test('a mode change at row two finishes the same target, $from to $to',
+          () {
+        final a = createFieldOutput(fill: 0);
+        final b = createFieldOutput(fill: 0);
+        final direct = a.producer, plane = b.producer;
+        a.config.mode = from;
+        b.config.mode = from;
+        direct.configureRaw(_w, _h, 4, 3);
+        for (var n = 1; n < 4; n++) {
+          _scan(direct, n % 2, n, _rows);
+          _legacy(plane, n % 2, n);
+        }
+        // the field is started in [from], the mode changes at row two, and
+        // the writes go on into the target that was given
+        final t = direct.beginScan(interlaced: true, parity: 0);
+        final f = _field(0, 4);
+        for (var k = 0; k < _rows; k++) {
+          if (k == 2) a.config.mode = to;
+          t.buffer.setRange(
+              t.offset + k * t.stride, t.offset + k * t.stride + _w, f, k * _w);
+          direct.scanRows(k + 1);
+        }
+        direct.endScan();
+        b.config.mode = to; // as if it had come before the field
+        _legacy(plane, 0, 4);
+        for (var n = 4; n < 7; n++) {
+          if (n > 4) {
+            _scan(direct, n % 2, n, _rows);
+            _legacy(plane, n % 2, n);
+          }
+          expect(direct.rawPixels, plane.image!.buffer, reason: 'raw $n');
+          expect(direct.picture!.buffer, plane.picture!.buffer,
+              reason: 'shown $n');
+        }
+      });
+    }
+  }
+
+  for (final mode in [Deinterlace.bob, Deinterlace.adaptive]) {
+    test('the planes own the pixels in $mode: the weave is not refreshed', () {
+      final a = createFieldOutput(fill: 0);
+      final b = createFieldOutput(fill: 0);
+      a.config.mode = mode;
+      b.config.mode = mode;
+      final original = a.producer.configureRaw(_w, _h, 4, 3);
+      for (var n = 1; n < 7; n++) {
+        _scan(a.producer, n % 2, n, _rows);
+        _legacy(b.producer, n % 2, n);
+        // geometry and the picture are known without the weave
+        expect(original.every((v) => v == 0), isTrue, reason: 'field $n');
+        a.producer.picture;
+      }
+      // the raw picture, and so a save, still has every byte
+      final raw = a.producer.rawPixels;
+      expect(raw, b.producer.image!.buffer);
+      expect(identical(raw, original), isTrue);
+    });
+  }
+
+  for (final mode in Deinterlace.values) {
+    test('an abandoned scan drops the shown picture and the history, $mode',
+        () {
+      final a = createFieldOutput(fill: 0);
+      a.config.mode = mode;
+      a.producer.configureRaw(_w, _h, 4, 3);
+      _scan(a.producer, 0, 1, _rows);
+      _scan(a.producer, 1, 2, _rows);
+      _scan(a.producer, 0, 3, _rows);
+      a.producer.picture; // shown, with its history
+      _scan(a.producer, 1, 4, 2, end: false);
+      a.producer.abandonScan();
+      // the rows that were written stay, and nothing of the filter does
+      final raw = a.producer.rawPixels;
+      final f4 = _field(1, 4);
+      for (var k = 0; k < 2; k++) {
+        expect(raw.sublist((k * 2 + 1) * _w, (k * 2 + 2) * _w),
+            f4.sublist(k * _w, (k + 1) * _w));
+      }
+      expect(a.producer.picture!.buffer, raw);
+    });
+  }
 }
