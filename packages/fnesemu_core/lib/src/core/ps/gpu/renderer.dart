@@ -14,9 +14,6 @@ extension GpuRenderer on Gpu {
 
   @pragma('vm:unsafe:no-bounds-checks')
   void renderScanline() {
-    final line = height == 240 ? scanline : scanline * 2 + (isOddFrame ? 1 : 0);
-    int bufIndex = width * line;
-
     // the output starts at the first visible tv line (16 on NTSC); the display
     // range (GP1(07h)) decides where in it the picture is placed. a 224 line
     // picture (y1 = 24) is centered with 8 black lines above and below
@@ -27,6 +24,9 @@ extension GpuRenderer on Gpu {
             .mask9;
 
     if (scanline < 240) {
+      if (!_scanOpen) _beginScan();
+      final buffer = _out;
+      int bufIndex = _outBase + scanline * _outStride;
       if (status.bit23 || rel < 0 || rel >= displayY2 - displayY1) {
         // display disabled or out of display range
         buffer.fillRange(bufIndex, bufIndex + width, alphaChannel);
@@ -42,11 +42,17 @@ extension GpuRenderer on Gpu {
         }
       } else {
         final fbIndex = 1024 * fbY;
-        final buffer = this.buffer, fb = frameBuffer16, table = c15ToAbgr32;
+        final fb = frameBuffer16, table = c15ToAbgr32;
         final startX = startDisplayX;
         for (int x = 0; x < width; x++) {
           buffer[bufIndex++] = table[fb[fbIndex + (startX + x).mask10].mask15];
         }
+      }
+      // the last row is written before the field flag changes
+      _video.scanRows(scanline + 1);
+      if (scanline == 239) {
+        _scanOpen = false;
+        _video.endScan();
       }
     }
 

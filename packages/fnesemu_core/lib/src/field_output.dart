@@ -32,9 +32,17 @@ typedef FieldOutputHandles = ({
 
 /// Makes an output of the fields of a core. The component is not nameable
 /// from the handles, so that a core cannot reach the mode.
-FieldOutputHandles createFieldOutput() {
-  final output = FieldOutput();
+FieldOutputHandles createFieldOutput({int fill = FieldOutput.black}) {
+  final output = FieldOutput(fill: fill);
   return (producer: output, config: output);
+}
+
+/// Where a scanline writer puts the rows of a picture: the pixel of the row
+/// [k] and the column [x] is `buffer[offset + k * stride + x]`.
+final class ScanTarget {
+  const ScanTarget(this.buffer, this.offset, this.stride);
+  final Uint32List buffer;
+  final int offset, stride;
 }
 
 /// What a core that produces the fields of a picture can do with its output.
@@ -60,6 +68,39 @@ abstract interface class FieldProducer {
   void commitField(int parity);
   void publishRawField(int parity);
   void discardField();
+
+  /// Gives the raw picture of a producer that writes the rows of its output
+  /// one by one, a scanline writer, its geometry: [width] x [height] pixels
+  /// shown at [displayWidth] x [displayHeight], in one list that is returned.
+  /// The list keeps the pixels that it holds when it has the length of the
+  /// new picture (a picture of other rows is then read as a new one), and is
+  /// new, of the fill value, otherwise or when [clear]. It is also the list
+  /// to load a state into. Calling it ends the scan under way, keeping the
+  /// rows that were written, and drops the history of the filter.
+  Uint32List configureRaw(
+      int width, int height, int displayWidth, int displayHeight,
+      {bool clear = false});
+
+  /// Starts the scan of a picture of the geometry of [configureRaw]; an
+  /// [interlaced] one is the rows of [parity], [height] / 2 of them, and the
+  /// others all the rows. The rows from [firstRow] come, those before it are
+  /// as they were. The rows are written where the target says, whatever the
+  /// mode, and each one is reported done with [scanRows], in order.
+  ScanTarget beginScan(
+      {required bool interlaced, required int parity, int firstRow = 0});
+
+  /// the rows from the first that are written
+  void scanRows(int rows);
+
+  /// the last row is written: the scan is a completed field
+  void endScan();
+
+  /// the scan stops short; the rows that were written stay, and the field is
+  /// not part of the history of the filter
+  void abandonScan();
+
+  /// the whole raw picture, with the rows that an open scan wrote
+  Uint32List get rawPixels;
 
   /// makes a completed field of the rows that a buffer holds
   void writeField(ImageBuffer field, int parity);
@@ -93,6 +134,11 @@ abstract interface class FieldProducer {
 /// adaptive mode keeps it, as a plane that the commit rotates, and none of it
 /// is saved.
 class FieldOutput implements FieldProducer, FieldOutputConfig {
+  FieldOutput({this.fill = black});
+
+  /// the value of the pixels of a new picture
+  final int fill;
+
   Deinterlace _mode = Deinterlace.weave, _requested = Deinterlace.weave;
   // whether a field is between [beginField] and its end
   bool _open = false;
@@ -129,8 +175,11 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   bool _hasPlanes = false;
   int _width = 0, _rows = 0, _displayWidth = 0, _displayHeight = 0;
 
-  // the raw weave and which parities of it are out of date
+  // The raw weave and which parities of it are out of date. A scanline writer
+  // draws into it straight: [_direct] says that it holds the raw picture, and
+  // that the planes are not kept.
   ImageBuffer? _weave;
+  bool _direct = false;
   bool _weaveEvenOld = true, _weaveOddOld = true;
 
   // the filtered picture, made for the completed field [_composed]
@@ -155,12 +204,13 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
 
   /// whether a field has been committed or loaded since the last reset
   @override
-  bool get hasImage => _hasPlanes;
+  bool get hasImage => _hasPlanes || _direct;
 
   /// The raw weave, or null before a field. The buffer is the same object
   /// until the shape of the fields changes.
   @override
   ImageBuffer? get image {
+    if (_direct) return _weave;
     if (!_hasPlanes) return null;
     var weave = _weave;
     final width = _width, rows = _rows;
@@ -198,6 +248,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   /// once for each completed field.
   @override
   ImageBuffer? get picture {
+    if (_direct) return _weave;
     if (_mode == Deinterlace.weave || !_shown || !_hasPlanes) return image;
     if (_composed != _serial) _compose();
     return _display;
@@ -206,6 +257,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   @override
   void reset() {
     _open = false;
+    _scanOpen = false;
     _takeMode();
     _dropPlanes();
     _stage = _none;
@@ -218,6 +270,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   // picture starts here.
   void _dropPlanes() {
     _hasPlanes = false;
+    _direct = false;
     _latestParity = -1;
     _weave = null;
     _display = null;
@@ -306,7 +359,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
       mine.cur = mine.raw = _stage;
       mine.prev = _none;
       other.cur = other.raw =
-          Uint32List(width * rows)..fillRange(0, width * rows, black);
+          Uint32List(width * rows)..fillRange(0, width * rows, fill);
       other.prev = _none;
       _stage = _none;
       _stageWidth = _stageRows = 0;
@@ -352,6 +405,197 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
     } else {
       _weaveOddOld = true;
     }
+  }
+
+  // ---- the scan of a picture by a scanline writer ----
+
+  // the scan under way: where it writes and what it has done
+  bool _scanOpen = false, _scanStaged = false, _scanInterlaced = false;
+  bool _scanResumed = false;
+  int _scanParity = 0, _scanRowsDone = 0;
+  Uint32List _snapshot = _none;
+
+  @override
+  Uint32List configureRaw(
+      int width, int height, int displayWidth, int displayHeight,
+      {bool clear = false}) {
+    assert(width > 0 && height > 0);
+    // a picture of the same length keeps its pixels, as the rows of the new
+    // shape, whoever holds them now
+    abandonScan();
+    final old = _hasPlanes || _direct ? image!.buffer : null;
+    final size = width * height;
+    final pixels = old != null && !clear && old.length == size
+        ? old
+        : (Uint32List(size)..fillRange(0, size, fill));
+    _dropPlanes();
+    _stage = _none;
+    _stageWidth = _stageRows = 0;
+    _weave = ImageBuffer(width, height, pixels,
+        displayWidth_: displayWidth, displayHeight: displayHeight);
+    _direct = true;
+    return pixels;
+  }
+
+  @override
+  ScanTarget beginScan(
+      {required bool interlaced, required int parity, int firstRow = 0}) {
+    assert(_direct || _hasPlanes);
+    assert(parity == 0 || parity == 1);
+    final raw = image!;
+    final width = raw.width, height = raw.height;
+    _open = true;
+    _scanOpen = true;
+    _scanInterlaced = interlaced;
+    _scanParity = parity;
+    _scanRowsDone = firstRow;
+    _scanResumed = firstRow > 0;
+    _scanStaged = interlaced && _mode != Deinterlace.weave;
+    if (!_scanStaged) {
+      _makeDirect();
+      final pixels = _weave!.buffer;
+      return interlaced
+          ? ScanTarget(pixels, parity * width, 2 * width)
+          : ScanTarget(pixels, 0, width);
+    }
+    final rows = height ~/ 2;
+    _makePlanes(raw);
+    final stage = beginField(
+        width, rows, raw.displayWidth, raw.displayHeight ?? height);
+    if (firstRow > 0) {
+      // the rows before the first one are as they are
+      final mine = parity == 0 ? _even : _odd;
+      stage.setRange(0, firstRow * width, mine.raw);
+    }
+    return ScanTarget(stage, 0, width);
+  }
+
+  @override
+  void scanRows(int rows) => _scanRowsDone = rows;
+
+  @override
+  void endScan() {
+    if (!_scanOpen) return;
+    _scanOpen = false;
+    _takeMode();
+    final filtered = _mode != Deinterlace.weave;
+    if (!_scanInterlaced) {
+      _open = false;
+      return;
+    }
+    final parity = _scanParity;
+    if (_scanStaged) {
+      if (filtered) {
+        _commit(parity, !_scanResumed);
+      } else {
+        // the mode went back to the weave: the rows go to it
+        _makeDirectWith(parity);
+      }
+    } else if (filtered) {
+      // the rows are in the weave: they become the planes, and the field
+      _makePlanes(_weave!);
+      if (!_scanResumed) _complete(parity == 0 ? _even : _odd, parity);
+    }
+    _endField();
+  }
+
+  @override
+  void abandonScan() {
+    if (!_scanOpen) return;
+    _scanOpen = false;
+    if (_scanStaged) {
+      // the rows that were written are the rows of the raw picture
+      final mine = _scanParity == 0 ? _even : _odd;
+      final width = _stageWidth, done = _scanRowsDone;
+      if (done > 0) {
+        if (identical(mine.raw, mine.cur)) mine.raw = Uint32List.fromList(mine.cur);
+        mine.raw.setRange(0, done * width, _stage);
+        if (_scanParity == 0) {
+          _weaveEvenOld = true;
+        } else {
+          _weaveOddOld = true;
+        }
+      }
+    }
+    _endField();
+  }
+
+  @override
+  Uint32List get rawPixels {
+    final raw = image!;
+    if (!_scanOpen || !_scanStaged || _scanRowsDone == 0) return raw.buffer;
+    // the rows of the scan come over a copy: the planes are not touched
+    final width = raw.width, done = _scanRowsDone;
+    if (_snapshot.length != raw.buffer.length) {
+      _snapshot = Uint32List(raw.buffer.length);
+    }
+    _snapshot.setRange(0, _snapshot.length, raw.buffer);
+    for (var k = 0; k < done; k++) {
+      final target = (k * 2 + _scanParity) * width;
+      _snapshot.setRange(target, target + width, _stage, k * width);
+    }
+    return _snapshot;
+  }
+
+  // The weave takes the raw picture, which the planes hold now, and is the
+  // one that the writer fills; the planes go.
+  void _makeDirect() {
+    if (_direct) return;
+    final raw = image!;
+    _releasePlanes();
+    _weave = raw;
+    _direct = true;
+  }
+
+  // the planes take the rows of the weave, both parities, with no history
+  void _makePlanes(ImageBuffer raw) {
+    if (!_direct && _hasPlanes) return;
+    final width = raw.width, rows = raw.height ~/ 2;
+    for (var parity = 0; parity < 2; parity++) {
+      final plane = Uint32List(width * rows);
+      for (var k = 0; k < rows; k++) {
+        final from = (k * 2 + parity) * width;
+        plane.setRange(k * width, (k + 1) * width, raw.buffer, from);
+      }
+      final side = parity == 0 ? _even : _odd;
+      side.drop();
+      side.cur = side.raw = plane;
+    }
+    _clearFilter();
+    _display = null;
+    _width = width;
+    _rows = rows;
+    _displayWidth = raw.displayWidth;
+    _displayHeight = raw.displayHeight ?? raw.height;
+    _hasPlanes = true;
+    _direct = false;
+    _weave = raw;
+    _weaveEvenOld = _weaveOddOld = false;
+    _even.version = ++_version;
+    _odd.version = ++_version;
+  }
+
+  // the weave takes the staging plane as the rows of [parity]
+  void _makeDirectWith(int parity) {
+    final raw = image!;
+    final width = raw.width;
+    for (var k = 0; k < _stageRows; k++) {
+      final target = (k * 2 + parity) * width;
+      raw.buffer.setRange(target, target + width, _stage, k * width);
+    }
+    _releasePlanes();
+    _weave = raw;
+    _direct = true;
+  }
+
+  // the planes and their history go, the weave and the staging plane stay
+  void _releasePlanes() {
+    _hasPlanes = false;
+    _latestParity = -1;
+    _display = null;
+    _even.drop();
+    _odd.drop();
+    _clearFilter();
   }
 
   // a completed field is in [mine]; the field before it, when the filter has
