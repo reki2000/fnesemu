@@ -9,6 +9,7 @@ import '../../components/sn76489/sn76489.dart';
 import '../../components/z80/z80.dart';
 import '../../components/z80/z80_disasm.dart';
 import '../../core.dart';
+import '../../field_output.dart' show FieldOutputConfig, createFieldOutput;
 import '../../pad_button.dart';
 import '../../sram.dart';
 import '../../trace_flow.dart';
@@ -122,7 +123,11 @@ class Md extends Core {
   late final BusZ80 busZ80;
   late BusM68 busM68;
 
-  final vdp = Vdp();
+  final _video = createFieldOutput(fill: 0);
+  late final vdp = Vdp(video: _video.producer);
+
+  @override
+  List<FieldOutputConfig> get fieldOutputs => [_video.config];
   final psg = Sn76489();
   final fm = Ym2612();
 
@@ -334,7 +339,7 @@ class Md extends Core {
       adapter?.beginLine((vdp.vCounter - 2));
       if (vdp.trackOpacity) {
         adapter!.video
-            .renderLine((vdp.vCounter - 2), vdp.buffer, vdp.opaque, vdp.width);
+            .renderLine((vdp.vCounter - 2), vdp.linearBuffer, vdp.opaque, vdp.width);
       }
 
       // raise h/v interrupts right after the line is rendered, so that the

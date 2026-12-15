@@ -18,8 +18,8 @@ class _RowCapture implements FieldProducer {
   @override
   Uint32List configureRaw(
           int width, int height, int displayWidth, int displayHeight,
-          {bool clear = false}) =>
-      Uint32List(width * height);
+          {bool clear = false, int? length}) =>
+      Uint32List(length ?? width * height);
 
   @override
   ScanTarget beginScan(

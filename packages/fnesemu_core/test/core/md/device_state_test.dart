@@ -113,8 +113,8 @@ void main() {
     final restored = Vdp();
     _load(state, restored.loadState);
     _lines(restored, 120);
-    expect(original.buffer.toSet().length, greaterThan(8));
-    expect(restored.buffer, original.buffer);
+    expect(original.linearBuffer.toSet().length, greaterThan(8));
+    expect(restored.linearBuffer, original.linearBuffer);
     expect(restored.status, original.status);
     expect(_save(restored.saveState), _save(original.saveState));
   });
