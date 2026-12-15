@@ -749,6 +749,12 @@ class Gs {
     var k = _heldNext;
     while (k < end) {
       final kind = held[k], a = held[k + 1], b = held[k + 2];
+      if (kind == _heldRegister && a != 0x60 && a != 0x54) {
+        // the common write: no stop, and no image data to stage
+        _writeRegister(a, b);
+        k += 3;
+        continue;
+      }
       if (kind == _heldRegister && a == 0x60 && csr & csrSignal != 0) break;
       final resident = residentSink;
       if (kind == _heldImageRun) {
