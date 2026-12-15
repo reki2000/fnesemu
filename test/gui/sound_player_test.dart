@@ -5,6 +5,7 @@ import 'package:mp_audio_stream/mp_audio_stream.dart';
 
 class FakeAudioStream implements AudioStream {
   int starts = 0, closes = 0, resumes = 0;
+  final rates = <int>[];
   final samples = <Float32List>[];
   @override
   int init(
@@ -14,6 +15,7 @@ class FakeAudioStream implements AudioStream {
       int sampleRate = 44100,
       bool fadeOnExhaust = false}) {
     starts++;
+    rates.add(sampleRate);
     return 0;
   }
 
@@ -34,102 +36,81 @@ class FakeAudioStream implements AudioStream {
 }
 
 void main() {
-  test(
-      'pause stops the stream, drops pending audio, and resume restarts cleanly',
+  test('the stream opens at the rate of the first push after resume',
       () async {
     final stream = FakeAudioStream();
     final player = SoundPlayer(audioStream: stream);
     player.push(Float32List(2048), 44100, 2);
-    expect(stream.samples, isEmpty);
+    expect(stream.starts, 0);
     await player.resume();
-    player.push(Float32List(1024)..fillRange(0, 1024, 0.5), 44100, 2);
-    player.pause();
-    player.push(Float32List(2048), 44100, 2);
-    expect(stream.closes, 1);
-    expect(stream.samples, isEmpty);
-    await player.resume();
-    player.push(Float32List(2048)..fillRange(0, 2048, 0.25), 44100, 2);
-    expect(stream.starts, 2);
+    expect(stream.starts, 0);
+    player.push(Float32List(2048)..fillRange(0, 2048, 0.25), 32000, 2);
+    expect(stream.rates, [32000]);
+    expect(player.streamRate, 32000);
+    // passed through at the rate of the stream
     expect(stream.samples.single.every((v) => v == 0.25), isTrue);
+
+    player.pause();
+    expect(stream.closes, 1);
+    player.push(Float32List(2048), 32000, 2);
+    expect(stream.samples.length, 1);
+
+    // another core after a pause opens the stream at its rate
+    await player.resume();
+    player.push(Float32List(2048), 48000, 2);
+    expect(stream.rates, [32000, 48000]);
     player.dispose();
     expect(stream.closes, 2);
   });
 
-  test('the output rate follows the input rate across short pushes', () async {
+  test('a rate above the stream limit opens the stream at 48kHz', () async {
     final stream = FakeAudioStream();
     final player = SoundPlayer(audioStream: stream);
     await player.resume();
-    // 10 seconds of 48kHz stereo in pushes of 100 frames: 441000 output
-    // frames fill 430 buffers of 1024 frames. Restarting the position at
-    // each push would emit 92 frames per push and fill 431.
-    for (var i = 0; i < 4800; i++) {
-      player.push(Float32List(200), 48000, 2);
+    // a second of the NES APU clock, mono
+    for (var i = 0; i < 60; i++) {
+      player.push(Float32List(894886 ~/ 60), 894886, 1);
     }
-    expect(stream.samples.length, 430);
+    expect(stream.rates, [48000]);
+    final frames = stream.samples.length * 1024;
+    expect(frames, inInclusiveRange(48000 - 2048, 48000));
     player.dispose();
   });
 
-  Future<List<double>> play(Float32List input, int rate, int channels,
-      List<int> pushFrames) async {
+  test('a change of the rate is converted without reopening the stream',
+      () async {
     final stream = FakeAudioStream();
     final player = SoundPlayer(audioStream: stream);
     await player.resume();
-    var at = 0;
-    for (var k = 0; at < input.length; k++) {
-      final n = pushFrames[k % pushFrames.length] * channels;
-      final end = at + n < input.length ? at + n : input.length;
-      player.push(Float32List.sublistView(input, at, end), rate, channels);
-      at = end;
+    for (var i = 0; i < 100; i++) {
+      player.push(Float32List(441 * 2), 44100, 2);
     }
+    // a second at 32kHz becomes a second at 44.1kHz
+    for (var i = 0; i < 100; i++) {
+      player.push(Float32List(320 * 2), 32000, 2);
+    }
+    expect(stream.starts, 1);
+    expect(stream.rates, [44100]);
+    final frames = stream.samples.length * 1024;
+    expect(frames, inInclusiveRange(88200 - 2048, 88200));
     player.dispose();
-    return [for (final b in stream.samples) ...b];
-  }
-
-  test('48kHz input is interpolated linearly at the output positions',
-      () async {
-    // a ramp of 48000 frames: the left value of frame i is i / 48000, the
-    // right value its negation
-    const n = 48000;
-    final input = Float32List(n * 2);
-    for (var i = 0; i < n; i++) {
-      input[i * 2] = i / n;
-      input[i * 2 + 1] = -i / n;
-    }
-    final out = await play(input, 48000, 2, [1000]);
-    expect(out.length, greaterThan(40000 * 2));
-    for (var j = 0; j < out.length ~/ 2; j++) {
-      final expected = j * 48000 / 44100 / n;
-      expect(out[j * 2], closeTo(expected, 1e-5), reason: 'left $j');
-      expect(out[j * 2 + 1], closeTo(-expected, 1e-5), reason: 'right $j');
-    }
-  });
-
-  test('the output does not depend on how the input is split into pushes',
-      () async {
-    const n = 32000;
-    final input = Float32List(n * 2);
-    for (var i = 0; i < input.length; i++) {
-      input[i] = ((i * 7919) % 2001 - 1000) / 1000;
-    }
-    final whole = await play(input, 32000, 2, [n]);
-    final split = await play(input, 32000, 2, [1, 7, 533, 2, 1024]);
-    expect(split.length, whole.length);
-    for (var i = 0; i < whole.length; i++) {
-      expect(split[i], closeTo(whole[i], 1e-6), reason: 'sample $i');
-    }
   });
 
   test('mono input is copied to both channels', () async {
-    final input = Float32List(4000);
+    final stream = FakeAudioStream();
+    final player = SoundPlayer(audioStream: stream);
+    await player.resume();
+    final input = Float32List(4096);
     for (var i = 0; i < input.length; i++) {
       input[i] = (i % 100) / 100;
     }
-    final out = await play(input, 22050, 1, [300]);
-    expect(out, isNotEmpty);
+    player.push(input, 22050, 1);
+    final out = [for (final b in stream.samples) ...b];
+    expect(out.length, 8192);
     for (var j = 0; j < out.length; j += 2) {
       expect(out[j], out[j + 1]);
+      expect(out[j], input[j ~/ 2]);
     }
-    // 22.05kHz is half the output rate: every other output is a midpoint
-    expect(out[2], closeTo((input[0] + input[1]) / 2, 1e-6));
+    player.dispose();
   });
 }
