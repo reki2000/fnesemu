@@ -280,11 +280,15 @@ void main() {
 
     test('the next vblank makes the picture of the new mode', () {
       final gs = shown();
+      gs.mem.write(GsPsm.ct32, 0, 1, 5, 0, 0x123456);
       gs.writePrivileged(0x12000020, 1);
+      expect(gs.image().buffer[5], 0xff000005);
       gs.vblank();
       gs.vblank();
-      // a field of 16 rows now
-      expect(gs.image().height, 32);
+      // the pictures of the fields of the new mode read the memory
+      final image = gs.image();
+      expect(image.height, 32);
+      expect(image.buffer[5], 0xff123456);
     });
   });
 
