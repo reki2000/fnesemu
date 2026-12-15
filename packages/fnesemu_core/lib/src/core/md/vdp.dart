@@ -2,6 +2,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../types.dart';
 import '../../util/int.dart';
 import '../../util/state.dart';
@@ -12,7 +13,14 @@ import 'vdp_renderer.dart';
 // final _log = DebugLog('md.vdp');
 
 class Vdp {
-  Vdp();
+  /// [video] is the output of the picture, or a new one.
+  Vdp({FieldProducer? video})
+      : _video = video ?? createFieldOutput(fill: 0).producer {
+    _buffer = _video.configureRaw(256, 224, 320, 224, length: 320 * 224);
+    scanBuffer = _buffer;
+  }
+
+  final FieldProducer _video;
 
   late BusM68 bus;
   late BusZ80 busZ80;
@@ -67,10 +75,23 @@ class Vdp {
   Uint8List? _opaque;
   Uint8List get opaque => _opaque ??= Uint8List(320 * outputHeight);
 
-  Uint32List buffer = Uint32List(320 * 224);
+  // The list of the raw picture, which is 320 pixels for each row of the
+  // output whatever the width, so the pixels after the rows stay. The rows
+  // are [width] apart.
+  late Uint32List _buffer;
+  // the geometry that the output was configured for
+  int _rawWidth = 256, _rawHeight = 224;
 
-  ImageBuffer get imageBuffer =>
-      ImageBuffer(width, outputHeight, buffer, displayWidth_: 320, displayHeight: height);
+  // the scan of the field under way, and where its rows go
+  bool _scanOpen = false, _scanInterlaced = false;
+  late Uint32List scanBuffer;
+  int _outBase = 0, _outStride = 0;
+
+  /// The linear picture, rows [width] apart, that the 32X expansion composes
+  /// its own pixels with; its rows are written directly, never filtered.
+  Uint32List get linearBuffer => _buffer;
+
+  ImageBuffer get imageBuffer => _video.picture!;
 
   bool h32 = true;
   bool ntsc = true; // false: pal
@@ -81,11 +102,52 @@ class Vdp {
   bool get interlacedOutput => interlaceMode == 1 || interlaceMode == 3;
   int get outputHeight => height * (interlacedOutput ? 2 : 1);
 
-  void resizeOutput() {
-    final length = 320 * outputHeight;
-    if (buffer.length != length) {
-      buffer = Uint32List(length);
-      _opaque = null;
+  /// Gives the output the geometry of the display mode, at once: a list of
+  /// another length is a new one of zeros, and one of the same length keeps
+  /// its pixels, as the rows of the new width.
+  void resizeOutput({bool clear = false, bool force = false}) {
+    final h = outputHeight;
+    if (!clear && !force && width == _rawWidth && h == _rawHeight) return;
+    final length = 320 * h;
+    if (_buffer.length != length) _opaque = null;
+    _scanOpen = false;
+    _rawWidth = width;
+    _rawHeight = h;
+    _buffer = _video.configureRaw(width, h, 320, height,
+        clear: clear, length: length);
+  }
+
+  // Starts the scan of the field when no scan is under way, or when the
+  // kind of it changes. The 32X expansion needs the rows where they are in
+  // the linear picture, so its scan is a progressive one.
+  void beginLineScan(int y) {
+    final interlaced = interlacedOutput && !trackOpacity;
+    if (_scanOpen && _scanInterlaced != interlaced) {
+      _video.abandonScan();
+      _scanOpen = false;
+    }
+    if (_scanOpen) return;
+    final target = _video.beginScan(
+        interlaced: interlaced, parity: oddFrame ? 1 : 0, firstRow: y);
+    scanBuffer = target.buffer;
+    _outBase = target.offset;
+    _outStride = target.stride;
+    _scanInterlaced = interlaced;
+    _scanOpen = true;
+  }
+
+  // the row of the output that the line [y] is written to, as the index of
+  // its first pixel
+  int lineIndex(int y) => _scanInterlaced
+      ? _outBase + y * _outStride
+      : _outBase + (interlacedOutput ? y * 2 + (oddFrame ? 1 : 0) : y) * width;
+
+  // the line [y] is written
+  void endLineScan(int y) {
+    _video.scanRows(y + 1);
+    if (y == height - 1) {
+      _scanOpen = false;
+      _video.endScan();
     }
   }
 
@@ -116,7 +178,7 @@ class Vdp {
     for (final b in [h32, ntsc, pal30, _is1st, trackOpacity, _opaque != null]) {
       w.boolean(b);
     }
-    w.ints(buffer);
+    w.ints(_video.rawPixels);
     if (_opaque case final opaque?) w.bytes(opaque);
     line.saveState(w);
   }
@@ -148,8 +210,8 @@ class Vdp {
     _is1st = s.boolean();
     trackOpacity = s.boolean();
     final hasOpaque = s.boolean();
-    resizeOutput();
-    s.intsInto(buffer);
+    resizeOutput(force: true);
+    s.intsInto(_buffer);
     if (hasOpaque) {
       s.bytesInto(opaque);
     } else {
@@ -179,8 +241,9 @@ class Vdp {
     h32 = true;
     width = 256;
     interlaceMode = 0;
-    resizeOutput();
-    buffer.fillRange(0, buffer.length, 0xff000000);
+    // the output is new and black
+    resizeOutput(clear: true);
+    _buffer.fillRange(0, _buffer.length, 0xff000000);
 
     vCounter = 0;
     trackOpacity = false;

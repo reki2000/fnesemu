@@ -74,12 +74,15 @@ abstract interface class FieldProducer {
   /// shown at [displayWidth] x [displayHeight], in one list that is returned.
   /// The list keeps the pixels that it holds when it has the length of the
   /// new picture (a picture of other rows is then read as a new one), and is
-  /// new, of the fill value, otherwise or when [clear]. It is also the list
+  /// new, of the fill value, otherwise or when [clear]. The list is as long as
+  /// [length] when it is given, and then may be longer than the picture: the
+  /// rows are [width] apart, and the pixels after the last one are kept as
+  /// they are, wherever the planes own the pixels. It is also the list
   /// to load a state into. Calling it ends the scan under way, keeping the
   /// rows that were written, and drops the history of the filter.
   Uint32List configureRaw(
       int width, int height, int displayWidth, int displayHeight,
-      {bool clear = false});
+      {bool clear = false, int? length});
 
   /// Starts the scan of a picture of the geometry of [configureRaw]; an
   /// [interlaced] one is the rows of [parity], [height] / 2 of them, and the
@@ -180,6 +183,8 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   // that the planes are not kept.
   ImageBuffer? _weave;
   bool _direct = false;
+  // the length of the list that [configureRaw] made, 0 when there is none
+  int _allocSize = 0;
   bool _weaveEvenOld = true, _weaveOddOld = true;
 
   // the filtered picture, made for the completed field [_composed]
@@ -217,7 +222,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
     if (weave == null) {
       // both parities are copied below, so every pixel gets its value
       weave = _weave = ImageBuffer(width, rows * 2,
-          Uint32List(width * rows * 2),
+          Uint32List(_allocSize > width * rows * 2 ? _allocSize : width * rows * 2),
           displayWidth_: _displayWidth, displayHeight: _displayHeight);
       _weaveEvenOld = _weaveOddOld = true;
     }
@@ -273,6 +278,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
     _direct = false;
     _latestParity = -1;
     _weave = null;
+    _allocSize = 0;
     _display = null;
     _even.drop();
     _odd.drop();
@@ -354,6 +360,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
       _displayHeight = _stageDisplayHeight;
       _hasPlanes = true;
       _weave = null;
+      _allocSize = 0;
       _display = null;
       _clearFilter();
       mine.cur = mine.raw = _stage;
@@ -418,20 +425,25 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   @override
   Uint32List configureRaw(
       int width, int height, int displayWidth, int displayHeight,
-      {bool clear = false}) {
+      {bool clear = false, int? length}) {
     assert(width > 0 && height > 0);
+    assert(length == null || length >= width * height);
     // a picture of the same length keeps its pixels, as the rows of the new
     // shape, whoever holds them now
     abandonScan();
-    final size = width * height;
+    final size = length ?? width * height;
     // the pixels are read, from the planes when they own them, only when
     // they are kept
     final kept = !clear &&
         (_hasPlanes || _direct) &&
-        (_direct ? _weave!.buffer.length : _width * _rows * 2) == size;
+        (_direct
+                ? _weave!.buffer.length
+                : (_allocSize > 0 ? _allocSize : _width * _rows * 2)) ==
+            size;
     final pixels =
         kept ? image!.buffer : (Uint32List(size)..fillRange(0, size, fill));
     _dropPlanes();
+    _allocSize = size;
     _stage = _none;
     _stageWidth = _stageRows = 0;
     _weave = ImageBuffer(width, height, pixels,

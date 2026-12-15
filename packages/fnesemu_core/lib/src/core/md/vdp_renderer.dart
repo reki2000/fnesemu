@@ -529,24 +529,25 @@ extension VdpRenderer on Vdp {
 
     final vInWindow = windowV0 <= y && y < windowV1;
     resizeOutput();
-    final outputY = interlacedOutput ? y * 2 + (oddFrame ? 1 : 0) : y;
-    final bufferOffset = outputY * width;
+    beginLineScan(y);
+    final bufferOffset = lineIndex(y);
     final bg = reg[7].mask6;
 
     if (!enableDisplay) {
-      buffer.fillRange(bufferOffset, bufferOffset + width, rgba[cram[bg]]);
+      scanBuffer.fillRange(bufferOffset, bufferOffset + width, rgba[cram[bg]]);
       if (trackOpacity) {
         opaque.fillRange(bufferOffset, bufferOffset + width, 0);
       }
       hCounter = width;
       vBlank = false;
+      endLineScan(y);
       return true;
     }
 
     _renderSprites(width);
 
     final spLine = s.spLine;
-    final buf = buffer;
+    final buf = scanBuffer;
     final cr = cram;
     final palette = rgba;
     final vsr = vsram;
@@ -599,6 +600,7 @@ extension VdpRenderer on Vdp {
 
     hCounter = width;
     vBlank = false;
+    endLineScan(y);
     return true;
   }
 
