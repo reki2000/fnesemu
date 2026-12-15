@@ -656,11 +656,13 @@ void main() {
       expect(gs.readPrivileged(0x12001000) & 3, 0);
     });
 
-    agg.add('held writes of every kind run as the direct ones', () {
-      // registers, image data and a sprite, direct and after a stop
+    agg.add('held registers, image data and a sprite run as the direct ones',
+        () {
+      // the same writes, direct and after a stop; the image rows cross
+      // from page row 31 to 32
       void sequence(Gs gs) {
-        gs.writeRegister(0x50, 1 << 16); // BITBLTBUF: DBW 1, CT32 at 0
-        gs.writeRegister(0x51, 0);
+        gs.writeRegister(0x50, 1 << 48); // BITBLTBUF: DBW 1, CT32 at 0
+        gs.writeRegister(0x51, 31 << 48); // TRXPOS: DSAY 31
         gs.writeRegister(0x52, 8 | 2 << 32);
         gs.writeRegister(0x53, 0);
         for (var i = 0; i < 8; i++) {
@@ -679,7 +681,7 @@ void main() {
       sequence(held);
       expect(held.mem.read(GsPsm.ct32, 0, 1, 16, 0), 0);
       held.writePrivileged(0x12001000, 1);
-      for (var y = 0; y < 5; y++) {
+      for (var y = 0; y < 34; y++) {
         for (var x = 0; x < 24; x++) {
           expect(held.mem.read(GsPsm.ct32, 0, 1, x, y),
               direct.mem.read(GsPsm.ct32, 0, 1, x, y),
@@ -687,7 +689,8 @@ void main() {
         }
       }
       expect(held.mem.read(GsPsm.ct32, 0, 1, 16, 0), _rgba(1, 2, 3));
-      expect(held.mem.read(GsPsm.ct32, 0, 1, 0, 0), 0x11111111);
+      expect(held.mem.read(GsPsm.ct32, 0, 1, 0, 31), 0x11111111);
+      expect(held.mem.read(GsPsm.ct32, 0, 1, 0, 32), 0x55555555);
     });
 
     agg.add('the display circuit is read into the image', () {
