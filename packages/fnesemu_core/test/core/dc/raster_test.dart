@@ -1,4 +1,6 @@
 import 'package:fnesemu_core/src/core/dc/bus.dart';
+import 'package:fnesemu_core/src/field_output.dart';
+import 'package:fnesemu_core/src/state.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -65,9 +67,54 @@ void main() {
     expect(bus.gpu.presentedImage.buffer, [0xff665544]);
   });
 
+  group('an interlaced scanout', () {
+    // two fields of a one pixel wide picture of two rows; the second field
+    // reads the same rows, offset by one display line
+    void interlaced(DcBus bus) {
+      configure(bus, width: 1, height: 2, interlace: true);
+      bus.write32(base + 0xf0, 0x00020002);
+      bus.write32(0xa5000000, 0x00101010);
+      bus.write32(0xa5000004, 0x00202020);
+      bus.tickMasterClocks(1000);
+    }
 
+    test('weaves its fields, and a state keeps the woven rows', () {
+      interlaced(bus);
+      expect(bus.gpu.presentedImage.buffer,
+          [0xff101010, 0xff101010, 0xff202020, 0xff202020]);
+      final saved = StateWriter('t', 1, 0);
+      bus.gpu.saveState(saved);
+      final bytes = saved.take();
+      final other = DcBus()..gpu.loadState(StateReader(bytes, 't', 1, 0));
+      expect(other.gpu.presentedImage.buffer, bus.gpu.presentedImage.buffer);
+      final again = StateWriter('t', 1, 0);
+      other.gpu.saveState(again);
+      expect(again.take(), bytes);
+    });
 
+    test('continues from the rows of a loaded state', () {
+      interlaced(bus);
+      final saved = StateWriter('t', 1, 0);
+      bus.gpu.saveState(saved);
+      final other = DcBus()
+        ..gpu.loadState(StateReader(saved.take(), 't', 1, 0));
+      other.write32(0xa5000000, 0x00303030);
+      other.write32(0xa5000004, 0x00404040);
+      var fields = other.gpu.spg.completedFields;
+      while (other.gpu.spg.completedFields == fields) {
+        other.tickMasterClocks(10);
+      }
+      // one field completed: the other rows are the loaded ones, not black
+      final rows = other.gpu.presentedImage.buffer;
+      expect(rows.length, 4);
+      expect(rows, isNot(contains(0xff000000)));
+    });
 
-
-
+    test('shows the bob of its latest field when asked to', () {
+      bus.gpu.deinterlace = Deinterlace.bob;
+      interlaced(bus);
+      expect(bus.gpu.presentedImage.buffer,
+          [0xff101010, 0xff101010, 0xff181818, 0xff202020]);
+    });
+  });
 }

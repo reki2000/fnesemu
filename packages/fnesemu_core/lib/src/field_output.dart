@@ -432,6 +432,37 @@ class FieldOutput {
     _composed = _serial;
   }
 
+  /// Takes a full-height picture, such as one that a state held, as the raw
+  /// planes, and drops the history of the filter. A picture of an odd height
+  /// is not a weave and is ignored. A field that [beginField] gave stays.
+  void loadWoven(ImageBuffer woven) {
+    final width = woven.width, rows = woven.height ~/ 2;
+    if (woven.height.isOdd || width <= 0 || rows <= 0) return;
+    final stage = _stage;
+    final stageWidth = _stageWidth, stageRows = _stageRows;
+    reset();
+    _stage = stage;
+    _stageWidth = stageWidth;
+    _stageRows = stageRows;
+    for (var parity = 0; parity < 2; parity++) {
+      final plane = Uint32List(width * rows);
+      for (var k = 0; k < rows; k++) {
+        final from = (k * 2 + parity) * width;
+        plane.setRange(k * width, (k + 1) * width, woven.buffer, from);
+      }
+      (parity == 0 ? _even : _odd).cur =
+          (parity == 0 ? _even : _odd).raw = plane;
+    }
+    _width = width;
+    _rows = rows;
+    _displayWidth = woven.displayWidth;
+    _displayHeight = woven.displayHeight ?? woven.height;
+    _hasPlanes = true;
+    _weaveEvenOld = _weaveOddOld = true;
+    _even.version = ++_version;
+    _odd.version = ++_version;
+  }
+
   void saveState(StateWriter w) {
     if (!_hasPlanes) {
       w.ints(const []);
