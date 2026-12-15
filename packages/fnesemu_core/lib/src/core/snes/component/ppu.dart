@@ -54,13 +54,16 @@ class Ppu {
   /// the picture to show
   ImageBuffer get picture => _video.picture!;
 
-  void resizeOutput() {
+  /// makes a new picture when the shape changes; true when it did
+  bool resizeOutput() {
     final nextWidth = bgMode == 5 || bgMode == 6 ? widthHires : widthNormal;
     final length = nextWidth * outputHeight;
     if (width != nextWidth || _rawWidth * _rawHeight != length) {
       width = nextWidth;
       _configureRaw(clear: true);
+      return true;
     }
+    return false;
   }
 
   final FieldProducer _video;
@@ -477,6 +480,9 @@ class Ppu {
     s.section('snes-ppu');
     final v = s.fields(51, 'snes ppu');
     width = v[0];
+    if (width != widthNormal && width != widthHires) {
+      throw const StateMismatch('snes ppu width');
+    }
     setini = v[1];
     brightness = v[2];
     objSizeSel = v[3];
@@ -553,13 +559,13 @@ class Ppu {
     windowLineReady = 0;
     s.bytesInto(oam);
     final image = s.bytes();
-    final raw = _configureRaw(clear: true);
-    // a picture of another size is not of the registers: it is the black
-    // one that the next line would make of it
-    if (image.length == raw.lengthInBytes) {
-      Uint8List.view(raw.buffer, raw.offsetInBytes, raw.lengthInBytes)
-          .setAll(0, image);
+    // the picture has the saved width and the height of the saved SETINI
+    if (image.length != width * outputHeight * 4) {
+      throw const StateMismatch('snes ppu picture');
     }
+    final raw = _configureRaw(clear: true);
+    Uint8List.view(raw.buffer, raw.offsetInBytes, raw.lengthInBytes)
+        .setAll(0, image);
   }
 
   // -------------------------------------------------------------- ports
@@ -719,8 +725,14 @@ class Ppu {
       case 0x2131: // CGADSUB
         cgadsub = val;
       case 0x2133: // SETINI
+        final objInterlaceChanged = (setini ^ val).bit1;
         setini = val;
-        resizeOutput();
+        if (!resizeOutput() && objInterlaceChanged && interlaced) {
+          // the sprites now come from other rows: the field under way is a
+          // mix of two samplings, so it stays raw and starts no history; the
+          // rows that were written are kept
+          _configureRaw();
+        }
       case 0x2132: // COLDATA
         {
           final c = val.mask5;

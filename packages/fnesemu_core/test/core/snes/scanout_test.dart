@@ -203,12 +203,117 @@ void main() {
       ppu.renderScanline(line);
     }
     expect(ppu.buffer.every((p) => p == 0xff000000), isFalse);
-    // 512 x 224 has the length of 256 x 448
-    ppu.write(0x2133, 0);
+    // 512 x 224 has the length of 256 x 448: the BG mode waits for the
+    // SETINI write, which changes the shape at once
     ppu.write(0x2105, 5);
-    ppu.renderScanline(1);
-    expect(ppu.buffer.length, 512 * 224);
-    expect(ppu.buffer.skip(512).every((p) => p == 0xff000000), isTrue);
+    ppu.write(0x2133, 0);
+    expect((ppu.picture.width, ppu.picture.height), (512, 224));
+    expect(ppu.buffer.every((p) => p == 0xff000000), isTrue);
+  });
+
+  group('OBJ interlace', () {
+    // the backdrop changes with each field, so that the filters see motion
+    const colors = [0x001f, 0x7c00, 0x03e0, 0x7fff, 0x0010, 0x4000];
+    var count = 0;
+    void backdrop(Ppu ppu) {
+      final c = colors[count++ % colors.length];
+      ppu.write(0x2121, 0);
+      ppu.write(0x2122, c & 0xff);
+      ppu.write(0x2122, c >> 8);
+    }
+
+    void lines(Ppu ppu, int from, int to) {
+      for (var line = from; line <= to; line++) {
+        ppu.renderScanline(line);
+      }
+    }
+
+    // the field of a parity of the raw picture, as a buffer of its rows
+    ImageBuffer field(Ppu ppu, int parity) {
+      final raw = ppu.buffer, rows = Uint32List(256 * 224);
+      for (var k = 0; k < 224; k++) {
+        rows.setRange(k * 256, (k + 1) * 256, raw, (k * 2 + parity) * 256);
+      }
+      return ImageBuffer(256, 224, rows,
+          displayWidth_: 256, displayHeight: 224);
+    }
+
+    // the pictures of the fields after a SETINI write in a field, against an
+    // output that takes the completed fields of the raw picture
+    void check(Deinterlace mode, int from, int to, {required bool inField}) {
+      count = 0;
+      final video = createFieldOutput();
+      final ppu = Ppu(video: video.producer);
+      final ref = FieldOutput()..mode = mode;
+      video.config.mode = mode;
+      ppu.write(0x2100, 0x0f);
+      ppu.write(0x2133, from);
+      void complete() {
+        ref.writeField(field(ppu, ppu.oddField ? 1 : 0), ppu.oddField ? 1 : 0);
+        expect(_diff(ppu.picture.buffer, ref.picture!.buffer), -1,
+            reason: 'field $count');
+        ppu.oddField = !ppu.oddField;
+      }
+
+      for (var i = 0; i < 4; i++) {
+        backdrop(ppu);
+        lines(ppu, 1, 224);
+        complete();
+      }
+      backdrop(ppu);
+      if (inField) lines(ppu, 1, 112);
+      final before = Uint32List.fromList(ppu.buffer);
+      ppu.write(0x2133, to);
+      // the written rows stay
+      expect(_diff(ppu.buffer, before), -1);
+      // only OBJ interlace (bit 1) changes the sampling
+      final changes = (from ^ to) & 2 != 0;
+      final mixed = inField && changes;
+      if (changes) {
+        // the history starts again
+        ref.loadWoven(ImageBuffer(256, 448, Uint32List.fromList(ppu.buffer),
+            displayWidth_: 256, displayHeight: 224));
+      }
+      lines(ppu, inField ? 113 : 1, 224);
+      if (mixed) {
+        // a field of two samplings is shown raw and is not part of the history
+        expect(_diff(ppu.picture.buffer, ppu.buffer), -1);
+        ref.loadWoven(ImageBuffer(256, 448, Uint32List.fromList(ppu.buffer),
+            displayWidth_: 256, displayHeight: 224));
+        ppu.oddField = !ppu.oddField;
+      } else {
+        complete();
+      }
+      for (var i = 0; i < 3; i++) {
+        backdrop(ppu);
+        lines(ppu, 1, 224);
+        complete();
+      }
+    }
+
+    for (final mode in [Deinterlace.bob, Deinterlace.adaptive]) {
+      for (final (from, to) in [(1, 3), (3, 1), (1, 1), (3, 3), (1, 0x41)]) {
+        test('SETINI $from -> $to in a field, ${mode.name}', () {
+          check(mode, from, to, inField: true);
+        });
+      }
+      test('SETINI 1 -> 3 in the blanking, ${mode.name}', () {
+        check(mode, 1, 3, inField: false);
+      });
+    }
+  });
+
+  test('a state of a picture of another size fails', () {
+    final ppu = Ppu();
+    Uint8List saved(int width) {
+      ppu.width = width;
+      return _save(ppu);
+    }
+
+    for (final width in [512, 300]) {
+      expect(() => _load(Ppu(), saved(width)), throwsA(isA<StateMismatch>()));
+    }
+    expect(() => _load(Ppu(), saved(256)), returnsNormally);
   });
 
   test('the picture shows the display size of the registers', () {
