@@ -6,8 +6,8 @@ import 'package:test/test.dart';
 
 /// a bus that scans out 8 x 8 pixels of 32 bits as interlaced fields, each
 /// row of the frame buffer one gray level
-N64Bus _bus() {
-  final bus = N64Bus();
+N64Bus _bus([FieldOutput? output]) {
+  final bus = N64Bus(video: output);
   for (var y = 0; y < 8; y++) {
     for (var x = 0; x < 8; x++) {
       // 32-bit pixels are read as little-endian words
@@ -33,7 +33,8 @@ void main() {
   });
 
   test('a completed field is filtered, the raw scanout is not', () {
-    final bus = _bus()..deinterlace = Deinterlace.bob;
+    final output = FieldOutput()..mode = Deinterlace.bob;
+    final bus = _bus(output);
     bus.finishVideoField();
     final raw = bus.image(), shown = bus.picture();
     expect(identical(raw, shown), isFalse);
@@ -43,12 +44,13 @@ void main() {
     expect(shown.buffer[0], 0xff000000);
     // the missing row 1 is the average of the rows 0 and 2 (gray 0 and 60)
     expect(shown.buffer[8] & 0xff, 30);
-    bus.deinterlace = Deinterlace.weave;
+    output.mode = Deinterlace.weave;
     expect(identical(bus.picture(), bus.image()), isTrue);
   });
 
   test('a read before a field completes is raw and keeps no history', () {
-    final bus = _bus()..deinterlace = Deinterlace.bob;
+    final output = FieldOutput()..mode = Deinterlace.bob;
+    final bus = _bus(output);
     final raw = bus.image();
     expect(raw.buffer[8], 0xff000000);
     expect(identical(bus.picture(), bus.image()), isTrue);
@@ -57,7 +59,8 @@ void main() {
   });
 
   test('a picture that is not interlaced is never filtered', () {
-    final bus = _bus()..deinterlace = Deinterlace.adaptive;
+    final output = FieldOutput()..mode = Deinterlace.adaptive;
+    final bus = _bus(output);
     bus.finishVideoField();
     bus.vi[0] = 3;
     bus.vi[10] = 8;

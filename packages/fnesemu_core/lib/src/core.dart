@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'cdrom_drive.dart';
 import 'compute_sink.dart';
 import 'core_debug.dart';
-import 'field_output.dart' show Deinterlace;
+import 'field_output.dart' show FieldOutputConfig;
 import 'media_decoder.dart';
 import 'pad_button.dart';
 import 'pad_source.dart';
@@ -72,9 +72,10 @@ class Core extends CoreDebug {
   /// null draws in the core. other cores ignore it
   set computeSink(ComputeSink? sink) {}
 
-  /// how the cores that show interlaced fields fill the missing rows of the
-  /// picture; other cores ignore it
-  set deinterlace(Deinterlace mode) {}
+  /// The outputs of the interlaced pictures of the core, to configure how
+  /// their missing rows are shown. The core makes the fields and does not read
+  /// the setting; a core without interlaced output has none.
+  List<FieldOutputConfig> get fieldOutputs => const [];
 
   /// Prepares reusable compute resources before BIOS and media loading.
   /// Cores that need loaded media defer attachment to [computeSink].

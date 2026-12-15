@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../benchmark_metrics.dart';
 import '../../cdrom_drive.dart';
+import '../../field_output.dart' show FieldProducer;
 import '../../state.dart';
 import '../../util/int.dart';
 import '../../util/uint8list.dart';
@@ -34,8 +35,13 @@ import 'tmu.dart';
 class DcBus {
   /// [ram] and [storeQueues] replace the main RAM and the 64-byte store
   /// queue buffers, for compiled code sharing them.
-  DcBus({Uint8List? ram, Uint8List? storeQueues, DcArmJit? armJit})
+  DcBus(
+      {Uint8List? ram,
+      Uint8List? storeQueues,
+      DcArmJit? armJit,
+      FieldProducer? video})
       : _armJit = armJit,
+        gpu = DcGpu(video: video),
         ram = ram ?? Uint8List(ramSize),
         _storeQueues = storeQueues ?? Uint8List(64) {
     if (this.ram.length != ramSize) throw ArgumentError.value(ram, 'ram');
@@ -94,7 +100,7 @@ class DcBus {
       const [0x1f200008, 0x1f200014, 0x1f200020].contains(address & 0x1fffffff);
   final flash = DcFlash();
   final systemBus = DcSystemBus();
-  final gpu = DcGpu();
+  final DcGpu gpu;
   final DcArmJit? _armJit;
   late final aica = DcAica(
       jit: _armJit,

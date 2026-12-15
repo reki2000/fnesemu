@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../compute_sink.dart';
-import '../../../field_output.dart';
+import '../../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../../types.dart';
 import '../../../util/debug.dart';
 import '../state.dart';
@@ -175,6 +175,10 @@ class GsContext {
 /// memory, the vertex queue, and the output image. Drawing is done by
 /// [GsRaster].
 class Gs {
+  /// [output] is the output of the fields that the GS shares with the GS that
+  /// it replaces, or a new one.
+  Gs({FieldProducer? output}) : _fields = output ?? createFieldOutput().producer;
+
   static const primPoint = 0, primLine = 1, primLineStrip = 2;
   static const primTriangle = 3, primTriangleStrip = 4, primTriangleFan = 5;
   static const primSprite = 6;
@@ -263,10 +267,7 @@ class Gs {
 
   static bool _never() => false;
 
-  final _fields = FieldOutput();
-
-  /// how the missing rows of an interlaced picture are shown
-  set deinterlace(Deinterlace mode) => _fields.mode = mode;
+  final FieldProducer _fields;
 
   /// Counts the changes of SMODE2 INT and FFMD, so that a field that the GPU
   /// finishes after one is told from the fields of the new scanout.
@@ -1377,7 +1378,11 @@ class Gs {
       }
     }
     if (interlaced) {
-      _fields.commitField(parity, completed: completed);
+      if (completed) {
+        _fields.commitField(parity);
+      } else {
+        _fields.publishRawField(parity);
+      }
       return null;
     }
     _fields.reset();

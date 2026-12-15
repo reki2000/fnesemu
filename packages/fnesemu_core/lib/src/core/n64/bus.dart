@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
-import '../../field_output.dart';
+import '../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../pad_button.dart';
 import '../../pad_source.dart';
 import '../../sram.dart';
@@ -26,9 +26,11 @@ class N64AddressFault implements Exception {
 class N64Bus {
   final Uint8List ram;
 
-  N64Bus({Uint8List? ram}) : this._(ram ?? Uint8List(0x800000));
+  /// [video] is the output of the interlaced fields, or a new one.
+  N64Bus({Uint8List? ram, FieldProducer? video})
+      : this._(ram ?? Uint8List(0x800000), video ?? createFieldOutput().producer);
 
-  N64Bus._(this.ram) : ramData = ByteData.sublistView(ram);
+  N64Bus._(this.ram, this._fields) : ramData = ByteData.sublistView(ram);
   final sp = Uint8List(0x2000);
   final ByteData ramData;
 
@@ -155,10 +157,8 @@ class N64Bus {
 
   int scanline = 0, spPc = 0;
   int _viField = 0;
-  final _fields = FieldOutput();
+  final FieldProducer _fields;
 
-  /// how the missing rows of an interlaced picture are shown
-  set deinterlace(Deinterlace mode) => _fields.mode = mode;
   // SP DMA addresses written last
   final _spNext = Uint32List(2);
   int audioCycles = 0;
@@ -910,7 +910,7 @@ class N64Bus {
       ? _fields.image!
       : _readImage() ?? _fields.image!;
 
-  /// The picture to show: the raw one, or the filtered one of [Deinterlace].
+  /// The picture to show.
   ImageBuffer picture() {
     final shown = vi[0] & 0x40 != 0 ? _fields.picture : null;
     return shown ?? _readImage() ?? _fields.image!;
@@ -987,7 +987,11 @@ class N64Bus {
       _fields.reset();
       return ImageBuffer(width, height, output);
     }
-    _fields.commitField(_viField, completed: completed);
+    if (completed) {
+      _fields.commitField(_viField);
+    } else {
+      _fields.publishRawField(_viField);
+    }
     return null;
   }
 }

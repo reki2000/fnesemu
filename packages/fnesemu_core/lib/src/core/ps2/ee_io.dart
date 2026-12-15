@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../field_output.dart' show FieldProducer;
 import 'bus.dart';
 import 'dmac.dart';
 import 'gif.dart';
@@ -19,7 +20,7 @@ class EeIo implements IoPort {
   final Intc intc = Intc();
   late final EeTimers timers = EeTimers(intc);
   final Dmac dmac;
-  final Gs gs = Gs();
+  final Gs gs;
   final Ipu ipu = Ipu();
   late final Gif gif = Gif(gs);
   final Sif sif = Sif();
@@ -29,8 +30,9 @@ class EeIo implements IoPort {
   late final Vif vif1 = Vif(1, vu1, path2: gif.path2, gs: gs);
 
   /// [vu0] and [vu1] are the VUs of the recompilers, or new ones.
-  EeIo(Ps2Bus bus, {Vu? vu0, Vu? vu1})
-      : dmac = Dmac(bus),
+  EeIo(Ps2Bus bus, {Vu? vu0, Vu? vu1, FieldProducer? video})
+      : gs = Gs(output: video),
+        dmac = Dmac(bus),
         vu0 = vu0 ?? Vu(0),
         vu1 = vu1 ?? Vu(1) {
     gs.onInterrupt = () => intc.raise(Intc.gs);

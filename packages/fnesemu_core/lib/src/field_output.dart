@@ -16,6 +16,63 @@ enum Deinterlace {
   adaptive,
 }
 
+/// How the interlaced pictures of a core are shown. The caller that owns the
+/// preference sets it; it cannot be read back, and a core holds a
+/// [FieldProducer] and never this.
+abstract interface class FieldOutputConfig {
+  set mode(Deinterlace value);
+}
+
+/// The two handles of one output: the core makes the fields through
+/// [producer], and exposes [config] to whoever owns the preference.
+typedef FieldOutputHandles = ({
+  FieldProducer producer,
+  FieldOutputConfig config
+});
+
+/// Makes an output of the fields of a core. The component is not nameable
+/// from the handles, so that a core cannot reach the mode.
+FieldOutputHandles createFieldOutput() {
+  final output = FieldOutput();
+  return (producer: output, config: output);
+}
+
+/// What a core that produces the fields of a picture can do with its output.
+/// It names the picture and the field that the core makes and writes where it
+/// is told; how the picture is shown is not its concern.
+///
+/// A field is made as: [beginField], the writes into the plane that it gives
+/// (all of it, as the plane holds the pixels of an earlier field), and then
+/// one of [commitField] (the scanout finished it), [publishRawField] (it
+/// answers a read or is stale) or [discardField] (it was abandoned). The plane
+/// is contiguous, of exactly the rows asked for, and isolated from every
+/// picture until then: a producer that can be interrupted, aborted or paused
+/// harms nothing, whatever the mode, and one that fills the plane from the
+/// GPU can read into it. The rows are numbered from the first of the plane
+/// whatever the parity. The producer keeps the progress of the field, such as
+/// the rows that it wrote and the pending field of its state; the output sees
+/// the end only. A change of the mode that comes while a field is made is
+/// taken with it. [picture] is what to show, [image] the raw rows for
+/// states and debug views.
+abstract interface class FieldProducer {
+  Uint32List beginField(
+      int width, int rows, int displayWidth, int displayHeight);
+  void commitField(int parity);
+  void publishRawField(int parity);
+  void discardField();
+
+  /// makes a completed field of the rows that a buffer holds
+  void writeField(ImageBuffer field, int parity);
+  void reset();
+  bool get hasImage;
+  ImageBuffer? get image;
+  ImageBuffer? get picture;
+  Uint32List? get latestField;
+  void loadWoven(ImageBuffer woven);
+  void saveState(StateWriter w);
+  void loadState(StateReader s);
+}
+
 /// The fields of an interlaced picture, kept as one plane of rows per parity.
 ///
 /// A producer converts a field straight into the plane that [beginField]
@@ -35,17 +92,33 @@ enum Deinterlace {
 /// The filter needs the field before the latest of each parity. Only the
 /// adaptive mode keeps it, as a plane that the commit rotates, and none of it
 /// is saved.
-class FieldOutput {
-  Deinterlace _mode = Deinterlace.weave;
+class FieldOutput implements FieldProducer, FieldOutputConfig {
+  Deinterlace _mode = Deinterlace.weave, _requested = Deinterlace.weave;
+  // whether a field is between [beginField] and its end
+  bool _open = false;
 
-  Deinterlace get mode => _mode;
+  /// the mode that was set; the cores hold no handle that can ask
+  Deinterlace get mode => _requested;
 
   /// Changing the mode drops the filtered picture and its history; the raw
-  /// picture stays. Setting the same mode does nothing.
+  /// picture stays. Setting the same mode does nothing. The change is taken
+  /// at once, or when the field under way ends, before the field is taken: it
+  /// is made as if the change had come before it.
+  @override
   set mode(Deinterlace value) {
-    if (value == _mode) return;
-    _mode = value;
+    _requested = value;
+    if (!_open) _takeMode();
+  }
+
+  void _takeMode() {
+    if (_requested == _mode) return;
+    _mode = _requested;
     _clearFilter();
+  }
+
+  void _endField() {
+    _open = false;
+    _takeMode();
   }
 
   // the planes, of [_rows] rows of [_width] pixels
@@ -75,15 +148,18 @@ class FieldOutput {
   Uint32List _columnWords = Uint32List(0);
 
   /// the plane of the field that completed last, or null before one
+  @override
   Uint32List? get latestField => _latestParity < 0
       ? null
       : (_latestParity == 0 ? _even : _odd).cur;
 
   /// whether a field has been committed or loaded since the last reset
+  @override
   bool get hasImage => _hasPlanes;
 
   /// The raw weave, or null before a field. The buffer is the same object
   /// until the shape of the fields changes.
+  @override
   ImageBuffer? get image {
     if (!_hasPlanes) return null;
     var weave = _weave;
@@ -120,19 +196,31 @@ class FieldOutput {
   /// The raw weave, and the filtered picture when [mode] asks for it and a
   /// field has completed since the filter was cleared. The filter runs here,
   /// once for each completed field.
+  @override
   ImageBuffer? get picture {
     if (_mode == Deinterlace.weave || !_shown || !_hasPlanes) return image;
     if (_composed != _serial) _compose();
     return _display;
   }
 
+  @override
   void reset() {
+    _open = false;
+    _takeMode();
+    _dropPlanes();
+    _stage = _none;
+    _stageWidth = _stageRows = 0;
+  }
+
+  // Drops the pictures and the history, and keeps what belongs to the field
+  // under way and to the mode: the staging plane, the open field and the
+  // mode with its pending change. Seeding the planes from a state or a
+  // picture starts here.
+  void _dropPlanes() {
     _hasPlanes = false;
     _latestParity = -1;
     _weave = null;
     _display = null;
-    _stage = _none;
-    _stageWidth = _stageRows = 0;
     _even.drop();
     _odd.drop();
     _clearFilter();
@@ -151,9 +239,11 @@ class FieldOutput {
   /// plane comes back until then, and nothing else reads or changes it.
   /// [displayWidth] and [displayHeight] are the size of the picture on the
   /// screen, which the weave keeps whatever its height.
+  @override
   Uint32List beginField(
       int width, int rows, int displayWidth, int displayHeight) {
     assert(width > 0 && rows > 0);
+    _open = true;
     if (_stage.length != width * rows ||
         _stageWidth != width ||
         _stageRows != rows) {
@@ -166,11 +256,34 @@ class FieldOutput {
     return _stage;
   }
 
-  /// Takes the plane of [beginField] as the latest field of [parity]. A
-  /// [completed] field is one that the scanout has finished; it also becomes
-  /// part of the history of the filter. A field made only to answer a read,
-  /// or a stale one, passes false and leaves the history as it is.
-  void commitField(int parity, {bool completed = true}) {
+  /// Takes the plane of [beginField] as the latest field of [parity], one
+  /// that the scanout has finished: it also becomes part of the history of the
+  /// filter.
+  @override
+  void commitField(int parity) {
+    // a change that came during the field is taken before the field is, so
+    // that the field is the same as when the change came between fields
+    _takeMode();
+    _commit(parity, true);
+    _endField();
+  }
+
+  /// Takes the plane of [beginField] as the latest raw field of [parity], for
+  /// a field made only to answer a read, or a stale one: the history of the
+  /// filter and the picture that it made stay as they are.
+  @override
+  void publishRawField(int parity) {
+    _takeMode();
+    _commit(parity, false);
+    _endField();
+  }
+
+  /// Drops the field of [beginField]; nothing changes but the plane that the
+  /// next field reuses.
+  @override
+  void discardField() => _endField();
+
+  void _commit(int parity, bool completed) {
     assert(parity == 0 || parity == 1);
     final width = _stageWidth, rows = _stageRows;
     assert(_stage.length == width * rows && width > 0);
@@ -253,11 +366,16 @@ class FieldOutput {
 
   /// Commits a packed [field] of the rows of [parity]: a convenience over
   /// [beginField] for a producer that has the rows in a buffer already.
+  @override
   void writeField(ImageBuffer field, int parity, {bool completed = true}) {
     final stage = beginField(field.width, field.height, field.displayWidth,
         field.displayHeight ?? field.height);
     stage.setRange(0, stage.length, field.buffer);
-    commitField(parity, completed: completed);
+    if (completed) {
+      commitField(parity);
+    } else {
+      publishRawField(parity);
+    }
   }
 
   // A pixel moves when its luma changes by more than this against the field
@@ -444,15 +562,11 @@ class FieldOutput {
   /// Takes a full-height picture, such as one that a state held, as the raw
   /// planes, and drops the history of the filter. A picture of an odd height
   /// is not a weave and is ignored. A field that [beginField] gave stays.
+  @override
   void loadWoven(ImageBuffer woven) {
     final width = woven.width, rows = woven.height ~/ 2;
     if (woven.height.isOdd || width <= 0 || rows <= 0) return;
-    final stage = _stage;
-    final stageWidth = _stageWidth, stageRows = _stageRows;
-    reset();
-    _stage = stage;
-    _stageWidth = stageWidth;
-    _stageRows = stageRows;
+    _dropPlanes();
     for (var parity = 0; parity < 2; parity++) {
       final plane = Uint32List(width * rows);
       for (var k = 0; k < rows; k++) {
@@ -472,6 +586,7 @@ class FieldOutput {
     _odd.version = ++_version;
   }
 
+  @override
   void saveState(StateWriter w) {
     if (!_hasPlanes) {
       w.ints(const []);
@@ -491,10 +606,11 @@ class FieldOutput {
     }
   }
 
+  @override
   void loadState(StateReader s) {
     final size = s.ints();
     if (size.isEmpty) {
-      reset();
+      _dropPlanes();
       return;
     }
     if (size.length != 4 ||
@@ -508,7 +624,7 @@ class FieldOutput {
       throw StateMismatch(
           'array of ${bytes.length} bytes, expected ${rowBytes * rows * 2}');
     }
-    reset();
+    _dropPlanes();
     for (var parity = 0; parity < 2; parity++) {
       final plane = Uint32List(width * rows);
       final into = plane.buffer.asUint8List();

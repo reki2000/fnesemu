@@ -7,7 +7,8 @@ import '../../cdrom_drive.dart';
 import '../../components/arm7/disasm.dart';
 import '../../compute_sink.dart';
 import '../../core.dart';
-import '../../field_output.dart';
+import '../../field_output.dart'
+    show FieldOutputConfig, createFieldOutput;
 import '../../pad_button.dart';
 import '../../pad_source.dart';
 import '../../sram.dart';
@@ -80,8 +81,12 @@ class Dc extends Core {
   final (Sh4Jit?, DcArmJit?) _jits;
   Sh4Jit? get _jit => _jits.$1;
   DcArmJit? get _armJit => _jits.$2;
-  late final bus =
-      DcBus(ram: _jit?.ram, storeQueues: _jit?.storeQueues, armJit: _armJit);
+  final _video = createFieldOutput();
+  late final bus = DcBus(
+      ram: _jit?.ram,
+      storeQueues: _jit?.storeQueues,
+      armJit: _armJit,
+      video: _video.producer);
   late final cpu = Sh4(bus, jit: _jit);
   int _compiledClocks = 0;
   Uint8List? _program;
@@ -729,7 +734,7 @@ class Dc extends Core {
   }
 
   @override
-  set deinterlace(Deinterlace mode) => bus.gpu.deinterlace = mode;
+  List<FieldOutputConfig> get fieldOutputs => [_video.config];
 
   @override
   ImageBuffer imageBuffer() =>

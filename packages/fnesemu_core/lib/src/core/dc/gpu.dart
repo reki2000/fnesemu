@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import '../../benchmark_metrics.dart';
-import '../../field_output.dart';
+import '../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../state.dart';
 import '../../types.dart';
 import '../../util/int.dart';
@@ -17,7 +17,8 @@ import 'vram_pages.dart';
 /// GPU texture memory addressing and functional framebuffer readout.
 /// SPG supplies field timing; TA and CORE share the physical VRAM display lists.
 class DcGpu {
-  DcGpu() {
+  /// [video] is the output of the interlaced fields, or a new one.
+  DcGpu({FieldProducer? video}) : _fields = video ?? createFieldOutput().producer {
     spg.onFieldEnd = _finishField;
     spg.onScanPosition = _scanLine;
   }
@@ -292,7 +293,7 @@ class DcGpu {
   // starts while the output is interlaced converts straight into its staging
   // plane ([_scanStaged]), and the presented picture is then the one of
   // [_fields] ([_fieldPresented]) instead of [_presented].
-  final _fields = FieldOutput();
+  final FieldProducer _fields;
   bool _fieldPresented = false, _scanStaged = false;
 
   // The buffer that the scan after a field takes in the earlier versions is
@@ -301,9 +302,6 @@ class DcGpu {
   // what the scan under way would have started from.
   bool _spareIsLatest = false;
   Uint32List? _scanSource;
-
-  /// how the missing rows of an interlaced picture are shown
-  set deinterlace(Deinterlace mode) => _fields.mode = mode;
 
   /// The rows of [_scanning] below [_scanFilled] hold their pixels; the
   /// others still take [_scanBorder], the border when it was created.
@@ -358,6 +356,7 @@ class DcGpu {
       _scanSkipped = false;
       _scanning = null;
       _scanStaged = false;
+      _fields.discardField();
       _activeSof1 = _sof1;
       _activeSof2 = _sof2;
       _vblankEpoch++;
@@ -382,6 +381,7 @@ class DcGpu {
       _fieldPresented = false;
       _fields.reset();
       // a field of the staging plane is kept by the picture, as a copy
+      // (and its plane is not committed, whatever the output holds)
       _presented = staged && field.buffer.isNotEmpty
           ? ImageBuffer(field.width, field.height,
               Uint32List.fromList(field.buffer),

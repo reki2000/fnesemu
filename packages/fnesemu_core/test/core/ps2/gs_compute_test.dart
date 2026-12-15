@@ -8,6 +8,7 @@ import 'package:fnesemu_core/src/core/ps2/gif.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs_compute.dart' show primWords;
 import 'package:fnesemu_core/src/core/ps2/gs/gs_memory.dart';
+import 'package:fnesemu_core/src/field_output.dart' show FieldOutput;
 import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
@@ -190,7 +191,7 @@ class _UploadSink implements GsResidentSink {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
-Gs _gs() => Gs()
+Gs _gs([FieldOutput? output]) => Gs(output: output)
   ..writePrivileged(0, 1)
   ..writeRegister(0x4c, 1 << 16)
   ..writeRegister(0x4e, 1 << 32)
@@ -1541,7 +1542,7 @@ void main() {
 
   group('the display on the GPU', () {
     // a display of 64 x 32 pixels of a 32-bit frame buffer
-    Gs shown({int smode2 = 0}) => _gs()
+    Gs shown({int smode2 = 0, FieldOutput? output}) => _gs(output)
       ..writePrivileged(0, 1)
       ..writePrivileged(0x20, smode2)
       ..writePrivileged(0x70, 1 << 9 | 3)
@@ -1586,8 +1587,9 @@ void main() {
 
     test('a field that finishes after INT changed does not filter', () {
       final sink = _Sink();
-      final gs = shown(smode2: 1)..computeSink = sink;
-      gs.deinterlace = Deinterlace.bob;
+      final gs = shown(
+          smode2: 1, output: FieldOutput()..mode = Deinterlace.bob)
+        ..computeSink = sink;
       gs.vblank();
       // progressive and interlaced again before the GPU's field arrives
       gs.writePrivileged(0x20, 0);

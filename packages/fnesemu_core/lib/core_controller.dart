@@ -9,7 +9,7 @@ import 'src/benchmark_metrics.dart';
 import 'src/cdrom_drive.dart';
 import 'src/compute_sink.dart';
 import 'src/core.dart';
-import 'src/field_output.dart' show Deinterlace;
+import 'src/field_output.dart' show Deinterlace, FieldOutputConfig;
 import 'src/input_sequence.dart';
 import 'src/internal/frame_counter.dart';
 import 'src/internal/frame_pacer.dart';
@@ -138,7 +138,7 @@ class CoreController {
     _core = core
       ..input = _input
       ..computeSink = _computeSink
-      ..deinterlace = _deinterlace
+      ..fieldOutputs.forEach(_configure)
       ..mediaDecoder = _mediaDecoder;
     _system = system;
     debugger.setCore(_core,
@@ -559,8 +559,10 @@ class CoreController {
   Deinterlace get deinterlace => _deinterlace;
   set deinterlace(Deinterlace mode) {
     _deinterlace = mode;
-    _core.deinterlace = mode;
+    _core.fieldOutputs.forEach(_configure);
   }
+
+  void _configure(FieldOutputConfig output) => output.mode = _deinterlace;
 
   MediaDecoder? _mediaDecoder;
 

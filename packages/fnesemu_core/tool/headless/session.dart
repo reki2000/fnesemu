@@ -340,7 +340,10 @@ class Session {
     final exe = o["--exe"];
     if (exe != null) core.setRom(File(exe).readAsBytesSync());
     if (o.flag("--media-decoder")) core.mediaDecoder = openMediaDecoder();
-    core.deinterlace = parseDeinterlace(o["--deinterlace"]);
+    final deinterlace = parseDeinterlace(o["--deinterlace"]);
+    for (final output in core.fieldOutputs) {
+      output.mode = deinterlace;
+    }
 
     final session =
         Session._(name, core, drive, pad, buttons, o.flag("--frame-runner"))

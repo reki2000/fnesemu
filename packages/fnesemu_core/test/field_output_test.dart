@@ -450,7 +450,11 @@ void main() {
     void put(FieldOutput f, int parity, int v, {bool completed = true}) {
       final plane = f.beginField(_w, _rows, 8, _rows);
       plane.fillRange(0, plane.length, _gray(v));
-      f.commitField(parity, completed: completed);
+      if (completed) {
+        f.commitField(parity);
+      } else {
+        f.publishRawField(parity);
+      }
     }
 
     test('an abandoned field changes nothing', () {
@@ -608,6 +612,52 @@ void main() {
         final p = f.picture!;
         expect([p.displayWidth, p.displayHeight], [6, 3]);
       }
+    });
+  });
+
+  group('a change of the mode', () {
+    void put(FieldOutput f, int parity, int v) {
+      final plane = f.beginField(_w, _rows, 8, _rows);
+      plane.fillRange(0, plane.length, _gray(v));
+    }
+
+    test('comes at once between fields, and when the field under way ends', () {
+      final f = FieldOutput();
+      put(f, 0, 100);
+      f.commitField(0);
+      put(f, 1, 200);
+      f.commitField(1);
+      f.mode = Deinterlace.bob;
+      expect(f.mode, Deinterlace.bob);
+      // a field under way is made by the mode that it began with
+      put(f, 0, 50);
+      f.mode = Deinterlace.weave;
+      f.commitField(0);
+      expect(f.mode, Deinterlace.weave);
+      expect(identical(f.picture, f.image), isTrue);
+      // a discarded field takes the mode too
+      put(f, 1, 60);
+      f.mode = Deinterlace.adaptive;
+      f.discardField();
+      put(f, 0, 70);
+      f.commitField(0);
+      put(f, 1, 80);
+      f.commitField(1);
+      expect(identical(f.picture, f.image), isFalse);
+    });
+
+    test('given while a field is made does not change the field', () {
+      FieldOutput run(bool change) {
+        final f = FieldOutput()..mode = Deinterlace.bob;
+        put(f, 0, 100);
+        f.commitField(0);
+        put(f, 1, 200);
+        if (change) f.mode = Deinterlace.weave;
+        f.commitField(1);
+        if (change) f.mode = Deinterlace.bob;
+        return f;
+      }
+      expect(run(true).image!.buffer, run(false).image!.buffer);
     });
   });
 }
