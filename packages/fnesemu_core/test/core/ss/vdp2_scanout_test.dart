@@ -106,6 +106,8 @@ void main() {
       }
       var line = 0;
       var odd = false;
+      // the picture is the plain buffer in the weave mode only
+      var weave = true;
 
       for (var step = 0; step < 400; step++) {
         final r = random.nextInt(100);
@@ -121,25 +123,40 @@ void main() {
             v.writeReg(0x00, tvmd);
           }
         } else if (r < 8) {
+          // between two fields, so that the mode shows at once
+          while (line != 0) {
+            if (line < vdp2.displayLines) {
+              final y = vdp2.interlaced ? line * 2 + (odd ? 1 : 0) : line;
+              ref.renderLine(vdp2, y);
+              for (final v in all) {
+                v.renderLine(y);
+              }
+            }
+            if (++line >= Vdp2.scanlinesNtsc) {
+              line = 0;
+              odd = !odd;
+            }
+          }
           final mode = Deinterlace.values[random.nextInt(3)];
           video.config.mode = mode;
           video2.config.mode = mode;
-        } else if (r < 10) {
+          weave = mode == Deinterlace.weave;
+        } else if (r < 10 && weave) {
           // a state goes into the second one, which then continues
           final state = _save(vdp2);
           expect(_same(_tail(state, ref.buffer.length), ref.buffer), isTrue,
               reason: 'step $step');
           expect(_same(state, _save(woven)), isTrue, reason: 'step $step');
           _load(second, state);
-        } else if (r < 11) {
+        } else if (r < 11 && weave) {
           // a state of the second one goes into the first one: a load into a
           // running core, in the mode that it has
           final state = _save(second);
           _load(vdp2, state);
           _load(woven, state);
-          final raw = video.producer.rawPixels;
           final shape = woven.imageBuffer;
-          ref.load(shape.width, shape.height, _tail(state, raw.length));
+          ref.load(shape.width, shape.height,
+              _tail(state, shape.width * shape.height));
         } else if (r < 12) {
           for (final v in all) {
             v.reset();
@@ -163,12 +180,15 @@ void main() {
             odd = !odd;
           }
         }
-        expect(_same(video.producer.rawPixels, ref.buffer), isTrue,
-            reason: 'step $step');
-        expect(_same(video2.producer.rawPixels, ref.buffer), isTrue,
-            reason: 'step $step');
-        expect(_same(_tail(_save(vdp2), ref.buffer.length), ref.buffer), isTrue,
-            reason: 'step $step');
+        if (weave) {
+          expect(_same(video.producer.picture!.buffer, ref.buffer), isTrue,
+              reason: 'step $step');
+          expect(_same(video2.producer.picture!.buffer, ref.buffer), isTrue,
+              reason: 'step $step');
+          expect(
+              _same(_tail(_save(vdp2), ref.buffer.length), ref.buffer), isTrue,
+              reason: 'step $step');
+        }
         final picture = woven.imageBuffer;
         expect([picture.width, picture.height], [ref.width, ref.height]);
         expect(_same(picture.buffer, ref.buffer), isTrue, reason: 'step $step');
@@ -193,7 +213,8 @@ void main() {
     expect(picture.height, 448);
     expect(picture.buffer[320 * 447], picture.buffer[320 * 446]);
     expect(picture.buffer[320 * 446], isNot(0));
-    expect(video.producer.rawPixels[320 * 447], 0);
+    video.config.mode = Deinterlace.weave;
+    expect(video.producer.picture!.buffer[320 * 447], 0);
   });
 
   test('a field sampled in two densities is not filtered', () {
@@ -209,7 +230,15 @@ void main() {
       }
     }
 
-    bool raw() => _same(vdp2.imageBuffer.buffer, video.producer.rawPixels);
+    // the rows as they were written: the picture in the weave mode
+    Uint32List rawRows() {
+      video.config.mode = Deinterlace.weave;
+      final rows = Uint32List.fromList(video.producer.picture!.buffer);
+      video.config.mode = Deinterlace.bob;
+      return rows;
+    }
+
+    bool raw() => _same(vdp2.imageBuffer.buffer, rawRows());
     vdp2.writeReg(0x00, 0x80c0); // double density, 320 x 448
     field(0);
     field(1);
@@ -217,11 +246,11 @@ void main() {
     // single density from the middle of the field: the same shape
     field(0, to: 100);
     vdp2.writeReg(0x00, 0x8040);
-    final before = Uint32List.fromList(video.producer.rawPixels);
+    final before = rawRows();
     field(0, from: 100);
     // the rows of double density stay, and the mixed field is shown raw
     expect(
-        _same(video.producer.rawPixels.sublist(0, 320 * 200),
+        _same(rawRows().sublist(0, 320 * 200),
             before.sublist(0, 320 * 200)),
         isTrue);
     expect(vdp2.imageBuffer.height, 448);

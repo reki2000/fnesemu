@@ -142,8 +142,7 @@ class Vdp2 {
     for (final b in [vblank, hblank, oddField]) {
       w.boolean(b);
     }
-    final raw = _video.rawPixels;
-    w.bytes(raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes));
+    w.bytes(_video.picture!.bytes);
   }
 
   void loadState(StateReader s) {
