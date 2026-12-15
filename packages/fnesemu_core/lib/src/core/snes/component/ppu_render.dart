@@ -792,11 +792,16 @@ extension PpuRenderer on Ppu {
     final prevWidth = width;
     resizeOutput();
     if (width != prevWidth) windowLineReady = 0;
-    final outputY = interlaced ? y * 2 + (oddField ? 1 : 0) : y;
-    final row = outputY * width;
+    // the row goes where the output of the field says, and the passes that
+    // follow (mode 7, brightness) read and write it there
+    _drawRow(beginRow(y), y, bgY);
+    endRow(y);
+  }
 
+  @pragma('vm:unsafe:no-bounds-checks')
+  void _drawRow(int row, int y, int bgY) {
     if (forcedBlank) {
-      buffer.fillRange(row, row + width, 0xff000000);
+      out.fillRange(row, row + width, 0xff000000);
       return;
     }
 
@@ -815,7 +820,7 @@ extension PpuRenderer on Ppu {
 
     if (bpp == null) {
       // unimplemented mode: backdrop only (see class doc)
-      buffer.fillRange(row, row + width, rgba[0]);
+      out.fillRange(row, row + width, rgba[0]);
       _applyBrightness(row, width);
       return;
     }
@@ -862,7 +867,7 @@ extension PpuRenderer on Ppu {
     final halfBit = cgad.bit6;
     final ccBits = cgwsel.shr6.mask2;
     final mmBits = cgwsel.shr4.mask2;
-    final outBuf = buffer;
+    final outBuf = out;
     final w = width;
 
     // Fast layer-pass composition for normal 256px width when all active BGs
@@ -1057,7 +1062,7 @@ extension PpuRenderer on Ppu {
   void _applyBrightness(int row, int w) {
     final br = brightness;
     if (br == 15) return;
-    final outBuf = buffer;
+    final outBuf = out;
     final end = row + w;
     for (int i = row; i < end; i++) {
       final c = outBuf[i];
@@ -1125,7 +1130,7 @@ extension PpuRenderer on Ppu {
         ((c * h) & ~63) + ((d * vv) & ~63) + ((d * sy) & ~63) + y0.shl8;
 
     final vr = vram;
-    final outBuf = buffer;
+    final outBuf = out;
     int mx = hFlipScreen ? baseX + a * (Ppu.widthNormal - 1) : baseX;
     int my = hFlipScreen ? baseY + c * (Ppu.widthNormal - 1) : baseY;
     final stepX = hFlipScreen ? -a : a;
