@@ -376,8 +376,13 @@ void main() {
                   : 0xff000000 | random.nextInt(0x1000000)
           ];
           last[p] = pixels;
-          f.writeField(
-              ImageBuffer(width, rows, Uint32List.fromList(pixels)), p);
+          // every other field is a view that does not start on 8 bytes
+          final buffer = Uint32List(width * rows + 1);
+          final view = n.isOdd
+              ? buffer.buffer.asUint32List(4, width * rows)
+              : buffer.buffer.asUint32List(0, width * rows);
+          view.setAll(0, pixels);
+          f.writeField(ImageBuffer(width, rows, view), p);
 
           final now = [for (final c in pixels) luma(c)];
           final old = lumas[p];

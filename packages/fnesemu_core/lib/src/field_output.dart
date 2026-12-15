@@ -56,25 +56,17 @@ class FieldOutput {
 
   ImageBuffer? _display;
   bool _shown = false;
-  // The luma of the last field of each parity, a word per pixel, and the
-  // change of each of its pixels against the field of its parity before (valid
-  // when _diffValid). The words of the luma are also read two at a time.
-  final _latest = <Uint32List?>[null, null];
-  final _latest64 = <Int64List?>[null, null];
-  // one byte per pixel, rows padded to a multiple of 4 bytes, with the same
-  // bytes as 16-bit and 32-bit words
-  final _diff = <Uint8List?>[null, null];
-  final _diff16 = <Uint16List?>[null, null];
-  final _diffWords = <Uint32List?>[null, null];
-  final _rowMoved = <Uint8List?>[null, null];
+  // The state of the filter for the fields of one parity.
+  final _even = _Parity(), _odd = _Parity();
   final _has = [false, false];
+  // whether the change of the last field of the parity is known
   final _diffValid = [false, false];
   int _lastParity = -1;
   Uint32List _zeroWords = Uint32List(0);
   Uint8List _zeroRows = Uint8List(0);
   // the pixels of a row that moved, with a word of zeros on each side
   Uint32List _columnWords = Uint32List(0);
-  final _noPairs = Int64List(0);
+  final _none = Int64List(0);
 
   void reset() {
     image = null;
@@ -155,7 +147,7 @@ class FieldOutput {
 
   void _present(ImageBuffer raw, ImageBuffer field, int parity) {
     final width = raw.width, rows = field.height, size = width * rows;
-    final stride = (width + 3) & ~3;
+    final stride = (width + 3) & ~3, groups = stride >> 2;
     var shown = _display;
     if (shown == null ||
         shown.width != raw.width ||
@@ -169,69 +161,75 @@ class FieldOutput {
       _lastParity = -1;
     }
     final adaptiveMode = _mode == Deinterlace.adaptive;
-    if (adaptiveMode && _latest[parity]?.length != size) {
-      final luma = Uint32List(size);
-      _latest[parity] = luma;
-      _latest64[parity] = size.isEven ? luma.buffer.asInt64List() : null;
-      final words = Uint32List(rows * stride ~/ 4);
-      _diffWords[parity] = words;
-      _diff[parity] = words.buffer.asUint8List();
-      _diff16[parity] = words.buffer.asUint16List();
-      _rowMoved[parity] = Uint8List(rows);
+    // two pixels at a time when the rows are an even number of pixels wide
+    final pairs = width.isEven;
+    final mine = parity == 0 ? _even : _odd;
+    final theirs = parity == 0 ? _odd : _even;
+    if (adaptiveMode &&
+        (mine.rowMoved.length != rows ||
+            mine.bits.length != rows * groups ||
+            (pairs
+                ? mine.luma64.length != size >> 1
+                : mine.luma.length != size))) {
+      mine.allocate(rows, groups, size, pairs);
       _has[parity] = false;
       _diffValid[parity] = false;
-      if (_zeroWords.length != words.length) {
-        _zeroWords = Uint32List(words.length);
+      if (_zeroWords.length != rows * groups) {
+        _zeroWords = Uint32List(rows * groups);
         _zeroRows = Uint8List(rows);
       }
-      if (_columnWords.length != stride ~/ 4 + 2) {
-        _columnWords = Uint32List(stride ~/ 4 + 2);
+      if (_columnWords.length != groups + 2) {
+        _columnWords = Uint32List(groups + 2);
       }
     }
     // a field of the same parity twice in a row is a gap in the delivery
     if (parity == _lastParity) {
       _has[0] = _has[1] = _diffValid[0] = _diffValid[1] = false;
     }
-    final out = shown.buffer, fresh = field.buffer, weave = raw.buffer;
+    final out = shown.buffer, weave = raw.buffer;
+    var fresh = field.buffer;
+    // the rows of a pair are read as 64-bit words
+    if (pairs && fresh.offsetInBytes & 7 != 0) {
+      fresh = Uint32List.fromList(fresh);
+    }
     final other = 1 - parity;
     final adaptive = adaptiveMode && _has[parity];
-    // two pixels at a time when the rows start on a 64-bit boundary
-    final pairs = width.isEven &&
-        ((fresh.offsetInBytes | weave.offsetInBytes | out.offsetInBytes) & 7) ==
-            0;
     final fresh64 = pairs
         ? fresh.buffer.asInt64List(fresh.offsetInBytes, size >> 1)
-        : _noPairs;
-    final weave64 = pairs
-        ? weave.buffer.asInt64List(weave.offsetInBytes, size)
-        : _noPairs;
+        : _none;
+    final weave64 =
+        pairs ? weave.buffer.asInt64List(weave.offsetInBytes, size) : _none;
     final out64 =
-        pairs ? out.buffer.asInt64List(out.offsetInBytes, size) : _noPairs;
-    final latest = _latest[parity], moved = _rowMoved[parity];
+        pairs ? out.buffer.asInt64List(out.offsetInBytes, size) : _none;
+    final moved = mine.rowMoved, bits = mine.bits;
     if (adaptive) {
       // 1 where the luma of a pixel of this field changed by more than the
-      // threshold
-      final rowBits = moved!;
+      // threshold, a byte per pixel and four bytes in a word
       if (pairs) {
-        final history = _latest64[parity]!, bits = _diff16[parity]!;
+        final history = mine.luma64;
         for (var k = 0; k < rows; k++) {
           var any = 0;
-          var j = (k * width) >> 1, o = (k * stride) >> 1;
-          for (final end = j + (width >> 1); j < end; j++, o++) {
-            final v = fresh64[j];
-            var t = v & _lanes00ff;
-            t = (t + (t >> 16)) & _lanes01ff;
-            final l = ((t + ((v >> 7) & _lanes01fe)) >> 2) & _lanes00ffLow;
-            final z = l + _lanes0100 - history[j];
-            history[j] = l;
-            final r = (((z + _above) | (_below - z)) >> 15) & _laneBits;
-            bits[o] = (r | (r >> 24)) & 0x0101;
-            any |= r;
+          var j = (k * width) >> 1, o = k * groups;
+          for (var g = width >> 2; g > 0; g--, j += 2, o++) {
+            final l0 = _luma2(fresh64[j]), l1 = _luma2(fresh64[j + 1]);
+            final r0 = _change(l0, history[j]);
+            final r1 = _change(l1, history[j + 1]);
+            history[j] = l0;
+            history[j + 1] = l1;
+            bits[o] = _bytes(r0) | (_bytes(r1) << 16);
+            any |= r0 | r1;
           }
-          rowBits[k] = any == 0 ? 0 : 1;
+          if (width & 2 != 0) {
+            final l0 = _luma2(fresh64[j]);
+            final r0 = _change(l0, history[j]);
+            history[j] = l0;
+            bits[o] = _bytes(r0);
+            any |= r0;
+          }
+          moved[k] = any == 0 ? 0 : 1;
         }
       } else {
-        final before = latest!, bits = _diff[parity]!;
+        final before = mine.luma, bytes = bits.buffer.asUint8List();
         for (var k = 0; k < rows; k++) {
           var any = 0;
           final row = k * width, bitRow = k * stride;
@@ -240,20 +238,18 @@ class FieldOutput {
             final d = l - before[row + x];
             before[row + x] = l;
             final bit = ((_threshold - (d < 0 ? -d : d)) >> 63) & 1;
-            bits[bitRow + x] = bit;
+            bytes[bitRow + x] = bit;
             any |= bit;
           }
-          rowBits[k] = any;
+          moved[k] = any;
         }
       }
     }
     // the change of the rows of the other field, from when they arrived
     final useOther = adaptive && _diffValid[other];
-    final otherWords = useOther ? _diffWords[other]! : _zeroWords;
-    final otherRows = useOther ? _rowMoved[other]! : _zeroRows;
-    final groups = stride >> 2;
+    final otherWords = useOther ? theirs.bits : _zeroWords;
+    final otherRows = useOther ? theirs.rowMoved : _zeroRows;
     final column = _columnWords;
-    final diffWords = _diffWords[parity];
     for (var k = 0; k < rows; k++) {
       final freshRow = (k * 2 + parity) * width;
       out.setRange(freshRow, freshRow + width, fresh, k * width);
@@ -278,8 +274,7 @@ class FieldOutput {
         }
         continue;
       }
-      final rowBits = moved!;
-      if ((rowBits[above] | rowBits[below] | otherRows[k]) == 0) {
+      if ((moved[above] | moved[below] | otherRows[k]) == 0) {
         out.setRange(missing, missing + width, weave, missing);
         continue;
       }
@@ -288,8 +283,7 @@ class FieldOutput {
       // the masks are one word.
       final ga = above * groups, gb = below * groups, go = k * groups;
       for (var g = 0; g < groups; g++) {
-        column[g + 1] =
-            diffWords![ga + g] | diffWords[gb + g] | otherWords[go + g];
+        column[g + 1] = bits[ga + g] | bits[gb + g] | otherWords[go + g];
       }
       column[0] = column[groups + 1] = 0;
       final jm = missing >> 1, ja = a >> 1, jb = b >> 1;
@@ -335,9 +329,16 @@ class FieldOutput {
     if (adaptiveMode) {
       if (!adaptive) {
         // the first field of this parity: only its luma
-        final l = latest!;
-        for (var x = 0; x < size; x++) {
-          l[x] = _luma(fresh[x]);
+        if (pairs) {
+          final history = mine.luma64;
+          for (var j = 0; j < size >> 1; j++) {
+            history[j] = _luma2(fresh64[j]);
+          }
+        } else {
+          final l = mine.luma;
+          for (var x = 0; x < size; x++) {
+            l[x] = _luma(fresh[x]);
+          }
         }
       }
       _has[parity] = true;
@@ -346,6 +347,23 @@ class FieldOutput {
     _lastParity = parity;
     _shown = true;
   }
+
+  /// the luma of two pixels, in a 32-bit lane each
+  static int _luma2(int v) {
+    var t = v & _lanes00ff;
+    t = (t + (t >> 16)) & _lanes01ff;
+    return ((t + ((v >> 7) & _lanes01fe)) >> 2) & _lanes00ffLow;
+  }
+
+  /// bit 0 of each lane of two pixels is set where the luma [l] differs from
+  /// [old] by more than the threshold
+  static int _change(int l, int old) {
+    final z = l + _lanes0100 - old;
+    return (((z + _above) | (_below - z)) >> 15) & _laneBits;
+  }
+
+  /// the bits of the two lanes of [r] as the bytes of 16 bits
+  static int _bytes(int r) => (r | (r >> 24)) & 0x0101;
 
   void saveState(StateWriter w) {
     final current = image;
@@ -372,5 +390,24 @@ class FieldOutput {
     image = ImageBuffer(size[0], size[1], pixels,
         displayWidth_: size[2], displayHeight: size[3]);
     _clearFilter();
+  }
+}
+
+/// The last field of one parity as the filter keeps it: its luma, a 32-bit
+/// lane per pixel (two lanes in a 64-bit word for rows of an even width), and
+/// the change of each pixel against the field before as one byte per pixel,
+/// rows padded to a multiple of 4 bytes, four bytes in a word. The lists are
+/// only ever made here, so that the compiler knows their classes.
+class _Parity {
+  Uint32List luma = Uint32List(0);
+  Int64List luma64 = Int64List(0);
+  Uint32List bits = Uint32List(0);
+  Uint8List rowMoved = Uint8List(0);
+
+  void allocate(int rows, int groups, int size, bool pairs) {
+    luma = pairs ? Uint32List(0) : Uint32List(size);
+    luma64 = pairs ? Int64List(size >> 1) : Int64List(0);
+    bits = Uint32List(rows * groups);
+    rowMoved = Uint8List(rows);
   }
 }
