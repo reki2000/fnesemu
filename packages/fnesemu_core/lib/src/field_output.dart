@@ -121,6 +121,7 @@ class FieldOutput {
   void reset() {
     _hasPlanes = false;
     _weave = null;
+    _display = null;
     _stage = _none;
     _stageWidth = _stageRows = 0;
     _even.drop();
@@ -311,9 +312,15 @@ class FieldOutput {
     final parity = _lastParity;
     final mine = parity == 0 ? _even : _odd;
     final theirs = parity == 0 ? _odd : _even;
-    final shown = _display ??= ImageBuffer(width, rows * 2,
-        Uint32List(size * 2),
-        displayWidth_: _displayWidth, displayHeight: _displayHeight);
+    var shown = _display;
+    if (shown == null ||
+        shown.width != width ||
+        shown.height != rows * 2 ||
+        shown.displayWidth != _displayWidth ||
+        shown.displayHeight != _displayHeight) {
+      shown = _display = ImageBuffer(width, rows * 2, Uint32List(size * 2),
+          displayWidth_: _displayWidth, displayHeight: _displayHeight);
+    }
     final out = shown.buffer, fresh = mine.cur, weave = theirs.raw;
     final padded = (width + 3) & ~3, groups = padded >> 2;
     // two pixels at a time when the rows are an even number of pixels wide
@@ -321,10 +328,10 @@ class FieldOutput {
     final adaptive = _mode == Deinterlace.adaptive && mine.prevValid;
     final useOther = adaptive && theirs.prevValid;
     if (adaptive) {
-      mine.makeBits(rows, groups, padded);
+      mine.makeBits(width, rows, groups);
       mine.computeBits(width, rows, pairs);
       if (useOther) {
-        theirs.makeBits(rows, groups, padded);
+        theirs.makeBits(width, rows, groups);
         theirs.computeBits(width, rows, pairs);
       }
       if (_zeroWords.length != rows * groups) {
@@ -512,12 +519,20 @@ class _Parity {
     rowMoved = Uint8List(0);
     hasLatest = prevValid = false;
     bitsVersion = -1;
+    bitsWidth = bitsRows = 0;
   }
 
-  void makeBits(int rows, int groups, int padded) {
-    if (bits.length != rows * groups) {
+  // the shape that [bits] was made for
+  int bitsWidth = 0, bitsRows = 0;
+
+  /// Makes the masks for the shape: they are cleared when the width or the
+  /// rows change, so that no bit of another shape stays in a padding byte.
+  void makeBits(int width, int rows, int groups) {
+    if (bitsWidth != width || bitsRows != rows) {
       bits = Uint32List(rows * groups);
       rowMoved = Uint8List(rows);
+      bitsWidth = width;
+      bitsRows = rows;
       bitsVersion = -1;
     }
   }

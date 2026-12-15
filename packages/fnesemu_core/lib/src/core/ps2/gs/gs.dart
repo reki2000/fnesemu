@@ -1225,8 +1225,10 @@ class Gs {
   /// before 1) at the size of its display rectangle. Completed interlaced
   /// fields retain the other parity; merge circuits remain unimplemented.
   ImageBuffer image() {
-    final shown = _fields.picture;
-    if (smode2 & 1 != 0 && shown != null) return shown;
+    if (smode2 & 1 != 0) {
+      final shown = _fields.picture;
+      if (shown != null) return shown;
+    }
     return _shown ?? _readImage(_field, _display) ?? _fields.image!;
   }
 
