@@ -66,10 +66,18 @@ class FieldOutput {
   int _serial = 0, _composed = -1, _lastParity = -1;
   int _version = 0;
 
+  // the parity of the last completed field; the filter does not clear it
+  int _latestParity = -1;
+
   // the scratch of the filter
   Uint32List _zeroWords = Uint32List(0);
   Uint8List _zeroRows = Uint8List(0);
   Uint32List _columnWords = Uint32List(0);
+
+  /// the plane of the field that completed last, or null before one
+  Uint32List? get latestField => _latestParity < 0
+      ? null
+      : (_latestParity == 0 ? _even : _odd).cur;
 
   /// whether a field has been committed or loaded since the last reset
   bool get hasImage => _hasPlanes;
@@ -120,6 +128,7 @@ class FieldOutput {
 
   void reset() {
     _hasPlanes = false;
+    _latestParity = -1;
     _weave = null;
     _display = null;
     _stage = _none;
@@ -238,7 +247,7 @@ class FieldOutput {
     mine.prevValid = mine.hasLatest && _mode == Deinterlace.adaptive;
     mine.hasLatest = true;
     _serial++;
-    _lastParity = parity;
+    _lastParity = _latestParity = parity;
     _shown = true;
   }
 
@@ -430,6 +439,37 @@ class FieldOutput {
     }
     assert(parityRow >= 0);
     _composed = _serial;
+  }
+
+  /// Takes a full-height picture, such as one that a state held, as the raw
+  /// planes, and drops the history of the filter. A picture of an odd height
+  /// is not a weave and is ignored. A field that [beginField] gave stays.
+  void loadWoven(ImageBuffer woven) {
+    final width = woven.width, rows = woven.height ~/ 2;
+    if (woven.height.isOdd || width <= 0 || rows <= 0) return;
+    final stage = _stage;
+    final stageWidth = _stageWidth, stageRows = _stageRows;
+    reset();
+    _stage = stage;
+    _stageWidth = stageWidth;
+    _stageRows = stageRows;
+    for (var parity = 0; parity < 2; parity++) {
+      final plane = Uint32List(width * rows);
+      for (var k = 0; k < rows; k++) {
+        final from = (k * 2 + parity) * width;
+        plane.setRange(k * width, (k + 1) * width, woven.buffer, from);
+      }
+      (parity == 0 ? _even : _odd).cur =
+          (parity == 0 ? _even : _odd).raw = plane;
+    }
+    _width = width;
+    _rows = rows;
+    _displayWidth = woven.displayWidth;
+    _displayHeight = woven.displayHeight ?? woven.height;
+    _hasPlanes = true;
+    _weaveEvenOld = _weaveOddOld = true;
+    _even.version = ++_version;
+    _odd.version = ++_version;
   }
 
   void saveState(StateWriter w) {

@@ -5,6 +5,7 @@ import 'package:fnesemu_core/app_api.dart';
 import 'package:fnesemu_core/src/core/dc/bus.dart';
 import 'package:fnesemu_core/src/core/dc/dc.dart';
 import 'package:fnesemu_core/src/core/dc/dc_compute.dart';
+import 'package:fnesemu_core/src/field_output.dart';
 import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
@@ -270,6 +271,112 @@ void main() {
       await wait;
       expect(bus.gpu.waitsForCompute, isFalse);
       expect(bus.read32(0xa5000000 + frame), _Program.color);
+    });
+  });
+
+  group('a scanout that skips rows while the render is in flight', () {
+    const base = 0xa05f8000;
+
+    /// the 1x2 interlaced scanout of the raster test: two rows of VRAM, and
+    /// fields that end every few hundred clocks
+    void interlaced() {
+      bus.write32(base + 8, 0);
+      bus.write32(base + 0x44, 0x80000d);
+      bus.write32(base + 0x5c, (1 - 1) | ((2 - 1) << 10) | (1 << 20));
+      bus.write32(base + 0xe8, 0);
+      bus.write32(base + 0xec, 2);
+      bus.write32(base + 0xf0, 0x00020002);
+      bus.write32(base + 0xd8, 0x00050008);
+      bus.write32(base + 0xd4, 0x00010008);
+      bus.write32(base + 0xdc, 0x00000005);
+      bus.write32(base + 0xd0, 0x110);
+      bus.write32(0xa5000000, 0x00101010);
+      bus.write32(0xa5000004, 0x00202020);
+    }
+
+    /// Runs the scanout of two fields of the rows 30 and 40 after fields of
+    /// the rows 10 and 20, starts a render, and runs [clocks] more with the
+    /// results not yet arrived: the scan of that time skips its rows.
+    Future<void> skipping(int clocks, {Deinterlace? mode}) async {
+      bus = DcBus();
+      sink = _Sink(waits: false);
+      bus.gpu.render.compute = DcCompute(sink, bus.gpu.render.memory);
+      if (mode != null) bus.gpu.deinterlace = mode;
+      interlaced();
+      bus.tickMasterClocks(1000);
+      bus.write32(0xa5000000, 0x00303030);
+      bus.write32(0xa5000004, 0x00404040);
+      final fields = bus.gpu.spg.completedFields;
+      while (bus.gpu.spg.completedFields < fields + 2) {
+        bus.tickMasterClocks(10);
+      }
+      render();
+      // the query starts the count of the fields that the render may skip
+      expect(bus.gpu.waitsForCompute, isFalse);
+      bus.tickMasterClocks(clocks);
+      final wait = bus.gpu.render.computeWait;
+      sink.made!.arriving!.complete();
+      await wait;
+    }
+
+    /// the pending scan of the state: its size and pixels
+    List<int>? pending(DcBus from) {
+      final writer = StateWriter('t', 1, 0);
+      from.gpu.saveState(writer);
+      final reader = StateReader(writer.take(), 't', 1, 0);
+      reader.section('dc.gpu');
+      reader.bytes();
+      reader.bytes();
+      reader.ints();
+      reader.ints();
+      reader.ints();
+      if (!reader.boolean()) return null;
+      reader.ints();
+      return reader.ints();
+    }
+
+    // The pending pixels that the states of the earlier versions hold: the
+    // rows that the scan skipped keep the latest field, which is the rows 30
+    // and 40 except where the scan did not get as far as them.
+    test('keeps the latest field in the pending scan', () async {
+      await skipping(600);
+      expect(pending(bus), [0xff303030, 0xff000000]);
+      await skipping(700);
+      expect(pending(bus), [0xff303030, 0xff404040]);
+    });
+
+    test('a loaded pending scan ends as on a fresh GPU', () async {
+      await skipping(600);
+      final writer = StateWriter('t', 1, 0);
+      bus.gpu.saveState(writer);
+      final saved = writer.take();
+      final fresh = DcBus()..gpu.loadState(StateReader(saved, 't', 1, 0));
+      // this GPU skips its scan when the state comes
+      await skipping(600);
+      bus.gpu.loadState(StateReader(saved, 't', 1, 0));
+      // the field that was pending ends: both commit its rows
+      for (final b in [fresh, bus]) {
+        final fields = b.gpu.spg.completedFields;
+        while (b.gpu.spg.completedFields == fields) {
+          b.tickMasterClocks(1);
+        }
+      }
+      expect(bus.gpu.presentedImage.buffer, fresh.gpu.presentedImage.buffer);
+      final a = StateWriter('t', 1, 0), b = StateWriter('t', 1, 0);
+      bus.gpu.saveState(a);
+      fresh.gpu.saveState(b);
+      expect(a.take(), b.take());
+    });
+
+    test('an abandoned scan repeats the picture and keeps the history', () async {
+      await skipping(600, mode: Deinterlace.adaptive);
+      final shownBefore = Uint32List.fromList(bus.gpu.presentedImage.buffer);
+      final fields = bus.gpu.spg.completedFields;
+      while (bus.gpu.spg.completedFields == fields) {
+        bus.tickMasterClocks(10);
+      }
+      // the skipped field did not commit: the picture is the one before it
+      expect(bus.gpu.presentedImage.buffer, shownBefore);
     });
   });
 

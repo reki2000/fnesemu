@@ -7,6 +7,7 @@ import '../../cdrom_drive.dart';
 import '../../components/arm7/disasm.dart';
 import '../../compute_sink.dart';
 import '../../core.dart';
+import '../../field_output.dart';
 import '../../pad_button.dart';
 import '../../pad_source.dart';
 import '../../sram.dart';
@@ -726,6 +727,9 @@ class Dc extends Core {
     }
     return layers;
   }
+
+  @override
+  set deinterlace(Deinterlace mode) => bus.gpu.deinterlace = mode;
 
   @override
   ImageBuffer imageBuffer() =>
