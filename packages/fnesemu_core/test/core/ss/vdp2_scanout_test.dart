@@ -195,4 +195,39 @@ void main() {
     expect(picture.buffer[320 * 446], isNot(0));
     expect(video.producer.rawPixels[320 * 447], 0);
   });
+
+  test('a field sampled in two densities is not filtered', () {
+    final vdp1 = Vdp1()..reset();
+    final video = createFieldOutput(fill: 0);
+    final vdp2 = _vdp2(vdp1, video.producer);
+    final colors = Uint16List.fromList(List.generate(512, (i) => i * 64));
+    setup(vdp2, colors);
+    video.config.mode = Deinterlace.bob;
+    void field(int parity, {int from = 0, int to = 224}) {
+      for (var line = from; line < to; line++) {
+        vdp2.renderLine(line * 2 + parity);
+      }
+    }
+
+    bool raw() => _same(vdp2.imageBuffer.buffer, video.producer.rawPixels);
+    vdp2.writeReg(0x00, 0x80c0); // double density, 320 x 448
+    field(0);
+    field(1);
+    expect(raw(), isFalse);
+    // single density from the middle of the field: the same shape
+    field(0, to: 100);
+    vdp2.writeReg(0x00, 0x8040);
+    final before = Uint32List.fromList(video.producer.rawPixels);
+    field(0, from: 100);
+    // the rows of double density stay, and the mixed field is shown raw
+    expect(
+        _same(video.producer.rawPixels.sublist(0, 320 * 200),
+            before.sublist(0, 320 * 200)),
+        isTrue);
+    expect(vdp2.imageBuffer.height, 448);
+    expect(raw(), isTrue);
+    // the next field is filtered again
+    field(1);
+    expect(raw(), isFalse);
+  });
 }

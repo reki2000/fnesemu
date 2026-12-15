@@ -95,18 +95,22 @@ class Vdp2 {
   // _outBase + k * _outStride of _out, and _scanNext is the row that comes
   bool _scanOpen = false, _scanInterlaced = false;
   int _scanParity = 0, _scanNext = 0;
+  // the density in which the rows of the picture were sampled
+  bool _sampledDouble = false;
   Uint32List _out = _noPixels;
   int _outBase = 0, _outStride = 0;
   static final _noPixels = Uint32List(0);
 
-  /// Gives the picture a new shape now, cleared, ending the scan under way.
-  Uint32List _configureRaw(int w, int h) {
+  /// Gives the picture a new shape now, cleared unless [keep], ending the
+  /// scan under way.
+  Uint32List _configureRaw(int w, int h, {bool keep = false}) {
     _scanOpen = false;
     _fbWidth = w;
     _fbHeight = h;
+    _sampledDouble = doubleDensity;
     return _video.configureRaw(
         w, h, w >= 640 ? w ~/ 2 : w, h > maxHeight ? h >> 1 : h,
-        clear: true);
+        clear: !keep);
   }
 
   void _beginScan(bool interlaced, int parity, int row) {
@@ -288,7 +292,14 @@ class Vdp2 {
     final w = width;
     final h = height;
 
-    if (w != _fbWidth || h != _fbHeight) _configureRaw(w, h);
+    if (w != _fbWidth || h != _fbHeight) {
+      _configureRaw(w, h);
+    } else if (doubleDensity != _sampledDouble) {
+      // The rows are sampled in another density in the same shape: the
+      // pixels stay, but the field that mixes both, and the fields before
+      // it, are not filtered together.
+      _configureRaw(w, h, keep: true);
+    }
 
     if (y >= h) {
       return;
