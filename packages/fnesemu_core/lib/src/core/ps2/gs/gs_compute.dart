@@ -411,9 +411,7 @@ class GsCompute implements GsResidentSink {
     _pendingReads.clear();
     _clearPre();
     _batchCount = 0;
-    _batchWrites.clear();
-    _batchReads.clear();
-    _batchSnap.clear();
+    _clearBatchSets();
     _batchUsesZ = false;
     _uploading = false;
     _lastRegs.fillRange(0, _lastRegs.length, -1);
@@ -858,12 +856,17 @@ class GsCompute implements GsResidentSink {
 
   final _batchWrites = _Pages(), _batchReads = _Pages(), _batchSnap = _Pages();
 
+  /// The pages that the primitives of the batch read from the live memory.
+  /// A primitive that reads a snapshot does not mind a later write of its
+  /// pages, so only these meet the writes that follow.
+  final _batchLive = _Pages();
+
   /// Changes whenever the page sets of the batch are cleared. A primitive
   /// that has the same [_key] as the last one of the same epoch, and that
   /// did not read its own target, adds the same pages and meets the same
   /// ones, so it joins the batch without the page sets.
   int _batchEpoch = 0, _fastEpoch = -1;
-  var _key = Int64List(10), _lastKey = Int64List(10);
+  var _key = Int64List(14), _lastKey = Int64List(14);
   int _lastKeyLength = 0;
   int _batchFirst = 0, _batchCount = 0;
   int _batchFrame = -1, _batchZ = -1;
@@ -928,10 +931,16 @@ class GsCompute implements GsResidentSink {
       binned ? 1 : 0, words, binsAt,
     ]);
     _batchCount = 0;
+    _clearBatchSets();
+    _batchUsesZ = false;
+  }
+
+  void _clearBatchSets() {
     _batchWrites.clear();
     _batchReads.clear();
+    _batchLive.clear();
     _batchSnap.clear();
-    _batchUsesZ = false;
+    _clearColumns();
   }
 
   /// Emits the open group and batch. [materialize] first turns the loads
@@ -1215,10 +1224,18 @@ class GsCompute implements GsResidentSink {
       if (x1 > _bx1) _bx1 = x1;
       if (y1 > _by1) _by1 = y1;
       _batchCount++;
+      _colValid = false;
       _record(kind, attrs, v, false);
       return;
     }
 
+    _curKind = kind;
+    _curOfx = ofx;
+    _curOfy = ofy;
+    _curX0 = x0;
+    _curY0 = y0;
+    _curX1 = x1;
+    _curY1 = y1;
     final frame = c.frame & 0x3f3f01ff, zbuf = c.zbuf & 0x0f0001ff;
     final test = c.test;
     final zread = test >> 16 & 1 != 0 && test >> 17 & 3 >= 2;
@@ -1241,8 +1258,8 @@ class GsCompute implements GsResidentSink {
       key[8] = attrs & 0x100;
       // the texel ranges that the footprint takes of the vertices
       _textureRanges(c, attrs, v);
-      key[9] = _fu0 | _fu1 << 16 | _fw0 << 32 | _fw1 << 48;
-      keyLength = 10;
+      _footprintKey(key);
+      keyLength = 14;
     }
     var fast = _batchCount > 0 &&
         _fastEpoch == _batchEpoch &&
@@ -1258,6 +1275,7 @@ class GsCompute implements GsResidentSink {
     }
     if (fast) {
       _batchCount++;
+      _colValid = false;
       _record(kind, attrs, v, false);
       return;
     }
@@ -1266,6 +1284,7 @@ class GsCompute implements GsResidentSink {
     // together, so such a primitive meets none of them either.
     if (_batchCount > 0 &&
         !_batchSnap.any &&
+        !_colRelaxed &&
         frame == _batchFrame &&
         !(usesZ && _batchUsesZ && zbuf != _batchZ) &&
         _rectCovered(
@@ -1285,6 +1304,7 @@ class GsCompute implements GsResidentSink {
         _batchZ = zbuf;
       }
       _batchCount++;
+      _colValid = false;
       _fastEpoch = _batchEpoch;
       if (attrs & 0x10 == 0 || _wholeUsed) {
         _noteFastCov(attrs, fpsm, usesZ, zbuf, x0, y0, x1, y1);
@@ -1311,23 +1331,27 @@ class GsCompute implements GsResidentSink {
       if (_wholeUsed && _tex.meets(_target)) {
         // the whole texture meets the target where the texels read may not
         _textureRanges(c, attrs, v, exact: true);
-        key[9] = _fu0 | _fu1 << 16 | _fw0 << 32 | _fw1 << 48;
+        _footprintKey(key);
         _tex.clear();
         _textureFootprint(c);
       }
     }
 
+    var relaxed = false;
     if (_batchCount > 0 &&
         (frame != _batchFrame ||
             usesZ && _batchUsesZ && zbuf != _batchZ ||
-            _tex.meets(_batchWrites) ||
-            _target.meets(_batchReads))) {
+            (relaxed = _tex.meets(_batchWrites)) && !_columnsFree(c, attrs) ||
+            _target.meets(_batchLive))) {
       _close(materialize: false);
       // nothing of this run is open here, so the GPU can start on it
       if (chunkSteps > 0 && _stepCount >= chunkSteps && !_uploading) {
         _submit(wait: false);
       }
     }
+    // The batch now reads pages that it wrote, so the shortcuts that rest on
+    // a batch without such pages are off until it is closed.
+    if (relaxed && _batchCount > 0) _colRelaxed = true;
     final snap = _tex.meets(_target);
     if (snap) _batchSnap.addAll(_tex);
     if (_batchCount == 0) {
@@ -1338,6 +1362,7 @@ class GsCompute implements GsResidentSink {
       _by0 = y0;
       _bx1 = x1;
       _by1 = y1;
+      _colValid = true;
     } else {
       if (x0 < _bx0) _bx0 = x0;
       if (y0 < _by0) _by0 = y0;
@@ -1351,9 +1376,13 @@ class GsCompute implements GsResidentSink {
     _batchWrites.addAll(_target);
     _dirty.addAll(_target);
     _batchReads.addAll(_tex);
+    if (!snap) _batchLive.addAll(_tex);
+    if (_colValid) {
+      _noteColumns(fpsm, frame, fbw, x0, y0, x1, y1, usesZ, zbuf);
+    }
     if (attrs & 0x10 != 0) _noteTexCovered(key);
     _batchCount++;
-    if (snap) {
+    if (snap || _colRelaxed) {
       _fastEpoch = -1;
       _covFastEpoch = -1;
     } else {
@@ -1401,6 +1430,30 @@ class GsCompute implements GsResidentSink {
 
   /// whether [_textureRanges] took the whole texture
   bool _wholeUsed = false;
+
+  /// The texel rectangles of level 0 that the primitive reads when they are
+  /// [_fn] (up to [_maxRects]) instead of the one of [_fu0] to [_fw1], which
+  /// then holds their bounds. Each is x0, y0, x1, y1.
+  static const _maxRects = 4;
+  final _fr = Int32List(_maxRects * 4);
+  int _fn = 0;
+
+  /// the kind and the pixel rectangle of the primitive in [_primitive]
+  int _curKind = 0, _curOfx = 0, _curOfy = 0;
+  int _curX0 = 0, _curY0 = 0, _curX1 = 0, _curY1 = 0;
+
+  /// Sets the words of [key] from index 9 that tell the footprint apart.
+  void _footprintKey(List<int> key) {
+    key[9] = _fu0 | _fu1 << 16 | _fw0 << 32 | _fw1 << 48;
+    for (var k = 0; k < _maxRects; k++) {
+      key[10 + k] = k < _fn
+          ? _fr[k * 4] |
+              _fr[k * 4 + 1] << 16 |
+              _fr[k * 4 + 2] << 32 |
+              _fr[k * 4 + 3] << 48
+          : 0;
+    }
+  }
 
   // The pages of the whole texture of the texture states seen lately, with
   // the texel ranges that take all of it. A state is the words that the
@@ -1508,11 +1561,11 @@ class GsCompute implements GsResidentSink {
   // the texture words of the last footprint that [_batchReads] holds, and
   // the batch it was found in
   int _covEpoch = -1;
-  final _covKey = Int64List(7);
+  final _covKey = Int64List(11);
 
   bool _texCovered(List<int> key) {
     if (_covEpoch != _batchEpoch) return false;
-    for (var k = 0; k < 7; k++) {
+    for (var k = 0; k < 11; k++) {
       if (_covKey[k] != key[3 + k]) return false;
     }
     return true;
@@ -1520,7 +1573,7 @@ class GsCompute implements GsResidentSink {
 
   bool _noteTexCovered(List<int> key) {
     _covEpoch = _batchEpoch;
-    for (var k = 0; k < 7; k++) {
+    for (var k = 0; k < 11; k++) {
       _covKey[k] = key[3 + k];
     }
     return true;
@@ -1535,6 +1588,7 @@ class GsCompute implements GsResidentSink {
   /// the GPU.
   void _textureRanges(GsContext c, int attrs, List<GsVertex> v,
       {bool exact = false}) {
+    _fn = 0;
     final t0 = c.tex0, t1 = c.tex1;
     final tw = (t0 >> 26 & 15) < 10 ? t0 >> 26 & 15 : 10;
     final th = (t0 >> 30 & 15) < 10 ? t0 >> 30 & 15 : 10;
@@ -1563,6 +1617,13 @@ class GsCompute implements GsResidentSink {
       }
     }
     _wholeUsed = false;
+    if (!mipmap &&
+        _curKind == 2 &&
+        attrs & 0x100 != 0 &&
+        _spriteRanges(v, t1 >> 5 & 1 != 0, wms, wmt, tw, th, minu, maxu, minv,
+            maxv)) {
+      return;
+    }
     var ulo = -1, uhi = 1 << 20, vlo = -1, vhi = 1 << 20;
     if (!mipmap) {
       if (attrs & 0x100 != 0) {
@@ -1589,11 +1650,16 @@ class GsCompute implements GsResidentSink {
         for (var k = 0; k < v.length && ok; k++) {
           for (var j = pairs ? 0 : k; j < (pairs ? v.length : k + 1); j++) {
             final q = v[j].q;
-            final u = v[k].s / q * su, t = v[k].t / q * sv;
-            if (!(q > 0 && u < 1e8 && u > -1e8 && t < 1e8 && t > -1e8)) {
+            final ru = v[k].s / q * su, rt = v[k].t / q * sv;
+            // a NaN, which the renderers take as 0, would pass a clamp as
+            // its upper bound: such a primitive takes the whole range
+            if (!(q > 0 && ru.isFinite && rt.isFinite)) {
               ok = false;
               break;
             }
+            // the renderers saturate the coordinates before they wrap them
+            final u = ru.clamp(-32768.0, 32768.0);
+            final t = rt.clamp(-32768.0, 32768.0);
             if (u < umin) umin = u;
             if (u > umax) umax = u;
             if (t < tmin) tmin = t;
@@ -1628,12 +1694,28 @@ class GsCompute implements GsResidentSink {
     final mipmap =
         (mmin == 1 || mmin >= 4) != (t1 >> 5 & 1 != 0) || mxl > 0 && mmin >= 2;
     // the texel ranges of level 0 from [_textureRanges]
-    if (check) {
-      if (!_rectCovered(_batchReads, tpsm, tbp, tbw, _fu0, _fw0, _fu1, _fw1)) {
-        return false;
+    if (_fn == 0) {
+      if (check) {
+        if (!_rectCovered(
+            _batchReads, tpsm, tbp, tbw, _fu0, _fw0, _fu1, _fw1)) {
+          return false;
+        }
+      } else {
+        _markRect(_tex, tpsm, tbp, tbw, _fu0, _fw0, _fu1, _fw1);
       }
     } else {
-      _markRect(_tex, tpsm, tbp, tbw, _fu0, _fw0, _fu1, _fw1);
+      for (var k = 0; k < _fn; k++) {
+        final r = k * 4;
+        if (check) {
+          if (!_rectCovered(_batchReads, tpsm, tbp, tbw, _fr[r], _fr[r + 1],
+              _fr[r + 2], _fr[r + 3])) {
+            return false;
+          }
+        } else {
+          _markRect(_tex, tpsm, tbp, tbw, _fr[r], _fr[r + 1], _fr[r + 2],
+              _fr[r + 3]);
+        }
+      }
     }
     if (!mipmap || mxl == 0) return true;
     final auto = t1 >> 9 & 1 != 0;
@@ -1663,6 +1745,340 @@ class GsCompute implements GsResidentSink {
     return true;
   }
 
+
+  // The runs of texels, merged, that the taps of the pixels of a sprite
+  // read on one axis, and the work arrays of [_axisRuns].
+  final _runsU = Int32List(8), _runsV = Int32List(8);
+  final _taps = Int32List(2 * 66 + 8), _wrapped = Int32List(2 * 140 + 8);
+
+  /// Sets the texel rectangles of a sprite with texel coordinates (UV), from
+  /// the taps of its pixels. A pixel at u (in texels) reads the texels
+  /// floor(u - 0.5) and the next one with the linear filter, and floor(u)
+  /// without it. [_axisRuns] widens a tap where the rounding of the GPU may
+  /// move it. Returns false when the sprite is large or the coordinates are
+  /// out of the range that this takes, and the caller takes the bounds of the
+  /// vertices.
+  bool _spriteRanges(List<GsVertex> v, bool linear, int wms, int wmt, int tw,
+      int th, int minu, int maxu, int minv, int maxv) {
+    final a = v[0], b = v[1];
+    final ax = a.x - _curOfx, bx = b.x - _curOfx;
+    final ay = a.y - _curOfy, by = b.y - _curOfy;
+    final left = ax < bx ? ax : bx, right = ax < bx ? bx : ax;
+    final top = ay < by ? ay : by, bottom = ay < by ? by : ay;
+    final nx = _curX1 - _curX0 + 1, ny = _curY1 - _curY0 + 1;
+    if (nx > 64 || ny > 64 || right <= left || bottom <= top) return false;
+    final nu = _axisRuns(_runsU, a.u & 0xffff, b.u & 0xffff, left,
+        right - left, _curX0, nx, linear, wms, tw, minu, maxu);
+    if (nu == 0) return false;
+    final nv = _axisRuns(_runsV, a.v & 0xffff, b.v & 0xffff, top,
+        bottom - top, _curY0, ny, linear, wmt, th, minv, maxv);
+    if (nv == 0) return false;
+    var u0 = _runsU[0], u1 = _runsU[2 * nu - 1];
+    var v0 = _runsV[0], v1 = _runsV[2 * nv - 1];
+    for (var k = 1; k < nu; k++) {
+      if (_runsU[2 * k] < u0) u0 = _runsU[2 * k];
+    }
+    for (var k = 1; k < nv; k++) {
+      if (_runsV[2 * k] < v0) v0 = _runsV[2 * k];
+    }
+    for (var k = 0; k < nu; k++) {
+      if (_runsU[2 * k + 1] > u1) u1 = _runsU[2 * k + 1];
+    }
+    for (var k = 0; k < nv; k++) {
+      if (_runsV[2 * k + 1] > v1) v1 = _runsV[2 * k + 1];
+    }
+    _fu0 = u0;
+    _fu1 = u1;
+    _fw0 = v0;
+    _fw1 = v1;
+    if (nu * nv > _maxRects) {
+      _fn = 0;
+      return true;
+    }
+    var n = 0;
+    for (var j = 0; j < nv; j++) {
+      for (var i = 0; i < nu; i++) {
+        _fr[n++] = _runsU[2 * i];
+        _fr[n++] = _runsV[2 * j];
+        _fr[n++] = _runsU[2 * i + 1];
+        _fr[n++] = _runsV[2 * j + 1];
+      }
+    }
+    _fn = nu * nv;
+    if (_fn == 1) _fn = 0;
+    return true;
+  }
+
+  /// Sets [out] to the runs (first, last) of texels, up to four, that the
+  /// [n] pixels from [p0] of one axis of a sprite read, and returns their
+  /// number, or 0 when it takes none of the cases it knows. The texel
+  /// coordinate of a pixel is (a + (b - a) * k / size) / 16 for the offset
+  /// k = p * 16 - [start] in 1/16 pixels in a sprite of [size] of them,
+  /// the exact arithmetic that the shader approximates in 32-bit floats.
+  int _axisRuns(Int32List out, int a, int b, int start, int size, int p0,
+      int n, bool linear, int mode, int bits, int mn, int mx) {
+    final den = 16 * size;
+    final t = _taps;
+    var count = 0;
+    for (var i = 0; i < n; i++) {
+      final k = (p0 + i) * 16 - start;
+      final nu = a * size + (b - a) * k;
+      if (k < 0 || nu < 0 || nu >= 1 << 24) return 0;
+      int lo, hi;
+      if (linear) {
+        final r = 2 * nu - den, d2 = 2 * den;
+        var rem = r % d2;
+        final m = (r - rem) ~/ d2;
+        lo = m;
+        hi = m + 1;
+        if (rem != 0) {
+          if (rem * 1024 < d2) lo = m - 1;
+          if ((d2 - rem) * 1024 < d2) hi = m + 2;
+        }
+      } else {
+        final m = nu ~/ den, rem = nu - m * den;
+        lo = hi = m;
+        if (rem != 0) {
+          if (rem * 1024 < den) lo = m - 1;
+          if ((den - rem) * 1024 < den) hi = m + 1;
+        }
+      }
+      // the taps of the pixels move in one direction, so a merge with the
+      // last interval is enough
+      if (count > 0 &&
+          lo <= t[2 * count - 1] + 1 &&
+          hi >= t[2 * count - 2] - 1) {
+        if (lo < t[2 * count - 2]) t[2 * count - 2] = lo;
+        if (hi > t[2 * count - 1]) t[2 * count - 1] = hi;
+      } else {
+        t[2 * count] = lo;
+        t[2 * count + 1] = hi;
+        count++;
+      }
+    }
+    final size2 = 1 << bits;
+    final w = _wrapped;
+    var wn = 0;
+    var over = false;
+    void add(int x, int y) {
+      if (wn < 140) {
+        w[2 * wn] = x;
+        w[2 * wn + 1] = y;
+        wn++;
+      } else {
+        over = true;
+      }
+    }
+
+    int clampTo(int c) => c < 0 ? 0 : (c >= size2 ? size2 - 1 : c);
+    for (var i = 0; i < count; i++) {
+      final lo = t[2 * i], hi = t[2 * i + 1];
+      switch (mode) {
+        case 0:
+          if (hi - lo + 1 >= size2) {
+            add(0, size2 - 1);
+          } else {
+            final x = lo & (size2 - 1), y = hi & (size2 - 1);
+            if (x <= y) {
+              add(x, y);
+            } else {
+              add(x, size2 - 1);
+              add(0, y);
+            }
+          }
+        case 1:
+          add(clampTo(lo), clampTo(hi));
+        case 2:
+          // as the shader: the coordinate against the minimum first, so
+          // inverted bounds give the minimum below it and the maximum above
+          int region(int c) => c < mn ? mn : (c > mx ? mx : c);
+          final x = region(lo), y = region(hi);
+          if (x <= y) {
+            add(x, y);
+          } else {
+            add(y, y);
+            add(x, x);
+          }
+        default:
+          if (hi - lo > 120) return 0;
+          for (var c = lo; c <= hi; c++) {
+            final x = (c & mn) | mx;
+            add(x, x);
+          }
+      }
+    }
+    if (over) return 0;
+    // sort by first texel and merge
+    for (var i = 1; i < wn; i++) {
+      final x = w[2 * i], y = w[2 * i + 1];
+      var j = i - 1;
+      while (j >= 0 && w[2 * j] > x) {
+        w[2 * j + 2] = w[2 * j];
+        w[2 * j + 3] = w[2 * j + 1];
+        j--;
+      }
+      w[2 * j + 2] = x;
+      w[2 * j + 3] = y;
+    }
+    var m = 0;
+    for (var i = 0; i < wn; i++) {
+      final x = w[2 * i], y = w[2 * i + 1];
+      if (m > 0 && x <= w[2 * m - 1] + 1) {
+        if (y > w[2 * m - 1]) w[2 * m - 1] = y;
+      } else {
+        w[2 * m] = x;
+        w[2 * m + 1] = y;
+        m++;
+      }
+    }
+    if (m > 4) {
+      w[1] = w[2 * m - 1] > w[1] ? w[2 * m - 1] : w[1];
+      m = 1;
+    }
+    for (var i = 0; i < 2 * m; i++) {
+      out[i] = w[i];
+    }
+    return m;
+  }
+
+  // ---- columns ----
+  //
+  // The page sets tell a primitive that reads a texture apart from the
+  // writes of the batch only by 8 KiB pages. A column of 64 bytes is the
+  // unit that a format keeps in one place of a block, so the sets of the
+  // columns of the pages say better whether a texture reads what the batch
+  // wrote. The writes are noted for each primitive that goes through the
+  // page sets, and for the ones that are small enough.
+
+  /// 128 columns of each page slot, as 4 words
+  final _colWrites = Uint32List(512 * 4), _colRead = Uint32List(512 * 4);
+
+  /// the page slots that hold columns, and the pages that the columns of
+  /// primitives too large for them take
+  final _colPages = _Pages(), _colReadPages = _Pages(), _colCoarse = _Pages();
+
+  /// whether every primitive of the batch has gone through [_noteColumns]
+  bool _colValid = true;
+
+  /// whether a primitive of the batch reads pages that it wrote, on other
+  /// columns
+  bool _colRelaxed = false;
+
+  void _clearColumns() {
+    _colValid = true;
+    _colRelaxed = false;
+    _colCoarse.clear();
+    _clearColumnSet(_colWrites, _colPages);
+  }
+
+  void _clearColumnSet(Uint32List words, _Pages pages) {
+    if (!pages.any) return;
+    for (var i = 0; i < 16; i++) {
+      var w = pages.bits[i];
+      while (w != 0) {
+        final low = w & -w;
+        final slot = (i * 32 + low.bitLength - 1) * 4;
+        words[slot] = 0;
+        words[slot + 1] = 0;
+        words[slot + 2] = 0;
+        words[slot + 3] = 0;
+        w ^= low;
+      }
+    }
+    pages.clear();
+  }
+
+  /// Adds the columns that the rectangle of pixels takes to [words], and
+  /// the page slots to [pages]. Returns false when it takes too many or its
+  /// buffer is not at the start of a page.
+  bool _markCols(Uint32List words, _Pages pages, int psm, int bp, int bw,
+      int x0, int y0, int x1, int y1) {
+    if (bp & 31 != 0 || x0 < 0 || y0 < 0 || x1 > 2047 || y1 > 2047) {
+      return false;
+    }
+    final layout = gs.mem.layout(psm);
+    final shift = layout.unitShift;
+    // a column holds 16 words: 8 x 2 pixels of 32 bits, 16 x 2 of 16 bits,
+    // 16 x 4 of 8 bits and 32 x 4 of 4 bits
+    final cw = shift == 0 ? 3 : (shift == 3 ? 5 : 4);
+    final ch = shift < 2 ? 1 : 2;
+    final i0 = x0 >> cw, i1 = x1 >> cw, j0 = y0 >> ch, j1 = y1 >> ch;
+    if ((i1 - i0 + 1) * (j1 - j0 + 1) > 256) return false;
+    final perRow = layout.pagesInRow(bw);
+    final xb = layout.xBits, yb = layout.yBits, table = layout.table;
+    final xm = (1 << xb) - 1, ym = (1 << yb) - 1, base = bp >> 5;
+    for (var j = j0; j <= j1; j++) {
+      final y = j << ch;
+      final py = y >> yb, row = (y & ym) << xb;
+      for (var i = i0; i <= i1; i++) {
+        final x = i << cw;
+        final column = (table[row | (x & xm)] >> shift) >> 4;
+        final page = (base + py * perRow + (x >> xb)) & 511;
+        words[page * 4 + (column >> 5)] |= 1 << (column & 31);
+        pages.add(page);
+      }
+    }
+    return true;
+  }
+
+  /// Notes the columns that the primitive writes.
+  void _noteColumns(int fpsm, int frame, int fbw, int x0, int y0, int x1,
+      int y1, bool usesZ, int zbuf) {
+    var ok = _markCols(_colWrites, _colPages, fpsm, (frame & 0x1ff) * 32, fbw,
+        x0, y0, x1, y1);
+    if (ok && usesZ) {
+      ok = _markCols(_colWrites, _colPages, 0x30 | (zbuf >> 24 & 0xf),
+          (zbuf & 0x1ff) * 32, fbw, x0, y0, x1, y1);
+    }
+    if (!ok) _colCoarse.addAll(_target);
+  }
+
+  /// Whether the texture of the primitive, whose pages meet the writes of the
+  /// batch, reads none of the columns that the batch wrote.
+  bool _columnsFree(GsContext c, int attrs) {
+    if (!_colValid || attrs & 0x10 == 0) return false;
+    final t0 = c.tex0, t1 = c.tex1;
+    final mxl = (t1 >> 2 & 7) < 6 ? t1 >> 2 & 7 : 6;
+    final mmin = t1 >> 6 & 7;
+    final linear = t1 >> 5 & 1 != 0;
+    if ((mmin == 1 || mmin >= 4) != linear || mxl > 0 && mmin >= 2) {
+      return false;
+    }
+    final tbp = t0 & 0x3fff, tbw = t0 >> 14 & 0x3f, tpsm = t0 >> 20 & 0x3f;
+    var ok = true;
+    if (_fn == 0) {
+      ok = _markCols(_colRead, _colReadPages, tpsm, tbp, tbw, _fu0, _fw0,
+          _fu1, _fw1);
+    } else {
+      for (var k = 0; k < _fn && ok; k++) {
+        final r = k * 4;
+        ok = _markCols(_colRead, _colReadPages, tpsm, tbp, tbw, _fr[r],
+            _fr[r + 1], _fr[r + 2], _fr[r + 3]);
+      }
+    }
+    var free = ok;
+    if (ok) {
+      for (var i = 0; i < 16 && free; i++) {
+        var w = _colReadPages.bits[i] & _batchWrites.bits[i];
+        while (w != 0 && free) {
+          final low = w & -w;
+          final page = i * 32 + low.bitLength - 1;
+          w ^= low;
+          if (_colCoarse.has(page)) {
+            free = false;
+            break;
+          }
+          final slot = page * 4;
+          for (var k = 0; k < 4; k++) {
+            if (_colRead[slot + k] & _colWrites[slot + k] != 0) free = false;
+          }
+        }
+      }
+    }
+    _clearColumnSet(_colRead, _colReadPages);
+    return free;
+  }
+
   /// the texels a range [lo, hi] reads with wrap [mode]
   static (int, int) _range(
       int lo, int hi, int mode, int bits, int min, int max) {
@@ -1676,11 +2092,20 @@ class GsCompute implements GsResidentSink {
           hi < 0 ? 0 : (hi >= size ? size - 1 : hi)
         );
       case 2:
-        return (
-          lo < min ? min : (lo > max ? max : lo),
-          hi < min ? min : (hi > max ? max : hi)
-        );
+        // with the bounds inverted the results are the two bounds
+        final a = lo < min ? min : (lo > max ? max : lo);
+        final b = hi < min ? min : (hi > max ? max : hi);
+        return a <= b ? (a, b) : (b, a);
       default:
+        if (lo >= 0 && hi - lo < 256) {
+          var a = 1 << 20, b = -1;
+          for (var c = lo; c <= hi; c++) {
+            final w = (c & min) | max;
+            if (w < a) a = w;
+            if (w > b) b = w;
+          }
+          return (a, b);
+        }
         return (max, min | max);
     }
   }

@@ -892,6 +892,214 @@ void main() {
     });
   });
 
+  group('a draw that converts a buffer in place through an 8-bit view', () {
+    // The frame buffer is a page of 32-bit pixels. A sprite of 8 x 2 pixels
+    // writes one column of 64 bytes, and reads the texels of the same column
+    // through an 8-bit texture at the same base: 16 x 4 of them, in the
+    // rows from 4 * column. [read] is the column that the sprite reads.
+    int steps({
+      required List<(int, int)> draws,
+      bool repeat = false,
+    }) {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      final tbw = repeat ? 16 : 1, tw = repeat ? 10 : 7, th = repeat ? 10 : 6;
+      gs.writeRegister(
+          0x06, tbw << 14 | 0x13 << 20 | tw << 26 | th << 30 | 1 << 35);
+      if (repeat) gs.writeRegister(0x08, 3 | 0x3f7 << 4 | 8 << 14);
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4 | 1 << 8);
+      final u = repeat ? 8 : 0;
+      for (final (write, read) in draws) {
+        gs.writeRegister(0x03, u * 16 | 4 * read * 16 << 16);
+        gs.writeRegister(0x05, 2 * write * 16 << 16);
+        gs.writeRegister(0x03, (u + 8) * 16 | (4 * read + 2) * 16 << 16);
+        gs.writeRegister(0x05, 8 * 16 | (2 * write + 2) * 16 << 16);
+      }
+      gs.vblank();
+      return gs.compute!.stepCounts['raster']!;
+    }
+
+    test('sprites that read their own columns share a batch', () {
+      expect(steps(draws: [(0, 0), (1, 1), (2, 2), (3, 3)]), 1);
+    });
+
+    test('a texture that repeats a region takes the texels it reads', () {
+      expect(
+          steps(draws: [(0, 0), (1, 1), (2, 2), (3, 3)], repeat: true), 1);
+    });
+
+    test('a sprite that reads the column of an earlier one splits the batch',
+        () {
+      expect(steps(draws: [(0, 0), (1, 0)]), 2);
+      expect(steps(draws: [(0, 0), (1, 1), (2, 0)], repeat: true), 2);
+    });
+
+    test('a sprite that reads a column that a later one writes does not', () {
+      expect(steps(draws: [(1, 2), (2, 3)]), 1);
+    });
+
+    test('the pages of the primitives that are too large take all columns',
+        () {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      gs.writeRegister(0x06, 1 << 14 | 0x13 << 20 | 7 << 26 | 6 << 30 | 1 << 35);
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4 | 1 << 8);
+      // a sprite of the whole page, then one that reads a column of it
+      gs.writeRegister(0x03, 0);
+      gs.writeRegister(0x05, 0);
+      gs.writeRegister(0x03, 8 * 16 | 2 * 16 << 16);
+      gs.writeRegister(0x05, 64 * 16 | 32 * 16 << 16);
+      gs.writeRegister(0x03, 0);
+      gs.writeRegister(0x05, 0);
+      gs.writeRegister(0x03, 8 * 16 | 2 * 16 << 16);
+      gs.writeRegister(0x05, 8 * 16 | 2 * 16 << 16);
+      gs.vblank();
+      expect(gs.compute!.stepCounts['raster'], 2);
+    });
+  });
+
+  test('a column of every format lies in 16 words of its page', () {
+    final mem = Gs().mem;
+    for (final (psm, shift, cw, ch) in [
+      (GsPsm.ct32, 0, 3, 1),
+      (GsPsm.ct24, 0, 3, 1),
+      (GsPsm.z32, 0, 3, 1),
+      (GsPsm.z24, 0, 3, 1),
+      (GsPsm.t8h, 0, 3, 1),
+      (GsPsm.t4hl, 0, 3, 1),
+      (GsPsm.t4hh, 0, 3, 1),
+      (GsPsm.ct16, 1, 4, 1),
+      (GsPsm.ct16s, 1, 4, 1),
+      (GsPsm.z16, 1, 4, 1),
+      (GsPsm.z16s, 1, 4, 1),
+      (GsPsm.t8, 2, 4, 2),
+      (GsPsm.t4, 3, 5, 2),
+    ]) {
+      final layout = mem.layout(psm);
+      expect(layout.unitShift, shift, reason: 'psm $psm');
+      final columns = <int>{};
+      for (var y = 0; y < 1 << layout.yBits; y += 1 << ch) {
+        for (var x = 0; x < 1 << layout.xBits; x += 1 << cw) {
+          final column = layout.table[y << layout.xBits | x] >> shift >> 4;
+          columns.add(column);
+          for (var j = 0; j < 1 << ch; j++) {
+            for (var i = 0; i < 1 << cw; i++) {
+              final w = layout.table[(y + j) << layout.xBits | x + i] >> shift;
+              expect(w >> 4, column, reason: 'psm $psm at $x,$y');
+            }
+          }
+        }
+      }
+      expect(columns.length, 128, reason: 'psm $psm');
+    }
+  });
+
+  group('draws that read and write the same pages without the same columns',
+      () {
+    int bits(double f) => (ByteData(4)..setFloat32(0, f)).getUint32(0);
+
+    // a CT32 texture of 64 x 32 texels at page 0, the page of the frame
+    Gs setup({int clamp = 0}) {
+      final gs = _gs()..computeSink = _Sink();
+      gs.writeRegister(0x06, 1 << 14 | 6 << 26 | 5 << 30 | 1 << 35);
+      if (clamp != 0) gs.writeRegister(0x08, clamp);
+      return gs;
+    }
+
+    // a sprite of 1 x 1 pixels at (x, y), without a texture
+    void solid(Gs gs, int x, int y) {
+      gs.writeRegister(0x00, Gs.primSprite);
+      gs.writeRegister(0x01, 0x000000ff);
+      gs.writeRegister(0x05, x * 16 | y * 16 << 16);
+      gs.writeRegister(0x05, (x + 1) * 16 | (y + 1) * 16 << 16);
+    }
+
+    // a sprite of 1 x 1 pixels at (x, y) with the texel (u, v) in 1/16
+    void fst(Gs gs, int x, int y, int u, int v) {
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4 | 1 << 8);
+      for (final k in [0, 1]) {
+        gs.writeRegister(0x03, u | v << 16);
+        gs.writeRegister(0x05, (x + k) * 16 | (y + k) * 16 << 16);
+      }
+    }
+
+    int rasters(Gs gs) {
+      gs.vblank();
+      return gs.compute!.stepCounts['raster']!;
+    }
+
+    // A writes a column of page 0. B reads another one of it and writes
+    // page 1. C reads the column of A.
+    void abc(Gs gs, {bool repeatB = false}) {
+      solid(gs, 0, 0);
+      fst(gs, 0, 32, 8 * 16, 0);
+      if (repeatB) fst(gs, 0, 32, 8 * 16, 0);
+    }
+
+    test('a draw that reads what an earlier draw wrote splits the batch', () {
+      final gs = setup();
+      abc(gs);
+      fst(gs, 0, 0, 0, 0);
+      expect(rasters(gs), 2);
+    });
+
+    test('and so does one after a draw that repeats the one before', () {
+      final gs = setup();
+      abc(gs, repeatB: true);
+      fst(gs, 0, 0, 0, 0);
+      expect(rasters(gs), 2);
+    });
+
+    test('a draw that writes what an earlier one reads live splits it', () {
+      final gs = setup();
+      abc(gs);
+      solid(gs, 8, 0);
+      expect(rasters(gs), 2);
+    });
+
+    test('a texture coordinate beyond 32768 wraps from 32768', () {
+      // S = 512.5 of a texture of 64 texels is the texel 32800
+      final gs = setup(clamp: 3 | 1 << 2 | 63 << 4);
+      solid(gs, 0, 0);
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4);
+      for (final k in [0, 1]) {
+        gs.writeRegister(0x01, 0x00ffffff | bits(1) << 32);
+        gs.writeRegister(0x02, bits(512.5) | 0);
+        gs.writeRegister(0x05, (16 + k) * 16 | k * 16 << 16);
+      }
+      expect(rasters(gs), 2);
+    });
+
+    test('a texture coordinate that is NaN reads texel 0', () {
+      // the renderers take a NaN coordinate as 0, the texel that A wrote
+      final gs = setup(clamp: 1 | 1 << 2);
+      solid(gs, 0, 0);
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4);
+      for (final k in [0, 1]) {
+        gs.writeRegister(0x01, 0x00ffffff | bits(1) << 32);
+        gs.writeRegister(0x02, 0x7fc00000);
+        gs.writeRegister(0x05, (16 + k) * 16 | k * 16 << 16);
+      }
+      expect(rasters(gs), 2);
+    });
+
+    test('an inverted region clamp takes the maximum above the minimum', () {
+      for (final (min, u) in [(8, 8), (64, 64)]) {
+        final gs = setup(clamp: 2 | 1 << 2 | min << 4);
+        solid(gs, 0, 0);
+        fst(gs, 16, 0, u * 16, 0);
+        expect(rasters(gs), 2, reason: 'MINU $min');
+      }
+    });
+
+    test('and the rows of an inverted region clamp too', () {
+      final gs = setup(clamp: 1 | 2 << 2 | 8 << 24);
+      solid(gs, 0, 0);
+      fst(gs, 16, 0, 0, 8 * 16);
+      expect(rasters(gs), 2);
+    });
+  });
+
   group('a texture that no draw wrote is taken whole', () {
     int raster(int u0, int u1) {
       final sink = _Sink();
