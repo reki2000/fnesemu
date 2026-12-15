@@ -5,7 +5,8 @@ import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../compute_sink.dart';
 import '../../core.dart';
-import '../../field_output.dart';
+import '../../field_output.dart'
+    show FieldOutputConfig, FieldOutputHandles, createFieldOutput;
 import '../../pad_button.dart';
 import '../../sram.dart';
 import '../../state.dart';
@@ -79,7 +80,7 @@ class N64 extends Core {
   int get cpuClocks => cpu.clocks;
   @override
   int get jitClocks => jit?.compiledClocks ?? 0;
-  final FieldOutput _video;
+  final FieldOutputConfig _video;
   late final graphics = N64Graphics(bus);
   late final audio = N64Audio(bus);
   N64(
@@ -102,11 +103,11 @@ class N64 extends Core {
                 nativeFpu: jitCop1 && jitNativeFpu,
                 inlineJumps: inlineJumps)
             : null,
-            FieldOutput());
+            createFieldOutput());
 
-  N64._(this.jit, FieldOutput video)
-      : _video = video,
-        bus = N64Bus(ram: jit?.ram, video: video) {
+  N64._(this.jit, FieldOutputHandles video)
+      : _video = video.config,
+        bus = N64Bus(ram: jit?.ram, video: video.producer) {
     bus.pad = padPort;
     cpu = Vr4300(bus, registers: jit?.regs, fpu: jit?.fpu, cop0: jit?.cop0);
     jit?.attach(cpu, bus);

@@ -17,10 +17,24 @@ enum Deinterlace {
 }
 
 /// How the interlaced pictures of a core are shown. The caller that owns the
-/// preference sets it; a core never reads it.
+/// preference sets it; it cannot be read back, and a core holds a
+/// [FieldProducer] and never this.
 abstract interface class FieldOutputConfig {
-  Deinterlace get mode;
   set mode(Deinterlace value);
+}
+
+/// The two handles of one output: the core makes the fields through
+/// [producer], and exposes [config] to whoever owns the preference.
+typedef FieldOutputHandles = ({
+  FieldProducer producer,
+  FieldOutputConfig config
+});
+
+/// Makes an output of the fields of a core. The component is not nameable
+/// from the handles, so that a core cannot reach the mode.
+FieldOutputHandles createFieldOutput() {
+  final output = FieldOutput();
+  return (producer: output, config: output);
 }
 
 /// What a core that produces the fields of a picture can do with its output.
@@ -38,7 +52,7 @@ abstract interface class FieldOutputConfig {
 /// whatever the parity. The producer keeps the progress of the field, such as
 /// the rows that it wrote and the pending field of its state; the output sees
 /// the end only. A change of the mode that comes while a field is made is
-/// taken when it ends, [picture] is what to show, [image] the raw rows for
+/// taken with it. [picture] is what to show, [image] the raw rows for
 /// states and debug views.
 abstract interface class FieldProducer {
   Uint32List beginField(
@@ -83,12 +97,13 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   // whether a field is between [beginField] and its end
   bool _open = false;
 
-  @override
+  /// the mode that was set; the cores hold no handle that can ask
   Deinterlace get mode => _requested;
 
   /// Changing the mode drops the filtered picture and its history; the raw
   /// picture stays. Setting the same mode does nothing. The change is taken
-  /// at once, or when the field under way ends: a field is made by one mode.
+  /// at once, or when the field under way ends, before the field is taken: it
+  /// is made as if the change had come before it.
   @override
   set mode(Deinterlace value) {
     _requested = value;
@@ -192,12 +207,20 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   void reset() {
     _open = false;
     _takeMode();
+    _dropPlanes();
+    _stage = _none;
+    _stageWidth = _stageRows = 0;
+  }
+
+  // Drops the pictures and the history, and keeps what belongs to the field
+  // under way and to the mode: the staging plane, the open field and the
+  // mode with its pending change. Seeding the planes from a state or a
+  // picture starts here.
+  void _dropPlanes() {
     _hasPlanes = false;
     _latestParity = -1;
     _weave = null;
     _display = null;
-    _stage = _none;
-    _stageWidth = _stageRows = 0;
     _even.drop();
     _odd.drop();
     _clearFilter();
@@ -238,6 +261,9 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   /// filter.
   @override
   void commitField(int parity) {
+    // a change that came during the field is taken before the field is, so
+    // that the field is the same as when the change came between fields
+    _takeMode();
     _commit(parity, true);
     _endField();
   }
@@ -247,6 +273,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   /// filter and the picture that it made stay as they are.
   @override
   void publishRawField(int parity) {
+    _takeMode();
     _commit(parity, false);
     _endField();
   }
@@ -539,12 +566,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   void loadWoven(ImageBuffer woven) {
     final width = woven.width, rows = woven.height ~/ 2;
     if (woven.height.isOdd || width <= 0 || rows <= 0) return;
-    final stage = _stage;
-    final stageWidth = _stageWidth, stageRows = _stageRows;
-    reset();
-    _stage = stage;
-    _stageWidth = stageWidth;
-    _stageRows = stageRows;
+    _dropPlanes();
     for (var parity = 0; parity < 2; parity++) {
       final plane = Uint32List(width * rows);
       for (var k = 0; k < rows; k++) {
@@ -588,7 +610,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   void loadState(StateReader s) {
     final size = s.ints();
     if (size.isEmpty) {
-      reset();
+      _dropPlanes();
       return;
     }
     if (size.length != 4 ||
@@ -602,7 +624,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
       throw StateMismatch(
           'array of ${bytes.length} bytes, expected ${rowBytes * rows * 2}');
     }
-    reset();
+    _dropPlanes();
     for (var parity = 0; parity < 2; parity++) {
       final plane = Uint32List(width * rows);
       final into = plane.buffer.asUint8List();

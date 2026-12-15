@@ -223,6 +223,44 @@ void main() {
       }
     });
 
+    test('a restored GPU shows the mode that comes after the restore', () {
+      for (final clocks in [650, 800, 950]) {
+        final outputs = [FieldOutput(), FieldOutput()];
+        final original = DcBus(video: outputs[0]);
+        scan(original);
+        rows(original, 0, 0x101010, 0x202020);
+        original.tickMasterClocks(clocks);
+        final restored = DcBus(video: outputs[1])
+          ..gpu.loadState(StateReader(saved(original), 't', 1, 0));
+        final buses = [original, restored];
+        for (final bus in buses) {
+          rows(bus, 0, 0x303030, 0x404040);
+          bus.tickMasterClocks(1000 - clocks);
+        }
+        // Weave to Bob while the restored GPU may be in the middle of a field
+        for (final output in outputs) {
+          output.mode = Deinterlace.bob;
+        }
+        for (final bus in buses) {
+          bus.tickMasterClocks(200);
+        }
+        expect(restored.gpu.presentedImage.buffer,
+            original.gpu.presentedImage.buffer,
+            reason: 'at $clocks');
+        // and the next field, which both make with the mode
+        for (final bus in buses) {
+          final fields = bus.gpu.spg.completedFields;
+          while (bus.gpu.spg.completedFields < fields + 2) {
+            bus.tickMasterClocks(10);
+          }
+        }
+        expect(restored.gpu.presentedImage.buffer,
+            original.gpu.presentedImage.buffer,
+            reason: 'next field at $clocks');
+        expect(saved(restored), saved(original));
+      }
+    });
+
     test('saves the same state in every mode of the filter', () {
       Uint8List run(Deinterlace mode) {
         final bus = DcBus(video: FieldOutput()..mode = mode);

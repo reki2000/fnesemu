@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import '../../benchmark_metrics.dart';
-import '../../field_output.dart';
+import '../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../state.dart';
 import '../../types.dart';
 import '../../util/int.dart';
@@ -18,7 +18,7 @@ import 'vram_pages.dart';
 /// SPG supplies field timing; TA and CORE share the physical VRAM display lists.
 class DcGpu {
   /// [video] is the output of the interlaced fields, or a new one.
-  DcGpu({FieldProducer? video}) : _fields = video ?? FieldOutput() {
+  DcGpu({FieldProducer? video}) : _fields = video ?? createFieldOutput().producer {
     spg.onFieldEnd = _finishField;
     spg.onScanPosition = _scanLine;
   }

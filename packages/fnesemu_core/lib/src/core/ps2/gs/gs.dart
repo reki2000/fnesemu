@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../compute_sink.dart';
-import '../../../field_output.dart';
+import '../../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../../types.dart';
 import '../../../util/debug.dart';
 import '../state.dart';
@@ -177,7 +177,7 @@ class GsContext {
 class Gs {
   /// [output] is the output of the fields that the GS shares with the GS that
   /// it replaces, or a new one.
-  Gs({FieldProducer? output}) : _fields = output ?? FieldOutput();
+  Gs({FieldProducer? output}) : _fields = output ?? createFieldOutput().producer;
 
   static const primPoint = 0, primLine = 1, primLineStrip = 2;
   static const primTriangle = 3, primTriangleStrip = 4, primTriangleFan = 5;

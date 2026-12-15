@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
-import '../../field_output.dart';
+import '../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../pad_button.dart';
 import '../../pad_source.dart';
 import '../../sram.dart';
@@ -28,7 +28,7 @@ class N64Bus {
 
   /// [video] is the output of the interlaced fields, or a new one.
   N64Bus({Uint8List? ram, FieldProducer? video})
-      : this._(ram ?? Uint8List(0x800000), video ?? FieldOutput());
+      : this._(ram ?? Uint8List(0x800000), video ?? createFieldOutput().producer);
 
   N64Bus._(this.ram, this._fields) : ramData = ByteData.sublistView(ram);
   final sp = Uint8List(0x2000);

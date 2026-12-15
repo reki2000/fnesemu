@@ -6,7 +6,8 @@ import '../../cdrom_drive.dart';
 import '../../components/mips/r3000_disasm.dart';
 import '../../compute_sink.dart';
 import '../../core.dart';
-import '../../field_output.dart';
+import '../../field_output.dart'
+    show FieldOutputConfig, createFieldOutput;
 import '../../pad_button.dart';
 import '../../sram.dart';
 import '../../trace_flow.dart';
@@ -203,9 +204,9 @@ class Ps2 extends Core {
 
   EeIo _newIo() {
     // the output of the fields stays, empty, when the GS is replaced
-    _video.reset();
+    _video.producer.reset();
     final io = EeIo(bus,
-        vu0: jit?.newVu0(vu0Jit), vu1: vuJit?.newVu(), video: _video);
+        vu0: jit?.newVu0(vu0Jit), vu1: vuJit?.newVu(), video: _video.producer);
     bus.io = io;
     cpu
       ..vu0 = io.vu0
@@ -258,10 +259,10 @@ class Ps2 extends Core {
 
   ComputeSink? _computeSink;
 
-  final _video = FieldOutput();
+  final _video = createFieldOutput();
 
   @override
-  List<FieldOutputConfig> get fieldOutputs => [_video];
+  List<FieldOutputConfig> get fieldOutputs => [_video.config];
 
   @override
   set computeSink(ComputeSink? sink) {

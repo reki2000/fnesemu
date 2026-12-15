@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import '../../field_output.dart';
+import '../../field_output.dart' show FieldProducer;
 import 'bus.dart';
 import 'dmac.dart';
 import 'gif.dart';

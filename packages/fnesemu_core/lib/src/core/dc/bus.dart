@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import '../../benchmark_metrics.dart';
 import '../../cdrom_drive.dart';
-import '../../field_output.dart';
+import '../../field_output.dart' show FieldProducer;
 import '../../state.dart';
 import '../../util/int.dart';
 import '../../util/uint8list.dart';
