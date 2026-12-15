@@ -9,6 +9,7 @@ import 'bench.dart';
 import 'benchmark_lock.dart';
 import 'gpu_sink.dart';
 import 'options.dart';
+import 'session.dart' show parseDeinterlace;
 
 const sceneUsage = """
 scene DIR [NAME...] [options]: times the scenes of DIR/bench.json (all when no
@@ -20,6 +21,7 @@ scene DIR [NAME...] [options]: times the scenes of DIR/bench.json (all when no
   --gpu-metrics      report per-frame compute, render and host wait diagnostics
   --checksum         also print the fnv-1a hash of the measured images
   --motion           also print how much the picture moves (see bench)
+  --deinterlace M    weave (default), bob or adaptive, as run
   --lock FILE        hold flock(1) on FILE while each scene is timed, as bench
                      does; ab holds the lock itself""";
 
@@ -40,7 +42,7 @@ class _DirFiles implements BenchFiles {
 
 Future<void> scene(List<String> args) async {
   final o = Options.parse(args,
-      valued: {"--lock"}, flags: {"--soft", "--checksum", "--motion", "--gpu-metrics"});
+      valued: {"--lock", "--deinterlace"}, flags: {"--soft", "--checksum", "--motion", "--gpu-metrics"});
   if (o.positional.isEmpty) throw UsageError("scene takes a directory");
   final files = _DirFiles(Directory(o.positional.first).absolute.path);
   final all =
@@ -73,7 +75,8 @@ Future<void> scene(List<String> args) async {
     motion?.add(image.buffer);
     if (checksum) imageHash = fnv(imageHash, hashImage(image));
   }, Sram())
-    ..computeSink = sink;
+    ..computeSink = sink
+    ..deinterlace = parseDeinterlace(o["--deinterlace"]);
 
   for (final scene in scenes) {
     if (CoreFactory.systemOrNull(scene.core) == null) {

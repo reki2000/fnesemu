@@ -156,6 +156,9 @@ class N64Bus {
   int scanline = 0, spPc = 0;
   int _viField = 0;
   final _fields = FieldOutput();
+
+  /// how the missing rows of an interlaced picture are shown
+  set deinterlace(Deinterlace mode) => _fields.mode = mode;
   // SP DMA addresses written last
   final _spNext = Uint32List(2);
   int audioCycles = 0;
@@ -863,7 +866,7 @@ class N64Bus {
   /// Latches the completed field before the next field changes VI registers.
   void finishVideoField() {
     if (vi[0] & 0x40 != 0) {
-      _readImage();
+      _readImage(completed: true);
       _viField ^= 1;
     } else {
       _viField = 0;
@@ -907,7 +910,13 @@ class N64Bus {
       ? _fields.image!
       : _readImage();
 
-  ImageBuffer _readImage() {
+  /// The picture to show: the raw one, or the filtered one of [Deinterlace].
+  ImageBuffer picture() {
+    final shown = _fields.picture;
+    return vi[0] & 0x40 != 0 && shown != null ? shown : _readImage();
+  }
+
+  ImageBuffer _readImage({bool completed = false}) {
     final interlaced = vi[0] & 0x40 != 0;
     final mode = vi[0].mask2;
     final stride = vi[2].mask12;
@@ -973,6 +982,7 @@ class N64Bus {
     }
     final displayWidth = ((hEnd - hStart) ~/ 2).clamp(1, 4096);
     return _fields.writeField(ImageBuffer(width, height, output,
-        displayWidth_: displayWidth, displayHeight: height), _viField);
+        displayWidth_: displayWidth, displayHeight: height), _viField,
+        completed: completed);
   }
 }

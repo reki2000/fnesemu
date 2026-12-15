@@ -5,6 +5,7 @@ import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../compute_sink.dart';
 import '../../core.dart';
+import '../../field_output.dart' show Deinterlace;
 import '../../pad_button.dart';
 import '../../sram.dart';
 import '../../state.dart';
@@ -321,6 +322,9 @@ class N64 extends Core {
   set computeSink(ComputeSink? sink) => graphics.computeSink = sink;
 
   @override
+  set deinterlace(Deinterlace mode) => bus.deinterlace = mode;
+
+  @override
   String get computeWaitReason => graphics.hasPendingStream ? 'commandStream' :
       graphics.waitRequested ? 'memoryAccess' : 'scanout';
 
@@ -372,7 +376,7 @@ class N64 extends Core {
   }
 
   @override
-  ImageBuffer imageBuffer() => bus.image();
+  ImageBuffer imageBuffer() => bus.picture();
   @override
   void onAudio(void Function(AudioBuffer) onAudio) {
     bus.onAudio = onAudio;

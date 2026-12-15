@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/ps2/gif.dart';
+import 'package:fnesemu_core/src/field_output.dart' show Deinterlace;
 import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs_memory.dart';
 import 'package:test/test.dart';
@@ -691,6 +692,28 @@ void main() {
       expect(held.mem.read(GsPsm.ct32, 0, 1, 16, 0), _rgba(1, 2, 3));
       expect(held.mem.read(GsPsm.ct32, 0, 1, 0, 31), 0x11111111);
       expect(held.mem.read(GsPsm.ct32, 0, 1, 0, 32), 0x55555555);
+    });
+
+    agg.add('a read before a completed field shows the raw picture', () {
+      final gs = _gs();
+      _sprite(gs, 0, 0, 64, 8, _rgba(9, 8, 7));
+      gs.deinterlace = Deinterlace.bob;
+      gs.writePrivileged(0x12000000, 1);
+      gs.writePrivileged(0x12000020, 1); // SMODE2: interlaced
+      gs.writePrivileged(0x12000070, 0 | (1 << 9));
+      gs.writePrivileged(0x12000080, (63 << 32) | (63 << 44)); // 64x64
+      final raw = 0xff000000 | (7 << 16) | (8 << 8) | 9;
+      // a read that makes the field itself leaves the other rows empty
+      var image = gs.image();
+      expect(image.buffer[0], raw);
+      expect(image.buffer[64], 0xff000000);
+      // the field that the vblank completes is filtered
+      gs.vblank();
+      image = gs.image();
+      expect(image.buffer[64], raw);
+      // the weave mode shows the raw rows again
+      gs.deinterlace = Deinterlace.weave;
+      expect(gs.image().buffer[64], 0xff000000);
     });
 
     agg.add('the display circuit is read into the image', () {

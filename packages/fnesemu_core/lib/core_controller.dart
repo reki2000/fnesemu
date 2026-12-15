@@ -9,6 +9,7 @@ import 'src/benchmark_metrics.dart';
 import 'src/cdrom_drive.dart';
 import 'src/compute_sink.dart';
 import 'src/core.dart';
+import 'src/field_output.dart' show Deinterlace;
 import 'src/input_sequence.dart';
 import 'src/internal/frame_counter.dart';
 import 'src/internal/frame_pacer.dart';
@@ -137,6 +138,7 @@ class CoreController {
     _core = core
       ..input = _input
       ..computeSink = _computeSink
+      ..deinterlace = _deinterlace
       ..mediaDecoder = _mediaDecoder;
     _system = system;
     debugger.setCore(_core,
@@ -548,6 +550,16 @@ class CoreController {
   set computeSink(ComputeSink? sink) {
     _computeSink = sink;
     _core.computeSink = sink;
+  }
+
+  Deinterlace _deinterlace = Deinterlace.weave;
+
+  /// how interlaced pictures are filled in the loaded core and the cores
+  /// loaded later
+  Deinterlace get deinterlace => _deinterlace;
+  set deinterlace(Deinterlace mode) {
+    _deinterlace = mode;
+    _core.deinterlace = mode;
   }
 
   MediaDecoder? _mediaDecoder;

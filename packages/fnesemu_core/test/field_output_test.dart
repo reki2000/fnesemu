@@ -1,0 +1,268 @@
+import 'dart:typed_data';
+
+import 'package:fnesemu_core/src/field_output.dart';
+import 'package:fnesemu_core/src/state.dart';
+import 'package:fnesemu_core/src/types.dart';
+import 'package:test/test.dart';
+
+const _w = 4, _rows = 3;
+
+/// a field of [_rows] rows whose pixel at row y is [value](y)
+ImageBuffer _field(int Function(int y) value, {int rows = _rows}) {
+  final pixels = Uint32List(_w * rows);
+  for (var y = 0; y < rows; y++) {
+    pixels.fillRange(y * _w, (y + 1) * _w, value(y));
+  }
+  return ImageBuffer(_w, rows, pixels, displayWidth_: 8, displayHeight: rows);
+}
+
+int _gray(int v) => 0xff000000 | v << 16 | v << 8 | v;
+
+List<int> _column(ImageBuffer image) =>
+    [for (var y = 0; y < image.height; y++) image.buffer[y * _w]];
+
+Uint8List _state(FieldOutput f) {
+  final w = StateWriter('t', 1, 0);
+  f.saveState(w);
+  return w.take();
+}
+
+void main() {
+  group('a progressive picture', () {
+    test('has no picture, in every mode', () {
+      for (final mode in Deinterlace.values) {
+        final f = FieldOutput()..mode = mode;
+        expect(f.image, isNull);
+        expect(f.picture, isNull);
+      }
+    });
+  });
+
+  group('weave', () {
+    test('shows the raw picture', () {
+      final f = FieldOutput();
+      f.writeField(_field((y) => _gray(10 + y)), 0);
+      f.writeField(_field((y) => _gray(100 + y)), 1);
+      expect(identical(f.picture, f.image), isTrue);
+      expect(
+          _column(f.image!), [10, 100, 11, 101, 12, 102].map(_gray).toList());
+    });
+  });
+
+  group('bob', () {
+    for (final parity in [0, 1]) {
+      test('averages the rows around a missing one, parity $parity', () {
+        final f = FieldOutput()..mode = Deinterlace.bob;
+        final field = _field((y) => _gray(10 + y * 20));
+        f.writeField(field, parity);
+        final shown = _column(f.picture!);
+        // fresh rows: 10, 30, 50 at rows 2y + parity
+        for (var y = 0; y < _rows; y++) {
+          expect(shown[2 * y + parity], _gray(10 + y * 20));
+        }
+        if (parity == 0) {
+          expect(shown[1], _gray(20));
+          expect(shown[3], _gray(40));
+          expect(shown[5], _gray(50)); // the last row repeats the one above
+        } else {
+          expect(shown[0], _gray(10)); // the first repeats the one below
+          expect(shown[2], _gray(20));
+          expect(shown[4], _gray(40));
+        }
+      });
+    }
+
+    test('rounds up and keeps every channel', () {
+      final f = FieldOutput()..mode = Deinterlace.bob;
+      final pixels = Uint32List(_w * 2);
+      pixels.fillRange(0, _w, 0xff010203);
+      pixels.fillRange(_w, 2 * _w, 0xff040506);
+      f.writeField(ImageBuffer(_w, 2, pixels), 0);
+      expect(f.picture!.buffer[_w], 0xff030405);
+    });
+
+    test('does not change the input or the raw picture', () {
+      final f = FieldOutput()..mode = Deinterlace.bob;
+      final field = _field((y) => _gray(7 + y));
+      final before = Uint32List.fromList(field.buffer);
+      f.writeField(field, 1);
+      expect(field.buffer, before);
+      // the raw picture is the weave of the fields: the other rows are black
+      expect(f.image!.buffer[0], 0xff000000);
+      expect(f.image!.buffer[_w], _gray(7));
+    });
+  });
+
+  group('adaptive', () {
+    // a still picture of one-row detail, delivered field by field
+    int still(int y) => y.isEven ? _gray(200) : _gray(20 + y);
+
+    ImageBuffer fieldOf(int parity, int Function(int y) frame) =>
+        _field((k) => frame(k * 2 + parity));
+
+    test('is bob until a field of the same parity has been seen', () {
+      final f = FieldOutput()..mode = Deinterlace.adaptive;
+      final bob = FieldOutput()..mode = Deinterlace.bob;
+      for (final p in [0, 1]) {
+        f.writeField(fieldOf(p, still), p);
+        bob.writeField(fieldOf(p, still), p);
+        expect(f.picture!.buffer, bob.picture!.buffer, reason: 'field $p');
+      }
+    });
+
+    test('keeps the detail of a still picture from the third field', () {
+      final f = FieldOutput()..mode = Deinterlace.adaptive;
+      for (var n = 0; n < 6; n++) {
+        final p = n & 1;
+        f.writeField(fieldOf(p, still), p);
+        if (n >= 2) {
+          expect(_column(f.picture!), [for (var y = 0; y < 6; y++) still(y)],
+              reason: 'field ${n + 1}');
+        }
+      }
+    });
+
+    test('takes the bob where the picture moves', () {
+      final f = FieldOutput()..mode = Deinterlace.adaptive;
+      final bob = FieldOutput()..mode = Deinterlace.bob;
+      // the same parity changes by far more than the threshold
+      for (final (p, base) in [(0, 0), (1, 0), (0, 120), (1, 120)]) {
+        final field = fieldOf(p, (y) => _gray(base + y * 10));
+        f.writeField(field, p);
+        bob.writeField(field, p);
+      }
+      expect(f.picture!.buffer, bob.picture!.buffer);
+    });
+
+    test('blends a small motion between the weave and the bob', () {
+      final f = FieldOutput()..mode = Deinterlace.adaptive;
+      f.writeField(_field((y) => _gray(100)), 0);
+      f.writeField(_field((y) => _gray(200)), 1);
+      // a luma change of 12: half way
+      f.writeField(_field((y) => _gray(112)), 0);
+      final v = f.picture!.buffer[_w] & 0xff;
+      // the weave is 200, the bob is 112
+      expect(v, inInclusiveRange(150, 162));
+    });
+
+    test('restarts on a scene cut', () {
+      final f = FieldOutput()..mode = Deinterlace.adaptive;
+      final bob = FieldOutput()..mode = Deinterlace.bob;
+      for (final p in [0, 1, 0, 1]) {
+        f.writeField(fieldOf(p, still), p);
+      }
+      final cut = fieldOf(0, (y) => _gray(250 - y));
+      f.writeField(cut, 0);
+      bob.writeField(cut, 0);
+      // the other parity of the raw picture is still the old picture, but the
+      // motion is large, so the bob is shown
+      expect(f.picture!.buffer, bob.picture!.buffer);
+    });
+
+    test('drops its history when a parity repeats', () {
+      final f = FieldOutput()..mode = Deinterlace.adaptive;
+      final bob = FieldOutput()..mode = Deinterlace.bob;
+      for (final p in [0, 1, 0, 1, 0]) {
+        f.writeField(fieldOf(p, still), p);
+        bob.writeField(fieldOf(p, still), p);
+      }
+      // the second 0 in a row: no field of the same parity before it counts
+      f.writeField(fieldOf(0, still), 0);
+      bob.writeField(fieldOf(0, still), 0);
+      expect(f.picture!.buffer, bob.picture!.buffer);
+    });
+  });
+
+  group('the filter state', () {
+    test('a mode change drops the filtered picture, the same mode does not',
+        () {
+      final f = FieldOutput()..mode = Deinterlace.bob;
+      f.writeField(_field((y) => _gray(10 * y)), 0);
+      final shown = f.picture;
+      expect(identical(shown, f.image), isFalse);
+      f.mode = Deinterlace.bob;
+      expect(identical(f.picture, shown), isTrue);
+      f.mode = Deinterlace.adaptive;
+      expect(identical(f.picture, f.image), isTrue);
+      f.writeField(_field((y) => _gray(10 * y)), 1);
+      expect(identical(f.picture, f.image), isFalse);
+      f.mode = Deinterlace.weave;
+      expect(identical(f.picture, f.image), isTrue);
+    });
+
+    test('a state load drops the filtered picture and the history', () {
+      final f = FieldOutput()..mode = Deinterlace.adaptive;
+      for (final p in [0, 1, 0]) {
+        f.writeField(_field((y) => _gray(30 * y + p)), p);
+      }
+      final bytes = _state(f);
+      f.writeField(_field((y) => _gray(30 * y)), 1);
+      final r = StateReader(bytes, 't', 1, 0);
+      f.loadState(r);
+      expect(identical(f.picture, f.image), isTrue);
+      expect(f.mode, Deinterlace.adaptive);
+      // the next field has no history: it is the bob
+      final bob = FieldOutput()..mode = Deinterlace.bob;
+      bob.loadState(StateReader(bytes, 't', 1, 0));
+      final field = _field((y) => _gray(30 * y + 5));
+      f.writeField(field, 1);
+      bob.writeField(field, 1);
+      expect(f.picture!.buffer, bob.picture!.buffer);
+    });
+
+    test('a reset keeps the mode', () {
+      final f = FieldOutput()..mode = Deinterlace.bob;
+      f.writeField(_field((y) => _gray(y)), 0);
+      f.reset();
+      expect(f.mode, Deinterlace.bob);
+      expect(f.picture, isNull);
+    });
+
+    test('a field that is not completed leaves the filter as it is', () {
+      Uint32List run(bool withRead) {
+        final f = FieldOutput()..mode = Deinterlace.adaptive;
+        ImageBuffer g(int p, int v) => _field((y) => _gray(v + y * 3));
+        f.writeField(g(0, 50), 0);
+        if (withRead) f.writeField(g(0, 220), 0, completed: false);
+        f.writeField(g(1, 90), 1);
+        f.writeField(g(0, 52), 0);
+        return Uint32List.fromList(f.picture!.buffer);
+      }
+
+      expect(run(true), run(false));
+    });
+
+    test('a read before the first completed field shows the raw picture', () {
+      final f = FieldOutput()..mode = Deinterlace.adaptive;
+      f.writeField(_field((y) => _gray(y)), 0, completed: false);
+      f.writeField(_field((y) => _gray(y)), 0, completed: false);
+      expect(identical(f.picture, f.image), isTrue);
+    });
+
+    test('the state bytes are the same in every mode', () {
+      Uint8List run(Deinterlace mode) {
+        final f = FieldOutput()..mode = mode;
+        for (var n = 0; n < 5; n++) {
+          f.writeField(_field((y) => _gray(n * 17 + y * 5)), n & 1);
+        }
+        return _state(f);
+      }
+
+      final weave = run(Deinterlace.weave);
+      expect(run(Deinterlace.bob), weave);
+      expect(run(Deinterlace.adaptive), weave);
+    });
+
+    test('the geometry change drops the history', () {
+      final f = FieldOutput()..mode = Deinterlace.adaptive;
+      for (final p in [0, 1]) {
+        f.writeField(_field((y) => _gray(y)), p);
+      }
+      final taller = _field((y) => _gray(y * 2), rows: 4);
+      final bob = FieldOutput()..mode = Deinterlace.bob;
+      f.writeField(taller, 0);
+      bob.writeField(taller, 0);
+      expect(f.picture!.buffer, bob.picture!.buffer);
+    });
+  });
+}

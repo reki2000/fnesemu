@@ -8,6 +8,7 @@ import 'package:fnesemu_core/src/core/ps2/gif.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs_compute.dart' show primWords;
 import 'package:fnesemu_core/src/core/ps2/gs/gs_memory.dart';
+import 'package:fnesemu_core/src/field_output.dart' show Deinterlace;
 import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
@@ -1582,6 +1583,25 @@ void main() {
         [3, 0],
         [3, 1],
       ]);
+    });
+
+    test('a field that finishes after INT changed does not filter', () {
+      final sink = _Sink();
+      final gs = shown(smode2: 1)..computeSink = sink;
+      gs.deinterlace = Deinterlace.bob;
+      gs.vblank();
+      // progressive and interlaced again before the GPU's field arrives
+      gs.writePrivileged(0x20, 0);
+      gs.writePrivileged(0x20, 1);
+      gs.vblank();
+      // the stale field is in the raw picture, and the picture is raw
+      var image = gs.image();
+      expect(image.buffer[5], 0xff000005);
+      expect(image.buffer[64 + 5], 0xff000000);
+      // the field of the new scanout is filtered
+      gs.vblank();
+      image = gs.image();
+      expect(image.buffer[64 + 5], isNot(0xff000000));
     });
 
     test('a frame buffer of 8-bit indices is converted by the host', () {
