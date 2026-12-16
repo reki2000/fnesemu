@@ -221,12 +221,21 @@ void main() {
     final vdp1 = Vdp1()..reset();
     final video = createFieldOutput(fill: 0);
     final vdp2 = _vdp2(vdp1, video.producer);
+    // an independent instance that is always woven: it shows the rows as they
+    // were written, whatever the mode of the first one is
+    final weave = createFieldOutput(fill: 0);
+    final plain = _vdp2(Vdp1()..reset(), weave.producer);
+    final both = [vdp2, plain];
     final colors = Uint16List.fromList(List.generate(512, (i) => i * 64));
-    setup(vdp2, colors);
+    for (final v in both) {
+      setup(v, colors);
+    }
     video.config.mode = Deinterlace.bob;
     void field(int parity, {int from = 0, int to = 224}) {
       for (var line = from; line < to; line++) {
-        vdp2.renderLine(line * 2 + parity);
+        for (final v in both) {
+          v.renderLine(line * 2 + parity);
+        }
       }
     }
 
@@ -238,23 +247,40 @@ void main() {
       return rows;
     }
 
-    bool raw() => _same(vdp2.imageBuffer.buffer, rawRows());
-    vdp2.writeReg(0x00, 0x80c0); // double density, 320 x 448
+    // what the first instance shows, against the rows that were written
+    bool raw() => _same(vdp2.imageBuffer.buffer, plain.imageBuffer.buffer);
+    for (final v in both) {
+      v.writeReg(0x00, 0x80c0); // double density, 320 x 448
+    }
     field(0);
     field(1);
     expect(raw(), isFalse);
+    final old = Uint32List.fromList(plain.imageBuffer.buffer);
+    // the colors of the rows change, so that the rows of the field that
+    // follows are not the rows that were there
+    final changed = Uint16List.fromList(
+        List.generate(512, (i) => (i * 64 + 0x2a5) & 0x7fff));
+    for (final v in both) {
+      setup(v, changed);
+    }
     // single density from the middle of the field: the same shape
     field(0, to: 100);
-    vdp2.writeReg(0x00, 0x8040);
-    final before = rawRows();
+    for (final v in both) {
+      v.writeReg(0x00, 0x8040);
+    }
+    final before = Uint32List.fromList(plain.imageBuffer.buffer);
     field(0, from: 100);
-    // the rows of double density stay, and the mixed field is shown raw
+    // the rows of double density stay, and the mixed field is shown raw, as
+    // the independent instance shows it, before the mode changes
+    expect(raw(), isTrue);
+    final shown = Uint32List.fromList(vdp2.imageBuffer.buffer);
     expect(
-        _same(rawRows().sublist(0, 320 * 200),
-            before.sublist(0, 320 * 200)),
+        _same(shown.sublist(0, 320 * 200), before.sublist(0, 320 * 200)),
         isTrue);
     expect(vdp2.imageBuffer.height, 448);
-    expect(raw(), isTrue);
+    // the rows of the first half have the new colors
+    expect(_same(shown.sublist(0, 320), old.sublist(0, 320)), isFalse);
+    expect(_same(rawRows(), shown), isTrue);
     // the next field is filtered again
     field(1);
     expect(raw(), isFalse);
