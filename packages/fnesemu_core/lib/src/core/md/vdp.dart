@@ -114,12 +114,23 @@ class Vdp {
   bool _pendingHandoff = false, _handoffTop = false;
   Uint32List _handoff = Uint32List(0);
 
+  // the display has the geometry of the picture of the state: the mode 1 at
+  // the width that it was saved, without the opacity of the 32X
+  bool get _keepsHandoff =>
+      interlaceMode == 1 && width == _rawWidth && !trackOpacity;
+
   /// Gives the output the geometry of the display mode, at once: a list of
   /// another length is a new one of zeros, and one of the same length keeps
   /// its pixels, as the rows of the new width.
   void resizeOutput({bool clear = false, bool force = false}) {
-    if (_pendingHandoff && !clear) return;
-    _pendingHandoff = false;
+    if (_pendingHandoff) {
+      // the picture of the state stays while the display keeps its geometry;
+      // another mode or width ends it at once, so that a state never has the
+      // registers of one geometry and the picture of the other
+      if (!clear && !force && _keepsHandoff) return;
+      _pendingHandoff = false;
+      _handoffTop = false;
+    }
     final h = outputHeight;
     if (!clear && !force && width == _rawWidth && h == _rawHeight) return;
     final length = 320 * h;
@@ -136,21 +147,15 @@ class Vdp {
   // the linear picture, so its scan is a progressive one.
   void beginLineScan(int y) {
     if (_pendingHandoff) {
-      if (interlacedOutput || trackOpacity) {
-        // the picture of the state is no longer the shape of the output
-        _pendingHandoff = false;
-        resizeOutput(force: true);
-      } else {
-        if (y == 0) _handoffTop = true;
-        if (_handoff.length != 320 * height) {
-          _handoff = Uint32List(320 * height);
-        }
-        scanBuffer = _handoff;
-        _outBase = 0;
-        _outStride = width;
-        _scanInterlaced = false;
-        return;
+      if (y == 0) _handoffTop = true;
+      if (_handoff.length != 320 * height) {
+        _handoff = Uint32List(320 * height);
       }
+      scanBuffer = _handoff;
+      _outBase = 0;
+      _outStride = width;
+      _scanInterlaced = false;
+      return;
     }
     final interlaced = interlacedOutput && !trackOpacity;
     if (_scanOpen && _scanInterlaced != interlaced) {

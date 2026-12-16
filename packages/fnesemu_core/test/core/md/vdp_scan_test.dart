@@ -136,6 +136,25 @@ void main() {
     });
   }
 
+  // the rows of the parity [p] of the logical picture, as a packed field
+  ImageBuffer rowsOf(Vdp v, FieldProducer out, int p) {
+    final raw = v.imageBuffer;
+    final w = raw.width, rows = raw.height ~/ 2;
+    final field = Uint32List(w * rows);
+    final all = raw.buffer;
+    for (var k = 0; k < rows; k++) {
+      field.setRange(k * w, (k + 1) * w, all, (k * 2 + p) * w);
+    }
+    return ImageBuffer(w, rows, field, displayWidth_: 320, displayHeight: 224);
+  }
+
+  // one frame ends after row 223 of its field
+  void toRow(Vdp v, int row) {
+    while (v.vCounter - 2 != row) {
+      _lines(v, 1);
+    }
+  }
+
   // a display in the mode [mode] of the interlace (reg 12 bits 1 and 2)
   Vdp inMode(int seed, FieldProducer out, int mode, {bool h40 = true}) {
     final v = _vdp(seed, out);
@@ -170,13 +189,42 @@ void main() {
       final out = createFieldOutput(fill: 0);
       out.config.mode = mode;
       final v = inMode(6, out.producer, 1);
+      // the same display, shown as it is, and the display of the mode 0
+      final twinOut = createFieldOutput(fill: 0);
+      final twin = inMode(6, twinOut.producer, 1);
+      final plain = inMode(6, createFieldOutput(fill: 0).producer, 0);
+      // the writes come when row 223 is done, between two fields, and the
+      // first field after each one is the picture
+      void nextField(List<Vdp> all) {
+        for (final d in all) {
+          toRow(d, 0);
+          toRow(d, 223);
+        }
+      }
+
+      nextField([v, twin, plain]);
       expect(v.imageBuffer.height, 224);
-      _ctrl(v, 0x8c00 | 0x81 | 3 << 1);
-      _lines(v, 262 * 3);
+      for (final d in [v, twin]) {
+        _ctrl(d, 0x8c00 | 0x81 | 3 << 1);
+      }
+      nextField([v, twin]);
       expect(v.imageBuffer.height, 448);
-      _ctrl(v, 0x8c00 | 0x81 | 1 << 1);
-      _lines(v, 262 * 2);
+      // the field is the first of a new picture, with no history
+      final parity = v.oddFrame ? 1 : 0;
+      final ref = FieldOutput(fill: 0);
+      ref.mode = mode;
+      ref.writeField(rowsOf(twin, twinOut.producer, parity), parity);
+      expect(v.imageBuffer.buffer.sublist(0, 320 * 448),
+          ref.picture!.buffer.sublist(0, 320 * 448));
+
+      for (final d in [v, twin]) {
+        _ctrl(d, 0x8c00 | 0x81 | 1 << 1);
+      }
+      nextField([v, twin, plain]);
       expect(v.imageBuffer.height, 224);
+      // the lines of the mode 0, shown as they are
+      expect(v.imageBuffer.buffer.sublist(0, 320 * 224),
+          plain.imageBuffer.buffer.sublist(0, 320 * 224));
     });
   }
 
@@ -218,26 +266,41 @@ void main() {
         expect(resumed.imageBuffer.height, 224);
       });
     }
+
+    // the picture shown: its width, its height and its rows [width] apart
+    List<int> shown(Vdp v) {
+      final p = v.imageBuffer;
+      return [p.width, p.height, ...p.buffer.sublist(0, p.width * p.height)];
+    }
+
+    // a write of another mode or width ends the picture of the state, one of
+    // the same geometry keeps it; a state saved after it comes back as shown
+    for (final (value, keeps) in [
+      (0x8c81, false), // the mode 0
+      (0x8c02, false), // the mode 1 at the width of 256
+      (0x8c83, true), // the mode 1 as it was saved
+    ]) {
+      test('a write of ${value.toRadixString(16)} is saved with the picture '
+          'that it shows', () {
+        final v = _vdp(1, createFieldOutput(fill: 0).producer);
+        _load(v, legacy(true));
+        _ctrl(v, value);
+        expect(v.imageBuffer.height, keeps ? 448 : 224);
+        _lines(v, 10);
+        final resumed = _vdp(1, createFieldOutput(fill: 0).producer);
+        _load(resumed, _save(v));
+        expect(shown(resumed), shown(v));
+        expect(_save(resumed), _save(v));
+        // and runs on as the display that was saved, a frame at a time
+        for (var n = 0; n < 3; n++) {
+          _lines(v, 228);
+          _lines(resumed, 228);
+          expect(shown(resumed), shown(v), reason: 'frame $n');
+        }
+        expect(v.imageBuffer.height, 224);
+      });
+    }
   });
-
-  // the rows of the parity [p] of the logical picture, as a packed field
-  ImageBuffer rowsOf(Vdp v, FieldProducer out, int p) {
-    final raw = v.imageBuffer;
-    final w = raw.width, rows = raw.height ~/ 2;
-    final field = Uint32List(w * rows);
-    final all = raw.buffer;
-    for (var k = 0; k < rows; k++) {
-      field.setRange(k * w, (k + 1) * w, all, (k * 2 + p) * w);
-    }
-    return ImageBuffer(w, rows, field, displayWidth_: 320, displayHeight: 224);
-  }
-
-  // one frame ends after row 223 of its field
-  void toRow(Vdp v, int row) {
-    while (v.vCounter - 2 != row) {
-      _lines(v, 1);
-    }
-  }
 
   for (final mode in [Deinterlace.bob, Deinterlace.adaptive]) {
     for (final (from, to) in [(0x8c02, 0x8c06), (0x8c06, 0x8c02)]) {
