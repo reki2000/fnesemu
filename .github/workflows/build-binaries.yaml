@@ -50,7 +50,9 @@ jobs:
     uses: reki2000/mp-build-tools/.github/workflows/build.yaml@59b6cf2f8b775ee48bea565600bae155974f1245
     with:
       artifact-name: fnesemu
-      exclude: '["web-js"]'
+      # macOS arm64 runners are often not acquired in time on pull requests;
+      # pushes to develop and main still build and test macOS.
+      exclude: ${{ github.event_name == 'pull_request' && '["web-js", "macos-arm64"]' || '["web-js"]' }}
       release-only: '["windows-arm64", "linux-arm64"]'
     secrets:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

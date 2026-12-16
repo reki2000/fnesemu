@@ -3,7 +3,14 @@ set -euo pipefail
 runtime=${1:-vm}
 
 flutter pub get
-bash "$MP_BUILD_SCRIPTS/test.sh" flutter "$runtime"
+if [[ "$runtime" == vm ]]; then
+  bash "$MP_BUILD_SCRIPTS/test.sh" flutter "$runtime"
+else
+  # The browser run of the app suites takes seconds after the compile, but it
+  # sometimes hangs before any test reports; stop it and run it again.
+  bash .github/scripts/watchdog.sh 'Generated wasm module' 30 3 \
+    bash "$MP_BUILD_SCRIPTS/test.sh" flutter "$runtime"
+fi
 (
   cd packages/cdrom_image
   dart pub get
