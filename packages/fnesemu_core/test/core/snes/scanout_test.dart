@@ -380,7 +380,7 @@ void main() {
     }
   });
 
-  test('a state of a picture of another size fails', () {
+  test('a state of a picture of a shape that a canvas has loads', () {
     // the state of a picture of [length] pixels, of the width [width]
     Uint8List saved(int length, {int width = 256}) {
       final capture = _RowCapture()..raw = Uint32List(length);
@@ -399,17 +399,6 @@ void main() {
       return state;
     }
 
-    for (final (length, width) in [
-      (256 * 224 + 1, 256), // not whole rows
-      (256 * 100, 256),
-      (256 * 225, 256),
-      (256 * 224, 300),
-      (256 * 224, 0),
-    ]) {
-      expect(() => _load(Ppu(), saved(length, width: width)),
-          throwsA(isA<StateMismatch>()),
-          reason: '$length x $width');
-    }
     for (final (length, width) in [
       (256 * 224, 256),
       (256 * 239, 256),

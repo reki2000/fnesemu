@@ -409,6 +409,32 @@ void main() {
       }
     }
 
+    for (final mode in [Deinterlace.bob, Deinterlace.adaptive]) {
+      test('a split that leaves and enters again leaves no stale row, '
+          '${mode.name}', () {
+        final ppu = make(mode);
+        for (var i = 0; i < 3; i++) {
+          field(ppu, 144, 120);
+        }
+        // a field that is progressive all through
+        field(ppu, 500, 120);
+        expect(ppu.picture.height, 224);
+        final seen = <int>[];
+        for (var i = 0; i < 3; i++) {
+          field(ppu, 100, 120);
+          final last = ppu.oddField ? 0 : 1;
+          expect(at(ppu, 240 + last), red, reason: 'field $i');
+          seen.add(at(ppu, 240 + 1 - last));
+        }
+        // the first field resumes a progressive picture: its rows after the
+        // split are drawn and the others are black. The fields after it have
+        // no history of the split before: the row between is the filter of
+        // the rows around it, and a mark of the splits before is not kept
+        expect(seen.first, black);
+        expect(seen.skip(1), everyElement(half));
+      });
+    }
+
     for (final mode in Deinterlace.values) {
       for (final first in [0, 1]) {
         test('a shorter field keeps the progressive rows in both rows, '

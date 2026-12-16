@@ -369,6 +369,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   void _dropPlanes() {
     _still = null;
     _doneProgressAny = false;
+    _doneProgress = _noRows;
     _latestParity = -1;
     _hasPlanes = false;
     _direct = false;
@@ -473,6 +474,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
     // that the field is the same as when the change came between fields
     _takeMode();
     _doneProgressAny = false;
+    _doneProgress = _noRows;
     _commit(parity, true);
     _endField();
   }
