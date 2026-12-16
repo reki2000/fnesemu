@@ -15,16 +15,27 @@ class _RowCapture implements FieldProducer {
   final row = Uint32List(Ppu.widthHires);
   Uint32List raw = Uint32List(0);
 
+  /// the width of the canvas, and the one that the row of the scan has: a row
+  /// of a lower resolution is widened to it
+  int canvasWidth = Ppu.widthNormal, rowWidth = Ppu.widthNormal;
+
   @override
   Uint32List configureRaw(
           int width, int height, int displayWidth, int displayHeight,
-          {bool clear = false, int? length}) =>
-      Uint32List(length ?? width * height);
+          {bool clear = false, int? length}) {
+    canvasWidth = width;
+    return Uint32List(length ?? width * height);
+  }
 
   @override
   ScanTarget beginScan(
-          {required bool interlaced, required int parity, int firstRow = 0}) =>
-      ScanTarget(row, 0, 0);
+          {required bool interlaced, required int parity, int firstRow = 0}) {
+    rowWidth = canvasWidth;
+    return ScanTarget(row, 0, 0);
+  }
+
+  @override
+  void progressiveRow(int row) {}
 
   @override
   void scanRows(int rows) {}
@@ -61,12 +72,17 @@ class _Legacy {
     }
   }
 
-  void line(Ppu ppu, int line, Uint32List row) {
+  void line(Ppu ppu, int line, Uint32List row, int canvasWidth) {
     if (line < 1 || line > ppu.displayLines) return;
     resize(ppu);
     final y = line - 1;
-    final outputY = ppu.interlaced ? y * 2 + (ppu.oddField ? 1 : 0) : y;
-    buffer.setRange(outputY * width, (outputY + 1) * width, row);
+    final outputY = ppu.fieldRows ? y * 2 + (ppu.oddField ? 1 : 0) : y;
+    // the row is as wide as the canvas of the renderer: every pixel of it
+    // twice when it was drawn narrower
+    final scale = canvasWidth ~/ width;
+    for (var x = 0; x < width; x++) {
+      buffer[outputY * width + x] = row[x * scale];
+    }
   }
 
   void load(Uint8List state) {
@@ -140,45 +156,51 @@ void main() {
       write(0x212c, 0x1f);
       write(0x2100, 0x0f);
 
-      for (var step = 0; step < 400; step++) {
-        final r = random.nextInt(100);
-        if (r < 4) {
-          write(0x2105, bgModes[random.nextInt(bgModes.length)]);
-        } else if (r < 8) {
-          write(0x2133, setinis[random.nextInt(setinis.length)]);
-        } else if (r < 11) {
-          // between two fields, so that the mode shows at once
-          do {
-            ppu.renderScanline(line);
-            ppu2.renderScanline(line);
-            ref.renderScanline(line);
-            legacy.line(ref, line, capture.row);
-            if (++line == 262) {
-              line = 0;
-              for (final p in all) {
-                p.oddField = !p.oddField;
-              }
+      // a field: every line, then the other parity
+      void field() {
+        do {
+          ppu.renderScanline(line);
+          ppu2.renderScanline(line);
+          ref.renderScanline(line);
+          legacy.line(ref, line, capture.row, capture.rowWidth);
+          if (++line == 262) {
+            line = 0;
+            for (final p in all) {
+              p.oddField = !p.oddField;
             }
-          } while (line != 0);
+          }
+        } while (line != 0);
+      }
+
+      // The registers change between two fields, where the plain buffer of a
+      // new shape is made at once: a field that draws all its rows is the
+      // plain buffer of its shape then.
+      for (var step = 0; step < 120; step++) {
+        final r = random.nextInt(100);
+        if (r < 8) {
+          write(0x2105, bgModes[random.nextInt(bgModes.length)]);
+        } else if (r < 16) {
+          write(0x2133, setinis[random.nextInt(setinis.length)]);
+        } else if (r < 22) {
           final mode = Deinterlace.values[random.nextInt(3)];
           video.config.mode = mode;
           video2.config.mode = mode;
           weave = mode == Deinterlace.weave;
-        } else if (r < 14) {
+        } else if (r < 28) {
           // brightness and forced blank
           write(0x2100, random.nextInt(8) == 0 ? 0x80 : random.nextInt(16));
-        } else if (r < 20) {
+        } else if (r < 40) {
           // the scroll, the tilemaps and the screens
           write(0x2107 + random.nextInt(4), random.nextInt(256));
           write(0x210d + random.nextInt(8), random.nextInt(256));
           write(0x212c, random.nextInt(32));
           write(0x211b + random.nextInt(6), random.nextInt(256));
-        } else if (r < 23 && weave) {
+        } else if (r < 46 && weave) {
           // a state goes into the second renderer, which then continues
           final state = _save(ppu);
           expect(_diff(state, refState()), -1, reason: 'step $step');
           _load(ppu2, state);
-        } else if (r < 25 && weave) {
+        } else if (r < 52 && weave) {
           // a state of the second renderer goes into the first one: a load
           // into a running core, in the mode that it has
           final state = _save(ppu2);
@@ -188,19 +210,7 @@ void main() {
           legacy.width = ref.width;
           legacy.load(state);
         }
-        // a few lines of the frame
-        for (var i = random.nextInt(120); i > 0; i--) {
-          ppu.renderScanline(line);
-          ppu2.renderScanline(line);
-          ref.renderScanline(line);
-          legacy.line(ref, line, capture.row);
-          if (++line == 262) {
-            line = 0;
-            for (final p in all) {
-              p.oddField = !p.oddField;
-            }
-          }
-        }
+        field();
         if (weave) {
           expect(_diff(ppu.picture.buffer, legacy.buffer), -1,
               reason: 'step $step');
@@ -212,23 +222,38 @@ void main() {
     });
   }
 
-  test('a new shape is a new black picture, also of the same length', () {
+  test('a new shape is a new black picture', () {
     final ppu = Ppu();
     ppu.write(0x2100, 0x0f);
-    ppu.write(0x2121, 0);
-    ppu.write(0x2122, 0x1f);
-    ppu.write(0x2122, 0);
-    ppu.write(0x2133, 1); // 256 x 448
-    for (var line = 1; line <= 224; line++) {
-      ppu.renderScanline(line);
+    void backdrop(int c) {
+      ppu.write(0x2121, 0);
+      ppu.write(0x2122, c & 0xff);
+      ppu.write(0x2122, c >> 8);
     }
-    expect(ppu.picture.buffer.every((p) => p == 0xff000000), isFalse);
-    // 512 x 224 has the length of 256 x 448: the BG mode waits for the
-    // SETINI write, which changes the shape at once
+
+    void field() {
+      for (var line = 1; line <= 224; line++) {
+        ppu.renderScanline(line);
+      }
+    }
+
+    // SETINI bit 0 alone is the timing of the sync: the picture stays
+    // progressive
+    backdrop(0x001f);
+    ppu.write(0x2133, 1);
+    field();
+    expect((ppu.picture.width, ppu.picture.height), (256, 224));
+    expect(ppu.picture.buffer.every((p) => p == 0xff0000ff), isTrue);
+    // a field of 512 x 448 is a picture of its own shape, with nothing of
+    // the other one in it: the rows of the other field are black
     ppu.write(0x2105, 5);
-    ppu.write(0x2133, 0);
-    expect((ppu.picture.width, ppu.picture.height), (512, 224));
-    expect(ppu.picture.buffer.every((p) => p == 0xff000000), isTrue);
+    backdrop(0x03e0);
+    field();
+    expect((ppu.picture.width, ppu.picture.height), (512, 448));
+    final rows = ppu.picture.buffer;
+    for (var k = 0; k < 448; k++) {
+      expect(rows[k * 512], k.isEven ? 0xff00ff00 : 0xff000000, reason: '$k');
+    }
   });
 
   group('OBJ interlace', () {
@@ -243,11 +268,11 @@ void main() {
 
     // the field of a parity of the raw picture, as a buffer of its rows
     ImageBuffer field(Uint32List raw, int parity) {
-      final rows = Uint32List(256 * 224);
+      final rows = Uint32List(512 * 224);
       for (var k = 0; k < 224; k++) {
-        rows.setRange(k * 256, (k + 1) * 256, raw, (k * 2 + parity) * 256);
+        rows.setRange(k * 512, (k + 1) * 512, raw, (k * 2 + parity) * 512);
       }
-      return ImageBuffer(256, 224, rows,
+      return ImageBuffer(512, 224, rows,
           displayWidth_: 256, displayHeight: 224);
     }
 
@@ -264,6 +289,8 @@ void main() {
       video.config.mode = mode;
       for (final p in both) {
         p.write(0x2100, 0x0f);
+        // the rows of a field are those of the modes of 512 pixels
+        p.write(0x2105, 5);
         p.write(0x2133, from);
       }
       Uint32List raw() => Uint32List.fromList(plain.picture.buffer);
@@ -307,7 +334,7 @@ void main() {
       final mixed = inField && changes;
       if (changes) {
         // the history starts again
-        ref.loadWoven(ImageBuffer(256, 448, raw(),
+        ref.loadWoven(ImageBuffer(512, 448, raw(),
             displayWidth_: 256, displayHeight: 224));
       }
       for (final p in both) {
@@ -315,7 +342,7 @@ void main() {
       }
       if (mixed) {
         // a field of two samplings is shown raw and is not part of the history
-        ref.loadWoven(ImageBuffer(256, 448, raw(),
+        ref.loadWoven(ImageBuffer(512, 448, raw(),
             displayWidth_: 256, displayHeight: 224));
         for (final p in both) {
           p.oddField = !p.oddField;
@@ -342,26 +369,60 @@ void main() {
   });
 
   test('a state of a picture of another size fails', () {
-    final ppu = Ppu();
-    Uint8List saved(int width) {
-      ppu.width = width;
-      return _save(ppu);
+    // the state of a picture of [length] pixels, of the width [width]
+    Uint8List saved(int length, {int width = 256}) {
+      final capture = _RowCapture()..raw = Uint32List(length);
+      final state = _save(Ppu(video: capture));
+      if (width != 256) {
+        // the first value of the registers is the width of the canvas
+        final tag = 'snes-ppu'.codeUnits;
+        var at = 0;
+        while (!List.generate(tag.length, (i) => state[at + i] == tag[i])
+            .every((same) => same)) {
+          at++;
+        }
+        state.buffer.asByteData().setInt64(at + tag.length + 4, width,
+            Endian.little);
+      }
+      return state;
     }
 
-    for (final width in [512, 300]) {
-      expect(() => _load(Ppu(), saved(width)), throwsA(isA<StateMismatch>()));
+    for (final (length, width) in [
+      (256 * 224 + 1, 256), // not whole rows
+      (256 * 100, 256),
+      (256 * 225, 256),
+      (256 * 224, 300),
+      (256 * 224, 0),
+    ]) {
+      expect(() => _load(Ppu(), saved(length, width: width)),
+          throwsA(isA<StateMismatch>()),
+          reason: '$length x $width');
     }
-    expect(() => _load(Ppu(), saved(256)), returnsNormally);
+    for (final (length, width) in [
+      (256 * 224, 256),
+      (256 * 239, 256),
+      (256 * 448, 256),
+      (256 * 478, 256),
+      (512 * 224, 512),
+      (512 * 478, 512),
+    ]) {
+      expect(() => _load(Ppu(), saved(length, width: width)), returnsNormally,
+          reason: '$length x $width');
+    }
   });
 
   test('the picture shows the display size of the registers', () {
     final ppu = Ppu();
     ImageBuffer picture() => ppu.picture;
+    // overscan and the sync of the fields: 239 lines, one row each
     ppu.write(0x2133, 5);
-    expect((picture().width, picture().height, picture().displayHeight),
-        (256, 478, 239));
-    ppu.write(0x2105, 6);
     ppu.renderScanline(1);
-    expect((picture().width, picture().displayWidth), (512, 256));
+    expect((picture().width, picture().height, picture().displayHeight),
+        (256, 239, 239));
+    // fields of 512 pixels
+    ppu.write(0x2105, 6);
+    ppu.renderScanline(2);
+    expect((picture().width, picture().height, picture().displayWidth),
+        (512, 478, 256));
   });
 }
