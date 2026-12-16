@@ -331,8 +331,9 @@ void main() {
         ppu.write(0x2133, 0);
         _lines(ppu, 225, 239);
         ppu.oddField = !ppu.oddField;
+        // the rows that it drew are all that it has: 224 of them
         picture = ppu.picture;
-        expect((picture.width, picture.height), (256, 239), reason: mode.name);
+        expect((picture.width, picture.height), (256, 224), reason: mode.name);
         // the next field is complete, at its own size
         _top(ppu);
         _lines(ppu, 1, 224);
@@ -340,6 +341,192 @@ void main() {
             reason: mode.name);
       }
     });
+  });
+
+  group('the findings of the review', () {
+    const red = 0xff0000ff, black = 0xff000000, blue = 0xffff0000;
+    const half = 0xff000080;
+
+    void backdrop(Ppu p, int c) {
+      p.write(0x2121, 0);
+      p.write(0x2122, c & 0xff);
+      p.write(0x2122, c >> 8);
+    }
+
+    Ppu make(Deinterlace mode) {
+      final video = createFieldOutput();
+      video.config.mode = mode;
+      final p = Ppu(video: video.producer);
+      p.write(0x2100, 0x0f);
+      p.write(0x212c, 0);
+      return p;
+    }
+
+    int at(Ppu p, int row, [int x = 10]) =>
+        p.picture.buffer[row * p.picture.width + x];
+
+    // a field whose lines to [split] are progressive (mode 1) and the others
+    // rows of the field (mode 5), over a black backdrop, with the line
+    // [redLine] of the backdrop red
+    void field(Ppu p, int split, int redLine,
+        {int lines = 224, int top = 0, int bottom = 1, int base = 0}) {
+      backdrop(p, base);
+      p.write(0x2133, top);
+      p.write(0x2105, 1);
+      for (var line = 1; line <= lines; line++) {
+        if (line == split + 1) {
+          p.write(0x2133, bottom);
+          p.write(0x2105, 5);
+        }
+        if (line == redLine + 1) backdrop(p, 0x001f);
+        if (line == redLine + 2) backdrop(p, base);
+        p.renderScanline(line);
+      }
+      p.oddField = !p.oddField;
+    }
+
+    for (final mode in [Deinterlace.bob, Deinterlace.adaptive]) {
+      for (final first in [0, 1]) {
+        test('a split that moves leaves no stale progressive row, '
+            '${mode.name} parity $first', () {
+          final ppu = make(mode);
+          ppu.oddField = first == 1;
+          for (var i = 0; i < 3; i++) {
+            field(ppu, 144, 120);
+          }
+          // the split moves above the red line: row 120 is a row of the field
+          // the adaptive filter shows a still picture as it is once it has
+          // its history, which a new pattern starts again
+          for (var i = 0; i < (mode == Deinterlace.bob ? 6 : 1); i++) {
+            field(ppu, 100, 120);
+            final last = (first + 3 + i) & 1;
+            expect(at(ppu, 240 + last), red, reason: 'field $i, own row');
+            // the row of the other field is between a red row and a black one
+            expect(at(ppu, 240 + 1 - last), half,
+                reason: 'field $i, row between');
+          }
+        });
+      }
+    }
+
+    for (final mode in Deinterlace.values) {
+      for (final first in [0, 1]) {
+        test('a shorter field keeps the progressive rows in both rows, '
+            '${mode.name} parity $first', () {
+          final ppu = make(mode);
+          ppu.oddField = first == 1;
+          // three fields of 239 lines that are mixed, then two of 224
+          for (var i = 0; i < 3; i++) {
+            field(ppu, 100, 500, lines: 239, top: 4, bottom: 5, base: 0x7c00);
+          }
+          expect(ppu.picture.height, 478);
+          for (var i = 0; i < 2; i++) {
+            field(ppu, 100, 500, base: 0x7c00);
+            expect(ppu.picture.height, 448, reason: 'field $i');
+            final last = (first + 3 + i) & 1;
+            // the lines that both fields show are blue in both rows
+            for (final line in [0, 50, 99]) {
+              expect(at(ppu, line * 2), blue, reason: 'line $line');
+              expect(at(ppu, line * 2 + 1), blue, reason: 'line $line');
+            }
+            expect(at(ppu, 150 * 2 + last), blue);
+          }
+        });
+      }
+    }
+
+    for (final mode in Deinterlace.values) {
+      test('overscan ends in a field: only the rows that were drawn, '
+          '${mode.name}', () {
+        final ppu = make(mode);
+        for (var i = 0; i < 3; i++) {
+          backdrop(ppu, 0x001f);
+          ppu.write(0x2105, 5);
+          ppu.write(0x2133, 5);
+          for (var line = 1; line <= 239; line++) {
+            ppu.renderScanline(line);
+          }
+          ppu.oddField = !ppu.oddField;
+        }
+        expect(ppu.picture.height, 478);
+        // the overscan ends at line 100
+        ppu.write(0x2133, 5);
+        for (var line = 1; line <= 239; line++) {
+          if (line == 100) ppu.write(0x2133, 1);
+          ppu.renderScanline(line);
+        }
+        final picture = ppu.picture;
+        expect(picture.height, 448);
+        final last = ppu.oddField ? 1 : 0;
+        // the rows of the field are all red, and nothing is invented
+        for (var line = 0; line < 224; line++) {
+          expect(at(ppu, line * 2 + last), red, reason: 'line $line');
+        }
+        expect(picture.buffer.every((p) => p == red || p == black), isTrue);
+      });
+    }
+
+    for (final mode in Deinterlace.values) {
+      for (final first in [0, 1]) {
+        test('the first split shows nothing of the scene before, '
+            '${mode.name} parity $first', () {
+          final ppu = make(mode);
+          ppu.oddField = first == 1;
+          // a progressive picture of blue
+          backdrop(ppu, 0x7c00);
+          ppu.write(0x2105, 1);
+          for (var i = 0; i < 2; i++) {
+            for (var line = 1; line <= 224; line++) {
+              ppu.renderScanline(line);
+            }
+            ppu.oddField = !ppu.oddField;
+          }
+          expect(at(ppu, 0), blue);
+          // a split in red
+          final parity = ppu.oddField ? 1 : 0;
+          backdrop(ppu, 0x001f);
+          ppu.write(0x2105, 1);
+          ppu.write(0x2133, 0);
+          for (var line = 1; line <= 224; line++) {
+            if (line == 145) {
+              ppu.write(0x2105, 5);
+              ppu.write(0x2133, 1);
+            }
+            ppu.renderScanline(line);
+          }
+          ppu.oddField = !ppu.oddField;
+          final picture = ppu.picture;
+          expect((picture.width, picture.height), (512, 448));
+          for (var line = 0; line < 224; line++) {
+            if (line < 144) {
+              expect(at(ppu, line * 2), red, reason: 'line $line');
+              expect(at(ppu, line * 2 + 1), red, reason: 'line $line');
+            } else {
+              expect(at(ppu, line * 2 + parity), red, reason: 'line $line');
+              // the other field is not drawn yet
+              expect(at(ppu, line * 2 + 1 - parity), black,
+                  reason: 'line $line');
+            }
+          }
+        });
+      }
+    }
+
+    for (final mode in [Deinterlace.bob]) {
+      test('a split that sets the sprite interlace each field is filtered, '
+          '${mode.name}', () {
+        final ppu = make(mode);
+        for (var i = 0; i < 8; i++) {
+          // bit 1 is set below the split only
+          field(ppu, 100, 120, top: 0, bottom: 3);
+        }
+        final last = ppu.oddField ? 0 : 1;
+        expect(at(ppu, 240 + last), red);
+        // the row between is the filter of the rows around it, not the row
+        // of the field before
+        expect(at(ppu, 240 + 1 - last), half);
+      });
+    }
   });
 
   group('the state of an old progressive picture', () {

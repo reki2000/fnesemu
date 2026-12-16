@@ -38,6 +38,18 @@ class _RowCapture implements FieldProducer {
   void progressiveRow(int row) {}
 
   @override
+  void samplingFrom(int row, int key) {}
+
+  @override
+  void reshapeRaw(int width, int height, int displayWidth, int displayHeight,
+      {required bool wasInterlaced,
+      required bool interlaced,
+      int promotedRows = 0,
+      int? onlyParity}) {
+    canvasWidth = width;
+  }
+
+  @override
   void scanRows(int rows) {}
 
   @override

@@ -105,6 +105,38 @@ abstract interface class FieldProducer {
   /// that is [beginScan]ed interlaced.
   void progressiveRow(int row);
 
+  /// From the row [row] of the scan under way the rows are made by [key]: a
+  /// property of the producer that changes what a row shows without changing
+  /// the line that it is of (the sampling of the sprites). The history of the
+  /// filter is kept while the fields repeat the same keys from the same rows;
+  /// another pattern starts it again.
+  void samplingFrom(int row, int key);
+
+  /// Gives the raw picture another shape and keeps the rows that stay, in the
+  /// shape of [configureRaw] with the new [width] and [height]. The scan under
+  /// way ends as [abandonScan] does, and the history of the filter goes. A
+  /// picture is of lines, or of the two rows of each line ([wasInterlaced],
+  /// [interlaced]: a line is twice as many rows, one of each parity):
+  /// - a row of a new picture is the row of the old one of the same index,
+  ///   and black where the old one has none;
+  /// - a picture that becomes interlaced keeps the first [promotedRows] lines
+  ///   in both rows of each (the lines that both fields show), and nothing of
+  ///   the rows after them, which belong to fields that are not made yet;
+  /// - an interlaced picture that becomes progressive takes the first row of
+  ///   each line;
+  /// - a pixel of a wider or narrower row is the pixel of the old one at the
+  ///   same position (a narrower one has the pixels at its multiples).
+  /// When [onlyParity] is given and the picture stays interlaced, the rows of
+  /// the other parity are black except the progressive rows of the scan that
+  /// ended: a picture of a new height is the rows of one field, as a new
+  /// picture always was. Only this change of shape reads the raw rows: a
+  /// producer reads nothing.
+  void reshapeRaw(int width, int height, int displayWidth, int displayHeight,
+      {required bool wasInterlaced,
+      required bool interlaced,
+      int promotedRows = 0,
+      int? onlyParity});
+
   /// the last row is written: the scan is a completed field
   void endScan();
 
@@ -154,10 +186,6 @@ abstract interface class FieldProducer {
   bool get hasFields;
   ImageBuffer? get picture;
 
-  /// The raw picture, the rows as the producer made them whatever the mode
-  /// (the picture of the weave, never a filtered one): for a producer that
-  /// changes the shape of its picture and keeps the rows.
-  ImageBuffer? get rawPicture;
   void saveState(StateWriter w);
   void loadState(StateReader s);
 }
@@ -311,9 +339,6 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
     if (_composed != _serial) _compose();
     return _display;
   }
-
-  @override
-  ImageBuffer? get rawPicture => _still ?? _raw;
 
   @override
   void reset() {
@@ -553,6 +578,10 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   // another one.
   Uint8List _progress = _noRows, _doneProgress = _noRows;
   bool _progressAny = false, _doneProgressAny = false;
+  // the keys of the rows of the scan under way and of the field that
+  // completed last, as a number
+  int _sampling = 0, _doneSampling = 0;
+  int _scanLines = 0;
   static final _noRows = Uint8List(0);
 
   @override
@@ -604,16 +633,18 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
     _scanRowsDone = firstRow;
     _scanResumed = firstRow > 0;
     _scanStaged = interlaced && _mode != Deinterlace.weave;
+    _scanLines = interlaced ? height ~/ 2 : height;
+    _sampling = 0;
     if (interlaced) {
       final lines = height ~/ 2;
       if (_progress.length != lines) {
         _progress = Uint8List(lines);
+        _progressAny = false;
       } else if (_progressAny) {
+        // the marks of the field that the array was kept for
         _progress.fillRange(0, lines, 0);
+        _progressAny = false;
       }
-      // a resumed scan knows no more of its prefix than that it is not
-      // history
-      _progressAny = false;
     }
     if (!_scanStaged) {
       _makeDirect();
@@ -650,7 +681,13 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
     }
   }
 
+  @override
+  void samplingFrom(int row, int key) {
+    _sampling = (_sampling * 1000003 + row * 16 + key + 1) & 0xfffffffffffff;
+  }
+
   bool _sameProgress() {
+    if (_sampling != _doneSampling) return false;
     if (!_progressAny && !_doneProgressAny) return true;
     if (_progressAny != _doneProgressAny ||
         _progress.length != _doneProgress.length) {
@@ -692,6 +729,12 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   @override
   void endScan() {
     if (!_scanOpen) return;
+    if (_scanInterlaced && _scanRowsDone < _scanLines) {
+      // the field ended before its last line: only the rows that were
+      // written are known, so it is no field of the filter
+      abandonScan();
+      return;
+    }
     _scanOpen = false;
     _takeMode();
     final filtered = _mode != Deinterlace.weave;
@@ -720,11 +763,14 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
       if (completed) _complete(parity == 0 ? _even : _odd, parity);
     }
     if (completed) {
-      final done = _doneProgress;
+      // the array that goes back to the scans keeps the marks that it has,
+      // and so does its flag
+      final done = _doneProgress, doneAny = _doneProgressAny;
       _doneProgress = _progress;
       _doneProgressAny = _progressAny;
+      _doneSampling = _sampling;
       _progress = done;
-      _progressAny = false;
+      _progressAny = doneAny;
     }
     _endField();
   }
@@ -753,6 +799,54 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
       }
     }
     _endField();
+  }
+
+  @override
+  void reshapeRaw(int width, int height, int displayWidth, int displayHeight,
+      {required bool wasInterlaced,
+      required bool interlaced,
+      int promotedRows = 0,
+      int? onlyParity}) {
+    assert(width > 0 && height > 0);
+    // the rows that were written stay, and the progressive ones are in both
+    abandonScan();
+    final old = _still ?? _raw;
+    final oldWidth = old?.width ?? width, oldHeight = old?.height ?? 0;
+    final from = old?.buffer ?? _none;
+    final to = configureRaw(width, height, displayWidth, displayHeight,
+        clear: true);
+    for (var r = 0; r < height; r++) {
+      int source;
+      if (wasInterlaced == interlaced) {
+        source = r;
+        if (interlaced && onlyParity != null && (r & 1) != onlyParity) {
+          final line = r >> 1;
+          final marked = _progressAny &&
+              line < _progress.length &&
+              _progress[line] != 0;
+          if (!marked) source = -1;
+        }
+      } else if (interlaced) {
+        source = (r >> 1) < promotedRows ? r >> 1 : -1;
+      } else {
+        source = r * 2;
+      }
+      if (source < 0 || source >= oldHeight) continue;
+      final target = r * width, start = source * oldWidth;
+      if (width == oldWidth) {
+        to.setRange(target, target + width, from, start);
+      } else if (width > oldWidth) {
+        final scale = width ~/ oldWidth;
+        for (var x = 0; x < width; x++) {
+          to[target + x] = from[start + x ~/ scale];
+        }
+      } else {
+        final scale = oldWidth ~/ width;
+        for (var x = 0; x < width; x++) {
+          to[target + x] = from[start + x * scale];
+        }
+      }
+    }
   }
 
   // The weave takes the raw picture, which the planes hold now, and is the

@@ -103,20 +103,20 @@ class Ppu {
         clear: clear);
   }
 
-  /// the canvas as it is, with the pixels that it has when [clear] is false
-  Uint32List _configureRaw({bool clear = false}) =>
-      _configureCanvas(_rawWidth, _rawLines, _rawInterlaced, clear: clear);
+  /// the lines that the row [y] of a field needs of the canvas
+  static int _linesOf(int y) => y >= height ? 239 : height;
 
   /// Makes the canvas hold the row [y] of the registers: it grows to the
-  /// largest of its shape and the one of the row. Nothing is drawn before the
-  /// first row of a field, and then the new picture is black. Rows drawn
-  /// before it are kept: the picture shown, as the rows of the new shape (a
-  /// row of a line twice when the canvas becomes interlaced, a pixel twice
-  /// when it becomes wider), and over it the rows of the field under way.
-  /// The field resumes as raw rows, with no history, from the row [y].
+  /// largest of its shape and the one of the row. The first row of a field
+  /// makes a new picture of black, as it always did. Later the output keeps
+  /// what the field drew: the lines above [y] show in both rows when the
+  /// canvas becomes interlaced, and what comes after them is black until the
+  /// fields draw it. The field resumes as raw rows, with no history, from the
+  /// row [y].
   void _ensureCanvas(int y) {
     final wide = width > _rawWidth ? width : _rawWidth;
-    final lines = displayLines > _rawLines ? displayLines : _rawLines;
+    final want = y == 0 ? displayLines : _linesOf(y);
+    final lines = want > _rawLines ? want : _rawLines;
     final inter = fieldRows || _rawInterlaced;
     if (wide == _rawWidth && lines == _rawLines && inter == _rawInterlaced) {
       return;
@@ -125,80 +125,41 @@ class Ppu {
       _configureCanvas(wide, lines, inter, clear: true);
       return;
     }
-    final oldWidth = _rawWidth, oldHeight = _rawHeight;
-    final oldInterlaced = _rawInterlaced;
-    // The rows of the field under way are written to the raw picture, the
-    // progressive ones in both fields, and it is the picture to grow from: a
-    // filtered picture is not.
-    _video.abandonScan();
-    final old = _video.rawPicture!.buffer;
-    final raw = _configureCanvas(wide, lines, inter, clear: true);
-    final rows = _rawHeight;
-    final scale = wide ~/ oldWidth;
-    for (var r = 0; r < rows; r++) {
-      // a canvas that becomes interlaced shows a line in both of its rows
-      final from = oldInterlaced == inter ? r : r >> 1;
-      if (from >= oldHeight) continue;
-      _widen(raw, r * wide, old, from * oldWidth, oldWidth, scale);
-    }
+    _reshape(wide, lines, inter, promotedRows: y);
   }
 
-  /// [count] pixels of [from] at [source], each [scale] times, at [target]
-  static void _widen(Uint32List to, int target, Uint32List from, int source,
-      int count, int scale) {
-    if (scale == 1) {
-      to.setRange(target, target + count, from, source);
-      return;
-    }
-    for (var x = 0; x < count; x++) {
-      to[target + 2 * x] = to[target + 2 * x + 1] = from[source + x];
-    }
+  /// the canvas of another shape, the output keeping its rows
+  void _reshape(int wide, int lines, bool inter,
+      {int promotedRows = 0, int? onlyParity}) {
+    _scanOpen = false;
+    out = _noPixels;
+    final wasInterlaced = _rawInterlaced;
+    _rawWidth = wide;
+    _rawLines = lines;
+    _rawInterlaced = inter;
+    _video.reshapeRaw(wide, _rawHeight, widthNormal, lines,
+        wasInterlaced: wasInterlaced,
+        interlaced: inter,
+        promotedRows: promotedRows,
+        onlyParity: onlyParity);
   }
 
-  /// Shrinks the canvas to the shape that the field needed, at the end of the
-  /// field: the rows of the field are the picture of the new shape, and the
-  /// rows of the other field are black, as in any new picture. A field of a
-  /// lower resolution is not a field of the filter.
-  void _shrink() {
-    final field = out, base = _outBase, stride = _outStride;
-    final oldWidth = _rawWidth;
-    final parity = oddField ? 1 : 0;
-    final lines = displayLines;
-    // the rows are read before the picture goes
-    final rows = Uint32List(_needWidth * lines);
-    final scale = oldWidth ~/ _needWidth;
-    for (var k = 0; k < lines; k++) {
-      final from = base + k * stride;
-      final to = k * _needWidth;
-      if (scale == 1) {
-        rows.setRange(to, to + _needWidth, field, from);
-      } else {
-        for (var x = 0; x < _needWidth; x++) {
-          rows[to + x] = field[from + x * scale];
-        }
-      }
-    }
-    _video.abandonScan();
-    final raw = _configureCanvas(_needWidth, _needLines, _needInterlaced,
-        clear: true);
-    for (var k = 0; k < lines && k < _needLines; k++) {
-      final to = (_needInterlaced ? k * 2 + parity : k) * _needWidth;
-      raw.setRange(to, to + _needWidth, rows, k * _needWidth);
-    }
-  }
+  /// the effective sampling of the sprites of the rows: SETINI bit 1
+  int _scanKey = -1;
 
   /// the index in [out] of the output row [y] of the field, which starts the
   /// scan of the field when it is the first row drawn. The row is counted in
   /// the shape that the field needs, and the canvas grows to hold it.
   @pragma('vm:prefer-inline')
   int beginRow(int y) {
+    final lines = _linesOf(y);
     if (y == 0) {
       _needWidth = width;
-      _needLines = displayLines;
+      _needLines = lines;
       _needInterlaced = fieldRows;
     } else {
       if (width > _needWidth) _needWidth = width;
-      if (displayLines > _needLines) _needLines = displayLines;
+      if (lines > _needLines) _needLines = lines;
       if (fieldRows) _needInterlaced = true;
     }
     _ensureCanvas(y);
@@ -210,6 +171,12 @@ class Ppu {
       _outStride = target.stride;
       _scanOpen = true;
       _drawn = y;
+      _scanKey = -1;
+    }
+    final key = setini & 2;
+    if (key != _scanKey) {
+      _scanKey = key;
+      _video.samplingFrom(y, key);
     }
     return _outBase + y * _outStride;
   }
@@ -229,15 +196,22 @@ class Ppu {
     if (_rawInterlaced && !fieldRows) _video.progressiveRow(y);
     _video.scanRows(y + 1);
     _drawn = y + 1;
-    if (y == displayLines - 1) {
-      if (_needWidth != _rawWidth ||
-          _needLines != _rawLines ||
-          _needInterlaced != _rawInterlaced) {
-        _shrink();
-      } else {
-        _scanOpen = false;
-        _video.endScan();
-      }
+    if (y == displayLines - 1) _closeField();
+  }
+
+  /// The field ends, after the last row that it drew. A canvas that is larger
+  /// than the rows of the field needed becomes the shape of those rows, which
+  /// is no field of the filter: it is shown as it was drawn.
+  void _closeField() {
+    _scanOpen = false;
+    if (_needWidth != _rawWidth ||
+        _needLines != _rawLines ||
+        _needInterlaced != _rawInterlaced) {
+      _video.abandonScan();
+      _reshape(_needWidth, _needLines, _needInterlaced,
+          onlyParity: oddField ? 1 : 0);
+    } else {
+      _video.endScan();
     }
   }
 
@@ -863,19 +837,10 @@ class Ppu {
       case 0x2131: // CGADSUB
         cgadsub = val;
       case 0x2133: // SETINI
-        final objInterlaceChanged = (setini ^ val).bit1;
         setini = val;
-        if (objInterlaceChanged && _rawInterlaced) {
-          // the sprites now come from other rows: the field under way is a
-          // mix of two samplings, so it stays raw and starts no history; the
-          // rows that were written are kept
-          _configureRaw();
-        }
         if (_scanOpen && _drawn >= displayLines) {
-          // the field is shorter than the rows that it drew: it ends here, as
-          // rows that stay and not as part of the history
-          _scanOpen = false;
-          _video.abandonScan();
+          // the field is shorter than the rows that it drew: it ends here
+          _closeField();
         }
       case 0x2132: // COLDATA
         {

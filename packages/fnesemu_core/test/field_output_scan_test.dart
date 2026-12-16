@@ -228,5 +228,68 @@ void main() {
       expect(a, isNot(equals(b.buffer)));
       expect(b.buffer, equals(reference.producer.picture!.buffer));
     });
+
+    test('a moving pattern leaves no mark of the patterns before it', () {
+      const red = 0xff0000ff, black = 0xff000000;
+      final o = createFieldOutput(fill: black);
+      o.config.mode = Deinterlace.bob;
+      final p = o.producer;
+      p.configureRaw(_w, _h, 4, 3);
+      // the line 2 is red; the rows 0 to 2 are progressive in three fields,
+      // and then only the row 0
+      void red2(int parity, List<bool> pattern) {
+        final t = p.beginScan(interlaced: true, parity: parity);
+        for (var k = 0; k < _rows; k++) {
+          final color = k == 2 ? red : black;
+          for (var x = 0; x < _w; x++) {
+            t.buffer[t.offset + k * t.stride + x] = color;
+          }
+          if (pattern[k]) p.progressiveRow(k);
+          p.scanRows(k + 1);
+        }
+        p.endScan();
+      }
+
+      for (var n = 0; n < 3; n++) {
+        red2(n & 1, const [true, true, true, false]);
+      }
+      for (var n = 3; n < 9; n++) {
+        red2(n & 1, const [true, false, false, false]);
+        final last = n & 1;
+        final shown = p.picture!;
+        expect(shown.buffer[(2 * 2 + last) * _w], red);
+        // between the red row and the black row of the field
+        expect(shown.buffer[(2 * 2 + 1 - last) * _w], 0xff000080,
+            reason: 'field $n');
+      }
+    });
+
+    test('a field that ends before its last line is not a field of the filter',
+        () {
+      for (final mode in Deinterlace.values) {
+        final o = createFieldOutput(fill: 0);
+        o.config.mode = mode;
+        final p = o.producer;
+        p.configureRaw(_w, _h, 4, 3);
+        for (var n = 1; n <= 4; n++) {
+          _scan(p, n & 1, n, _rows);
+        }
+        _scan(p, 1, 5, 2);
+        final raw = Uint32List.fromList(p.picture!.buffer);
+        final f5 = _field(1, 5);
+        for (var k = 0; k < 2; k++) {
+          expect(raw.sublist((k * 2 + 1) * _w, (k * 2 + 2) * _w),
+              f5.sublist(k * _w, (k + 1) * _w),
+              reason: mode.name);
+        }
+        // the rows after it are those of the field before, as they were
+        final f3 = _field(1, 3);
+        for (var k = 2; k < _rows; k++) {
+          expect(raw.sublist((k * 2 + 1) * _w, (k * 2 + 2) * _w),
+              f3.sublist(k * _w, (k + 1) * _w),
+              reason: mode.name);
+        }
+      }
+    });
   });
 }
