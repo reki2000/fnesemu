@@ -95,22 +95,28 @@ class Vdp2 {
   // _outBase + k * _outStride of _out, and _scanNext is the row that comes
   bool _scanOpen = false, _scanInterlaced = false;
   int _scanParity = 0, _scanNext = 0;
-  // the density in which the rows of the picture were sampled
-  bool _sampledDouble = false;
+  // A state of an earlier version has the picture of the single-density
+  // interlace at the double height. It stays the picture, and the rows of the
+  // next complete field from the first one are drawn aside and take its place
+  // when the field is done. [_handoff] is where they are drawn, and
+  // [_handoffTop] tells that the field under way began at its first row.
+  bool _pendingHandoff = false, _handoffTop = false;
+  Uint32List _handoff = _noPixels;
   Uint32List _out = _noPixels;
   int _outBase = 0, _outStride = 0;
   static final _noPixels = Uint32List(0);
 
-  /// Gives the picture a new shape now, cleared unless [keep], ending the
-  /// scan under way.
-  Uint32List _configureRaw(int w, int h, {bool keep = false}) {
+  /// Gives the picture a new shape now, cleared, ending the scan under way.
+  /// A change of the shape in the middle of a field, such as a switch of the
+  /// density, clears the picture as any change does: the rows of the field
+  /// go on from the line that comes.
+  Uint32List _configureRaw(int w, int h) {
     _scanOpen = false;
     _fbWidth = w;
     _fbHeight = h;
-    _sampledDouble = doubleDensity;
     return _video.configureRaw(
         w, h, w >= 640 ? w ~/ 2 : w, h > maxHeight ? h >> 1 : h,
-        clear: !keep);
+        clear: true);
   }
 
   void _beginScan(bool interlaced, int parity, int row) {
@@ -157,7 +163,14 @@ class Vdp2 {
     vblank = s.boolean();
     hblank = s.boolean();
     oddField = s.boolean();
-    s.bytesInto(_configureRaw(fbWidth, fbHeight).buffer.asUint8List());
+    // The picture has the shape that it was saved with, whatever the
+    // registers say now: they may already describe the next mode.
+    final raw = _configureRaw(fbWidth, fbHeight);
+    s.bytesInto(raw.buffer.asUint8List());
+    // the single-density interlace of an earlier version has the double
+    // height: that picture stays until a complete field replaces it
+    _pendingHandoff = !doubleDensity && fbHeight == 2 * displayLines;
+    _handoffTop = false;
     _cramMask = cramMode == 1 ? 0x7ff : 0x3ff;
     _rebuildColors();
     _lastCellKey = -1;
@@ -170,6 +183,7 @@ class Vdp2 {
     hblank = false;
     frame = 0;
     oddField = false;
+    _pendingHandoff = false;
     _configureRaw(320, 224);
   }
 
@@ -194,8 +208,10 @@ class Vdp2 {
         _ => 256,
       };
 
-  /// Both single- and double-density modes produce alternating output fields.
-  bool get interlaced => tvmd.shr6.mask2 == 1 || doubleDensity;
+  /// Only the double-density mode shows other lines in the two fields, and has
+  /// the rows of a field. The single-density interlace (LSMD 1) offsets the
+  /// sync by half a line and shows the same lines: it is a progressive picture.
+  bool get interlaced => doubleDensity;
 
   /// Double-density mode samples distinct logical rows in each field.
   bool get doubleDensity => tvmd.shr6.mask2 == 3;
@@ -291,21 +307,23 @@ class Vdp2 {
     final w = width;
     final h = height;
 
-    if (w != _fbWidth || h != _fbHeight) {
-      _configureRaw(w, h);
-    } else if (doubleDensity != _sampledDouble) {
-      // The rows are sampled in another density in the same shape: the
-      // pixels stay, but the field that mixes both, and the fields before
-      // it, are not filtered together.
-      _configureRaw(w, h, keep: true);
+    if (_pendingHandoff) {
+      if (!doubleDensity) {
+        _renderAside(y);
+        return;
+      }
+      // the picture of the state is no longer the shape of the output
+      _pendingHandoff = false;
     }
+
+    if (w != _fbWidth || h != _fbHeight) _configureRaw(w, h);
 
     if (y >= h) {
       return;
     }
 
-    // an interlaced picture is scanned as fields of the rows of one parity,
-    // in single and double density alike
+    // a double-density picture is scanned as fields of the rows of one
+    // parity; the others are one field of all the rows
     final fields = interlaced;
     final row = fields ? y >> 1 : y, parity = fields ? y & 1 : 0;
     if (!_scanOpen ||
@@ -315,9 +333,6 @@ class Vdp2 {
       _beginScan(fields, parity, row);
     }
     final out = _outBase + row * _outStride;
-    // Single-density fields sample the same logical rows at alternating positions.
-    if (fields && !doubleDensity) y >>= 1;
-
     if (!displayOn) {
       _out.fillRange(out, out + w, 0xff000000);
     } else {
@@ -331,6 +346,44 @@ class Vdp2 {
       _scanOpen = false;
       _video.endScan();
     }
+  }
+
+  // The line [y] of the single-density picture, drawn aside while the picture
+  // of the state stays: a complete field from the first line replaces it.
+  void _renderAside(int y) {
+    final w = width, h = height;
+    if (y >= h) return;
+    if (y == 0) _handoffTop = true;
+    if (_handoff.length != w * h) _handoff = Uint32List(w * h);
+    _out = _handoff;
+    final out = y * w;
+    if (!displayOn) {
+      _out.fillRange(out, out + w, 0xff000000);
+    } else {
+      _renderOn(y, w, out);
+    }
+    if (y == h - 1) {
+      final top = _handoffTop;
+      _handoffTop = false;
+      if (top) _handOff();
+    }
+  }
+
+  // the field drawn aside is the picture: the output takes the shape of the
+  // display mode and the rows are scanned into it as one complete field
+  void _handOff() {
+    _pendingHandoff = false;
+    final w = width, h = height;
+    final rows = _handoff;
+    _configureRaw(w, h);
+    _beginScan(false, 0, 0);
+    for (var k = 0; k < h; k++) {
+      _out.setRange(_outBase + k * _outStride, _outBase + k * _outStride + w,
+          rows, k * w);
+    }
+    _video.scanRows(h);
+    _scanOpen = false;
+    _video.endScan();
   }
 
   // renders the layers of the logical line [y] to [out] of the scan

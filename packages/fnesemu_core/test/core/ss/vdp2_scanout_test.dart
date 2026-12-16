@@ -217,72 +217,158 @@ void main() {
     expect(video.producer.picture!.buffer[320 * 447], 0);
   });
 
-  test('a field sampled in two densities is not filtered', () {
-    final vdp1 = Vdp1()..reset();
-    final video = createFieldOutput(fill: 0);
-    final vdp2 = _vdp2(vdp1, video.producer);
-    // an independent instance that is always woven: it shows the rows as they
-    // were written, whatever the mode of the first one is
-    final weave = createFieldOutput(fill: 0);
-    final plain = _vdp2(Vdp1()..reset(), weave.producer);
-    final both = [vdp2, plain];
-    final colors = Uint16List.fromList(List.generate(512, (i) => i * 64));
-    for (final v in both) {
-      setup(v, colors);
-    }
-    video.config.mode = Deinterlace.bob;
-    void field(int parity, {int from = 0, int to = 224}) {
-      for (var line = from; line < to; line++) {
+  // The two densities differ in the shape of the picture: a switch in the
+  // middle of a field makes a new picture, the rows that came before it are
+  // gone, and the rest of the field is shown as it was written. Only a
+  // complete field of double density is filtered.
+  for (final toSingle in [true, false]) {
+    test('a switch of the density in a field, '
+        '${toSingle ? 'double to single' : 'single to double'}', () {
+      final video = createFieldOutput(fill: 0);
+      final vdp2 = _vdp2(Vdp1()..reset(), video.producer);
+      final weave = createFieldOutput(fill: 0);
+      final plain = _vdp2(Vdp1()..reset(), weave.producer);
+      final both = [vdp2, plain];
+      final colors = Uint16List.fromList(List.generate(512, (i) => i * 64));
+      for (final v in both) {
+        setup(v, colors);
+      }
+      video.config.mode = Deinterlace.bob;
+      const double = 0x80c0, single = 0x8040;
+      void density(int reg) {
         for (final v in both) {
-          v.renderLine(line * 2 + parity);
+          v.writeReg(0x00, reg);
         }
       }
-    }
 
-    // the rows as they were written: the picture in the weave mode
-    Uint32List rawRows() {
-      video.config.mode = Deinterlace.weave;
-      final rows = Uint32List.fromList(video.producer.picture!.buffer);
-      video.config.mode = Deinterlace.bob;
-      return rows;
-    }
+      // the lines of a field of the density that the registers have
+      void lines(int from, int to, {required bool dbl, int parity = 0}) {
+        for (var line = from; line < to; line++) {
+          for (final v in both) {
+            v.renderLine(dbl ? line * 2 + parity : line);
+          }
+        }
+      }
 
-    // what the first instance shows, against the rows that were written
-    bool raw() => _same(vdp2.imageBuffer.buffer, plain.imageBuffer.buffer);
-    for (final v in both) {
-      v.writeReg(0x00, 0x80c0); // double density, 320 x 448
+      bool raw() => _same(vdp2.imageBuffer.buffer, plain.imageBuffer.buffer);
+      final first = toSingle ? double : single;
+      final second = toSingle ? single : double;
+      density(first);
+      for (var i = 0; i < 3; i++) {
+        lines(0, 224, dbl: toSingle, parity: i & 1);
+      }
+      expect(vdp2.imageBuffer.height, toSingle ? 448 : 224);
+      // the switch comes at line 100 of the field
+      lines(0, 100, dbl: toSingle, parity: 1);
+      density(second);
+      lines(100, 224, dbl: !toSingle, parity: 1);
+      final picture = vdp2.imageBuffer;
+      expect(picture.height, toSingle ? 224 : 448);
+      // shown as written, as the independent instance shows it
+      expect(raw(), isTrue);
+      // a row of the line 150 is of the new field, and one of the line 50 is
+      // gone with the old picture
+      final row = toSingle ? 150 : 300 + 1;
+      expect(picture.buffer[row * 320 + 7], isNot(0));
+      expect(picture.buffer[(toSingle ? 50 : 100) * 320 + 7], 0);
+      // the fields that follow: the single density is never filtered, and the
+      // double density is once a field of it is complete
+      lines(0, 224, dbl: !toSingle, parity: 0);
+      if (toSingle) {
+        expect(raw(), isTrue);
+        expect(vdp2.imageBuffer.height, 224);
+      } else {
+        expect(raw(), isFalse);
+        expect(vdp2.imageBuffer.height, 448);
+      }
+    });
+  }
+
+  for (final mode in Deinterlace.values) {
+    for (final (reg, rows) in [(0x8040, 224), (0x8060, 256)]) {
+      test('the single-density interlace is a picture of $rows rows, '
+          'never filtered, $mode', () {
+        final video = createFieldOutput(fill: 0);
+        video.config.mode = mode;
+        final vdp2 = _vdp2(Vdp1()..reset(), video.producer);
+        final progressive = _vdp2(Vdp1()..reset(), createFieldOutput(fill: 0).producer);
+        final colors = Uint16List.fromList(List.generate(512, (i) => i * 64));
+        setup(vdp2, colors);
+        setup(progressive, colors);
+        vdp2.writeReg(0x00, reg);
+        progressive.writeReg(0x00, reg & ~0xc0);
+        for (var n = 0; n < 4; n++) {
+          // the guest sees the parity change; the lines are each sampled once
+          for (var line = 0; line < rows; line++) {
+            vdp2.renderLine(line);
+            progressive.renderLine(line);
+          }
+          vdp2.oddField = !vdp2.oddField;
+          expect(vdp2.imageBuffer.height, rows, reason: 'field $n');
+          expect(_same(vdp2.imageBuffer.buffer, progressive.imageBuffer.buffer),
+              isTrue,
+              reason: 'field $n');
+        }
+      });
     }
-    field(0);
-    field(1);
-    expect(raw(), isFalse);
-    final old = Uint32List.fromList(plain.imageBuffer.buffer);
-    // the colors of the rows change, so that the rows of the field that
-    // follows are not the rows that were there
-    final changed = Uint16List.fromList(
-        List.generate(512, (i) => (i * 64 + 0x2a5) & 0x7fff));
-    for (final v in both) {
-      setup(v, changed);
-    }
-    // single density from the middle of the field: the same shape
-    field(0, to: 100);
-    for (final v in both) {
+  }
+
+  group('a state of the single-density interlace from before it was progressive',
+      () {
+    // the picture of the double density, with the registers of the single one
+    Uint8List legacy() {
+      final v = _vdp2(Vdp1()..reset(), createFieldOutput(fill: 0).producer);
+      setup(v, Uint16List.fromList(List.generate(512, (i) => i * 64)));
+      v.writeReg(0x00, 0x80c0);
+      for (var line = 0; line < 224; line++) {
+        v.renderLine(line * 2);
+      }
       v.writeReg(0x00, 0x8040);
+      return _save(v);
     }
-    final before = Uint32List.fromList(plain.imageBuffer.buffer);
-    field(0, from: 100);
-    // the rows of double density stay, and the mixed field is shown raw, as
-    // the independent instance shows it, before the mode changes
-    expect(raw(), isTrue);
-    final shown = Uint32List.fromList(vdp2.imageBuffer.buffer);
-    expect(
-        _same(shown.sublist(0, 320 * 200), before.sublist(0, 320 * 200)),
-        isTrue);
-    expect(vdp2.imageBuffer.height, 448);
-    // the rows of the first half have the new colors
-    expect(_same(shown.sublist(0, 320), old.sublist(0, 320)), isFalse);
-    expect(_same(rawRows(), shown), isTrue);
-    // the next field is filtered again
-    field(1);
-    expect(raw(), isFalse);
+
+    for (final mode in Deinterlace.values) {
+      test('is shown as saved until a field from the first line, $mode', () {
+        final state = legacy();
+        final video = createFieldOutput(fill: 0);
+        video.config.mode = mode;
+        final v = _vdp2(Vdp1()..reset(), video.producer);
+        setup(v, Uint16List.fromList(List.generate(512, (i) => i * 64)));
+        _load(v, state);
+        expect(v.imageBuffer.height, 448);
+        expect(_save(v), state);
+        // a field that begins below its first line does not replace it
+        for (var line = 100; line < 224; line++) {
+          v.renderLine(line);
+        }
+        expect(v.imageBuffer.height, 448);
+        final resumed = _vdp2(Vdp1()..reset(), createFieldOutput(fill: 0).producer);
+        setup(resumed, Uint16List.fromList(List.generate(512, (i) => i * 64)));
+        _load(resumed, _save(v));
+        expect(resumed.imageBuffer.height, 448);
+        // the first complete one does
+        for (final d in [v, resumed]) {
+          for (var line = 0; line < 224; line++) {
+            d.renderLine(line);
+          }
+          expect(d.imageBuffer.height, 224);
+        }
+      });
+    }
+
+    test('has the shape that it was saved with, whatever the registers say',
+        () {
+      final v = _vdp2(Vdp1()..reset(), createFieldOutput(fill: 0).producer);
+      setup(v, Uint16List.fromList(List.generate(512, (i) => i * 64)));
+      for (var line = 0; line < 224; line++) {
+        v.renderLine(line);
+      }
+      // the registers already describe the double density
+      v.writeReg(0x00, 0x80c0);
+      final w = _vdp2(Vdp1()..reset(), createFieldOutput(fill: 0).producer);
+      _load(w, _save(v));
+      expect(w.imageBuffer.height, 224);
+      expect(_save(w), _save(v));
+    });
   });
 }

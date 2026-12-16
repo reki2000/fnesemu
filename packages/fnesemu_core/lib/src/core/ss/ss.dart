@@ -340,7 +340,8 @@ class Ss extends Core {
 
     if (_line < h) {
       if (vdp2.interlaced) {
-        // one field per frame, the other field keeps the previous lines
+        // double density: one field per frame, the other keeps the previous
+        // lines; the single density gets each line once
         vdp2.renderLine(_line * 2 + (vdp2.oddField ? 1 : 0));
       } else {
         vdp2.renderLine(_line);
