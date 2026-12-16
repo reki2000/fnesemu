@@ -95,12 +95,23 @@ class Vdp2 {
   // _outBase + k * _outStride of _out, and _scanNext is the row that comes
   bool _scanOpen = false, _scanInterlaced = false;
   int _scanParity = 0, _scanNext = 0;
-  // A state of an earlier version has the picture of the single-density
-  // interlace at the double height. It stays the picture, and the rows of the
-  // next complete field from the first one are drawn aside and take its place
-  // when the field is done. [_handoff] is where they are drawn, and
-  // [_handoffTop] tells that the field under way began at its first row.
+  // The picture of the double density stays the picture when the density
+  // switches to the single-density interlace: the rows of the next complete
+  // field from the first one are drawn aside and take its place when the
+  // field is done. A state of an earlier version has such a picture for the
+  // single density too. The rule is the same in a run and after a restore of
+  // the state that it makes, so that both go on alike. [_handoff] is where
+  // the rows are drawn, and [_handoffTop] tells that the field under way
+  // began at its first row.
   bool _pendingHandoff = false, _handoffTop = false;
+
+  /// whether the picture is the double-density one of the shape that the
+  /// registers give to the single-density interlace: the same width, and
+  /// twice the lines
+  bool get _heldShape =>
+      tvmd.shr6.mask2 == 1 &&
+      _fbWidth == width &&
+      _fbHeight == 2 * displayLines;
   Uint32List _handoff = _noPixels;
   Uint32List _out = _noPixels;
   int _outBase = 0, _outStride = 0;
@@ -167,9 +178,8 @@ class Vdp2 {
     // registers say now: they may already describe the next mode.
     final raw = _configureRaw(fbWidth, fbHeight);
     s.bytesInto(raw.buffer.asUint8List());
-    // the single-density interlace of an earlier version has the double
-    // height: that picture stays until a complete field replaces it
-    _pendingHandoff = !doubleDensity && fbHeight == 2 * displayLines;
+    // that picture stays until a complete field replaces it, as in a run
+    _pendingHandoff = _heldShape;
     _handoffTop = false;
     _cramMask = cramMode == 1 ? 0x7ff : 0x3ff;
     _rebuildColors();
@@ -307,13 +317,23 @@ class Vdp2 {
     final w = width;
     final h = height;
 
+    // the rows of a field that go aside need the shape of the picture that
+    // they replace; the conditions are those of every line
+    if (!_pendingHandoff && _heldShape) {
+      _pendingHandoff = true;
+      _handoffTop = false;
+    }
     if (_pendingHandoff) {
-      if (!doubleDensity) {
+      if (_heldShape) {
         _renderAside(y);
         return;
       }
-      // the picture of the state is no longer the shape of the output
+      // The registers do not describe that picture any more: the rows that
+      // went aside are dropped, and the picture is made new, whatever its
+      // size, as a change of the shape does, from the line that comes.
       _pendingHandoff = false;
+      _handoffTop = false;
+      _configureRaw(w, h);
     }
 
     if (w != _fbWidth || h != _fbHeight) _configureRaw(w, h);

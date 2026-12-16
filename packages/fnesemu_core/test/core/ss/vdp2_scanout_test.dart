@@ -13,18 +13,28 @@ import 'package:test/test.dart';
 class _Legacy {
   int width = 320, height = 224;
   Uint32List buffer = Uint32List(320 * 224);
+  // the picture of the double density that stays while the rows of the single
+  // density interlace go aside, and where they go
+  bool held = false, top = false;
+  Uint32List aside = Uint32List(0);
 
   void reset() {
     width = 320;
     height = 224;
     buffer = Uint32List(320 * 224);
+    held = false;
   }
 
-  void load(int w, int h, Uint32List pixels) {
+  void load(Vdp2 vdp2, int w, int h, Uint32List pixels) {
     width = w;
     height = h;
     buffer = Uint32List.fromList(pixels);
+    held = _heldShape(vdp2);
+    top = false;
   }
+
+  bool _heldShape(Vdp2 v) =>
+      v.tvmd >> 6 & 3 == 1 && width == v.width && height == 2 * v.displayLines;
 
   static int _rgb555(int c) {
     final r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
@@ -33,20 +43,51 @@ class _Legacy {
         (r << 3 | r >> 2);
   }
 
+  void _row(Vdp2 vdp2, Uint32List into, int y, int w) {
+    final out = y * w;
+    final color = vdp2.displayOn
+        ? 0xff000000 | _rgb555(vdp2.vramData.getUint16(y * 2))
+        : 0xff000000;
+    into.fillRange(out, out + w, color);
+  }
+
   void renderLine(Vdp2 vdp2, int y) {
     final w = vdp2.width, h = vdp2.height;
+    if (!held && _heldShape(vdp2)) {
+      held = true;
+      top = false;
+    }
+    if (held) {
+      if (_heldShape(vdp2)) {
+        if (y >= h) return;
+        if (y == 0) top = true;
+        if (aside.length != w * h) aside = Uint32List(w * h);
+        _row(vdp2, aside, y, w);
+        if (y == h - 1) {
+          if (top) {
+            held = false;
+            width = w;
+            height = h;
+            buffer = Uint32List.fromList(aside);
+          }
+          top = false;
+        }
+        return;
+      }
+      // the picture is made new, whatever its size
+      held = false;
+      top = false;
+      width = w;
+      height = h;
+      buffer = Uint32List(w * h);
+    }
     if (w != width || h != height) {
       width = w;
       height = h;
       buffer = Uint32List(w * h);
     }
     if (y >= h) return;
-    final out = y * w;
-    final logical = vdp2.interlaced && !vdp2.doubleDensity ? y >> 1 : y;
-    final color = vdp2.displayOn
-        ? 0xff000000 | _rgb555(vdp2.vramData.getUint16(logical * 2))
-        : 0xff000000;
-    buffer.fillRange(out, out + w, color);
+    _row(vdp2, buffer, y, w);
   }
 }
 
@@ -155,7 +196,7 @@ void main() {
           _load(vdp2, state);
           _load(woven, state);
           final shape = woven.imageBuffer;
-          ref.load(shape.width, shape.height,
+          ref.load(vdp2, shape.width, shape.height,
               _tail(state, shape.width * shape.height));
         } else if (r < 12) {
           for (final v in all) {
@@ -258,19 +299,31 @@ void main() {
         lines(0, 224, dbl: toSingle, parity: i & 1);
       }
       expect(vdp2.imageBuffer.height, toSingle ? 448 : 224);
+      final shownBefore = Uint32List.fromList(vdp2.imageBuffer.buffer);
       // the switch comes at line 100 of the field
       lines(0, 100, dbl: toSingle, parity: 1);
       density(second);
       lines(100, 224, dbl: !toSingle, parity: 1);
       final picture = vdp2.imageBuffer;
-      expect(picture.height, toSingle ? 224 : 448);
-      // shown as written, as the independent instance shows it
-      expect(raw(), isTrue);
-      // a row of the line 150 is of the new field, and one of the line 50 is
-      // gone with the old picture
-      final row = toSingle ? 150 : 300 + 1;
-      expect(picture.buffer[row * 320 + 7], isNot(0));
-      expect(picture.buffer[(toSingle ? 50 : 100) * 320 + 7], 0);
+      if (toSingle) {
+        // what was shown before is still shown, as it was
+        expect(_same(picture.buffer, shownBefore), isTrue);
+      } else {
+        // shown as the independent instance shows it
+        expect(raw(), isTrue);
+      }
+      if (toSingle) {
+        // the picture of the double density stays until a field of the single
+        // density that began at its first line is complete
+        expect(picture.height, 448);
+        expect(picture.buffer[300 * 320 + 7], isNot(0));
+      } else {
+        // a new picture: a row of the line 150 is of the new field, and one
+        // of the line 50 is gone with the old picture
+        expect(picture.height, 448);
+        expect(picture.buffer[301 * 320 + 7], isNot(0));
+        expect(picture.buffer[100 * 320 + 7], 0);
+      }
       // the fields that follow: the single density is never filtered, and the
       // double density is once a field of it is complete
       lines(0, 224, dbl: !toSingle, parity: 0);
@@ -369,6 +422,112 @@ void main() {
       _load(w, _save(v));
       expect(w.imageBuffer.height, 224);
       expect(_save(w), _save(v));
+    });
+  });
+
+  group('a field under way when the registers or the state change', () {
+    final colors = Uint16List.fromList(List.generate(512, (i) => i * 64));
+
+    Vdp2 make({Deinterlace mode = Deinterlace.bob}) {
+      final video = createFieldOutput(fill: 0);
+      video.config.mode = mode;
+      final v = _vdp2(Vdp1()..reset(), video.producer);
+      setup(v, colors);
+      return v;
+    }
+
+    // a double-density picture, whole, and then lines of the next field
+    Vdp2 doubleUntil(int line) {
+      final v = make();
+      v.writeReg(0x00, 0x80c0);
+      for (var n = 0; n < 2; n++) {
+        for (var l = 0; l < 224; l++) {
+          v.renderLine(l * 2 + n);
+        }
+      }
+      for (var l = 0; l < line; l++) {
+        v.renderLine(l * 2);
+      }
+      return v;
+    }
+
+    Vdp2 restored(Vdp2 v) {
+      final r = make();
+      _load(r, _save(v));
+      return r;
+    }
+
+    void rest(Vdp2 v, int from, {required bool dbl}) {
+      for (var l = from; l < 224; l++) {
+        v.renderLine(dbl ? l * 2 : l);
+      }
+    }
+
+    // The registers write after line 99 and the state is saved before line
+    // 100: the state is that of a live run, and the two go on alike.
+    for (final tvmd in [0x8000, 0x8040]) {
+      test('a switch from the double density to ${tvmd.toRadixString(16)} '
+          'goes on alike after a restore', () {
+        final live = doubleUntil(100);
+        live.writeReg(0x00, tvmd);
+        final copy = restored(live);
+        rest(live, 100, dbl: false);
+        rest(copy, 100, dbl: false);
+        expect(copy.imageBuffer.height, live.imageBuffer.height);
+        expect(_same(copy.imageBuffer.buffer, live.imageBuffer.buffer), isTrue);
+        expect(_same(_save(copy), _save(live)), isTrue);
+        // the picture of the double density stays only in the single-density
+        // interlace
+        expect(live.imageBuffer.height, tvmd == 0x8040 ? 448 : 224);
+        // a whole field from the first line replaces it
+        for (final v in [live, copy]) {
+          rest(v, 0, dbl: false);
+          expect(v.imageBuffer.height, 224);
+        }
+      });
+    }
+
+    test('rows that went aside are dropped when the width changes', () {
+      final live = doubleUntil(0);
+      live.writeReg(0x00, 0x8040);
+      rest(live, 0, dbl: false);
+      expect(live.imageBuffer.height, 224);
+      final v = doubleUntil(0);
+      v.writeReg(0x00, 0x8040);
+      for (var l = 0; l < 100; l++) {
+        v.renderLine(l);
+      }
+      expect(v.imageBuffer.height, 448);
+      final copy = restored(v);
+      // the width changes: the picture is no longer the one that they replace
+      v.writeReg(0x00, 0x8041);
+      rest(v, 100, dbl: false);
+      expect((v.imageBuffer.width, v.imageBuffer.height), (352, 224));
+      expect(v.imageBuffer.buffer[10 * 352 + 7], 0);
+      expect(v.imageBuffer.buffer[150 * 352 + 7], isNot(0));
+      // saved at the write: the state goes on the same way
+      copy.writeReg(0x00, 0x8041);
+      rest(copy, 100, dbl: false);
+      expect(_same(_save(copy), _save(v)), isTrue);
+    });
+
+    test('rows that went aside are dropped when the double density returns, '
+        'at the size that the picture has', () {
+      final v = doubleUntil(0);
+      v.writeReg(0x00, 0x8040);
+      for (var l = 0; l < 100; l++) {
+        v.renderLine(l);
+      }
+      expect(v.imageBuffer.height, 448);
+      expect(v.imageBuffer.buffer[5 * 320 + 7], isNot(0));
+      v.writeReg(0x00, 0x80c0);
+      for (var l = 100; l < 224; l++) {
+        v.renderLine(l * 2);
+      }
+      // the stale picture is gone, though the size is the same
+      expect(v.imageBuffer.height, 448);
+      expect(v.imageBuffer.buffer[5 * 320 + 7], 0);
+      expect(v.imageBuffer.buffer[300 * 320 + 7], isNot(0));
     });
   });
 }
