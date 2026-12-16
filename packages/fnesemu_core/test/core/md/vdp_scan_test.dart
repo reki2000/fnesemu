@@ -155,6 +155,153 @@ void main() {
     }
   }
 
+  // a display in the mode [mode] of the interlace (reg 12 bits 1 and 2)
+  Vdp inMode(int seed, FieldProducer out, int mode, {bool h40 = true}) {
+    final v = _vdp(seed, out);
+    _ctrl(v, 0x8100 | 0x44);
+    _ctrl(v, 0x8c00 | (h40 ? 0x81 : 0) | mode << 1);
+    _lines(v, 262 * 3 + 20);
+    return v;
+  }
+
+  for (final mode in Deinterlace.values) {
+    test('the interlace mode 1 is a progressive picture of 224 rows, $mode',
+        () {
+      final out = createFieldOutput(fill: 0);
+      out.config.mode = mode;
+      final v = inMode(5, out.producer, 1);
+      final plain = inMode(5, createFieldOutput(fill: 0).producer, 0);
+      for (var n = 0; n < 4; n++) {
+        _lines(v, 262);
+        _lines(plain, 262);
+        final shown = v.imageBuffer;
+        expect((shown.width, shown.height), (320, 224), reason: 'field $n');
+        expect(shown.displayHeight, 224);
+        // the same lines as the mode 0, whatever the field
+        expect(shown.buffer.sublist(0, 320 * 224),
+            plain.imageBuffer.buffer.sublist(0, 320 * 224),
+            reason: 'field $n');
+      }
+    });
+
+    test('a field boundary between the modes 1 and 3 changes the shape, $mode',
+        () {
+      final out = createFieldOutput(fill: 0);
+      out.config.mode = mode;
+      final v = inMode(6, out.producer, 1);
+      // the same display, shown as it is, and the display of the mode 0
+      final twinOut = createFieldOutput(fill: 0);
+      final twin = inMode(6, twinOut.producer, 1);
+      final plain = inMode(6, createFieldOutput(fill: 0).producer, 0);
+      // the writes come when row 223 is done, between two fields, and the
+      // first field after each one is the picture
+      void nextField(List<Vdp> all) {
+        for (final d in all) {
+          toRow(d, 0);
+          toRow(d, 223);
+        }
+      }
+
+      nextField([v, twin, plain]);
+      expect(v.imageBuffer.height, 224);
+      for (final d in [v, twin]) {
+        _ctrl(d, 0x8c00 | 0x81 | 3 << 1);
+      }
+      nextField([v, twin]);
+      expect(v.imageBuffer.height, 448);
+      // the field is the first of a new picture, with no history
+      final parity = v.oddFrame ? 1 : 0;
+      final ref = FieldOutput(fill: 0);
+      ref.mode = mode;
+      ref.writeField(rowsOf(twin, twinOut.producer, parity), parity);
+      expect(v.imageBuffer.buffer.sublist(0, 320 * 448),
+          ref.picture!.buffer.sublist(0, 320 * 448));
+
+      for (final d in [v, twin]) {
+        _ctrl(d, 0x8c00 | 0x81 | 1 << 1);
+      }
+      nextField([v, twin, plain]);
+      expect(v.imageBuffer.height, 224);
+      // the lines of the mode 0, shown as they are
+      expect(v.imageBuffer.buffer.sublist(0, 320 * 224),
+          plain.imageBuffer.buffer.sublist(0, 320 * 224));
+    });
+  }
+
+  group('a state of the mode 1 from before it was progressive', () {
+    // the state that an earlier version saved: the mode 1 at the double
+    // height, with the rest of the allocation as it was. The picture of a
+    // display of the mode 3 is that, and the register says the mode 1.
+    Uint8List legacy(bool h40, {bool opacity = false}) {
+      final v = inMode(7, createFieldOutput(fill: 0).producer, 3, h40: h40);
+      if (opacity) {
+        v.trackOpacity = true;
+        v.opaque.fillRange(0, v.opaque.length, 1);
+      }
+      v.interlaceMode = 1;
+      return _save(v);
+    }
+
+    for (final (h40, opacity) in [(true, false), (false, false), (false, true)]) {
+      test('is shown as saved and saved again as it is, h40 $h40 '
+          'opacity $opacity', () {
+        final state = legacy(h40, opacity: opacity);
+        final out = createFieldOutput(fill: 0);
+        final v = _vdp(1, out.producer);
+        _load(v, state);
+        expect(v.imageBuffer.height, 448);
+        expect(_save(v), state);
+        if (opacity) return;
+        // a field that is not whole does not replace it: one that starts
+        // below its first row, or is cut by a save
+        _lines(v, 100);
+        expect(v.imageBuffer.height, 448);
+        final resumed = _vdp(1, createFieldOutput(fill: 0).producer);
+        _load(resumed, _save(v));
+        expect(resumed.imageBuffer.height, 448);
+        // the first complete field from its first row does
+        _lines(v, 262 * 2);
+        expect(v.imageBuffer.height, 224);
+        _lines(resumed, 262 * 2);
+        expect(resumed.imageBuffer.height, 224);
+      });
+    }
+
+    // the picture shown: its width, its height and its rows [width] apart
+    List<int> shown(Vdp v) {
+      final p = v.imageBuffer;
+      return [p.width, p.height, ...p.buffer.sublist(0, p.width * p.height)];
+    }
+
+    // a write of another mode or width ends the picture of the state, one of
+    // the same geometry keeps it; a state saved after it comes back as shown
+    for (final (value, keeps) in [
+      (0x8c81, false), // the mode 0
+      (0x8c02, false), // the mode 1 at the width of 256
+      (0x8c83, true), // the mode 1 as it was saved
+    ]) {
+      test('a write of ${value.toRadixString(16)} is saved with the picture '
+          'that it shows', () {
+        final v = _vdp(1, createFieldOutput(fill: 0).producer);
+        _load(v, legacy(true));
+        _ctrl(v, value);
+        expect(v.imageBuffer.height, keeps ? 448 : 224);
+        _lines(v, 10);
+        final resumed = _vdp(1, createFieldOutput(fill: 0).producer);
+        _load(resumed, _save(v));
+        expect(shown(resumed), shown(v));
+        expect(_save(resumed), _save(v));
+        // and runs on as the display that was saved, a frame at a time
+        for (var n = 0; n < 3; n++) {
+          _lines(v, 228);
+          _lines(resumed, 228);
+          expect(shown(resumed), shown(v), reason: 'frame $n');
+        }
+        expect(v.imageBuffer.height, 224);
+      });
+    }
+  });
+
   for (final mode in [Deinterlace.bob, Deinterlace.adaptive]) {
     for (final (from, to) in [(0x8c02, 0x8c06), (0x8c06, 0x8c02)]) {
       test('a switch of the interlace mode $from to $to in a field, $mode',
@@ -181,6 +328,21 @@ void main() {
         // it is raw: no row of it is filtered, no history of before is used
         expect(v.imageBuffer.buffer.sublist(0, w * h),
             twin.imageBuffer.buffer.sublist(0, w * h));
+        if (to == 0x8c02) {
+          // mode 1 is a progressive picture: the fields after the switch are
+          // shown as they are, in every mode, at 224 rows
+          for (var n = 0; n < 3; n++) {
+            for (final d in [v, twin]) {
+              toRow(d, 0);
+              toRow(d, 223);
+            }
+            expect(v.imageBuffer.height, 224, reason: 'field $n');
+            expect(v.imageBuffer.buffer.sublist(0, w * 224),
+                twin.imageBuffer.buffer.sublist(0, w * 224),
+                reason: 'field $n');
+          }
+          return;
+        }
         // the fields after it are filtered as the plain fields are
         final ref = FieldOutput(fill: 0);
         ref.mode = mode;
