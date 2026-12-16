@@ -178,7 +178,10 @@ class Vdp2 {
     // registers say now: they may already describe the next mode.
     final raw = _configureRaw(fbWidth, fbHeight);
     s.bytesInto(raw.buffer.asUint8List());
-    // that picture stays until a complete field replaces it, as in a run
+    // That picture stays until a complete field replaces it, as in a run.
+    // The state has no rows drawn aside, so a field that was under way from
+    // its first row does not replace it at its end: the picture is replaced
+    // one field later than in the run that saved the state.
     _pendingHandoff = _heldShape;
     _handoffTop = false;
     _cramMask = cramMode == 1 ? 0x7ff : 0x3ff;
@@ -245,6 +248,16 @@ class Vdp2 {
 
   void writeReg(int addr, int data) {
     regs[addr.shr1] = data;
+    if (addr == 0x000 && _pendingHandoff && !_heldShape) {
+      // The registers do not describe the held picture any more: the rows
+      // that went aside are dropped, and the picture is made new, whatever
+      // its size, as a change of the shape does, from the line that comes.
+      // This is done at the write, so that a state saved right after it
+      // has the new picture.
+      _pendingHandoff = false;
+      _handoffTop = false;
+      _configureRaw(width, height);
+    }
     if (addr == 0x00e) {
       _cramMask = cramMode == 1 ? 0x7ff : 0x3ff;
       _rebuildColors();
@@ -324,16 +337,8 @@ class Vdp2 {
       _handoffTop = false;
     }
     if (_pendingHandoff) {
-      if (_heldShape) {
-        _renderAside(y);
-        return;
-      }
-      // The registers do not describe that picture any more: the rows that
-      // went aside are dropped, and the picture is made new, whatever its
-      // size, as a change of the shape does, from the line that comes.
-      _pendingHandoff = false;
-      _handoffTop = false;
-      _configureRaw(w, h);
+      _renderAside(y);
+      return;
     }
 
     if (w != _fbWidth || h != _fbHeight) _configureRaw(w, h);
