@@ -267,19 +267,36 @@ void main() {
       }
     });
 
-    test('saves the same state in every mode of the filter', () {
-      Uint8List run(Deinterlace mode) {
+    test('saves the picture that is shown, and a restore shows it again', () {
+      (Uint8List, Uint32List) run(Deinterlace mode) {
         final bus = DcBus(video: FieldOutput()..mode = mode);
         scan(bus);
         rows(bus, 0, 0x101010, 0x202020);
         bus.tickMasterClocks(1350);
         rows(bus, 0, 0x303030, 0x404040);
         bus.tickMasterClocks(450);
-        return saved(bus);
+        return (saved(bus), Uint32List.fromList(bus.gpu.presentedImage.buffer));
       }
-      final weave = run(Deinterlace.weave);
-      expect(run(Deinterlace.bob), weave);
-      expect(run(Deinterlace.adaptive), weave);
+
+      final (weaveBytes, weave) = run(Deinterlace.weave);
+      expect(run(Deinterlace.weave).$1, weaveBytes);
+      for (final mode in Deinterlace.values) {
+        final (bytes, shown) = run(mode);
+        expect(bytes.length, weaveBytes.length, reason: '$mode');
+        // restored into the weave and into the mode that saved it
+        for (final into in [Deinterlace.weave, mode]) {
+          final restored = DcBus(video: FieldOutput()..mode = into)
+            ..gpu.loadState(StateReader(bytes, 't', 1, 0));
+          expect(restored.gpu.presentedImage.buffer, shown,
+              reason: '$mode into $into');
+          expect(saved(restored), bytes, reason: '$mode into $into');
+        }
+      }
+      // the filters show a row that the weave does not
+      expect(weave, [0xff101010, 0xff101010, 0xff202020, 0xff404040]);
+      for (final mode in [Deinterlace.bob, Deinterlace.adaptive]) {
+        expect(run(mode).$2[2], 0xff282828, reason: '$mode');
+      }
     });
 
     test('shows the bob of its latest field when asked to', () {

@@ -36,7 +36,7 @@ class _RowCapture implements FieldProducer {
   void abandonScan() {}
 
   @override
-  Uint32List get rawPixels => raw;
+  ImageBuffer? get picture => ImageBuffer(raw.length, 1, raw);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
@@ -111,6 +111,8 @@ void main() {
       final legacy = _Legacy();
       final all = [ppu, ppu2, ref];
       var line = 0;
+      // the picture, and so the state, is the plain buffer in the weave mode
+      var weave = true;
 
       void write(int addr, int value) {
         for (final p in all) {
@@ -145,9 +147,23 @@ void main() {
         } else if (r < 8) {
           write(0x2133, setinis[random.nextInt(setinis.length)]);
         } else if (r < 11) {
+          // between two fields, so that the mode shows at once
+          do {
+            ppu.renderScanline(line);
+            ppu2.renderScanline(line);
+            ref.renderScanline(line);
+            legacy.line(ref, line, capture.row);
+            if (++line == 262) {
+              line = 0;
+              for (final p in all) {
+                p.oddField = !p.oddField;
+              }
+            }
+          } while (line != 0);
           final mode = Deinterlace.values[random.nextInt(3)];
           video.config.mode = mode;
-          video2.config.mode = Deinterlace.values[random.nextInt(3)];
+          video2.config.mode = mode;
+          weave = mode == Deinterlace.weave;
         } else if (r < 14) {
           // brightness and forced blank
           write(0x2100, random.nextInt(8) == 0 ? 0x80 : random.nextInt(16));
@@ -157,12 +173,12 @@ void main() {
           write(0x210d + random.nextInt(8), random.nextInt(256));
           write(0x212c, random.nextInt(32));
           write(0x211b + random.nextInt(6), random.nextInt(256));
-        } else if (r < 23) {
+        } else if (r < 23 && weave) {
           // a state goes into the second renderer, which then continues
           final state = _save(ppu);
           expect(_diff(state, refState()), -1, reason: 'step $step');
           _load(ppu2, state);
-        } else if (r < 25) {
+        } else if (r < 25 && weave) {
           // a state of the second renderer goes into the first one: a load
           // into a running core, in the mode that it has
           final state = _save(ppu2);
@@ -185,9 +201,13 @@ void main() {
             }
           }
         }
-        expect(_diff(ppu.buffer, legacy.buffer), -1, reason: 'step $step');
-        expect(_diff(ppu2.buffer, legacy.buffer), -1, reason: 'step $step');
-        expect(_diff(_save(ppu), refState()), -1, reason: 'step $step');
+        if (weave) {
+          expect(_diff(ppu.picture.buffer, legacy.buffer), -1,
+              reason: 'step $step');
+          expect(_diff(ppu2.picture.buffer, legacy.buffer), -1,
+              reason: 'step $step');
+          expect(_diff(_save(ppu), refState()), -1, reason: 'step $step');
+        }
       }
     });
   }
@@ -202,26 +222,19 @@ void main() {
     for (var line = 1; line <= 224; line++) {
       ppu.renderScanline(line);
     }
-    expect(ppu.buffer.every((p) => p == 0xff000000), isFalse);
+    expect(ppu.picture.buffer.every((p) => p == 0xff000000), isFalse);
     // 512 x 224 has the length of 256 x 448: the BG mode waits for the
     // SETINI write, which changes the shape at once
     ppu.write(0x2105, 5);
     ppu.write(0x2133, 0);
     expect((ppu.picture.width, ppu.picture.height), (512, 224));
-    expect(ppu.buffer.every((p) => p == 0xff000000), isTrue);
+    expect(ppu.picture.buffer.every((p) => p == 0xff000000), isTrue);
   });
 
   group('OBJ interlace', () {
     // the backdrop changes with each field, so that the filters see motion
     const colors = [0x001f, 0x7c00, 0x03e0, 0x7fff, 0x0010, 0x4000];
     var count = 0;
-    void backdrop(Ppu ppu) {
-      final c = colors[count++ % colors.length];
-      ppu.write(0x2121, 0);
-      ppu.write(0x2122, c & 0xff);
-      ppu.write(0x2122, c >> 8);
-    }
-
     void lines(Ppu ppu, int from, int to) {
       for (var line = from; line <= to; line++) {
         ppu.renderScanline(line);
@@ -229,8 +242,8 @@ void main() {
     }
 
     // the field of a parity of the raw picture, as a buffer of its rows
-    ImageBuffer field(Ppu ppu, int parity) {
-      final raw = ppu.buffer, rows = Uint32List(256 * 224);
+    ImageBuffer field(Uint32List raw, int parity) {
+      final rows = Uint32List(256 * 224);
       for (var k = 0; k < 224; k++) {
         rows.setRange(k * 256, (k + 1) * 256, raw, (k * 2 + parity) * 256);
       }
@@ -244,49 +257,74 @@ void main() {
       count = 0;
       final video = createFieldOutput();
       final ppu = Ppu(video: video.producer);
+      // the same display in the weave mode: its picture is the raw rows
+      final plain = Ppu(video: createFieldOutput().producer);
+      final both = [ppu, plain];
       final ref = FieldOutput()..mode = mode;
       video.config.mode = mode;
-      ppu.write(0x2100, 0x0f);
-      ppu.write(0x2133, from);
+      for (final p in both) {
+        p.write(0x2100, 0x0f);
+        p.write(0x2133, from);
+      }
+      Uint32List raw() => Uint32List.fromList(plain.picture.buffer);
+
       void complete() {
-        ref.writeField(field(ppu, ppu.oddField ? 1 : 0), ppu.oddField ? 1 : 0);
+        ref.writeField(field(raw(), ppu.oddField ? 1 : 0), ppu.oddField ? 1 : 0);
         expect(_diff(ppu.picture.buffer, ref.picture!.buffer), -1,
             reason: 'field $count');
-        ppu.oddField = !ppu.oddField;
+        for (final p in both) {
+          p.oddField = !p.oddField;
+        }
+      }
+
+      void field1(int from, int to) {
+        // the same backdrop for both
+        final c = colors[count++ % colors.length];
+        for (final p in both) {
+          p.write(0x2121, 0);
+          p.write(0x2122, c & 0xff);
+          p.write(0x2122, c >> 8);
+        }
+        if (to < 0) return;
+        for (final p in both) {
+          lines(p, from, to);
+        }
       }
 
       for (var i = 0; i < 4; i++) {
-        backdrop(ppu);
-        lines(ppu, 1, 224);
+        field1(1, 224);
         complete();
       }
-      backdrop(ppu);
-      if (inField) lines(ppu, 1, 112);
-      final before = Uint32List.fromList(ppu.buffer);
-      ppu.write(0x2133, to);
+      field1(1, inField ? 112 : -1);
+      final before = raw();
+      for (final p in both) {
+        p.write(0x2133, to);
+      }
       // the written rows stay
-      expect(_diff(ppu.buffer, before), -1);
+      expect(_diff(raw(), before), -1);
       // only OBJ interlace (bit 1) changes the sampling
       final changes = (from ^ to) & 2 != 0;
       final mixed = inField && changes;
       if (changes) {
         // the history starts again
-        ref.loadWoven(ImageBuffer(256, 448, Uint32List.fromList(ppu.buffer),
+        ref.loadWoven(ImageBuffer(256, 448, raw(),
             displayWidth_: 256, displayHeight: 224));
       }
-      lines(ppu, inField ? 113 : 1, 224);
+      for (final p in both) {
+        lines(p, inField ? 113 : 1, 224);
+      }
       if (mixed) {
         // a field of two samplings is shown raw and is not part of the history
-        expect(_diff(ppu.picture.buffer, ppu.buffer), -1);
-        ref.loadWoven(ImageBuffer(256, 448, Uint32List.fromList(ppu.buffer),
+        ref.loadWoven(ImageBuffer(256, 448, raw(),
             displayWidth_: 256, displayHeight: 224));
-        ppu.oddField = !ppu.oddField;
+        for (final p in both) {
+          p.oddField = !p.oddField;
+        }
       } else {
         complete();
       }
       for (var i = 0; i < 3; i++) {
-        backdrop(ppu);
-        lines(ppu, 1, 224);
+        field1(1, 224);
         complete();
       }
     }

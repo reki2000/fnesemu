@@ -192,7 +192,7 @@ class Gpu {
       w.boolean(b);
     }
     w.bytes(frameBuffer);
-    w.typed(_video.rawPixels);
+    w.typed(_video.picture!.buffer);
   }
 
   void loadState(StateReader s) {

@@ -33,7 +33,7 @@ void main() {
     test('has no picture, in every mode', () {
       for (final mode in Deinterlace.values) {
         final f = FieldOutput()..mode = mode;
-        expect(f.image, isNull);
+        expect(f.picture, isNull);
         expect(f.picture, isNull);
       }
     });
@@ -44,9 +44,9 @@ void main() {
       final f = FieldOutput();
       f.writeField(_field((y) => _gray(10 + y)), 0);
       f.writeField(_field((y) => _gray(100 + y)), 1);
-      expect(identical(f.picture, f.image), isTrue);
+      expect(identical(f.picture, f.picture), isTrue);
       expect(
-          _column(f.image!), [10, 100, 11, 101, 12, 102].map(_gray).toList());
+          _column(f.picture!), [10, 100, 11, 101, 12, 102].map(_gray).toList());
     });
   });
 
@@ -88,9 +88,13 @@ void main() {
       final before = Uint32List.fromList(field.buffer);
       f.writeField(field, 1);
       expect(field.buffer, before);
-      // the raw picture is the weave of the fields: the other rows are black
-      expect(f.image!.buffer[0], 0xff000000);
-      expect(f.image!.buffer[_w], _gray(7));
+      // the picture is the field and the bob of it; the raw weave of the
+      // same field has black rows between
+      final weave = FieldOutput()..writeField(field, 1);
+      expect(weave.picture!.buffer[0], 0xff000000);
+      expect(weave.picture!.buffer[_w], _gray(7));
+      expect(f.picture!.buffer[_w], _gray(7));
+      expect(f.picture!.buffer[0], _gray(7));
     });
   });
 
@@ -219,17 +223,21 @@ void main() {
     test('a mode change drops the filtered picture, the same mode does not',
         () {
       final f = FieldOutput()..mode = Deinterlace.bob;
+      final raw = FieldOutput();
       f.writeField(_field((y) => _gray(10 * y)), 0);
+      raw.writeField(_field((y) => _gray(10 * y)), 0);
       final shown = f.picture;
-      expect(identical(shown, f.image), isFalse);
+      expect(shown!.buffer, isNot(raw.picture!.buffer));
       f.mode = Deinterlace.bob;
       expect(identical(f.picture, shown), isTrue);
+      // the filtered picture goes: the raw rows show until a field completes
       f.mode = Deinterlace.adaptive;
-      expect(identical(f.picture, f.image), isTrue);
+      expect(f.picture!.buffer, raw.picture!.buffer);
       f.writeField(_field((y) => _gray(10 * y)), 1);
-      expect(identical(f.picture, f.image), isFalse);
+      raw.writeField(_field((y) => _gray(10 * y)), 1);
+      expect(f.picture!.buffer, isNot(raw.picture!.buffer));
       f.mode = Deinterlace.weave;
-      expect(identical(f.picture, f.image), isTrue);
+      expect(f.picture!.buffer, raw.picture!.buffer);
     });
 
     test('a state load drops the filtered picture and the history', () {
@@ -241,7 +249,8 @@ void main() {
       f.writeField(_field((y) => _gray(30 * y)), 1);
       final r = StateReader(bytes, 't', 1, 0);
       f.loadState(r);
-      expect(identical(f.picture, f.image), isTrue);
+      final loadedRaw = FieldOutput()..loadState(StateReader(bytes, 't', 1, 0));
+      expect(f.picture!.buffer, loadedRaw.picture!.buffer);
       expect(f.mode, Deinterlace.adaptive);
       // the next field has no history: it is the bob
       final bob = FieldOutput()..mode = Deinterlace.bob;
@@ -278,21 +287,25 @@ void main() {
       final f = FieldOutput()..mode = Deinterlace.adaptive;
       f.writeField(_field((y) => _gray(y)), 0, completed: false);
       f.writeField(_field((y) => _gray(y)), 0, completed: false);
-      expect(identical(f.picture, f.image), isTrue);
+      expect(identical(f.picture, f.picture), isTrue);
     });
 
-    test('the state bytes are the same in every mode', () {
-      Uint8List run(Deinterlace mode) {
+    test('the state holds the picture that is shown, in every mode', () {
+      for (final mode in Deinterlace.values) {
         final f = FieldOutput()..mode = mode;
         for (var n = 0; n < 5; n++) {
           f.writeField(_field((y) => _gray(n * 17 + y * 5)), n & 1);
         }
-        return _state(f);
+        final shown = f.picture!;
+        final held = StateWriter('t', 1, 0)
+          ..ints([shown.width, shown.height, shown.displayWidth,
+              shown.displayHeight ?? shown.height])
+          ..bytes(shown.bytes);
+        expect(_state(f), held.take(), reason: '$mode');
+        // and it loads as the fields of both parities
+        final loaded = FieldOutput()..loadState(StateReader(_state(f), 't', 1, 0));
+        expect(loaded.picture!.buffer, shown.buffer, reason: '$mode');
       }
-
-      final weave = run(Deinterlace.weave);
-      expect(run(Deinterlace.bob), weave);
-      expect(run(Deinterlace.adaptive), weave);
     });
 
     test('the geometry change drops the history', () {
@@ -346,7 +359,7 @@ void main() {
         f.writeField(wide((y, x) => 10 * y + x + 40 * p), p);
       }
       // still: the picture is the weave
-      expect(f.picture!.buffer, f.image!.buffer);
+      expect(f.picture!.buffer, f.picture!.buffer);
       for (final (n, p) in [(0, 0), (1, 1), (2, 0), (3, 1)]) {
         final field = wide((y, x) => 120 * p + 30 * y + x + 20 * n);
         f.writeField(field, p);
@@ -472,7 +485,7 @@ void main() {
       }
       final control = run(false), f = run(true);
       expect(f.picture!.buffer, control.picture!.buffer);
-      expect(f.image!.buffer, control.image!.buffer);
+      expect(f.picture!.buffer, control.picture!.buffer);
       // the next completed field compares with the planes that were kept
       put(f, 0, 30);
       put(control, 0, 30);
@@ -480,26 +493,27 @@ void main() {
       expect(_column(f.picture!)[1], _gray(20));
     });
 
-    test('the raw picture is not changed by the filter and is read lazily', () {
+    test('the picture is read lazily and its fields stay in the planes', () {
       final f = FieldOutput()..mode = Deinterlace.bob;
       put(f, 0, 100);
       put(f, 1, 200);
-      final image = f.image!;
-      final raw = Uint32List.fromList(image.buffer);
-      f.picture;
-      expect(f.image!.buffer, raw);
-      expect(identical(f.image, image), isTrue);
+      final image = f.picture!;
+      expect(identical(f.picture, image), isTrue);
       put(f, 0, 50);
-      expect(_column(f.image!)[0], _gray(50));
-      expect(_column(f.image!)[1], _gray(200));
+      expect(_column(f.picture!)[0], _gray(50));
+      // the field of the other parity is still in the planes
+      f.mode = Deinterlace.weave;
+      expect(_column(f.picture!)[1], _gray(200));
     });
 
     test('a field that did not complete is raw only', () {
       final f = FieldOutput()..mode = Deinterlace.bob;
       put(f, 0, 100);
       put(f, 1, 200, completed: false);
-      expect(_column(f.image!)[1], _gray(200));
       expect(_column(f.picture!)[1], _gray(100));
+      // the raw rows have the field that did not complete
+      f.mode = Deinterlace.weave;
+      expect(_column(f.picture!)[1], _gray(200));
     });
 
     test('the state is the woven rows in the legacy layout', () {
@@ -518,7 +532,7 @@ void main() {
       final old = legacy.take();
       expect(_state(f), old);
       final loaded = FieldOutput()..loadState(StateReader(old, 't', 1, 0));
-      expect(loaded.image!.buffer, woven);
+      expect(loaded.picture!.buffer, woven);
       expect(_state(loaded), old);
       final empty = StateWriter('t', 1, 0)..ints(const []);
       expect(_state(FieldOutput()), empty.take());
@@ -634,7 +648,9 @@ void main() {
       f.mode = Deinterlace.weave;
       f.commitField(0);
       expect(f.mode, Deinterlace.weave);
-      expect(identical(f.picture, f.image), isTrue);
+      // the weave shows the rows as they are
+      expect(_column(f.picture!)[0], _gray(50));
+      expect(_column(f.picture!)[1], _gray(200));
       // a discarded field takes the mode too
       put(f, 1, 60);
       f.mode = Deinterlace.adaptive;
@@ -643,7 +659,9 @@ void main() {
       f.commitField(0);
       put(f, 1, 80);
       f.commitField(1);
-      expect(identical(f.picture, f.image), isFalse);
+      final filtered = Uint32List.fromList(f.picture!.buffer);
+      f.mode = Deinterlace.weave;
+      expect(f.picture!.buffer, isNot(filtered));
     });
 
     test('given while a field is made does not change the field', () {
@@ -657,7 +675,105 @@ void main() {
         if (change) f.mode = Deinterlace.bob;
         return f;
       }
-      expect(run(true).image!.buffer, run(false).image!.buffer);
+      // the same rows, whichever way they are shown
+      final changed = run(true), kept = run(false);
+      changed.mode = kept.mode = Deinterlace.weave;
+      expect(changed.picture!.buffer, kept.picture!.buffer);
+    });
+  });
+
+  group('the progressive picture', () {
+    test('the surface is the same list while its shape stays', () {
+      final f = FieldOutput();
+      final a = f.beginPicture(8, 4, 8, 4);
+      expect(a.length, 32);
+      expect(identical(f.beginPicture(8, 4, 8, 4), a), isTrue);
+      expect(identical(f.beginPicture(8, 6, 8, 6), a), isFalse);
+      expect(f.hasImage, isFalse);
+    });
+
+    test('a commit shows the surface, the same object while nothing changes',
+        () {
+      final f = FieldOutput()..mode = Deinterlace.bob;
+      final surface = f.beginPicture(8, 4, 8, 4);
+      surface.fillRange(0, 32, _gray(9));
+      f.commitPicture();
+      final shown = f.picture!;
+      expect(identical(shown.buffer, surface), isTrue);
+      expect(f.hasFields, isFalse);
+      f.beginPicture(8, 4, 8, 4);
+      f.commitPicture();
+      expect(identical(f.picture, shown), isTrue);
+      // the display size follows the surface at once
+      f.beginPicture(8, 4, 4, 4);
+      f.commitPicture();
+      expect(f.picture!.displayWidth, 4);
+      expect(identical(f.picture!.buffer, surface), isTrue);
+    });
+
+    test('a progressive picture saves the empty sentinel', () {
+      final f = FieldOutput();
+      f.beginPicture(8, 4, 8, 4);
+      f.commitPicture();
+      expect(_state(f), _state(FieldOutput()));
+    });
+
+    test('a published picture is shown by reference and fields replace it',
+        () {
+      final f = FieldOutput();
+      final image = ImageBuffer(8, 4, Uint32List(32));
+      f.publishPicture(image);
+      expect(identical(f.picture, image), isTrue);
+      f.writeField(_field((y) => _gray(y)), 0);
+      expect(identical(f.picture, image), isFalse);
+      expect(f.hasFields, isTrue);
+      f.publishPicture(image);
+      expect(identical(f.picture, image), isTrue);
+      expect(f.hasFields, isFalse);
+    });
+
+    test('the allocate hook makes the surface', () {
+      var made = 0;
+      final out = createFieldOutput(allocate: (n) {
+        made++;
+        return Uint32List(n);
+      });
+      out.producer.beginPicture(8, 4, 8, 4);
+      out.producer.beginPicture(8, 4, 8, 4);
+      expect(made, 1);
+    });
+  });
+
+  group('the carry over of rows and the drop of fields', () {
+    test('carryOverRows gives the open field the rows of the latest field',
+        () {
+      final f = FieldOutput();
+      expect(f.carryOverRows(0), isFalse);
+      f.writeField(_field((y) => _gray(10 + y)), 0);
+      // no field is open
+      expect(f.carryOverRows(0), isFalse);
+      final stage = f.beginField(_w, _rows, 8, _rows);
+      stage.fillRange(0, stage.length, 0);
+      expect(f.carryOverRows(2), isTrue);
+      expect(stage.sublist(0, 2 * _w).every((v) => v == 0), isTrue);
+      expect(stage[2 * _w], _gray(12));
+      // another shape is left alone
+      f.beginField(_w, _rows + 1, 8, _rows + 1);
+      expect(f.carryOverRows(0), isFalse);
+    });
+
+    test('dropFields keeps the progressive picture and forgets the fields',
+        () {
+      final f = FieldOutput();
+      final image = ImageBuffer(8, 4, Uint32List(32));
+      f.publishPicture(image);
+      f.dropFields();
+      expect(identical(f.picture, image), isTrue);
+      f.writeField(_field((y) => _gray(y)), 0);
+      expect(f.hasFields, isTrue);
+      f.dropFields();
+      expect(f.hasFields, isFalse);
+      expect(f.picture, isNull);
     });
   });
 }

@@ -32,8 +32,9 @@ typedef FieldOutputHandles = ({
 
 /// Makes an output of the fields of a core. The component is not nameable
 /// from the handles, so that a core cannot reach the mode.
-FieldOutputHandles createFieldOutput({int fill = FieldOutput.black}) {
-  final output = FieldOutput(fill: fill);
+FieldOutputHandles createFieldOutput(
+    {int fill = FieldOutput.black, Uint32List Function(int)? allocate}) {
+  final output = FieldOutput(fill: fill, allocate: allocate);
   return (producer: output, config: output);
 }
 
@@ -102,17 +103,47 @@ abstract interface class FieldProducer {
   /// not part of the history of the filter
   void abandonScan();
 
-  /// the whole raw picture, with the rows that an open scan wrote
-  Uint32List get rawPixels;
+  /// Gives the surface of a progressive picture of [width] x [height] pixels
+  /// shown at [displayWidth] x [displayHeight]: one list of exactly that
+  /// length, which is the same list while the shape stays, so that a producer
+  /// may keep what it does not change. The producer writes it and then calls
+  /// [commitPicture]; nothing reads it before that.
+  Uint32List beginPicture(
+      int width, int height, int displayWidth, int displayHeight);
+
+  /// The surface of [beginPicture] is the picture now.
+  void commitPicture();
+
+  /// An existing completed picture is the picture now, by reference: the
+  /// output keeps no copy, and the producer does not change it while it is.
+  void publishPicture(ImageBuffer image);
 
   /// makes a completed field of the rows that a buffer holds
   void writeField(ImageBuffer field, int parity);
   void reset();
+
+  /// Forgets the fields, their history and the field under way, and keeps the
+  /// progressive picture that is shown (a change of the video mode makes the
+  /// fields before it useless, not the picture on the screen).
+  void dropFields();
   bool get hasImage;
-  ImageBuffer? get image;
-  ImageBuffer? get picture;
-  Uint32List? get latestField;
+
+  /// Seeds the fields from a full-height picture, such as a progressive one
+  /// that shows on, as the raw rows of both parities with no history. It is
+  /// ignored when the picture is not a weave (of an odd height).
   void loadWoven(ImageBuffer woven);
+
+  /// Gives the rows of the field under way (the plane of [beginField]) from
+  /// [row] on the pixels of the field that completed last, when the plane has
+  /// its shape; false otherwise and nothing changes. A producer whose scan
+  /// ended before it wrote them keeps the rest of the picture with this. It
+  /// writes only the plane that the output handed out.
+  bool carryOverRows(int row);
+
+  /// the picture is made of fields (one has been committed since the last
+  /// reset or a progressive picture), not of a progressive picture
+  bool get hasFields;
+  ImageBuffer? get picture;
   void saveState(StateWriter w);
   void loadState(StateReader s);
 }
@@ -137,10 +168,21 @@ abstract interface class FieldProducer {
 /// adaptive mode keeps it, as a plane that the commit rotates, and none of it
 /// is saved.
 class FieldOutput implements FieldProducer, FieldOutputConfig {
-  FieldOutput({this.fill = black});
+  FieldOutput({this.fill = black, Uint32List Function(int)? allocate})
+      : _allocate = allocate ?? Uint32List.new;
 
   /// the value of the pixels of a new picture
   final int fill;
+
+  // makes the surface of a progressive picture, so that the host that the
+  // picture goes to can own its memory
+  final Uint32List Function(int) _allocate;
+
+  // the progressive picture, and the surface that [beginPicture] gives
+  ImageBuffer? _still, _made;
+  Uint32List _surface = _none;
+  int _surfaceWidth = 0, _surfaceHeight = 0;
+  int _surfaceDisplayWidth = 0, _surfaceDisplayHeight = 0;
 
   Deinterlace _mode = Deinterlace.weave, _requested = Deinterlace.weave;
   // whether a field is between [beginField] and its end
@@ -191,30 +233,26 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   ImageBuffer? _display;
   bool _shown = false;
   int _serial = 0, _composed = -1, _lastParity = -1;
-  int _version = 0;
 
   // the parity of the last completed field; the filter does not clear it
   int _latestParity = -1;
+  int _version = 0;
 
   // the scratch of the filter
   Uint32List _zeroWords = Uint32List(0);
   Uint8List _zeroRows = Uint8List(0);
   Uint32List _columnWords = Uint32List(0);
 
-  /// the plane of the field that completed last, or null before one
   @override
-  Uint32List? get latestField => _latestParity < 0
-      ? null
-      : (_latestParity == 0 ? _even : _odd).cur;
+  bool get hasFields => _hasPlanes;
 
   /// whether a field has been committed or loaded since the last reset
   @override
-  bool get hasImage => _hasPlanes || _direct;
+  bool get hasImage => _hasPlanes || _direct || _still != null;
 
   /// The raw weave, or null before a field. The buffer is the same object
   /// until the shape of the fields changes.
-  @override
-  ImageBuffer? get image {
+  ImageBuffer? get _raw {
     if (_direct) return _weave;
     if (!_hasPlanes) return null;
     var weave = _weave;
@@ -253,8 +291,9 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   /// once for each completed field.
   @override
   ImageBuffer? get picture {
+    if (_still != null) return _still;
     if (_direct) return _weave;
-    if (_mode == Deinterlace.weave || !_shown || !_hasPlanes) return image;
+    if (_mode == Deinterlace.weave || !_shown || !_hasPlanes) return _raw;
     if (_composed != _serial) _compose();
     return _display;
   }
@@ -269,14 +308,27 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
     _stageWidth = _stageRows = 0;
   }
 
+  @override
+  void dropFields() {
+    final still = _still;
+    _open = false;
+    _scanOpen = false;
+    _takeMode();
+    _dropPlanes();
+    _stage = _none;
+    _stageWidth = _stageRows = 0;
+    _still = still;
+  }
+
   // Drops the pictures and the history, and keeps what belongs to the field
   // under way and to the mode: the staging plane, the open field and the
   // mode with its pending change. Seeding the planes from a state or a
   // picture starts here.
   void _dropPlanes() {
+    _still = null;
+    _latestParity = -1;
     _hasPlanes = false;
     _direct = false;
-    _latestParity = -1;
     _weave = null;
     _allocSize = 0;
     _display = null;
@@ -291,6 +343,60 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
     _lastParity = -1;
     _even.hasLatest = _odd.hasLatest = false;
     _even.prevValid = _odd.prevValid = false;
+  }
+
+  @override
+  Uint32List beginPicture(
+      int width, int height, int displayWidth, int displayHeight) {
+    assert(width > 0 && height > 0);
+    if (_surfaceWidth != width || _surfaceHeight != height) {
+      _surface = _allocate(width * height);
+      _surfaceWidth = width;
+      _surfaceHeight = height;
+    }
+    _surfaceDisplayWidth = displayWidth;
+    _surfaceDisplayHeight = displayHeight;
+    return _surface;
+  }
+
+  @override
+  void commitPicture() {
+    // the same object while nothing about it changed, and its display size
+    // follows the surface at once
+    var shown = _made;
+    if (shown == null ||
+        !identical(shown.buffer, _surface) ||
+        shown.width != _surfaceWidth ||
+        shown.height != _surfaceHeight ||
+        shown.displayWidth != _surfaceDisplayWidth ||
+        shown.displayHeight != _surfaceDisplayHeight) {
+      shown = _made = ImageBuffer(_surfaceWidth, _surfaceHeight, _surface,
+          displayWidth_: _surfaceDisplayWidth,
+          displayHeight: _surfaceDisplayHeight);
+    }
+    if (!identical(_still, shown)) {
+      _leaveFields();
+      _still = shown;
+    }
+  }
+
+  @override
+  void publishPicture(ImageBuffer image) {
+    _leaveFields();
+    _still = image;
+  }
+
+  // a progressive picture takes the place of the fields: what they held, the
+  // open field and the scan go, the mode that was asked for is taken
+  void _leaveFields() {
+    _open = false;
+    _scanOpen = false;
+    _takeMode();
+    if (_hasPlanes || _direct || _stageRows != 0) {
+      _dropPlanes();
+      _stage = _none;
+      _stageWidth = _stageRows = 0;
+    }
   }
 
   /// The plane to convert the next field into: [rows] rows of [width] pixels.
@@ -344,6 +450,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
 
   void _commit(int parity, bool completed) {
     assert(parity == 0 || parity == 1);
+    _still = null;
     final width = _stageWidth, rows = _stageRows;
     assert(_stage.length == width * rows && width > 0);
     final mine = parity == 0 ? _even : _odd;
@@ -420,7 +527,6 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   bool _scanOpen = false, _scanStaged = false, _scanInterlaced = false;
   bool _scanResumed = false;
   int _scanParity = 0, _scanRowsDone = 0;
-  Uint32List _snapshot = _none;
 
   @override
   Uint32List configureRaw(
@@ -441,7 +547,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
                 : (_allocSize > 0 ? _allocSize : _width * _rows * 2)) ==
             size;
     final pixels =
-        kept ? image!.buffer : (Uint32List(size)..fillRange(0, size, fill));
+        kept ? _raw!.buffer : (Uint32List(size)..fillRange(0, size, fill));
     _dropPlanes();
     _allocSize = size;
     _stage = _none;
@@ -543,28 +649,11 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
     _endField();
   }
 
-  @override
-  Uint32List get rawPixels {
-    final raw = image!;
-    if (!_scanOpen || !_scanStaged || _scanRowsDone == 0) return raw.buffer;
-    // the rows of the scan come over a copy: the planes are not touched
-    final width = raw.width, done = _scanRowsDone;
-    if (_snapshot.length != raw.buffer.length) {
-      _snapshot = Uint32List(raw.buffer.length);
-    }
-    _snapshot.setRange(0, _snapshot.length, raw.buffer);
-    for (var k = 0; k < done; k++) {
-      final target = (k * 2 + _scanParity) * width;
-      _snapshot.setRange(target, target + width, _stage, k * width);
-    }
-    return _snapshot;
-  }
-
   // The weave takes the raw picture, which the planes hold now, and is the
   // one that the writer fills; the planes go.
   void _makeDirect() {
     if (_direct) return;
-    final raw = image!;
+    final raw = _raw!;
     _releasePlanes();
     _weave = raw;
     _direct = true;
@@ -601,7 +690,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
 
   // the weave takes the staging plane as the rows of [parity]
   void _makeDirectWith(int parity) {
-    final raw = image!;
+    final raw = _raw!;
     final width = raw.width;
     for (var k = 0; k < _stageRows; k++) {
       final target = (k * 2 + parity) * width;
@@ -615,7 +704,6 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   // the planes and their history go, the weave and the staging plane stay
   void _releasePlanes() {
     _hasPlanes = false;
-    _latestParity = -1;
     _display = null;
     _even.drop();
     _odd.drop();
@@ -827,9 +915,6 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
     _composed = _serial;
   }
 
-  /// Takes a full-height picture, such as one that a state held, as the raw
-  /// planes, and drops the history of the filter. A picture of an odd height
-  /// is not a weave and is ignored. A field that [beginField] gave stays.
   @override
   void loadWoven(ImageBuffer woven) {
     final width = woven.width, rows = woven.height ~/ 2;
@@ -855,23 +940,29 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   }
 
   @override
+  bool carryOverRows(int row) {
+    if (!_open || _latestParity < 0) return false;
+    final plane = (_latestParity == 0 ? _even : _odd).cur;
+    if (plane.length != _stage.length) return false;
+    final from = row * _stageWidth;
+    _stage.setRange(from, _stage.length, plane, from);
+    return true;
+  }
+
+  /// Saves the picture that [picture] gives, in the layout of the planes: the
+  /// four dimensions and the bytes of the pixels, or an empty list when there
+  /// are no fields (a progressive picture is not kept here). It reads no
+  /// more than a read of the picture does.
+  @override
   void saveState(StateWriter w) {
-    if (!_hasPlanes) {
+    final shown = _hasPlanes ? picture : null;
+    if (shown == null) {
       w.ints(const []);
       return;
     }
-    final width = _width, rows = _rows, rowBytes = width * 4;
-    w.ints([width, rows * 2, _displayWidth, _displayHeight]);
-    // the weave of the raw rows, in the order of its bytes, in one array
-    final slot = w.bytesSlot(rowBytes * rows * 2);
-    for (var parity = 0; parity < 2; parity++) {
-      final plane = (parity == 0 ? _even : _odd).raw;
-      final bytes = plane.buffer.asUint8List(plane.offsetInBytes, rowBytes * rows);
-      for (var k = 0; k < rows; k++) {
-        final target = (k * 2 + parity) * rowBytes;
-        slot.setRange(target, target + rowBytes, bytes, k * rowBytes);
-      }
-    }
+    w.ints([shown.width, shown.height, shown.displayWidth,
+        shown.displayHeight ?? shown.height]);
+    w.bytes(shown.bytes);
   }
 
   @override

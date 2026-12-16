@@ -20,7 +20,7 @@ void main() {
       ppu.write(0x2131, 0x20); // add, backdrop participates
       ppu.write(0x2132, 0x9f); // fixed color: blue 31
       ppu.renderScanline(1);
-      expect(ppu.buffer[0], 0xffff00ff);
+      expect(ppu.picture.buffer[0], 0xffff00ff);
     });
 
   });

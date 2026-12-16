@@ -35,7 +35,7 @@ class N64 extends Core {
       ];
   DebugRaster _debugFramebuffer(bool map) {
     if (map) graphics.syncCompute();
-    final image = bus.image();
+    final image = bus.picture();
     if (!map) return DebugRaster.copy(image);
     final stride = bus.vi[2] & 0xfff, mode = bus.vi[0] & 3;
     if (stride == 0 || mode < 2) return DebugRaster.copy(image);
@@ -103,7 +103,7 @@ class N64 extends Core {
                 nativeFpu: jitCop1 && jitNativeFpu,
                 inlineJumps: inlineJumps)
             : null,
-            createFieldOutput());
+            createFieldOutput(allocate: hostWords));
 
   N64._(this.jit, FieldOutputHandles video)
       : _video = video.config,

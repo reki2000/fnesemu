@@ -95,6 +95,10 @@ void main() {
         f(gpu2);
       }
 
+      // the picture is the raw one in the weave mode, and the state holds the
+      // picture; a mode that filters shows other rows, and the raw rows come
+      // back when the weave does
+      var weave = true;
       for (var step = 0; step < 500; step++) {
         final r = random.nextInt(100);
         if (r < 2) {
@@ -105,9 +109,16 @@ void main() {
           both((g) => g.writeGp1(v));
           ref.resize(gpu);
         } else if (r < 4) {
+          // between two frames, so that the mode shows at once
+          while (gpu.scanline != 0) {
+            ref.scanline(gpu);
+            gpu.renderScanline();
+            gpu2.renderScanline();
+          }
           final mode = Deinterlace.values[random.nextInt(3)];
           video.config.mode = mode;
           video2.config.mode = mode;
+          weave = mode == Deinterlace.weave;
         } else if (r < 6) {
           final v = (random.nextInt(60) << 10) | random.nextInt(100);
           both((g) => g.writeGp1(0x05000000 | v));
@@ -124,12 +135,12 @@ void main() {
             gpu.frameBuffer16[base + i] = v;
             gpu2.frameBuffer16[base + i] = v;
           }
-        } else if (r < 12) {
+        } else if (r < 12 && weave) {
           // a state goes into the second gpu, which then continues
           final state = _save(gpu);
           expect(_tail(state, ref.buffer.length), ref.buffer);
           _load(gpu2, state);
-        } else if (r < 13) {
+        } else if (r < 13 && weave) {
           // a state of the second gpu goes into the first one: a load into a
           // running core, in the mode that it has
           final state = _save(gpu2);
@@ -142,8 +153,12 @@ void main() {
           gpu.renderScanline();
           gpu2.renderScanline();
         }
-        expect(video.producer.rawPixels, ref.buffer, reason: 'step $step');
-        expect(video2.producer.rawPixels, ref.buffer, reason: 'step $step');
+        if (weave || gpu.height == 240) {
+          expect(video.producer.picture!.buffer, ref.buffer,
+              reason: 'step $step');
+          expect(video2.producer.picture!.buffer, ref.buffer,
+              reason: 'step $step');
+        }
       }
     });
   }

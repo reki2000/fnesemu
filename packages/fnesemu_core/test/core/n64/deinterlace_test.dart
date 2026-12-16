@@ -29,15 +29,19 @@ void main() {
     final bus = _bus();
     expect(identical(bus.picture(), bus.picture()), isTrue);
     bus.finishVideoField();
-    expect(identical(bus.picture(), bus.image()), isTrue);
+    final twin = _bus(FieldOutput());
+    twin.finishVideoField();
+    expect(bus.picture().buffer, twin.picture().buffer);
   });
 
   test('a completed field is filtered, the raw scanout is not', () {
     final output = FieldOutput()..mode = Deinterlace.bob;
     final bus = _bus(output);
     bus.finishVideoField();
-    final raw = bus.image(), shown = bus.picture();
-    expect(identical(raw, shown), isFalse);
+    final weave = _bus(FieldOutput());
+    weave.finishVideoField();
+    final raw = weave.picture(), shown = bus.picture();
+    expect(shown.buffer, isNot(raw.buffer));
     // the field of parity 0 holds the rows 0, 2, 4, 6 of the frame buffer
     expect(raw.buffer[0], 0xff000000);
     expect(raw.buffer[8], 0xff000000); // the missing row of the weave
@@ -45,15 +49,15 @@ void main() {
     // the missing row 1 is the average of the rows 0 and 2 (gray 0 and 60)
     expect(shown.buffer[8] & 0xff, 30);
     output.mode = Deinterlace.weave;
-    expect(identical(bus.picture(), bus.image()), isTrue);
+    expect(bus.picture().buffer, raw.buffer);
   });
 
   test('a read before a field completes is raw and keeps no history', () {
     final output = FieldOutput()..mode = Deinterlace.bob;
     final bus = _bus(output);
-    final raw = bus.image();
+    final raw = bus.picture();
     expect(raw.buffer[8], 0xff000000);
-    expect(identical(bus.picture(), bus.image()), isTrue);
+    expect(identical(bus.picture(), raw), isTrue);
     bus.finishVideoField();
     expect(bus.picture().buffer[8] & 0xff, 30);
   });
@@ -67,7 +71,7 @@ void main() {
     bus.vi[13] = 0x400;
     bus.finishVideoField();
     final image = bus.picture();
-    expect(identical(image, bus.image()), isFalse);
     expect(image.buffer[0], 0xff000000);
+    expect(image.height, 4);
   });
 }
