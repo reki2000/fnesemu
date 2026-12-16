@@ -99,13 +99,27 @@ class Vdp {
   int interlaceMode = 0;
 
   bool get isInterlaced => interlaceMode == 3;
-  bool get interlacedOutput => interlaceMode == 1 || interlaceMode == 3;
+
+  /// Only the double-density mode (3) shows other lines in the two fields and
+  /// has the rows of a field. Mode 1 only offsets the sync by half a line: it
+  /// scans as mode 0 does, as a progressive picture.
+  bool get interlacedOutput => interlaceMode == 3;
   int get outputHeight => height * (interlacedOutput ? 2 : 1);
+
+  // A state of an earlier version has the picture of the mode 1 at the double
+  // height. It stays the picture, and the rows of the next complete field
+  // from the first one are drawn aside and take its place when the field is
+  // done. [_handoff] is where they are drawn; [_handoffTop] tells that the
+  // field under way began at its first row.
+  bool _pendingHandoff = false, _handoffTop = false;
+  Uint32List _handoff = Uint32List(0);
 
   /// Gives the output the geometry of the display mode, at once: a list of
   /// another length is a new one of zeros, and one of the same length keeps
   /// its pixels, as the rows of the new width.
   void resizeOutput({bool clear = false, bool force = false}) {
+    if (_pendingHandoff && !clear) return;
+    _pendingHandoff = false;
     final h = outputHeight;
     if (!clear && !force && width == _rawWidth && h == _rawHeight) return;
     final length = 320 * h;
@@ -121,6 +135,23 @@ class Vdp {
   // kind of it changes. The 32X expansion needs the rows where they are in
   // the linear picture, so its scan is a progressive one.
   void beginLineScan(int y) {
+    if (_pendingHandoff) {
+      if (interlacedOutput || trackOpacity) {
+        // the picture of the state is no longer the shape of the output
+        _pendingHandoff = false;
+        resizeOutput(force: true);
+      } else {
+        if (y == 0) _handoffTop = true;
+        if (_handoff.length != 320 * height) {
+          _handoff = Uint32List(320 * height);
+        }
+        scanBuffer = _handoff;
+        _outBase = 0;
+        _outStride = width;
+        _scanInterlaced = false;
+        return;
+      }
+    }
     final interlaced = interlacedOutput && !trackOpacity;
     if (_scanOpen && _scanInterlaced != interlaced) {
       _video.abandonScan();
@@ -136,14 +167,39 @@ class Vdp {
     _scanOpen = true;
   }
 
+  // The field drawn aside is the picture: the output takes the shape of the
+  // display mode and the rows are scanned into it as one complete field.
+  void _handOff() {
+    _pendingHandoff = false;
+    resizeOutput(force: true);
+    final target =
+        _video.beginScan(interlaced: false, parity: oddFrame ? 1 : 0);
+    for (var k = 0; k < height; k++) {
+      target.buffer.setRange(target.offset + k * target.stride,
+          target.offset + k * target.stride + width, _handoff, k * width);
+    }
+    _video.scanRows(height);
+    _video.endScan();
+  }
+
   // the row of the output that the line [y] is written to, as the index of
   // its first pixel
-  int lineIndex(int y) => _scanInterlaced
+  int lineIndex(int y) => _pendingHandoff
+      ? y * width
+      : _scanInterlaced
       ? _outBase + y * _outStride
       : _outBase + (interlacedOutput ? y * 2 + (oddFrame ? 1 : 0) : y) * width;
 
   // the line [y] is written
   void endLineScan(int y) {
+    if (_pendingHandoff) {
+      if (y == height - 1) {
+        final top = _handoffTop;
+        _handoffTop = false;
+        if (top) _handOff();
+      }
+      return;
+    }
     _video.scanRows(y + 1);
     if (y == height - 1) {
       _scanOpen = false;
@@ -217,13 +273,36 @@ class Vdp {
     _is1st = s.boolean();
     trackOpacity = s.boolean();
     final hasOpaque = s.boolean();
-    resizeOutput(force: true);
-    s.intsInto(_buffer);
+    // The picture is as long as it was saved: the rows are the length over
+    // 320 (the 320 wide allocation, whatever the width). A state of the mode 1
+    // from before it was progressive has twice the lines of its mode.
+    final saved = s.ints();
+    final rows = saved.length ~/ 320;
+    final legacyTall = rows == height * 2 && interlaceMode == 1;
+    if (saved.length != 320 * rows || (rows != outputHeight && !legacyTall)) {
+      throw StateMismatch(
+          'array of ${saved.length} values, expected ${320 * outputHeight}');
+    }
+    _pendingHandoff = false;
+    _scanOpen = false;
+    _rawWidth = width;
+    _rawHeight = rows;
+    _buffer = _video.configureRaw(width, rows, 320, height,
+        clear: true, length: 320 * rows);
+    _buffer.setAll(0, saved);
     if (hasOpaque) {
-      s.bytesInto(opaque);
+      final bytes = s.bytes();
+      if (bytes.length != 320 * rows) {
+        throw StateMismatch(
+            'array of ${bytes.length} bytes, expected ${320 * rows}');
+      }
+      _opaque = Uint8List.fromList(bytes);
     } else {
       _opaque = null;
     }
+    // the picture of the old shape stays until a complete field replaces it
+    _pendingHandoff = legacyTall && !trackOpacity;
+    _handoffTop = false;
     line.loadState(s);
   }
 
@@ -240,6 +319,7 @@ class Vdp {
     reg.fillRange(0, reg.length, 0);
 
     _is1st = true;
+    _pendingHandoff = false;
     _ctrl = 0;
     _addr = 0;
 
