@@ -790,12 +790,13 @@ extension PpuRenderer on Ppu {
         : line;
 
     final prevWidth = width;
-    resizeOutput();
+    width = bgMode == 5 || bgMode == 6 ? Ppu.widthHires : Ppu.widthNormal;
     if (width != prevWidth) windowLineReady = 0;
     // the row goes where the output of the field says, and the passes that
     // follow (mode 7, brightness) read and write it there
-    _drawRow(beginRow(y), y, bgY);
-    endRow(y);
+    final row = beginRow(y);
+    _drawRow(row, y, bgY);
+    endRow(y, row);
   }
 
   @pragma('vm:unsafe:no-bounds-checks')

@@ -153,4 +153,143 @@ void main() {
       expect(a.producer.picture!.buffer, raw);
     });
   }
+
+  group('progressive rows', () {
+    // field rows 0 and 1 are progressive, 2 is of the field, 3 progressive
+    const progressive = [true, true, false, true];
+
+    void field(FieldProducer p, int parity, int n,
+        {List<bool> pattern = progressive, int first = 0}) {
+      final t = p.beginScan(interlaced: true, parity: parity, firstRow: first);
+      final f = _field(parity, n);
+      for (var k = first; k < _rows; k++) {
+        t.buffer.setRange(
+            t.offset + k * t.stride, t.offset + k * t.stride + _w, f, k * _w);
+        if (pattern[k]) p.progressiveRow(k);
+        p.scanRows(k + 1);
+      }
+      p.endScan();
+    }
+
+    List<int> row(ImageBuffer b, int r) =>
+        b.buffer.sublist(r * _w, (r + 1) * _w);
+
+    for (final mode in Deinterlace.values) {
+      for (final parity in [0, 1]) {
+        test('are the same in both rows and not filtered, ${mode.name} '
+            'parity $parity', () {
+          final o = createFieldOutput(fill: 0);
+          o.config.mode = mode;
+          final p = o.producer;
+          p.configureRaw(_w, _h, 4, 3);
+          for (var n = 1; n <= 5; n++) {
+            field(p, (n + parity) & 1, n);
+          }
+          final shown = p.picture!;
+          final last = (5 + parity) & 1;
+          final f = _field(last, 5);
+          for (var k = 0; k < _rows; k++) {
+            expect(row(shown, k * 2 + last), f.sublist(k * _w, (k + 1) * _w),
+                reason: 'row $k');
+            if (progressive[k]) {
+              expect(row(shown, k * 2 + 1 - last),
+                  f.sublist(k * _w, (k + 1) * _w),
+                  reason: 'progressive row $k');
+            }
+          }
+          if (mode != Deinterlace.weave) {
+            // the row of the other field beside a progressive row is the row
+            // of the field
+            final edge = last == 0 ? 2 * 2 + 1 : 2 * 2;
+            expect(row(shown, edge), row(shown, 2 * 2 + last),
+                reason: 'edge of the field row');
+          }
+        });
+      }
+    }
+
+    test('a new pattern drops the history of the adaptive filter', () {
+      final o = createFieldOutput(fill: 0);
+      o.config.mode = Deinterlace.adaptive;
+      final p = o.producer;
+      p.configureRaw(_w, _h, 4, 3);
+      for (var n = 1; n <= 4; n++) {
+        field(p, n & 1, n);
+      }
+      final a = Uint32List.fromList(p.picture!.buffer);
+      field(p, 1, 5, pattern: const [false, false, false, false]);
+      final b = p.picture!;
+      // the fields of the pattern before were no history for this one: the
+      // result is that of a field with none
+      final reference = createFieldOutput(fill: 0);
+      reference.config.mode = Deinterlace.adaptive;
+      reference.producer.configureRaw(_w, _h, 4, 3);
+      field(reference.producer, 1, 5, pattern: const [false, false, false, false]);
+      expect(a, isNot(equals(b.buffer)));
+      expect(b.buffer, equals(reference.producer.picture!.buffer));
+    });
+
+    test('a moving pattern leaves no mark of the patterns before it', () {
+      const red = 0xff0000ff, black = 0xff000000;
+      final o = createFieldOutput(fill: black);
+      o.config.mode = Deinterlace.bob;
+      final p = o.producer;
+      p.configureRaw(_w, _h, 4, 3);
+      // the line 2 is red; the rows 0 to 2 are progressive in three fields,
+      // and then only the row 0
+      void red2(int parity, List<bool> pattern) {
+        final t = p.beginScan(interlaced: true, parity: parity);
+        for (var k = 0; k < _rows; k++) {
+          final color = k == 2 ? red : black;
+          for (var x = 0; x < _w; x++) {
+            t.buffer[t.offset + k * t.stride + x] = color;
+          }
+          if (pattern[k]) p.progressiveRow(k);
+          p.scanRows(k + 1);
+        }
+        p.endScan();
+      }
+
+      for (var n = 0; n < 3; n++) {
+        red2(n & 1, const [true, true, true, false]);
+      }
+      for (var n = 3; n < 9; n++) {
+        red2(n & 1, const [true, false, false, false]);
+        final last = n & 1;
+        final shown = p.picture!;
+        expect(shown.buffer[(2 * 2 + last) * _w], red);
+        // between the red row and the black row of the field
+        expect(shown.buffer[(2 * 2 + 1 - last) * _w], 0xff000080,
+            reason: 'field $n');
+      }
+    });
+
+    test('a field that ends before its last line is not a field of the filter',
+        () {
+      for (final mode in Deinterlace.values) {
+        final o = createFieldOutput(fill: 0);
+        o.config.mode = mode;
+        final p = o.producer;
+        p.configureRaw(_w, _h, 4, 3);
+        for (var n = 1; n <= 4; n++) {
+          _scan(p, n & 1, n, _rows);
+        }
+        _scan(p, 1, 5, 2);
+        final raw = Uint32List.fromList(p.picture!.buffer);
+        final f5 = _field(1, 5);
+        for (var k = 0; k < 2; k++) {
+          expect(raw.sublist((k * 2 + 1) * _w, (k * 2 + 2) * _w),
+              f5.sublist(k * _w, (k + 1) * _w),
+              reason: mode.name);
+        }
+        // the rows after it are those of the field before, as they were
+        final f3 = _field(1, 3);
+        for (var k = 2; k < _rows; k++) {
+          expect(raw.sublist((k * 2 + 1) * _w, (k * 2 + 2) * _w),
+              f3.sublist(k * _w, (k + 1) * _w),
+              reason: mode.name);
+        }
+      }
+    });
+  });
 }
