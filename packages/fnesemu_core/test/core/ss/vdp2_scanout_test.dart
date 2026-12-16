@@ -548,5 +548,20 @@ void main() {
       expect(_same(copy.imageBuffer.buffer, live.imageBuffer.buffer), isTrue);
       expect(copy.imageBuffer.buffer[5 * 320 + 7], 0);
     });
+
+    test('two writes between lines go on alike after a restore', () {
+      final live = doubleUntil(100);
+      live.writeReg(0x00, 0x8040);
+      final copy = restored(live);
+      for (final v in [live, copy]) {
+        v.writeReg(0x00, 0x80c0);
+        for (var l = 100; l < 224; l++) {
+          v.renderLine(l * 2);
+        }
+      }
+      expect(copy.imageBuffer.height, live.imageBuffer.height);
+      expect(_same(copy.imageBuffer.buffer, live.imageBuffer.buffer), isTrue);
+      expect(live.imageBuffer.buffer[5 * 320 + 7], 0);
+    });
   });
 }

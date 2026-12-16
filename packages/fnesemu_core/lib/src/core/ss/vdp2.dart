@@ -248,15 +248,21 @@ class Vdp2 {
 
   void writeReg(int addr, int data) {
     regs[addr.shr1] = data;
-    if (addr == 0x000 && _pendingHandoff && !_heldShape) {
-      // The registers do not describe the held picture any more: the rows
-      // that went aside are dropped, and the picture is made new, whatever
-      // its size, as a change of the shape does, from the line that comes.
-      // This is done at the write, so that a state saved right after it
-      // has the new picture.
-      _pendingHandoff = false;
-      _handoffTop = false;
-      _configureRaw(width, height);
+    // The held picture is taken or dropped at the write, so that a state
+    // saved right after it goes on as the run does.
+    if (addr == 0x000) {
+      if (!_pendingHandoff && _heldShape) {
+        // the rows of the fields that come go aside, from the line that comes
+        _pendingHandoff = true;
+        _handoffTop = false;
+      } else if (_pendingHandoff && !_heldShape) {
+        // The registers do not describe the held picture any more: the rows
+        // that went aside are dropped, and the picture is made new, whatever
+        // its size, as a change of the shape does, from the line that comes.
+        _pendingHandoff = false;
+        _handoffTop = false;
+        _configureRaw(width, height);
+      }
     }
     if (addr == 0x00e) {
       _cramMask = cramMode == 1 ? 0x7ff : 0x3ff;
@@ -330,12 +336,7 @@ class Vdp2 {
     final w = width;
     final h = height;
 
-    // the rows of a field that go aside need the shape of the picture that
-    // they replace; the conditions are those of every line
-    if (!_pendingHandoff && _heldShape) {
-      _pendingHandoff = true;
-      _handoffTop = false;
-    }
+    // the rows of a field go aside while the picture is held (see [writeReg])
     if (_pendingHandoff) {
       _renderAside(y);
       return;
