@@ -16,9 +16,18 @@ for ((try = 1; try <= tries; try++)); do
   seen=0
   while kill -0 "$pid" 2>/dev/null; do
     sleep 1
-    if ((seen == 0)) && grep -q "$pattern" "$log"; then seen=$SECONDS; fi
+    if ((seen == 0)) && grep -q "$pattern" "$log"; then
+      seen=$SECONDS
+      # the nonempty lines up to the last match
+      lines=$(awk -v p="$pattern" 'NF { n++ } $0 ~ p { m = n } END { print m + 0 }' "$log")
+    fi
+    # any output after the pattern is a result: the run is going, so the
+    # watchdog leaves it alone from then on
+    if ((seen > 0)) && (($(grep -c . "$log") > lines)); then break; fi
     if ((seen > 0 && SECONDS - seen >= limit)); then
       echo "::warning::no result ${limit}s after '$pattern' (try $try of $tries); stopping it"
+      # the processes at the hang, for the cause
+      ps -eo pid,ppid,pgid,sid,stat,etime,pcpu,rss,comm | grep -iE '^ *PID|chrom|dart|flutter'
       kill -TERM -- "-$pid" 2>/dev/null
       sleep 5
       kill -KILL -- "-$pid" 2>/dev/null
