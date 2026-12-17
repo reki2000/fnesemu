@@ -73,7 +73,10 @@ class GsRaster {
     final zbuf = _ctx.zbuf;
     _zbp = (zbuf & 0x1ff) * 32;
     _zpsm = 0x30 | ((zbuf >> 24) & 0xf);
-    _zmsk = (zbuf >> 32) & 1 != 0;
+    // The manual prohibits ZTE=0. For compatibility a draw with it writes
+    // no depth, whatever ZMSK says: a clear with ZTE=0 and ZMSK=0 must not
+    // overwrite a buffer that shares memory with the depth buffer.
+    _zmsk = (zbuf >> 32) & 1 != 0 || (_ctx.test >> 16) & 1 == 0;
     _zmax = switch (_zpsm) {
       GsPsm.z24 => 0xffffff,
       GsPsm.z16 || GsPsm.z16s => 0xffff,

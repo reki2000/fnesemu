@@ -1031,7 +1031,8 @@ class GsCompute implements GsResidentSink {
     s[at + 6] = (zbuf & 0x1ff) * 32;
     s[at + 7] = mem.layout(zpsm).pagesInRow(fbw);
     s[at + 8] = zpsm;
-    s[at + 9] = zbuf >> 32 & 1;
+    // a draw with ZTE=0 writes no depth, as in the software raster
+    s[at + 9] = zbuf >> 32 & 1 | (c.test >> 16 & 1 ^ 1);
     s[at + 10] = switch (zpsm) {
       GsPsm.z24 => 0xffffff,
       GsPsm.z16 || GsPsm.z16s => 0xffff,
@@ -1239,7 +1240,7 @@ class GsCompute implements GsResidentSink {
     final frame = c.frame & 0x3f3f01ff, zbuf = c.zbuf & 0x0f0001ff;
     final test = c.test;
     final zread = test >> 16 & 1 != 0 && test >> 17 & 3 >= 2;
-    final zwrite = c.zbuf >> 32 & 1 == 0;
+    final zwrite = c.zbuf >> 32 & 1 == 0 && test >> 16 & 1 != 0;
     final usesZ = zread || zwrite;
     final fbw = frame >> 16 & 0x3f, fpsm = frame >> 24 & 0x3f;
 
