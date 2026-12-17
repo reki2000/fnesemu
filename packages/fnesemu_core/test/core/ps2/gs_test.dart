@@ -233,8 +233,9 @@ void main() {
                     'masked=$masked z=$z';
                 expect(_px(gs, 0, 0), pass ? _rgba(1, 2, 3) : 0x10203040,
                     reason: reason);
+                // a draw with ZTE=0 writes no depth
                 expect(gs.mem.read(psm, 64 * 32, 1, 0, 0),
-                    pass && !masked ? z : 500,
+                    pass && enabled && !masked ? z : 500,
                     reason: reason);
               }
             }
