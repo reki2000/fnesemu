@@ -9,6 +9,11 @@ set -m
 pattern=$1 limit=$2 tries=$3
 shift 3
 for ((try = 1; try <= tries; try++)); do
+  if ((try == 2)); then
+    # Passing flags to mp-build-tools/test.sh would bypass suite selection.
+    flutter() { command flutter "$@" -v; }
+    export -f flutter
+  fi
   log=$(mktemp)
   "$@" > >(tee "$log") 2>&1 &
   pid=$!
@@ -21,13 +26,20 @@ for ((try = 1; try <= tries; try++)); do
       # the nonempty lines up to the last match
       lines=$(awk -v p="$pattern" 'NF { n++ } $0 ~ p { m = n } END { print m + 0 }' "$log")
     fi
-    # any output after the pattern is a result: the run is going, so the
-    # watchdog leaves it alone from then on
-    if ((seen > 0)) && (($(grep -c . "$log") > lines)); then break; fi
+    if ((seen > 0)); then
+      if ((try == 1)); then
+        (($(grep -c . "$log") > lines)) && break
+      else
+        # Verbose startup messages are not results. Wait for a pass, skip or failure.
+        grep -Eq '[0-9]+:[0-9]+( +[+~-][0-9]+)* +[+~-][1-9][0-9]*( +[+~-][0-9]+)*:' "$log" && break
+      fi
+    fi
     if ((seen > 0 && SECONDS - seen >= limit)); then
       echo "::warning::no result ${limit}s after '$pattern' (try $try of $tries); stopping it"
       # the processes at the hang, for the cause
       ps -eo pid,ppid,pgid,sid,stat,etime,pcpu,rss,comm | grep -iE '^ *PID|chrom|dart|flutter'
+      timeout 6s node "$(dirname "$0")/chrome-pages.cjs" "$pid" ||
+        echo "::warning::Chrome page diagnostics failed or timed out"
       kill -TERM -- "-$pid" 2>/dev/null
       sleep 5
       kill -KILL -- "-$pid" 2>/dev/null
