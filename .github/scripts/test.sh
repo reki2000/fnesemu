@@ -6,6 +6,15 @@ flutter pub get
 if [[ "$runtime" == vm ]]; then
   bash "$MP_BUILD_SCRIPTS/test.sh" flutter "$runtime"
 else
+  # Headless Chrome can lack WebGL on GPU-less Linux runners. Skwasm
+  # then rejects the only build before the first suite can report.
+  if [[ "$runtime" == wasm && "${RUNNER_OS:-}" == Linux ]]; then
+    wrapper=$(mktemp "$RUNNER_TEMP/chrome-wasm.XXXXXX")
+    trap 'rm -f "$wrapper"' EXIT
+    printf '#!/bin/bash\nexec %q --use-angle=swiftshader --enable-unsafe-swiftshader "$@"\n' "$CHROME_EXECUTABLE" > "$wrapper"
+    chmod +x "$wrapper"
+    export CHROME_EXECUTABLE="$wrapper"
+  fi
   # The browser run of the app suites takes seconds after the compile, but it
   # sometimes hangs before any test reports; stop it and run it again.
   bash .github/scripts/watchdog.sh 'Generated wasm module' 30 3 \

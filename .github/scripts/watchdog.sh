@@ -31,7 +31,7 @@ for ((try = 1; try <= tries; try++)); do
         (($(grep -c . "$log") > lines)) && break
       else
         # Verbose startup messages are not results. Wait for a pass, skip or failure.
-        grep -Eq '[0-9]+:[0-9]+( +[+~-][0-9]+)* +[+~-][1-9][0-9]*( +[+~-][0-9]+)*:' "$log" && break
+        grep -Eq '✅|❌|⏩|[0-9]+:[0-9]+( +[+~-][0-9]+)* +[+~-][1-9][0-9]*( +[+~-][0-9]+)*:' "$log" && break
       fi
     fi
     if ((seen > 0 && SECONDS - seen >= limit)); then
