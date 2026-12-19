@@ -39,7 +39,7 @@ function inspectPage(page, origin) {
       const details = reply.params.exceptionDetails;
       console.log('Exception', details.exception?.description ?? details.text);
     }
-    if (reply.method === 'Runtime.consoleAPICalled' && reply.params.type === 'error') {
+    if (reply.method === 'Runtime.consoleAPICalled' && ['warning','error'].includes(reply.params.type)) {
       console.log('Console error', reply.params.args.map(a => a.description ?? a.value));
     }
     if (reply.id !== 1) return;

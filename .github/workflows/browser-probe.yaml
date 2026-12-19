@@ -17,6 +17,7 @@ jobs:
       - run: |
           node "$MP_BUILD_SCRIPTS/prepare-web-tests.cjs"
           bash "$MP_BUILD_SCRIPTS/setup-browser.sh"
+          sed -i '/canvasKitBaseUrl: "\/canvaskit\/",/a\        verboseBuildSelection: true,' "$FLUTTER_ROOT/packages/flutter_tools/lib/src/test/flutter_web_platform.dart"
           flutter pub get
       - run: |
           frame=test/gui/frame_yield_web_test.dart
@@ -30,6 +31,11 @@ jobs:
             echo "::endgroup::"
           }
           probe control "$audio"
-          timeout 90 bash "$MP_BUILD_SCRIPTS/test.sh" flutter wasm "$audio" || status=1
-          timeout 90 bash "$MP_BUILD_SCRIPTS/test.sh" flutter js "$audio" || status=1
+          wrapper="$RUNNER_TEMP/chrome-software"
+          printf '#!/bin/bash\nexec %q --use-angle=swiftshader --enable-unsafe-swiftshader "$@"\n' "$CHROME_EXECUTABLE" > "$wrapper"
+          chmod +x "$wrapper"
+          export CHROME_EXECUTABLE="$wrapper"
+          status=0
+          probe software "$audio"
+          probe original
           exit "$status"
