@@ -17,14 +17,33 @@ function debugPort(group) {
 
 function inspectPage(page, origin) {
   const socket = new WebSocket(origin.replace('http:', 'ws:') + new URL(page.webSocketDebuggerUrl).pathname);
-  socket.onopen = () => socket.send(JSON.stringify({
+  socket.onopen = () => {
+    socket.send(JSON.stringify({id: 2, method: 'Runtime.enable'}));
+    socket.send(JSON.stringify({
     id: 1, method: 'Runtime.evaluate',
-    params: {expression: 'document.readyState', returnByValue: true},
-  }));
+    params: {expression: `Array.from(document.querySelectorAll('iframe'), frame => {
+      const w = frame.contentWindow;
+      return {
+        url: w.location.pathname,
+        state: w.document.readyState,
+        text: w.document.body?.innerText.slice(0, 300),
+        resources: w.performance.getEntriesByType('resource').map(r =>
+          [new URL(r.name).pathname, r.responseStatus, r.decodedBodySize])
+      };
+    })`, returnByValue: true},
+    }));
+  };
   socket.onmessage = event => {
     const reply = JSON.parse(event.data);
+    if (reply.method === 'Runtime.exceptionThrown') {
+      const details = reply.params.exceptionDetails;
+      console.log('Exception', details.exception?.description ?? details.text);
+    }
+    if (reply.method === 'Runtime.consoleAPICalled' && reply.params.type === 'error') {
+      console.log('Console error', reply.params.args.map(a => a.description ?? a.value));
+    }
     if (reply.id !== 1) return;
-    console.log('Chrome readyState', page.id, reply.result?.result?.value ?? 'unknown');
+    console.log('Test frames', JSON.stringify(reply.result?.result?.value ?? reply));
     socket.close();
   };
   socket.onerror = () => console.warn('Chrome DevTools connection failed', page.id);
