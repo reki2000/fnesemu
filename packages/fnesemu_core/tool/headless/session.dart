@@ -10,6 +10,8 @@ import 'package:fnesemu_core/src/core/gba/gba.dart';
 import 'package:fnesemu_core/src/core/gc/gc.dart';
 import 'package:fnesemu_core/src/core/md/md.dart';
 import 'package:fnesemu_core/src/core/n64/n64.dart';
+import 'package:fnesemu_core/src/core/ng/ng.dart';
+import 'package:fnesemu_core/src/core/ng/rom.dart';
 import 'package:fnesemu_core/src/core/ps/ps.dart';
 import 'package:fnesemu_core/src/core/ps2/ps2.dart';
 import 'package:fnesemu_core/src/core/psp/psp.dart';
@@ -269,10 +271,17 @@ class Session {
 
     final bios = o["--bios"];
     if (bios != null && core is! Dc) {
-      if (core is! Gba && name != "fds") {
-        throw UsageError("--bios is for gba and fds");
+      if (core is Ng) {
+        final paths = bios.split(",");
+        final data = paths.map((f) => File(f).readAsBytesSync()).toList();
+        final names = paths.map((f) => File(f).uri.pathSegments.last).toList();
+        core.setBios(NgBios.fromFiles(data, names: names));
+      } else {
+        if (core is! Gba && name != "fds") {
+          throw UsageError("--bios is for gba, fds and ng");
+        }
+        core.setBiosFiles([File(bios).readAsBytesSync()]);
       }
-      core.setBiosFiles([File(bios).readAsBytesSync()]);
     }
     final boot = o["--boot"];
     if (name == "32x") {

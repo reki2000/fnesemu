@@ -396,6 +396,11 @@ class M68 {
     }
   }
 
+  /// clears a pending interrupt [level] before it is taken
+  void clearInterrupt(int level) {
+    _takeInterrupt(level);
+  }
+
   /// takes the highest pending level, leaving the others pending
   void _takeInterrupt(int level) {
     _pendingIntLevels &= ~(1 << level);

@@ -6,14 +6,15 @@ import '../core/gc/module.dart' as module3;
 import '../core/md/module.dart' as module4;
 import '../core/n64/module.dart' as module5;
 import '../core/nes/module.dart' as module6;
-import '../core/pce/module.dart' as module7;
-import '../core/ps/module.dart' as module8;
-import '../core/ps2/module.dart' as module9;
-import '../core/psp/module.dart' as module10;
-import '../core/sms/module.dart' as module11;
-import '../core/snes/module.dart' as module12;
-import '../core/ss/module.dart' as module13;
-import '../core/ws/module.dart' as module14;
+import '../core/ng/module.dart' as module7;
+import '../core/pce/module.dart' as module8;
+import '../core/ps/module.dart' as module9;
+import '../core/ps2/module.dart' as module10;
+import '../core/psp/module.dart' as module11;
+import '../core/sms/module.dart' as module12;
+import '../core/snes/module.dart' as module13;
+import '../core/ss/module.dart' as module14;
+import '../core/ws/module.dart' as module15;
 import '../core_module.dart';
 
 List<CoreModule> createInstalledCoreModules() => [
@@ -32,4 +33,5 @@ List<CoreModule> createInstalledCoreModules() => [
       module12.createModule(),
       module13.createModule(),
       module14.createModule(),
+      module15.createModule(),
     ];
