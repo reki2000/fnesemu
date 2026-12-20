@@ -54,11 +54,11 @@ int annotated(int x) => x & /* byte */ 255;
             'lib/src/rows.dart',
           ],
           workingDirectory: root.path);
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
       if (!write) {
         expect(result.stdout, contains('review fixed-shift'));
         expect(result.stdout, contains('named-bit-flag'));
       }
-      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
     }
 
     await run();

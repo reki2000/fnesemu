@@ -22,18 +22,20 @@ Future<void> main(List<String> args) async {
         'Usage: int_extension_rewrite.dart [--write] [--details] [--shifts] [files...]');
   }
   final paths = args.where((arg) => !arg.startsWith('--')).toList();
+  final pathContext = PhysicalResourceProvider.INSTANCE.pathContext;
   final root = Directory.current;
+  final srcRoot = pathContext.normalize(pathContext.join(root.path, 'lib', 'src'));
+  final intSource = pathContext.normalize(pathContext.join(srcRoot, 'util', 'int.dart'));
   final files = paths.isEmpty
-      ? Directory('${root.path}/lib/src')
+      ? Directory(srcRoot)
           .listSync(recursive: true)
           .whereType<File>()
           .where((file) => file.path.endsWith('.dart'))
-          .map((file) => file.path)
+          .map((file) => pathContext.normalize(file.absolute.path))
           .toList()
-      : paths.map((path) => File(path).absolute.path).toList();
-  files.removeWhere((path) => path.endsWith('/util/int.dart'));
-  final collection =
-      AnalysisContextCollection(includedPaths: ['${root.path}/lib/src']);
+      : paths.map((path) => pathContext.normalize(File(path).absolute.path)).toList();
+  files.removeWhere((path) => path == intSource);
+  final collection = AnalysisContextCollection(includedPaths: [srcRoot]);
   final totals = <String, int>{};
   final reviews = <String, int>{};
   final skippedTotals = <String, int>{};
@@ -59,7 +61,6 @@ Future<void> main(List<String> args) async {
       continue;
     }
     libraryUnits[libraryPath] = libraryResult;
-    final intSource = '${root.path}/lib/src/util/int.dart';
     final intImports = libraryResult.libraryFragment.libraryImports
         .where((directive) =>
             directive.importedLibrary?.firstFragment.source.fullName ==
@@ -74,7 +75,7 @@ Future<void> main(List<String> args) async {
       continue;
     }
     final importNeeded = intImports.isEmpty;
-    if (importNeeded && libraryPath.endsWith('/util/int.dart')) {
+    if (importNeeded && libraryPath == intSource) {
       skippedTotals.update('utility-source', (value) => value + 1,
           ifAbsent: () => 1);
       continue;
@@ -119,14 +120,13 @@ Future<void> main(List<String> args) async {
     for (final libraryPath in importScheduled) {
       final libraryResult = libraryUnits[libraryPath]!;
       final libSource = staged[libraryPath] ?? libraryResult.content;
-      final relativeImport =
-          _relativeImport(libraryPath, '${root.path}/lib/src/util/int.dart');
+      final relativeImport = _relativeImport(libraryPath, intSource);
       final importEdit =
           _importEdit(libraryResult.unit, libSource, relativeImport);
       staged[libraryPath] = libSource.replaceRange(
           importEdit.offset, importEdit.offset, importEdit.text);
     }
-    if (!await _validate(staged, '${root.path}/lib/src')) {
+    if (!await _validate(staged, srcRoot)) {
       stderr.writeln('No files written.');
       exitCode = 1;
     } else {
@@ -152,8 +152,9 @@ Future<void> main(List<String> args) async {
 }
 
 String _relativeImport(String fromFile, String targetFile) {
-  final from = fromFile.split('/')..removeLast();
-  final target = targetFile.split('/');
+  final sep = RegExp(r'[/\\]');
+  final from = fromFile.split(sep)..removeLast();
+  final target = targetFile.split(sep);
   var common = 0;
   while (common < from.length &&
       common < target.length &&
