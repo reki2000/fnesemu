@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../cdrom.dart';
 import '../../util/iso9660.dart';
+import '../../util/uint8list.dart';
 
 export '../../util/iso9660.dart';
 
@@ -47,7 +48,7 @@ Future<int> dvdLayer0Sectors(CdromDrive drive) async {
   if (start == null) return 0;
   final pvd = userData(await drive.readWhenReady(start + 16));
   if (pvd.length < 84 || String.fromCharCodes(pvd, 1, 6) != 'CD001') return 0;
-  final size = pvd[80] | pvd[81] << 8 | pvd[82] << 16 | pvd[83] << 24;
+  final size = pvd.getUint32LE(80);
   if (size <= 16 || size >= drive.status.toc.totalSectors - start) return 0;
   final second = userData(await drive.readWhenReady(start + size));
   if (second.length < 6 || second[0] != 1) return 0;
