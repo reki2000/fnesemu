@@ -44,6 +44,13 @@ Follow `ARCHITECTURE.md` for component responsibilities, dependency directions, 
 
 - After adding or removing a core module, run `dart run tool/generate_core_registry.dart` in `packages/fnesemu_core`. Do not modify the app or GUI to accommodate the module change.
 
+# Integer and Buffer Access
+
+- Prefer the `IntBit` and `IntFormat` extensions in `packages/fnesemu_core/lib/src/util/int.dart` (`mask*`, `bit*`, `rel*`, `x*`, `hex`, `d*`) over raw bit masks, single-bit tests, sign-extension idioms, and `toRadixString` formatting.
+- Prefer endian-explicit `*LE` and `*BE` accessors from `Uint8ListEx` (`util/uint8list.dart`), `Uint32ListEx` (`util/uint32list.dart`, taking aligned byte offsets), and `ByteDataEx` (`util/bytedata.dart`) over manual byte shifts or `Endian.little` / `Endian.big` arguments. Keep `ByteData` accesses on `ByteDataEx` rather than replacing them with `Uint8List` byte assembly.
+- Mark new low-level extension helpers with `@pragma('vm:prefer-inline')` and implement their bodies with raw operators rather than nested extension calls.
+- When adding or refactoring hot paths with these extensions, keep the SDK default AOT inlining limit and check the AOT snapshot with `nm -nS` for newly out-of-line helpers; add `@pragma('vm:prefer-inline')` to affected helpers or keep raw operations inside huge functions near `max_inlined_per_depth` (see `packages/fnesemu_core/tool/dart_aot_tips.md`).
+
 # Performance
 
 Before changing Dart code for speed, read `packages/fnesemu_core/tool/dart_aot_tips.md`. It covers profiling, the compiler behavior seen in the x64 output, the measurement rules and the guidelines.

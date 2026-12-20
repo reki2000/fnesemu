@@ -62,6 +62,7 @@ objdump -d -M intel --no-show-raw-insn \
    The project allows the changed rounding, so write the reciprocal by hand: a `static const _inv255 = 1 / 255` in the combiner, `1 / area` and `1 / w` once per triangle, and the reciprocals of the edge steps once per triangle for the row narrowing. A division by a power of two is already exact as a multiply.
    - The x64 listing of the N64 triangle loop shows what changes. `_combine` goes from 2 `divpd` to none, and `triangle` from 26 `divsd` to 7, with the instruction counts about equal (1,769 to 1,789 and 326 to 328). A `divpd` costs about 4 to 5 cycles of throughput against 1 or less for a `mulpd`, so the saving is about 8 to 10 cycles per pixel, or 3% to 5% of the frame. The JIT frame times gave about 4% in one run and below the noise in another. Confirm such a change in the AOT listing and the AOT probe.
    - One division per pixel stays. The interpolated `st` is `(s / w, t / w)` and the interpolated `zi.y` is `1 / w`, so `st / zi.y` gives the perspective-correct `(s, t)`. The `w` of the pixel is `1 / zi.y`, which needs the same division, so there is nothing to precompute. Only an approximation (an exact divide every few pixels and a linear step between them) would remove it, and that changes the output.
+9. Extension getters and methods (`IntBit`, `Uint8ListEx`, `Uint32ListEx`, `ByteDataEx`) count as call sites in the AOT inliner before expansion. Inside a medium-sized helper without `@pragma('vm:prefer-inline')`, replacing raw bit operators with extension calls can push the helper over the automatic inlining threshold, so the helper itself becomes an out-of-line call even though the extensions inside it still inline. In functions with hundreds of call sites (such as `Gekko._execPairedSingle`, `Sh2Translator.emit`, `Sh4Translator.emit`), hitting the SDK default `--max_inlined_per_depth=500` stops inlining even `@pragma('vm:prefer-inline')` calls. Raising `--max_inlined_per_depth` globally (for example to `2500`) does not restore helpers that missed the callee-size heuristic and regressed overall benchmark throughput through code bloat.
 
 ## Guidelines
 
@@ -83,6 +84,9 @@ objdump -d -M intel --no-show-raw-insn \
 - Write the highest index of a small fixed-size buffer first, so that the later constant-index bounds checks are redundant.
 - Mixing `int` and `double` in a ternary gives `num`, and the arithmetic on it is dynamic. Keep each branch in one type.
 - After a rewrite, compare the function size from `nm -S`, the list of `call` targets and the presence of `AllocateDouble`.
+- Keep the bodies of low-level extension utilities (`util/int.dart`, `util/uint8list.dart`, `util/uint32list.dart`, `util/bytedata.dart`) written with raw operators or direct `ByteData` calls so they do not consume extra inlining depth at call sites.
+- Keep `ByteData` native loads and stores on `ByteDataEx` (`getUint32LE`, `getUint32BE`, etc.) instead of replacing them with `Uint8List` byte assembly; for hot big-endian reads, `ByteDataEx` compiles to a single load and byte-swap, whereas `Uint32ListEx.getUint32BE` uses software shifts and masks.
+- After migrating a core or hot path to `IntBit` or `*LE`/`*BE` extensions, diff `nm -nS` against the baseline AOT snapshot. Any newly emitted helper symbol or large size drop in a caller signals lost automatic inlining; add `@pragma('vm:prefer-inline')` to the helper, or keep raw operations in huge functions that hit `max_inlined_per_depth=500`.
 
 ## Ideas to consider
 
