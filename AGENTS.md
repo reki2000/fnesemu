@@ -46,10 +46,14 @@ Follow `ARCHITECTURE.md` for component responsibilities, dependency directions, 
 
 # Integer and Buffer Access
 
-- Prefer the `IntBit` and `IntFormat` extensions in `packages/fnesemu_core/lib/src/util/int.dart` (`mask*`, `bit*`, `rel*`, `x*`, `hex`, `d*`) over raw bit masks, single-bit tests, sign-extension idioms, and `toRadixString` formatting.
-- Prefer endian-explicit `*LE` and `*BE` accessors from `Uint8ListEx` (`util/uint8list.dart`), `Uint32ListEx` (`util/uint32list.dart`, taking aligned byte offsets), and `ByteDataEx` (`util/bytedata.dart`) over manual byte shifts or `Endian.little` / `Endian.big` arguments. Keep `ByteData` accesses on `ByteDataEx` rather than replacing them with `Uint8List` byte assembly.
-- Mark new low-level extension helpers with `@pragma('vm:prefer-inline')` and implement their bodies with raw operators rather than nested extension calls.
-- When adding or refactoring hot paths with these extensions, keep the SDK default AOT inlining limit and check the AOT snapshot with `nm -nS` for newly out-of-line helpers; add `@pragma('vm:prefer-inline')` to affected helpers or keep raw operations inside huge functions near `max_inlined_per_depth` (see `packages/fnesemu_core/tool/dart_aot_tips.md`).
+- Use `IntBit` and `IntFormat` extensions (`packages/fnesemu_core/lib/src/util/int.dart`: `mask*`, `bit*`, `rel*`, `x*`, `hex`, `d*`) instead of raw bit masks, single-bit tests, sign-extension idioms, and `toRadixString` formatting.
+- Use endian-explicit accessors (`getUint16LE`, `getUint32LE`, `getUint16BE`, `getUint32BE`, `setUint16LE`, `setUint32LE`, `setUint16BE`, `setUint32BE`, and the signed/float equivalents on `ByteDataEx`) from `Uint8ListEx` (`util/uint8list.dart`), `Uint32ListEx` (`util/uint32list.dart`, taking aligned byte offsets), and `ByteDataEx` (`util/bytedata.dart`) instead of manual byte shifts or `Endian.little` / `Endian.big` arguments.
+- To avoid AOT speed regressions when using these extensions:
+  - Always annotate low-level extension helpers with `@pragma('vm:prefer-inline')` and implement their bodies with raw operators or direct `ByteData` calls, never nested extension calls.
+  - Do not replace `ByteData` loads/stores with `Uint8List` byte assembly; use `ByteDataEx` so the compiler keeps single-instruction native loads/stores (and for hot big-endian reads, prefer `ByteDataEx.getUint32BE` over `Uint32ListEx.getUint32BE`, which swaps bytes in software).
+  - Do not rewrite wrap-around/masked byte reads (such as `vram[a.mask14] | vram[(a + 1).mask14].shl8`) into `getUint16LE`/`getUint16BE`.
+  - Keep raw operators or direct `ByteData` calls inside huge functions near the SDK default `--max_inlined_per_depth=500` limit (for example `Gekko._execPairedSingle`, `Sh2Translator.emit`, `Sh4Translator.emit`), where even `@pragma('vm:prefer-inline')` calls stop inlining. Do not raise `--max_inlined_per_depth` globally.
+  - After migrating a core or hot path, diff `nm -nS` on the AOT snapshot against the baseline; if any medium-sized helper loses automatic inlining because extension calls increased its inliner cost, add `@pragma('vm:prefer-inline')` to that helper (see `packages/fnesemu_core/tool/dart_aot_tips.md`).
 
 # Performance
 
