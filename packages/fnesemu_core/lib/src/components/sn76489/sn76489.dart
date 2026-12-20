@@ -216,10 +216,10 @@ class Sn76489 {
     noise.renderTo(wave3, samples);
 
     final st = stereo;
-    final r0 = st & 0x01 != 0, r1 = st & 0x02 != 0;
-    final r2 = st & 0x04 != 0, r3 = st & 0x08 != 0;
-    final l0 = st & 0x10 != 0, l1 = st & 0x20 != 0;
-    final l2 = st & 0x40 != 0, l3 = st & 0x80 != 0;
+    final r0 = st.bit0, r1 = st.bit1;
+    final r2 = st.bit2, r3 = st.bit3;
+    final l0 = st.bit4, l1 = st.bit5;
+    final l2 = st.bit6, l3 = st.bit7;
     for (int i = 0; i < samples; i++) {
       // sum in channel order, so the result is the same as a loop over them
       final v0 = wave0[i], v1 = wave1[i], v2 = wave2[i], v3 = wave3[i];

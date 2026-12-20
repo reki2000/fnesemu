@@ -43,11 +43,11 @@ class Hdma {
   void write(int addr, int data) {
     switch (addr) {
       case 0xff51:
-        _source = (data << 8) | (_source & 0xff);
+        _source = (data << 8) | (_source.mask8);
       case 0xff52:
         _source = (_source & 0xff00) | (data & 0xf0);
       case 0xff53:
-        _dest = ((data & 0x1f) << 8) | (_dest & 0xff);
+        _dest = ((data.mask5) << 8) | (_dest.mask8);
       case 0xff54:
         _dest = (_dest & 0x1f00) | (data & 0xf0);
       case 0xff55:

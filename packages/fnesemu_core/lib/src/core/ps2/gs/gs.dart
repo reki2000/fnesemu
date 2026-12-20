@@ -4,6 +4,7 @@ import '../../../compute_sink.dart';
 import '../../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../../types.dart';
 import '../../../util/debug.dart';
+import '../../../util/int.dart';
 import '../state.dart';
 import 'gs_compute.dart';
 import 'gs_memory.dart';
@@ -464,7 +465,7 @@ class Gs {
   // ---- privileged registers ----
 
   int readPrivileged(int address) {
-    switch (address & 0x1fff) {
+    switch (address.mask13) {
       case 0x0000:
         return pmode;
       case 0x0010:
@@ -510,7 +511,7 @@ class Gs {
 
   void writePrivileged(int address, int value) {
     gsCommandRecorder?.call(1, address, value);
-    final reg = address & 0x1fff;
+    final reg = address.mask13;
     switch (reg) {
       case 0x0000:
         pmode = value;
@@ -549,9 +550,9 @@ class Gs {
       case 0x00e0:
         bgcolor = value;
       case 0x1000:
-        if (value & 0x200 != 0) reset();
-        csr &= ~(value & 0x1f);
-        _pendingInterrupts &= ~(value & 0x1f);
+        if (value.bit9) reset();
+        csr &= ~(value.mask5);
+        _pendingInterrupts &= ~(value.mask5);
         if (_stopped && csr & csrSignal == 0) _resume();
       case 0x1010:
         imr = value;
@@ -570,7 +571,7 @@ class Gs {
   }
 
   void _signalInterrupt() {
-    final active = csr & 0x1f & ~((imr >> 8) & 0x1f);
+    final active = csr.mask5 & ~((imr >> 8).mask5);
     if (active & ~_pendingInterrupts != 0) onInterrupt?.call();
     _pendingInterrupts = active;
   }
@@ -579,21 +580,21 @@ class Gs {
   /// its format, base, buffer width and rectangle. Null when it shows none.
   ({int psm, int bp, int bw, int x, int y, int w, int h})? get displayArea {
     if (pmode & 3 == 0) return null;
-    final useCircuit2 = pmode & 2 != 0;
+    final useCircuit2 = pmode.bit1;
     final fb = useCircuit2 ? dispfb2 : dispfb1;
     final disp = useCircuit2 ? display2 : display1;
-    final magh = (disp >> 23) & 15;
-    final width = (((disp >> 32) & 0xfff) + 1) ~/ (magh + 1);
+    final magh = (disp >> 23).mask4;
+    final width = (((disp >> 32).mask12) + 1) ~/ (magh + 1);
     // every mode reads rows below dby + the lines + 1 (see [_readImage])
-    final lines = ((disp >> 44) & 0x7ff) + 2;
-    final psm = (fb >> 15) & 0x1f;
+    final lines = ((disp >> 44).mask11) + 2;
+    final psm = (fb >> 15).mask5;
     if (width <= 0 || width > 2048 || !GsPsm.isValid(psm)) return null;
     return (
       psm: psm,
-      bp: (fb & 0x1ff) * 32,
-      bw: (fb >> 9) & 0x3f,
-      x: (fb >> 32) & 0x7ff,
-      y: (fb >> 43) & 0x7ff,
+      bp: (fb.mask9) * 32,
+      bw: (fb >> 9).mask6,
+      x: (fb >> 32).mask11,
+      y: (fb >> 43).mask11,
       w: width,
       h: lines < 2048 ? lines : 2048,
     );
@@ -627,7 +628,7 @@ class Gs {
       _pendingGeneration = _scanGeneration;
     } else {
       residentSink?.vblank(_field);
-      if (smode2 & 1 != 0) _readImage(_field, _display, null, true);
+      if (smode2.bit0) _readImage(_field, _display, null, true);
     }
     _field ^= 1;
     _event(csrVsint);
@@ -661,17 +662,17 @@ class Gs {
     if (_stopped || gsCommandRecorder != null) {
       writeRegister(
           1,
-          (d0 & 0xff) |
-              ((d1 & 0xff) << 8) |
-              ((d2 & 0xff) << 16) |
-              ((d3 & 0xff) << 24) |
+          (d0.mask8) |
+              ((d1.mask8) << 8) |
+              ((d2.mask8) << 16) |
+              ((d3.mask8) << 24) |
               (qBits << 32));
       return;
     }
-    _r = d0 & 0xff;
-    _g = d1 & 0xff;
-    _b = d2 & 0xff;
-    _a = d3 & 0xff;
+    _r = d0.mask8;
+    _g = d1.mask8;
+    _b = d2.mask8;
+    _a = d3.mask8;
   }
 
   /// the packed ST quadword: S and T in the first two words, Q in the third
@@ -681,30 +682,30 @@ class Gs {
       setQ(d2 | (d3 << 32));
       return;
     }
-    _sBits = d0 & 0xffffffff;
-    _tBits = d1 & 0xffffffff;
-    _qBits = d2 & 0xffffffff;
+    _sBits = d0.mask32;
+    _tBits = d1.mask32;
+    _qBits = d2.mask32;
   }
 
   /// the packed UV quadword
   void packedUv(int d0, int d1) {
     if (_stopped || gsCommandRecorder != null) {
-      writeRegister(3, (d0 & 0x3fff) | ((d1 & 0x3fff) << 16));
+      writeRegister(3, (d0.mask14) | ((d1.mask14) << 16));
       return;
     }
-    _u = d0 & 0x3fff;
-    _v = d1 & 0x3fff;
+    _u = d0.mask14;
+    _v = d1.mask14;
   }
 
   /// A packed XYZ2 or XYZF2 quadword. [kick] is false for the form that
   /// does not draw (the ADC bit or the XYZ3 and XYZF3 descriptors).
   void packedVertex(int d0, int d1, int d2, int d3, bool fog, bool kick) {
     final data = fog
-        ? (d0 & 0xffff) |
-            ((d1 & 0xffff) << 16) |
-            (((d2 >> 4) & 0xffffff) << 32) |
-            (((d3 >> 4) & 0xff) << 56)
-        : (d0 & 0xffff) | ((d1 & 0xffff) << 16) | (d2 << 32);
+        ? (d0.mask16) |
+            ((d1.mask16) << 16) |
+            (((d2 >> 4).mask24) << 32) |
+            (((d3 >> 4).mask8) << 56)
+        : (d0.mask16) | ((d1.mask16) << 16) | (d2 << 32);
     if (_stopped || gsCommandRecorder != null) {
       writeRegister(fog ? (kick ? 0x04 : 0x0c) : (kick ? 0x05 : 0x0d), data);
       return;
@@ -715,7 +716,7 @@ class Gs {
   void setQ(int bits) {
     if (_stopped) {
       _hold(_heldSetQ, 0, bits);
-      _heldQ = bits & 0xffffffff;
+      _heldQ = bits.mask32;
       return;
     }
     _setQ(bits);
@@ -723,7 +724,7 @@ class Gs {
 
   void _setQ(int bits) {
     gsCommandRecorder?.call(5, 0, bits);
-    _qBits = bits & 0xffffffff;
+    _qBits = bits.mask32;
   }
 
   // ---- the stop at SIGNAL ----
@@ -849,20 +850,20 @@ class Gs {
     }
     switch (reg) {
       case 0x00:
-        prim = data & 0x7ff;
+        prim = data.mask11;
         _vertexCount = 0;
       case 0x01:
-        _r = data & 0xff;
-        _g = (data >> 8) & 0xff;
-        _b = (data >> 16) & 0xff;
-        _a = (data >> 24) & 0xff;
-        _qBits = (data >> 32) & 0xffffffff;
+        _r = data.mask8;
+        _g = (data >> 8).mask8;
+        _b = (data >> 16).mask8;
+        _a = (data >> 24).mask8;
+        _qBits = (data >> 32).mask32;
       case 0x02:
-        _sBits = data & 0xffffffff;
-        _tBits = (data >> 32) & 0xffffffff;
+        _sBits = data.mask32;
+        _tBits = (data >> 32).mask32;
       case 0x03:
-        _u = data & 0x3fff;
-        _v = (data >> 16) & 0x3fff;
+        _u = data.mask14;
+        _v = (data >> 16).mask14;
       case 0x04:
         _vertex(data, true, true);
       case 0x05:
@@ -875,7 +876,7 @@ class Gs {
       case 0x09:
         _ctx(1).clamp = data;
       case 0x0a:
-        _fog = (data >> 56) & 0xff;
+        _fog = (data >> 56).mask8;
       case 0x0c:
         _vertex(data, true, false);
       case 0x0d:
@@ -893,9 +894,9 @@ class Gs {
       case 0x19:
         _ctx(1).xyoffset = data;
       case 0x1a:
-        prmodecont = data & 1;
+        prmodecont = data.mask1;
       case 0x1b:
-        prmode = data & 0x7ff;
+        prmode = data.mask11;
       case 0x1c:
         texclut = data;
       case 0x22:
@@ -921,19 +922,19 @@ class Gs {
       case 0x44:
         dimx = data;
       case 0x45:
-        dthe = data & 1;
+        dthe = data.mask1;
       case 0x46:
-        colclamp = data & 1;
+        colclamp = data.mask1;
       case 0x47:
         _ctx(0).test = data;
       case 0x48:
         _ctx(1).test = data;
       case 0x49:
-        pabe = data & 1;
+        pabe = data.mask1;
       case 0x4a:
-        _ctx(0).fba = data & 1;
+        _ctx(0).fba = data.mask1;
       case 0x4b:
-        _ctx(1).fba = data & 1;
+        _ctx(1).fba = data.mask1;
       case 0x4c:
         _ctx(0).frame = data;
       case 0x4d:
@@ -949,20 +950,20 @@ class Gs {
       case 0x52:
         trxreg = data;
       case 0x53:
-        _startTransfer(data & 3);
+        _startTransfer(data.mask2);
       case 0x54:
         hostWord(data);
         hostWord(data >> 32);
       case 0x60:
-        siglblid = (siglblid & ~(data >> 32 & 0xffffffff)) |
-            (data & (data >> 32) & 0xffffffff);
+        siglblid = (siglblid & ~((data >> 32).mask32)) |
+            ((data & (data >> 32)).mask32);
         _event(csrSignal);
       case 0x61:
         _event(csrFinish);
       case 0x62: // LABEL: the masked bits of LBLID, in the upper half
         final mask = data >>> 32;
         final id = (siglblid >>> 32 & ~mask) | (data & mask);
-        siglblid = (siglblid & 0xffffffff) | (id & 0xffffffff) << 32;
+        siglblid = (siglblid.mask32) | (id.mask32) << 32;
     }
   }
 
@@ -971,7 +972,7 @@ class Gs {
   }
 
   void _pushVertex(GsVertex incoming, bool drawing) {
-    final type = prim & 7;
+    final type = prim.mask3;
     // The vertices move by reference: the oldest object that drops out of
     // the queue becomes the next incoming vertex.
     final vs = vertices;
@@ -1042,15 +1043,15 @@ class Gs {
 
   // ---- transfers ----
 
-  int get _dbp => (bitbltbuf >> 32) & 0x3fff;
-  int get _dbw => (bitbltbuf >> 48) & 0x3f;
-  int get _dpsm => (bitbltbuf >> 56) & 0x3f;
-  int get _sbp => bitbltbuf & 0x3fff;
-  int get _sbw => (bitbltbuf >> 16) & 0x3f;
-  int get _spsm => (bitbltbuf >> 24) & 0x3f;
+  int get _dbp => (bitbltbuf >> 32).mask14;
+  int get _dbw => (bitbltbuf >> 48).mask6;
+  int get _dpsm => (bitbltbuf >> 56).mask6;
+  int get _sbp => bitbltbuf.mask14;
+  int get _sbw => (bitbltbuf >> 16).mask6;
+  int get _spsm => (bitbltbuf >> 24).mask6;
 
-  int get _rrw => trxreg & 0xfff;
-  int get _rrh => (trxreg >> 32) & 0xfff;
+  int get _rrw => trxreg.mask12;
+  int get _rrh => (trxreg >> 32).mask12;
 
   void _startTransfer(int direction) {
     trxdir = direction;
@@ -1063,8 +1064,8 @@ class Gs {
     final resident = residentSink;
     if (resident != null) {
       if (direction == 0) {
-        resident.beginUpload(_dpsm, _dbp, _dbw, (trxpos >> 32) & 0x7ff,
-            (trxpos >> 48) & 0x7ff, w, h);
+        resident.beginUpload(_dpsm, _dbp, _dbw, (trxpos >> 32).mask11,
+            (trxpos >> 48).mask11, w, h);
         return;
       }
       if (direction == 2) {
@@ -1073,8 +1074,8 @@ class Gs {
         return;
       }
       if (direction == 1) {
-        resident.beginDownload(_spsm, _sbp, _sbw, trxpos & 0x7ff,
-            (trxpos >> 16) & 0x7ff, w, h);
+        resident.beginDownload(_spsm, _sbp, _sbw, trxpos.mask11,
+            (trxpos >> 16).mask11, w, h);
       }
     }
     if (direction == 2) {
@@ -1089,17 +1090,17 @@ class Gs {
   /// the source and the destination overlap.
   void _localToLocal() {
     final mem = this.mem;
-    final sx = trxpos & 0x7ff, sy = (trxpos >> 16) & 0x7ff;
-    final dx = (trxpos >> 32) & 0x7ff, dy = (trxpos >> 48) & 0x7ff;
-    final dir = (trxpos >> 59) & 3;
+    final sx = trxpos.mask11, sy = (trxpos >> 16).mask11;
+    final dx = (trxpos >> 32).mask11, dy = (trxpos >> 48).mask11;
+    final dir = (trxpos >> 59).mask2;
     final w = _rrw, h = _rrh;
     for (var j = 0; j < h; j++) {
-      final y = dir & 1 != 0 ? h - 1 - j : j;
+      final y = dir.bit0 ? h - 1 - j : j;
       for (var i = 0; i < w; i++) {
-        final x = dir & 2 != 0 ? w - 1 - i : i;
+        final x = dir.bit1 ? w - 1 - i : i;
         final v =
-            mem.read(_spsm, _sbp, _sbw, (sx + x) & 0x7ff, (sy + y) & 0x7ff);
-        mem.write(_dpsm, _dbp, _dbw, (dx + x) & 0x7ff, (dy + y) & 0x7ff, v);
+            mem.read(_spsm, _sbp, _sbw, (sx + x).mask11, (sy + y).mask11);
+        mem.write(_dpsm, _dbp, _dbw, (dx + x).mask11, (dy + y).mask11, v);
       }
     }
   }
@@ -1107,22 +1108,22 @@ class Gs {
   /// receives 32 bits of image data for a host to local transfer
   void hostWord(int word) {
     if (trxdir != 0 || _trxLeft <= 0) return;
-    gsCommandRecorder?.call(2, 0, word & 0xffffffff);
+    gsCommandRecorder?.call(2, 0, word.mask32);
     final resident = residentSink;
     if (resident != null) {
-      if (resident.uploadWord(word & 0xffffffff)) _trxLeft = 0;
+      if (resident.uploadWord(word.mask32)) _trxLeft = 0;
       return;
     }
     final mem = this.mem;
     final psm = _dpsm;
     final bits = GsPsm.pixelBits(psm);
-    _acc |= (word & 0xffffffff) << _accBits;
+    _acc |= (word.mask32) << _accBits;
     _accBits += 32;
-    final dx = (trxpos >> 32) & 0x7ff, dy = (trxpos >> 48) & 0x7ff;
+    final dx = (trxpos >> 32).mask11, dy = (trxpos >> 48).mask11;
     final w = _rrw;
     final mask = (1 << bits) - 1;
     while (_accBits >= bits && _trxLeft > 0) {
-      mem.write(psm, _dbp, _dbw, (dx + _trxX) & 0x7ff, (dy + _trxY) & 0x7ff,
+      mem.write(psm, _dbp, _dbw, (dx + _trxX).mask11, (dy + _trxY).mask11,
           _acc & mask);
       _acc >>>= bits;
       _accBits -= bits;
@@ -1202,11 +1203,11 @@ class Gs {
     final mem = this.mem;
     final psm = _spsm;
     final bits = GsPsm.pixelBits(psm);
-    final sx = trxpos & 0x7ff, sy = (trxpos >> 16) & 0x7ff;
+    final sx = trxpos.mask11, sy = (trxpos >> 16).mask11;
     final w = _rrw;
     while (_accBits < 32 && _trxLeft > 0) {
       final v =
-          mem.read(psm, _sbp, _sbw, (sx + _trxX) & 0x7ff, (sy + _trxY) & 0x7ff);
+          mem.read(psm, _sbp, _sbw, (sx + _trxX).mask11, (sy + _trxY).mask11);
       _acc |= v << _accBits;
       _accBits += bits;
       _trxLeft--;
@@ -1215,7 +1216,7 @@ class Gs {
         _trxY++;
       }
     }
-    final word = _acc & 0xffffffff;
+    final word = _acc.mask32;
     _acc >>>= 32;
     _accBits = _accBits > 32 ? _accBits - 32 : 0;
     return word;
@@ -1233,7 +1234,7 @@ class Gs {
     if (shown != null) {
       // the picture that [showPicture] made of a progressive scan, or the
       // fields that completed
-      if (_frozen || (smode2 & 1 != 0 && _fields.hasFields)) return shown;
+      if (_frozen || (smode2.bit0 && _fields.hasFields)) return shown;
     }
     _readImage(_field, _display);
     return _fields.picture!;
@@ -1248,7 +1249,7 @@ class Gs {
     _compute?.takeMemory();
     // the picture is read straight into the plane or the surface that the
     // field output gives for it
-    final interlaced = display.smode2 & 1 != 0;
+    final interlaced = display.smode2.bit0;
     Uint32List? into;
     final scan = _scan(display);
     if (scan != null && GsPsm.isValid(scan.psm)) {
@@ -1266,17 +1267,17 @@ class Gs {
   GsScan? _scan(_Display display) {
     final (:pmode, :smode2, :dispfb1, :display1, :dispfb2, :display2) =
         display;
-    final interlaced = smode2 & 1 != 0;
-    final useCircuit2 = pmode & 2 != 0;
+    final interlaced = smode2.bit0;
+    final useCircuit2 = pmode.bit1;
     if (pmode & 3 == 0) return null;
     final fb = useCircuit2 ? dispfb2 : dispfb1;
     final disp = useCircuit2 ? display2 : display1;
-    final magh = (disp >> 23) & 15, magv = (disp >> 27) & 3;
-    final width = (((disp >> 32) & 0xfff) + 1) ~/ (magh + 1);
+    final magh = (disp >> 23).mask4, magv = (disp >> 27).mask2;
+    final width = (((disp >> 32).mask12) + 1) ~/ (magh + 1);
     // the CRT shows at most the visible lines of an NTSC frame, so a taller
     // display rectangle is cut (the video timing here is NTSC only)
     final visible = interlaced ? _visibleLines * 2 : _visibleLines;
-    final lines = ((disp >> 44) & 0x7ff) + 1;
+    final lines = ((disp >> 44).mask11) + 1;
     final displayLines = lines < visible ? lines : visible;
     final height = interlaced
         ? (displayLines + 1) ~/ 2
@@ -1287,14 +1288,14 @@ class Gs {
     return (
       width: width,
       height: height,
-      psm: (fb >> 15) & 0x1f,
-      bp: (fb & 0x1ff) * 32,
-      bw: (fb >> 9) & 0x3f,
-      x: (fb >> 32) & 0x7ff,
-      y: (fb >> 43) & 0x7ff,
+      psm: (fb >> 15).mask5,
+      bp: (fb.mask9) * 32,
+      bw: (fb >> 9).mask6,
+      x: (fb >> 32).mask11,
+      y: (fb >> 43).mask11,
       magv: magv,
       interlaced: interlaced,
-      consecutive: smode2 & 2 != 0,
+      consecutive: smode2.bit1,
     );
   }
 
@@ -1364,17 +1365,16 @@ class Gs {
         if (is32) {
           for (var px = from; px < to; px++) {
             out[o + px] = 0xff000000 |
-                (words[(base + table[row | (px & xMask)]) & 0xfffff] &
-                    0xffffff);
+                (words[(base + table[row | (px & xMask)]) & 0xfffff].mask24);
           }
         } else if (is16) {
           for (var px = from; px < to; px++) {
             final i = base + table[row | (px & xMask)];
-            final h = words[(i >> 1) & 0xfffff] >>> ((i & 1) << 4);
+            final h = words[(i >> 1) & 0xfffff] >>> ((i.mask1) << 4);
             out[o + px] = 0xff000000 |
-                (((h >> 10) & 31) << 19) |
-                (((h >> 5) & 31) << 11) |
-                ((h & 31) << 3);
+                (((h >> 10).mask5) << 19) |
+                (((h >> 5).mask5) << 11) |
+                ((h.mask5) << 3);
           }
         } else {
           for (var px = from; px < to; px++) {
@@ -1395,24 +1395,24 @@ class Gs {
 
   static int _displayColor(int psm, int raw) {
     if (psm == GsPsm.ct16 || psm == GsPsm.ct16s) {
-      final r = (raw & 31) << 3, g = ((raw >> 5) & 31) << 3;
-      final b = ((raw >> 10) & 31) << 3;
+      final r = (raw.mask5) << 3, g = ((raw >> 5).mask5) << 3;
+      final b = ((raw >> 10).mask5) << 3;
       return 0xff000000 | (b << 16) | (g << 8) | r;
     }
-    return 0xff000000 | (raw & 0xffffff);
+    return 0xff000000 | (raw.mask24);
   }
 }
 
 extension on GsVertex {
   /// fills the vertex from the current attribute state and a position write
   GsVertex copyFromState(Gs gs, int data, bool withFog) {
-    x = data & 0xffff;
-    y = (data >> 16) & 0xffff;
+    x = data.mask16;
+    y = (data >> 16).mask16;
     if (withFog) {
-      z = (data >> 32) & 0xffffff;
-      f = (data >> 56) & 0xff;
+      z = (data >> 32).mask24;
+      f = (data >> 56).mask8;
     } else {
-      z = (data >> 32) & 0xffffffff;
+      z = (data >> 32).mask32;
       f = gs._fog;
     }
     r = gs._r;

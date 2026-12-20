@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
+
 /// The layout of a screen-space vertex that the front end hands to a
 /// [GxRasterSink]: x and y in EFB pixels (rounded to the subpixel grid),
 /// z in 24-bit depth units, 1/w, color 0 and color 1 as RGBA in 0..255,
@@ -143,7 +145,7 @@ class GxDrawState {
         indirect = indirect ?? _noIndirect;
 
   /// The operation of the Z texture: 0 off, 1 add, 2 replace.
-  int get zOp => zEnv1 >> 2 & 3;
+  int get zOp => (zEnv1 >> 2).mask2;
 
   /// Whether a stage of the active ones samples a texture.
   bool get usesTexture {

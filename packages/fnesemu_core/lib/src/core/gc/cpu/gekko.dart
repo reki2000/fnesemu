@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 import '../bus.dart';
 import 'gekko_float.dart';
@@ -153,7 +154,7 @@ class Gekko {
     for (var crm = 0; crm < 256; crm++) {
       var mask = 0;
       for (var i = 0; i < 8; i++) {
-        if (crm >> (7 - i) & 1 != 0) mask |= 0xf << (28 - 4 * i);
+        if ((crm >> (7 - i)).bit0) mask |= 0xf << (28 - 4 * i);
       }
       _crMasks[crm] = mask;
     }
@@ -212,7 +213,7 @@ class Gekko {
 
   void setMsr(int value) {
     final changed = (value ^ msr) & 0x4030;
-    msr = value & 0xffffffff;
+    msr = value.mask32;
     if (changed != 0) mmu.update(msr);
   }
 
@@ -223,7 +224,7 @@ class Gekko {
       _timeBaseOffset = value - clocks ~/ timeBaseDivider;
 
   int get decrementer =>
-      ((_decrementerEnd - clocks) ~/ timeBaseDivider) & 0xffffffff;
+      ((_decrementerEnd - clocks) ~/ timeBaseDivider).mask32;
   set decrementer(int value) => _decrementerEnd =
       clocks + value.toSigned(32) * timeBaseDivider;
 
@@ -234,8 +235,8 @@ class Gekko {
 
   @pragma('vm:prefer-inline')
   int _dataAddress(int ea, bool store) {
-    final pa = mmu.data(ea & 0xffffffff);
-    if (pa < 0) throw GekkoFault(false, ea & 0xffffffff, store);
+    final pa = mmu.data(ea.mask32);
+    if (pa < 0) throw GekkoFault(false, ea.mask32, store);
     return pa;
   }
 
@@ -274,7 +275,7 @@ class Gekko {
   /// value read back unchanged, so it fires again only when DEC wraps
   /// around to zero, or after software writes DEC.
   void step() {
-    if (msr & 0x8000 != 0) {
+    if (msr.bit15) {
       if (externalInterrupt) {
         clocks += clocksPerInstruction;
         exception(externalVector, pc);
@@ -307,7 +308,7 @@ class Gekko {
   }
 
   void _unimplemented(int op) {
-    stopReason = 'unimplemented op 0x${op.toRadixString(16).padLeft(8, '0')}';
+    stopReason = 'unimplemented op 0x${op.hex.padLeft(8, '0')}';
   }
 
   /// A program exception for a defined instruction that the Gekko lacks
@@ -317,7 +318,7 @@ class Gekko {
   /// Raises a privileged instruction exception in user mode.
   @pragma('vm:prefer-inline')
   bool _privileged() {
-    if (msr & 0x4000 == 0) return false;
+    if (!msr.bit14) return false;
     exception(programVector, pc, srr1Bits: 0x40000);
     return true;
   }
@@ -332,7 +333,7 @@ class Gekko {
   static int _s32(int v) => (v ^ 0x80000000) - 0x80000000;
 
   @pragma('vm:prefer-inline')
-  static int _simm(int op) => (op & 0xffff ^ 0x8000) - 0x8000;
+  static int _simm(int op) => (op.mask16 ^ 0x8000) - 0x8000;
 
   @pragma('vm:prefer-inline')
   static int _rotl(int v, int n) => (v << n | v >> (32 - n)) & _m;
@@ -340,21 +341,21 @@ class Gekko {
   /// The effective address of the d(rA) forms.
   @pragma('vm:prefer-inline')
   int _displaced(int op) {
-    final ra = op >> 16 & 31;
+    final ra = (op >> 16).mask5;
     return (ra == 0 ? 0 : r[ra]) + _simm(op) & _m;
   }
 
   /// The effective address of the rA|0 + rB forms.
   @pragma('vm:prefer-inline')
   int _indexed(int op) {
-    final ra = op >> 16 & 31;
-    return (ra == 0 ? 0 : r[ra]) + r[op >> 11 & 31] & _m;
+    final ra = (op >> 16).mask5;
+    return (ra == 0 ? 0 : r[ra]) + r[(op >> 11).mask5] & _m;
   }
 
   /// Sets CR0 from the 32-bit result [v] and XER[SO].
   @pragma('vm:prefer-inline')
   void _cr0(int v) {
-    final f = v == 0 ? 2 : (v & 0x80000000 != 0 ? 8 : 4);
+    final f = v == 0 ? 2 : (v.bit31 ? 8 : 4);
     cr = cr & 0x0fffffff | (f | xer >> 31) << 28;
   }
 
@@ -379,59 +380,59 @@ class Gekko {
   /// and Rc forms.
   @pragma('vm:prefer-inline')
   void _sum(int op, int a, int b, int s) {
-    if (op & 0x400 != 0) _overflow((a ^ s) & (b ^ s) & 0x80000000 != 0);
+    if (op.bit10) _overflow(((a ^ s) & (b ^ s)).bit31);
     final v = s & _m;
-    r[op >> 21 & 31] = v;
-    if (op & 1 != 0) _cr0(v);
+    r[(op >> 21).mask5] = v;
+    if (op.bit0) _cr0(v);
   }
 
   @pragma('vm:prefer-inline')
   void _sumCarry(int op, int a, int b, int s) {
-    _carry(s >> 32 & 1);
+    _carry((s >> 32).mask1);
     _sum(op, a, b, s);
   }
 
   /// Writes a logical result to rA with the Rc form.
   @pragma('vm:prefer-inline')
   void _logical(int op, int v) {
-    r[op >> 16 & 31] = v;
-    if (op & 1 != 0) _cr0(v & _m);
+    r[(op >> 16).mask5] = v;
+    if (op.bit0) _cr0(v & _m);
   }
 
   @pragma('vm:prefer-inline')
-  int _crBit(int n) => cr >> (31 - n) & 1;
+  int _crBit(int n) => (cr >> (31 - n)).mask1;
 
   @pragma('vm:prefer-inline')
   void _setCrBit(int op, int bit) {
-    final shift = 31 - (op >> 21 & 31);
-    cr = cr & ~(1 << shift) | (bit & 1) << shift;
+    final shift = 31 - ((op >> 21).mask5);
+    cr = cr & ~(1 << shift) | (bit.mask1) << shift;
   }
 
   /// Evaluates BO and BI of a conditional branch, decrementing CTR when BO
   /// asks for it.
   @pragma('vm:prefer-inline')
   bool _condition(int op) {
-    final bo = op >> 21 & 31;
-    if (bo & 4 == 0) {
+    final bo = (op >> 21).mask5;
+    if (!bo.bit2) {
       ctr = ctr - 1 & _m;
-      if ((ctr != 0) == (bo & 2 != 0)) return false;
+      if ((ctr != 0) == (bo.bit1)) return false;
     }
-    return bo & 16 != 0 || _crBit(op >> 16 & 31) == bo >> 3 & 1;
+    return bo.bit4 || _crBit((op >> 16).mask5) == (bo >> 3).mask1;
   }
 
   /// The trap condition of tw and twi.
   bool _trap(int to, int a, int b) {
     final sa = _s32(a), sb = _s32(b);
-    return to & 16 != 0 && sa < sb ||
-        to & 8 != 0 && sa > sb ||
-        to & 4 != 0 && a == b ||
-        to & 2 != 0 && a < b ||
-        to & 1 != 0 && a > b;
+    return to.bit4 && sa < sb ||
+        to.bit3 && sa > sb ||
+        to.bit2 && a == b ||
+        to.bit1 && a < b ||
+        to.bit0 && a > b;
   }
 
   void _execute(int op) {
     final r = this.r;
-    final rd = op >> 21 & 31, ra = op >> 16 & 31;
+    final rd = (op >> 21).mask5, ra = (op >> 16).mask5;
     switch (op >>> 26) {
       case 2: // tdi
       case 30: // 64-bit rotates
@@ -459,61 +460,61 @@ class Gekko {
       case 8: // subfic
         final s = (~r[ra] & _m) + (_simm(op) & _m) + 1;
         r[rd] = s;
-        _carry(s >> 32 & 1);
+        _carry((s >> 32).mask1);
       case 10: // cmpli
-        _compare(op >> 23 & 7, r[ra], op & 0xffff);
+        _compare((op >> 23).mask3, r[ra], op.mask16);
       case 11: // cmpi
-        _compare(op >> 23 & 7, _s32(r[ra]), _simm(op));
+        _compare((op >> 23).mask3, _s32(r[ra]), _simm(op));
       case 12: // addic
       case 13: // addic.
         final s = r[ra] + (_simm(op) & _m);
         r[rd] = s;
-        _carry(s >> 32 & 1);
-        if (op & 0x4000000 != 0) _cr0(s & _m);
+        _carry((s >> 32).mask1);
+        if (op.bit26) _cr0(s & _m);
       case 14: // addi
         r[rd] = (ra == 0 ? 0 : r[ra]) + _simm(op);
       case 15: // addis
         r[rd] = (ra == 0 ? 0 : r[ra]) + (op << 16);
       case 16: // bc
-        if (op & 1 != 0) lr = pc + 4 & _m;
+        if (op.bit0) lr = pc + 4 & _m;
         if (_condition(op)) {
           final d = (op & 0xfffc ^ 0x8000) - 0x8000;
-          pc = (op & 2 != 0 ? d : pc + d) & _m;
+          pc = (op.bit1 ? d : pc + d) & _m;
           return;
         }
       case 17: // sc
         exception(systemCallVector, pc + 4 & _m);
         return;
       case 18: // b
-        if (op & 1 != 0) lr = pc + 4 & _m;
+        if (op.bit0) lr = pc + 4 & _m;
         final d = (op & 0x3fffffc ^ 0x2000000) - 0x2000000;
-        pc = (op & 2 != 0 ? d : pc + d) & _m;
+        pc = (op.bit1 ? d : pc + d) & _m;
         return;
       case 19:
         _execute19(op);
         return;
       case 20: // rlwimi
-        final m = _masks[op >> 1 & 0x3ff];
-        _logical(op, _rotl(r[rd], op >> 11 & 31) & m | r[ra] & ~m);
+        final m = _masks[(op >> 1).mask10];
+        _logical(op, _rotl(r[rd], (op >> 11).mask5) & m | r[ra] & ~m);
       case 21: // rlwinm
-        _logical(op, _rotl(r[rd], op >> 11 & 31) & _masks[op >> 1 & 0x3ff]);
+        _logical(op, _rotl(r[rd], (op >> 11).mask5) & _masks[(op >> 1).mask10]);
       case 23: // rlwnm
         _logical(op,
-            _rotl(r[rd], r[op >> 11 & 31] & 31) & _masks[op >> 1 & 0x3ff]);
+            _rotl(r[rd], r[op >> 11 & 31].mask5) & _masks[(op >> 1).mask10]);
       case 24: // ori
-        r[ra] = r[rd] | op & 0xffff;
+        r[ra] = r[rd] | op.mask16;
       case 25: // oris
-        r[ra] = r[rd] | (op & 0xffff) << 16;
+        r[ra] = r[rd] | (op.mask16) << 16;
       case 26: // xori
-        r[ra] = r[rd] ^ op & 0xffff;
+        r[ra] = r[rd] ^ op.mask16;
       case 27: // xoris
-        r[ra] = r[rd] ^ (op & 0xffff) << 16;
+        r[ra] = r[rd] ^ (op.mask16) << 16;
       case 28: // andi.
-        final v = r[rd] & op & 0xffff;
+        final v = (r[rd] & op).mask16;
         r[ra] = v;
         _cr0(v);
       case 29: // andis.
-        final v = r[rd] & (op & 0xffff) << 16;
+        final v = r[rd] & (op.mask16) << 16;
         r[ra] = v;
         _cr0(v);
       case 31:
@@ -538,10 +539,10 @@ class Gekko {
         store32(ea, r[rd]);
         r[ra] = ea;
       case 38: // stb
-        store8(_displaced(op), r[rd] & 0xff);
+        store8(_displaced(op), r[rd].mask8);
       case 39: // stbu
         final ea = _displaced(op);
-        store8(ea, r[rd] & 0xff);
+        store8(ea, r[rd].mask8);
         r[ra] = ea;
       case 40: // lhz
         r[rd] = load16(_displaced(op));
@@ -556,10 +557,10 @@ class Gekko {
         r[rd] = (load16(ea) ^ 0x8000) - 0x8000;
         r[ra] = ea;
       case 44: // sth
-        store16(_displaced(op), r[rd] & 0xffff);
+        store16(_displaced(op), r[rd].mask16);
       case 45: // sthu
         final ea = _displaced(op);
-        store16(ea, r[rd] & 0xffff);
+        store16(ea, r[rd].mask16);
         r[ra] = ea;
       case 46: // lmw
         var ea = _displaced(op);
@@ -600,40 +601,40 @@ class Gekko {
 
   /// Primary opcode 19: branches to LR and CTR, CR logic, rfi and isync.
   void _execute19(int op) {
-    switch (op >> 1 & 0x3ff) {
+    switch ((op >> 1).mask10) {
       case 0: // mcrf
         final d = 28 - (op >> 21 & 0x1c), s = 28 - (op >> 16 & 0x1c);
-        cr = cr & ~(15 << d) | (cr >> s & 15) << d;
+        cr = cr & ~(15 << d) | ((cr >> s).mask4) << d;
       case 16: // bclr
         final target = lr & 0xfffffffc;
-        if (op & 1 != 0) lr = pc + 4 & _m;
+        if (op.bit0) lr = pc + 4 & _m;
         if (_condition(op)) {
           pc = target;
           return;
         }
       case 528: // bcctr (BO never decrements CTR here)
-        if (op & 1 != 0) lr = pc + 4 & _m;
-        final bo = op >> 21 & 31;
-        if (bo & 16 != 0 || _crBit(op >> 16 & 31) == bo >> 3 & 1) {
+        if (op.bit0) lr = pc + 4 & _m;
+        final bo = (op >> 21).mask5;
+        if (bo.bit4 || _crBit((op >> 16).mask5) == (bo >> 3).mask1) {
           pc = ctr & 0xfffffffc;
           return;
         }
       case 33: // crnor
-        _setCrBit(op, ~(_crBit(op >> 16 & 31) | _crBit(op >> 11 & 31)));
+        _setCrBit(op, ~(_crBit((op >> 16).mask5) | _crBit((op >> 11).mask5)));
       case 129: // crandc
-        _setCrBit(op, _crBit(op >> 16 & 31) & ~_crBit(op >> 11 & 31));
+        _setCrBit(op, _crBit((op >> 16).mask5) & ~_crBit((op >> 11).mask5));
       case 193: // crxor
-        _setCrBit(op, _crBit(op >> 16 & 31) ^ _crBit(op >> 11 & 31));
+        _setCrBit(op, _crBit((op >> 16).mask5) ^ _crBit((op >> 11).mask5));
       case 225: // crnand
-        _setCrBit(op, ~(_crBit(op >> 16 & 31) & _crBit(op >> 11 & 31)));
+        _setCrBit(op, ~(_crBit((op >> 16).mask5) & _crBit((op >> 11).mask5)));
       case 257: // crand
-        _setCrBit(op, _crBit(op >> 16 & 31) & _crBit(op >> 11 & 31));
+        _setCrBit(op, _crBit((op >> 16).mask5) & _crBit((op >> 11).mask5));
       case 289: // creqv
-        _setCrBit(op, ~(_crBit(op >> 16 & 31) ^ _crBit(op >> 11 & 31)));
+        _setCrBit(op, ~(_crBit((op >> 16).mask5) ^ _crBit((op >> 11).mask5)));
       case 417: // crorc
-        _setCrBit(op, _crBit(op >> 16 & 31) | ~_crBit(op >> 11 & 31));
+        _setCrBit(op, _crBit((op >> 16).mask5) | ~_crBit((op >> 11).mask5));
       case 449: // cror
-        _setCrBit(op, _crBit(op >> 16 & 31) | _crBit(op >> 11 & 31));
+        _setCrBit(op, _crBit((op >> 16).mask5) | _crBit((op >> 11).mask5));
       case 50: // rfi
         if (_privileged()) return;
         // the MSR bits that the exception entry saved in SRR1
@@ -655,12 +656,12 @@ class Gekko {
   /// registers.
   void _execute31(int op) {
     final r = this.r;
-    final rd = op >> 21 & 31, ra = op >> 16 & 31, rb = op >> 11 & 31;
-    switch (op >> 1 & 0x3ff) {
+    final rd = (op >> 21).mask5, ra = (op >> 16).mask5, rb = (op >> 11).mask5;
+    switch ((op >> 1).mask10) {
       case 0: // cmp
-        _compare(op >> 23 & 7, _s32(r[ra]), _s32(r[rb]));
+        _compare((op >> 23).mask3, _s32(r[ra]), _s32(r[rb]));
       case 32: // cmpl
-        _compare(op >> 23 & 7, r[ra], r[rb]);
+        _compare((op >> 23).mask3, r[ra], r[rb]);
       case 4: // tw
         if (_trap(rd, r[ra], r[rb])) {
           exception(programVector, pc, srr1Bits: 0x20000);
@@ -679,15 +680,15 @@ class Gekko {
       case 138: // adde
       case 650:
         final a = r[ra], b = r[rb];
-        _sumCarry(op, a, b, a + b + (xer >> 29 & 1));
+        _sumCarry(op, a, b, a + b + ((xer >> 29).mask1));
       case 202: // addze
       case 714:
         final a = r[ra];
-        _sumCarry(op, a, 0, a + (xer >> 29 & 1));
+        _sumCarry(op, a, 0, a + ((xer >> 29).mask1));
       case 234: // addme
       case 746:
         final a = r[ra];
-        _sumCarry(op, a, _m, a + _m + (xer >> 29 & 1));
+        _sumCarry(op, a, _m, a + _m + ((xer >> 29).mask1));
       case 40: // subf
       case 552:
         final a = ~r[ra] & _m, b = r[rb];
@@ -699,15 +700,15 @@ class Gekko {
       case 136: // subfe
       case 648:
         final a = ~r[ra] & _m, b = r[rb];
-        _sumCarry(op, a, b, a + b + (xer >> 29 & 1));
+        _sumCarry(op, a, b, a + b + ((xer >> 29).mask1));
       case 200: // subfze
       case 712:
         final a = ~r[ra] & _m;
-        _sumCarry(op, a, 0, a + (xer >> 29 & 1));
+        _sumCarry(op, a, 0, a + ((xer >> 29).mask1));
       case 232: // subfme
       case 744:
         final a = ~r[ra] & _m;
-        _sumCarry(op, a, _m, a + _m + (xer >> 29 & 1));
+        _sumCarry(op, a, _m, a + _m + ((xer >> 29).mask1));
       case 104: // neg
       case 616:
         final a = ~r[ra] & _m;
@@ -715,18 +716,18 @@ class Gekko {
       case 11: // mulhwu
         final v = (r[ra] * r[rb]) >>> 32;
         r[rd] = v;
-        if (op & 1 != 0) _cr0(v);
+        if (op.bit0) _cr0(v);
       case 75: // mulhw
         final v = _s32(r[ra]) * _s32(r[rb]) >> 32 & _m;
         r[rd] = v;
-        if (op & 1 != 0) _cr0(v);
+        if (op.bit0) _cr0(v);
       case 235: // mullw
       case 747:
         final p = _s32(r[ra]) * _s32(r[rb]);
-        if (op & 0x400 != 0) _overflow(p != _s32(p & _m));
+        if (op.bit10) _overflow(p != _s32(p & _m));
         final v = p & _m;
         r[rd] = v;
-        if (op & 1 != 0) _cr0(v);
+        if (op.bit0) _cr0(v);
       case 491: // divw
       case 1003:
         // The quotient of a division by zero or of -2^31 / -1 is
@@ -734,17 +735,17 @@ class Gekko {
         final a = _s32(r[ra]), b = _s32(r[rb]);
         final bad = b == 0 || a == -0x80000000 && b == -1;
         final v = bad ? (a < 0 ? _m : 0) : a ~/ b & _m;
-        if (op & 0x400 != 0) _overflow(bad);
+        if (op.bit10) _overflow(bad);
         r[rd] = v;
-        if (op & 1 != 0) _cr0(v);
+        if (op.bit0) _cr0(v);
       case 459: // divwu
       case 971:
         // a division by zero gives zero (undefined in the manuals)
         final b = r[rb];
         final v = b == 0 ? 0 : r[ra] ~/ b;
-        if (op & 0x400 != 0) _overflow(b == 0);
+        if (op.bit10) _overflow(b == 0);
         r[rd] = v;
-        if (op & 1 != 0) _cr0(v);
+        if (op.bit0) _cr0(v);
 
       // logical, shifts and extensions: rS is in the rD field
       case 28: // and
@@ -764,13 +765,13 @@ class Gekko {
       case 476: // nand
         _logical(op, ~(r[rd] & r[rb]) & _m);
       case 24: // slw
-        final n = r[rb] & 63;
+        final n = r[rb].mask6;
         _logical(op, n > 31 ? 0 : r[rd] << n & _m);
       case 536: // srw
-        final n = r[rb] & 63;
+        final n = r[rb].mask6;
         _logical(op, n > 31 ? 0 : r[rd] >> n);
       case 792: // sraw
-        final s = _s32(r[rd]), n = r[rb] & 63;
+        final s = _s32(r[rd]), n = r[rb].mask6;
         if (n > 31) {
           _carry(s < 0 ? 1 : 0);
           _logical(op, s < 0 ? _m : 0);
@@ -785,15 +786,15 @@ class Gekko {
       case 26: // cntlzw
         _logical(op, 32 - r[rd].bitLength);
       case 922: // extsh
-        _logical(op, (r[rd] & 0xffff ^ 0x8000) - 0x8000 & _m);
+        _logical(op, (r[rd].mask16 ^ 0x8000) - 0x8000 & _m);
       case 954: // extsb
-        _logical(op, (r[rd] & 0xff ^ 0x80) - 0x80 & _m);
+        _logical(op, (r[rd].mask8 ^ 0x80) - 0x80 & _m);
 
       // condition register
       case 19: // mfcr
         r[rd] = cr;
       case 144: // mtcrf
-        final mask = _crMasks[op >> 12 & 0xff];
+        final mask = _crMasks[(op >> 12).mask8];
         cr = cr & ~mask | r[rd] & mask;
       case 512: // mcrxr
         final shift = 28 - (op >> 21 & 0x1c);
@@ -832,35 +833,35 @@ class Gekko {
         store32(ea, r[rd]);
         r[ra] = ea;
       case 215: // stbx
-        store8(_indexed(op), r[rd] & 0xff);
+        store8(_indexed(op), r[rd].mask8);
       case 247: // stbux
         final ea = r[ra] + r[rb] & _m;
-        store8(ea, r[rd] & 0xff);
+        store8(ea, r[rd].mask8);
         r[ra] = ea;
       case 407: // sthx
-        store16(_indexed(op), r[rd] & 0xffff);
+        store16(_indexed(op), r[rd].mask16);
       case 439: // sthux
         final ea = r[ra] + r[rb] & _m;
-        store16(ea, r[rd] & 0xffff);
+        store16(ea, r[rd].mask16);
         r[ra] = ea;
       case 534: // lwbrx
         r[rd] = _swap32(load32(_indexed(op)));
       case 790: // lhbrx
         final v = load16(_indexed(op));
-        r[rd] = (v & 0xff) << 8 | v >> 8;
+        r[rd] = (v.mask8) << 8 | v >> 8;
       case 662: // stwbrx
         store32(_indexed(op), _swap32(r[rd]));
       case 918: // sthbrx
         final v = r[rd];
-        store16(_indexed(op), (v & 0xff) << 8 | v >> 8 & 0xff);
+        store16(_indexed(op), (v.mask8) << 8 | (v >> 8).mask8);
       case 597: // lswi
         _loadString(rd, ra == 0 ? 0 : r[ra], rb == 0 ? 32 : rb);
       case 533: // lswx
-        _loadString(rd, _indexed(op), xer & 0x7f);
+        _loadString(rd, _indexed(op), xer.mask7);
       case 725: // stswi
         _storeString(rd, ra == 0 ? 0 : r[ra], rb == 0 ? 32 : rb);
       case 661: // stswx
-        _storeString(rd, _indexed(op), xer & 0x7f);
+        _storeString(rd, _indexed(op), xer.mask7);
       case 20: // lwarx
         final ea = _indexed(op);
         r[rd] = load32(ea);
@@ -916,21 +917,21 @@ class Gekko {
       case 339: // mfspr
       case 371: // mftb
         final n = ra | rb << 5;
-        if (n & 0x10 != 0 && n != 268 && n != 269 && _privileged()) return;
+        if (n.bit4 && n != 268 && n != 269 && _privileged()) return;
         r[rd] = _readSpr(n);
       case 467: // mtspr
         final n = ra | rb << 5;
-        if (n & 0x10 != 0 && _privileged()) return;
+        if (n.bit4 && _privileged()) return;
         _writeSpr(n, r[rd]);
       case 595: // mfsr
         if (_privileged()) return;
-        r[rd] = sr[ra & 15];
+        r[rd] = sr[ra.mask4];
       case 659: // mfsrin
         if (_privileged()) return;
         r[rd] = sr[r[rb] >> 28];
       case 210: // mtsr
         if (_privileged()) return;
-        sr[ra & 15] = r[rd];
+        sr[ra.mask4] = r[rd];
       case 242: // mtsrin
         if (_privileged()) return;
         sr[r[rb] >> 28] = r[rd];
@@ -971,16 +972,16 @@ class Gekko {
 
   @pragma('vm:prefer-inline')
   static int _swap32(int v) =>
-      (v & 0xff) << 24 | (v & 0xff00) << 8 | v >> 8 & 0xff00 | v >> 24 & 0xff;
+      (v.mask8) << 24 | (v & 0xff00) << 8 | v >> 8 & 0xff00 | (v >> 24).mask8;
 
   /// lswi and lswx: [n] bytes into the registers from [rd] up, wrapping
   /// from r31 to r0; the low bytes of the last register are cleared.
   void _loadString(int rd, int ea, int n) {
     var reg = rd - 1;
     for (var i = 0; i < n; i++) {
-      final shift = 24 - (i & 3) * 8;
+      final shift = 24 - (i.mask2) * 8;
       if (shift == 24) {
-        reg = reg + 1 & 31;
+        reg = (reg + 1).mask5;
         r[reg] = 0;
       }
       r[reg] |= load8(ea + i) << shift;
@@ -991,9 +992,9 @@ class Gekko {
   void _storeString(int rs, int ea, int n) {
     var reg = rs - 1;
     for (var i = 0; i < n; i++) {
-      final shift = 24 - (i & 3) * 8;
-      if (shift == 24) reg = reg + 1 & 31;
-      store8(ea + i, r[reg] >> shift & 0xff);
+      final shift = 24 - (i.mask2) * 8;
+      if (shift == 24) reg = (reg + 1).mask5;
+      store8(ea + i, (r[reg] >> shift).mask8);
     }
   }
 
@@ -1082,21 +1083,21 @@ class Gekko {
   /// [GcBus.lockedCacheBase].
   void _lockedCacheDma() {
     final l = spr[dmalSpr];
-    if (l & 1 != 0) {
+    if (l.bit0) {
       // flush: cancel the queued transfers
       spr[dmalSpr] = l & 0xfffffffc;
       return;
     }
-    if (l & 2 == 0) return;
+    if (!l.bit1) return;
     final u = spr[dmauSpr];
-    var lines = (u & 0x1f) << 2 | l >> 2 & 3;
+    var lines = (u.mask5) << 2 | (l >> 2).mask2;
     if (lines == 0) lines = 128;
     final memory = u & 0xffffffe0;
     final cache = (l & 0xffffffe0) - GcBus.lockedCacheBase;
     const mask = GcBus.lockedCacheSize - 1;
     final locked = bus.lockedCache;
     final bytes = lines * 32;
-    if (l & 0x10 != 0) {
+    if (l.bit4) {
       for (var i = 0; i < bytes; i++) {
         locked[cache + i & mask] = bus.read8(memory + i);
       }
@@ -1123,9 +1124,9 @@ class Gekko {
   /// and SRR1 as the programming environments manual describes.
   void exception(int vector, int returnAddress, {int srr1Bits = 0}) {
     onException?.call(vector, returnAddress);
-    state[srr0Word] = returnAddress & 0xffffffff;
+    state[srr0Word] = returnAddress.mask32;
     state[srr1Word] = msr & 0x87c0ffff | srr1Bits;
-    final ip = msr & 0x40 != 0; // vectors at 0xfff00000
+    final ip = msr.bit6; // vectors at 0xfff00000
     // ILE, IP and ME are kept; everything else of the low half clears.
     setMsr(msr & 0x11040);
     pc = (ip ? 0xfff00000 : 0) | vector;

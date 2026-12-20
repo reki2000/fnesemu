@@ -3,9 +3,11 @@ import 'dart:typed_data';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../../components/r3000/jit/r3000_translator.dart';
+import '../../../util/int.dart';
 import '../../../util/jit_adapter.dart';
 import '../iop/iop.dart';
 import '../iop/iop_memory.dart';
+import '../../../util/bytedata.dart';
 
 /// [R3000Translator] blocks share runtime RAM and context-backed registers
 /// with the interpreter. RAM is mapped at its physical address. Unsupported
@@ -120,11 +122,11 @@ final class IopJit extends JitAdapter {
   int? _codeWord(int pc) {
     final phys = pc & 0x1fffffff;
     if (phys < 0x800000) {
-      return _ram.getUint32(phys & (IopMemory.ramSize - 1), Endian.little);
+      return _ram.getUint32LE(phys & (IopMemory.ramSize - 1));
     }
     if (phys >= IopMemory.biosBase &&
         phys < IopMemory.biosBase + memory.bios.length) {
-      return _bios.getUint32(phys - IopMemory.biosBase, Endian.little);
+      return _bios.getUint32LE(phys - IopMemory.biosBase);
     }
     return null;
   }
@@ -163,7 +165,7 @@ final class IopJit extends JitAdapter {
     cpu.clocks += spent;
     if (spent > 0) {
       cpu.pc = rt.exitPc;
-      cpu.nextPc = (rt.exitPc + 4) & 0xffffffff;
+      cpu.nextPc = (rt.exitPc + 4).mask32;
     }
     cpu.setPendingLoad(rt.exitTag, ctx[ctxPendingValue]);
     cpu.hi = ctx[ctxHi];

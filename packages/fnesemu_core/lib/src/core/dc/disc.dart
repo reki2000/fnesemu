@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../cdrom.dart';
+import '../../util/int.dart';
 
 // signature bytes, as character codes
 const dcDiscSignature = '\x53\x45\x47\x41\x20\x53\x45\x47\x41\x4b\x41\x54\x41'
@@ -70,7 +71,7 @@ class _DiscIdentity {
       if (raw[i] != cdSync[i]) return null;
     }
     if (raw[15] == 1) return Uint8List.sublistView(raw, 16, 2064);
-    if (raw[15] != 2 || raw[18] & 0x20 != 0) return null;
+    if (raw[15] != 2 || raw[18].bit5) return null;
     for (var i = 16; i < 20; i++) {
       if (raw[i] != raw[i + 4]) return null;
     }

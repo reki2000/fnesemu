@@ -7,6 +7,7 @@ library;
 import 'dart:math' as math;
 
 import '../../components/mips/disasm.dart';
+import '../../util/int.dart';
 
 class AllegrexDisasm {
   static const regs = MipsDisasm.gpr;
@@ -105,29 +106,29 @@ class AllegrexDisasm {
   static String _hex(int value) => MipsDisasm.hex(value);
 
   static String _imm(int value) => value < 0
-      ? '-0x${(-value).toRadixString(16)}'
-      : '0x${value.toRadixString(16)}';
+      ? '-0x${(-value).hex}'
+      : '0x${value.hex}';
 
   static String _unknown(int word) => '.word ${_hex(word)}';
 
   /// A single element: S, the matrix, the column and the row.
-  static String single(int o) => 'S${(o >> 2) & 7}${o & 3}${(o >> 5) & 3}';
+  static String single(int o) => 'S${(o >> 2).mask3}${o.mask2}${(o >> 5).mask2}';
 
   /// A vector of [n] lanes: a column (C, the matrix, the column and the
   /// first row) or a row (R, the matrix, the row and the first column).
   static String vector(int o, int n) {
     if (n == 1) return single(o);
-    final half = (o >> 6) & 1;
+    final half = (o >> 6).mask1;
     final start = n == 2 ? half * 2 : (n == 3 ? half : 0);
-    return '${o & 0x20 == 0 ? 'C' : 'R'}${(o >> 2) & 7}${o & 3}$start';
+    return '${!o.bit5 ? 'C' : 'R'}${(o >> 2).mask3}${o.mask2}$start';
   }
 
   /// A matrix of [n] by [n]: M, or E for the transposed form, then the
   /// matrix and the offsets of its first row and column.
   static String matrix(int o, int n) {
-    final half = (o >> 6) & 1;
+    final half = (o >> 6).mask1;
     final start = n == 2 ? half * 2 : (n == 3 ? half : 0);
-    return '${o & 0x20 == 0 ? 'M' : 'E'}${(o >> 2) & 7}${o & 3}$start';
+    return '${!o.bit5 ? 'M' : 'E'}${(o >> 2).mask3}${o.mask2}$start';
   }
 
   static String _control(int index) => switch (index) {
@@ -147,7 +148,7 @@ class AllegrexDisasm {
     final own = switch (m.op) {
       0 => switch (m.fn) {
           2 when m.rs == 1 => 'rotr $d, $t, $sa',
-          6 when sa & 1 != 0 => 'rotrv $d, $t, $s',
+          6 when sa.bit0 => 'rotrv $d, $t, $s',
           10 || 11 => '${m.fn == 10 ? 'movz' : 'movn'} $d, $s, $t',
           22 || 23 => '${m.fn == 22 ? 'clz' : 'clo'} $d, $s',
           28 || 29 || 46 || 47 =>
@@ -157,7 +158,7 @@ class AllegrexDisasm {
         },
       1 when m.rt == 0x1f => 'synci ${m.address}',
       0x10 => switch (m.rs) {
-          0x0b => '${word & 0x20 != 0 ? 'ei' : 'di'} $t',
+          0x0b => '${word.bit5 ? 'ei' : 'di'} $t',
           0x10 when m.fn == 0x18 => 'eret',
           _ => m.cop0(_cop0),
         },
@@ -192,7 +193,7 @@ class AllegrexDisasm {
           0xffff0000 => 'vnop',
           0xffff0320 => 'vsync',
           0xffff040d => 'vflush',
-          _ when m.word >>> 16 == 0xffff => 'vsync 0x${m.imm.toRadixString(16)}',
+          _ when m.word >>> 16 == 0xffff => 'vsync 0x${m.imm.hex}',
           _ => null,
         },
       _ => null,
@@ -201,31 +202,31 @@ class AllegrexDisasm {
   }
 
   static String _cop2(int word, int pc) {
-    final rs = (word >> 21) & 31, t = regs[(word >> 16) & 31];
-    final reg = ((word >> 11) & 0x1f) | (((word >> 6) & 3) << 5);
+    final rs = (word >> 21).mask5, t = regs[(word >> 16).mask5];
+    final reg = ((word >> 11).mask5) | (((word >> 6).mask2) << 5);
     return switch (rs) {
       0 => 'mfv $t, ${single(reg)}',
       4 => 'mtv $t, ${single(reg)}',
-      2 => 'cfc2 $t, \$${(word >> 11) & 31}',
-      6 => 'ctc2 $t, \$${(word >> 11) & 31}',
-      3 => 'mfvc $t, ${_control(word & 0xff)}',
-      7 => 'mtvc $t, ${_control(word & 0xff)}',
+      2 => 'cfc2 $t, \$${(word >> 11).mask5}',
+      6 => 'ctc2 $t, \$${(word >> 11).mask5}',
+      3 => 'mfvc $t, ${_control(word.mask8)}',
+      7 => 'mtvc $t, ${_control(word.mask8)}',
       8 =>
-        'bv${(word >> 16) & 1 == 0 ? 'f' : 't'}${(word >> 17) & 1 != 0 ? 'l' : ''} '
-            '${(word >> 18) & 7}, ${_hex(pc + 4 + (word & 0xffff).toSigned(16) * 4)}',
+        'bv${!word.bit16 ? 'f' : 't'}${word.bit17 ? 'l' : ''} '
+            '${(word >> 18).mask3}, ${_hex(pc + 4 + word.rel16 * 4)}',
       _ => _unknown(word),
     };
   }
 
-  static int _size(int word) => ((word >> 15) & 1) * 2 + ((word >> 7) & 1) + 1;
+  static int _size(int word) => ((word >> 15).mask1) * 2 + ((word >> 7).mask1) + 1;
 
   static String _suffix(int n) => const ['', '.s', '.p', '.t', '.q'][n];
 
   static String _vfpuArith(int word) {
-    final op = word >>> 26, func = (word >> 23) & 7, n = _size(word);
-    final vd = word & 0x7f, vs = (word >> 8) & 0x7f, vt = (word >> 16) & 0x7f;
+    final op = word >>> 26, func = (word >> 23).mask3, n = _size(word);
+    final vd = word.mask7, vs = (word >> 8).mask7, vt = (word >> 16).mask7;
     if (op == 0x1b && func == 0) {
-      final cond = word & 0xf;
+      final cond = word.mask4;
       return 'vcmp${_suffix(n)} ${_vfpuCompare[cond]}, '
           '${vector(vs, n)}, ${vector(vt, n)}';
     }
@@ -242,10 +243,10 @@ class AllegrexDisasm {
 
   static String _vfpuMemory(int word) {
     final op = word >>> 26;
-    final reg = (((word >> 16) & 0x1f) | ((word & 3) << 5)) & 0x7f;
-    final offset = ((word & 0xffff) & ~3).toSigned(16);
-    final at = '${_imm(offset)}(${regs[(word >> 21) & 31]})';
-    final right = (word >> 1) & 1 != 0;
+    final reg = (((word >> 16).mask5) | ((word.mask2) << 5)).mask7;
+    final offset = ((word.mask16) & ~3).rel16;
+    final at = '${_imm(offset)}(${regs[(word >> 21).mask5]})';
+    final right = word.bit1;
     return switch (op) {
       0x32 => 'lv.s ${single(reg)}, $at',
       0x3a => 'sv.s ${single(reg)}, $at',
@@ -257,22 +258,22 @@ class AllegrexDisasm {
   }
 
   static String _vfpu4(int word) {
-    final family = (word >> 23) & 7, sel = (word >> 16) & 0x7f;
-    final vd = word & 0x7f, vs = (word >> 8) & 0x7f, n = _size(word);
+    final family = (word >> 23).mask3, sel = (word >> 16).mask7;
+    final vd = word.mask7, vs = (word >> 8).mask7, n = _size(word);
     final x = _suffix(n);
     if (family == 4) {
       const names = ['vf2in', 'vf2iz', 'vf2iu', 'vf2id'];
-      return '${names[(word >> 21) & 3]}$x ${vector(vd, n)}, '
-          '${vector(vs, n)}, ${(word >> 16) & 31}';
+      return '${names[(word >> 21).mask2]}$x ${vector(vd, n)}, '
+          '${vector(vs, n)}, ${(word >> 16).mask5}';
     }
     if (family == 5) {
-      final sub = (word >> 21) & 3;
+      final sub = (word >> 21).mask2;
       if (sub == 0) {
-        return 'vi2f$x ${vector(vd, n)}, ${vector(vs, n)}, ${(word >> 16) & 31}';
+        return 'vi2f$x ${vector(vd, n)}, ${vector(vs, n)}, ${(word >> 16).mask5}';
       }
       if (sub == 1) {
-        return 'vcmov${(word >> 19) & 1 == 0 ? 't' : 'f'}$x '
-            '${vector(vd, n)}, ${vector(vs, n)}, ${(word >> 16) & 7}';
+        return 'vcmov${!word.bit19 ? 't' : 'f'}$x '
+            '${vector(vd, n)}, ${vector(vs, n)}, ${(word >> 16).mask3}';
       }
       return _unknown(word);
     }
@@ -306,21 +307,21 @@ class AllegrexDisasm {
       0x3b =>
         '$name$x ${vector(vd, math.min(n * 2, 4))}, ${vector(vs, n)}',
       0x38 || 0x39 => '$name$x ${vector(vd, 4)}, ${single(vs)}',
-      0x50 => '$name ${single(vd)}, ${_control(128 + (vs & 0x7f))}',
-      0x51 => '$name ${_control(128 + (vd & 0x7f))}, ${single(vs)}',
+      0x50 => '$name ${single(vd)}, ${_control(128 + (vs.mask7))}',
+      0x51 => '$name ${_control(128 + (vd.mask7))}, ${single(vs)}',
       _ => '$name$x ${vector(vd, n)}, ${vector(vs, n)}',
     };
   }
 
   static String _vfpu5(int word) {
-    final func = (word >> 23) & 7;
-    final reg = (word >> 16) & 0x7f;
+    final func = (word >> 23).mask3;
+    final reg = (word >> 16).mask7;
     return switch (func) {
       0 => 'vpfxs ${_sourcePrefix(word)}',
       2 => 'vpfxt ${_sourcePrefix(word)}',
       4 => 'vpfxd ${_destPrefix(word)}',
-      6 => 'viim.s ${single(reg)}, ${(word & 0xffff).toSigned(16)}',
-      7 => 'vfim.s ${single(reg)}, ${_half(word & 0xffff)}',
+      6 => 'viim.s ${single(reg)}, ${word.rel16}',
+      7 => 'vfim.s ${single(reg)}, ${_half(word.mask16)}',
       _ => _unknown(word),
     };
   }
@@ -331,10 +332,10 @@ class AllegrexDisasm {
     final lanes = [
       for (var i = 0; i < 4; i++)
         () {
-          final swizzle = (word >> (i * 2)) & 3;
-          final abs = (word >> (8 + i)) & 1 != 0;
-          final constant = (word >> (12 + i)) & 1 != 0;
-          final negate = (word >> (16 + i)) & 1 != 0;
+          final swizzle = (word >> (i * 2)).mask2;
+          final abs = (word >> (8 + i)).bit0;
+          final constant = (word >> (12 + i)).bit0;
+          final negate = (word >> (16 + i)).bit0;
           final value = constant
               ? _prefixConstants[swizzle + (abs ? 4 : 0)]
               : (abs ? '|${'xyzw'[swizzle]}|' : 'xyzw'[swizzle]);
@@ -348,9 +349,9 @@ class AllegrexDisasm {
   static String _destPrefix(int word) {
     final lanes = [
       for (var i = 0; i < 4; i++)
-        (word >> (8 + i)) & 1 != 0
+        (word >> (8 + i)).bit0
             ? 'm'
-            : switch ((word >> (i * 2)) & 3) {
+            : switch ((word >> (i * 2)).mask2) {
                 1 => '0:1',
                 3 => '-1:1',
                 _ => '',
@@ -360,8 +361,8 @@ class AllegrexDisasm {
   }
 
   static String _half(int bits) {
-    final sign = bits & 0x8000 != 0 ? -1.0 : 1.0;
-    final exponent = (bits >> 10) & 0x1f, mantissa = bits & 0x3ff;
+    final sign = bits.bit15 ? -1.0 : 1.0;
+    final exponent = (bits >> 10).mask5, mantissa = bits.mask10;
     if (exponent == 0x1f) {
       return mantissa == 0 ? '${sign < 0 ? '-' : ''}inf' : 'nan';
     }
@@ -372,13 +373,13 @@ class AllegrexDisasm {
   }
 
   static String _vfpu6(int word) {
-    final func = (word >> 23) & 7, sel = (word >> 16) & 0x7f;
-    final vd = word & 0x7f, vs = (word >> 8) & 0x7f, vt = (word >> 16) & 0x7f;
+    final func = (word >> 23).mask3, sel = (word >> 16).mask7;
+    final vd = word.mask7, vs = (word >> 8).mask7, vt = (word >> 16).mask7;
     final n = _size(word), x = _suffix(n);
     if (func == 7 && sel >= 0x20) {
-      final imm = sel & 0x1f;
-      final cosLane = imm & 3, sinLane = (imm >> 2) & 3;
-      final sine = imm & 0x10 != 0 ? '-s' : 's';
+      final imm = sel.mask5;
+      final cosLane = imm.mask2, sinLane = (imm >> 2).mask2;
+      final sine = imm.bit4 ? '-s' : 's';
       final lanes = [
         for (var i = 0; i < n; i++)
           i == cosLane

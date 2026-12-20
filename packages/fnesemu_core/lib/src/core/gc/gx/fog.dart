@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
+
 /// The fog of the TEV (BP 0xe8..0xf2, YAGCD 5.11.2), decoded into
 /// integers so that the renderers compute the same fog with integer
 /// arithmetic.
@@ -50,20 +52,20 @@ abstract final class GxFog {
   /// an 8-bit exponent and an 11-bit mantissa (as the upper bits of an
   /// IEEE single); 0 for a zero exponent.
   static double _float(int v) {
-    final e = v >> 11 & 0xff;
+    final e = (v >> 11).mask8;
     if (e == 0) return 0;
-    final m = 1 + (v & 0x7ff) / 2048;
+    final m = 1 + (v.mask11) / 2048;
     final x = m * math.pow(2, e - 127);
-    return v & 0x80000 != 0 ? -x : x;
+    return v.bit19 ? -x : x;
   }
 
   /// Decodes the fog registers of [bp] into [out] ([fields] values);
   /// [offsetX] is the screen x of EFB column 0.
   static void decode(Uint32List bp, int offsetX, Int32List out) {
     final p3 = bp[0xf1];
-    var sel = p3 >> 21 & 7;
+    var sel = (p3 >> 21).mask3;
     if (sel == 1 || sel == 3) sel = 0;
-    final orthographic = p3 >> 20 & 1;
+    final orthographic = (p3 >> 20).mask1;
     final a = _float(bp[0xee]);
     var n = 0, s = 0;
     if (a > 0 && a < double.infinity) {
@@ -93,15 +95,15 @@ abstract final class GxFog {
       ..[numerator] = n
       ..[shift] = s
       ..[c] = cf
-      ..[bMag] = bp[0xef] & 0xffffff
-      ..[bShift] = bp[0xf0] & 31
-      ..[color] = (bp[0xf2] >> 16 & 0xff) |
-          (bp[0xf2] >> 8 & 0xff) << 8 |
-          (bp[0xf2] & 0xff) << 16
-      ..[range] = r >> 10 & 1
-      ..[center] = (r & 0x3ff) - offsetX;
+      ..[bMag] = bp[0xef].mask24
+      ..[bShift] = bp[0xf0].mask5
+      ..[color] = ((bp[0xf2] >> 16).mask8) |
+          ((bp[0xf2] >> 8).mask8) << 8 |
+          (bp[0xf2].mask8) << 16
+      ..[range] = (r >> 10).mask1
+      ..[center] = (r.mask10) - offsetX;
     for (var i = 0; i < 10; i++) {
-      out[k + i] = bp[0xe9 + (i >> 1)] >> (i & 1) * 12 & 0xfff;
+      out[k + i] = (bp[0xe9 + (i >> 1)] >> (i & 1) * 12).mask12;
     }
   }
 

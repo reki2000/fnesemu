@@ -107,8 +107,8 @@ final class Sh4Jit extends JitAdapter {
     final key = Sh4Translator.keyBits(Sh4Translator.mmuTag(0, 0,
         user: !privileged, space: _space(mmu.control, mmu.pteh, privileged)));
     if (!write) {
-      final pageIdx = (address >>> 12) & 4095;
-      if (_blockPageBits[pageIdx >> 5] & (1 << (pageIdx & 31)) != 0) {
+      final pageIdx = (address >>> 12).mask12;
+      if (_blockPageBits[pageIdx >> 5] & (1 << (pageIdx.mask5)) != 0) {
         final blocks = _blockPages[(address & 0xfffff000) | key];
         if (blocks != null && blocks.$1 != physical & 0x1ffff000) {
           _blockPages.remove((address & 0xfffff000) | key);
@@ -127,7 +127,7 @@ final class Sh4Jit extends JitAdapter {
     final base = high & ~offsetMask & 0xfffff000;
     final pages = (offsetMask + 1) >>> 12;
     for (var i = 0; i < pages && i < 1 << 20; i++) {
-      final page = (base + (i << 12)) & 0xffffffff;
+      final page = (base + (i << 12)).mask32;
       rt.unmapTranslation(_reads, page);
       rt.unmapTranslation(_writes, page);
     }
@@ -143,8 +143,8 @@ final class Sh4Jit extends JitAdapter {
     if (block != null && tag & Sh4Translator.tagMmu != 0 && pc < 0x80000000) {
       final page = _codePage(pc, tag)!;
       final key = (pc & 0xfffff000) | Sh4Translator.keyBits(tag);
-      final pageIdx = (pc >>> 12) & 4095;
-      _blockPageBits[pageIdx >> 5] |= 1 << (pageIdx & 31);
+      final pageIdx = (pc >>> 12).mask12;
+      _blockPageBits[pageIdx >> 5] |= 1 << (pageIdx.mask5);
       final known = _blockPages[key];
       if (known == null || known.$1 != page) {
         _blockPages[key] = (page, [(pc, tag)]);
@@ -156,7 +156,7 @@ final class Sh4Jit extends JitAdapter {
   }
 
   static int _space(int control, int pteh, bool privileged) =>
-      privileged && control & 0x100 != 0 ? 256 : pteh & 255;
+      privileged && control.bit8 ? 256 : pteh.mask8;
 
   int? _codePage(int address, int tag) =>
       rt.translate(_reads, Sh4Translator.keyBits(tag), address & 0xfffff000);
@@ -172,7 +172,7 @@ final class Sh4Jit extends JitAdapter {
           : null;
     }
     final page = _codePage(pc, _tag);
-    return page == null ? null : _fetch(page | (pc & 0xfff));
+    return page == null ? null : _fetch(page | (pc.mask12));
   }
 
   Uint32List _view(int word) =>
@@ -185,15 +185,15 @@ final class Sh4Jit extends JitAdapter {
     return Sh4Translator.mmuTag(cpu._sr, cpu._fpscr,
         user: !privileged,
         space: _space(mmu.control, mmu.pteh, privileged),
-        queue: mmu.control & 0x200 == 0);
+        queue: !mmu.control.bit9);
   }
 
   int? _fetch(int pc) {
-    if (pc & 1 != 0 || pc.mask32 >= 0xc0000000) return null;
+    if (pc.bit0 || pc.mask32 >= 0xc0000000) return null;
     final page = rt.readPages[(pc & rt.addrMask) >>> rt.pageShift];
     if (page == null) return null;
     final offset = page.$2 + (pc & (rt.pageBytes - 1));
-    return page.$1[offset] | (page.$1[offset + 1] << 8);
+    return page.$1.getUint16LE(offset);
   }
 
   int _run(int budget) {
@@ -340,7 +340,7 @@ final class Sh4Jit extends JitAdapter {
     final saved = cpu._fpscr = ctx[Sh4Translator.fpscr];
     cpu.pc = pc;
     try {
-      cpu._fpuOp(op, (op >> 8) & 15, (op >> 4) & 15);
+      cpu._fpuOp(op, (op >> 8).mask4, (op >> 4).mask4);
     } on DcCpuException {
       cpu._fpscr = saved;
       return 1;

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 
 /// Optional 2 MiB RAM expansion accessed through four programmable ports.
@@ -68,26 +69,26 @@ class ArcadeCard {
 
   int _offsetValue(_ArcadePort port) {
     final value = port.offset;
-    return (port.control & 0x08) != 0 && (value & 0x8000) != 0
+    return port.control.bit3 && value.bit15
         ? value - 0x10000
         : value;
   }
 
   int _incrementValue(_ArcadePort port) {
     final value = port.increment;
-    return (port.control & 0x04) != 0 && (value & 0x8000) != 0
+    return port.control.bit2 && value.bit15
         ? value - 0x10000
         : value;
   }
 
   int _address(_ArcadePort port) {
-    final offset = (port.control & 0x02) != 0 ? _offsetValue(port) : 0;
+    final offset = port.control.bit1 ? _offsetValue(port) : 0;
     return (port.base + offset) & _ramMask;
   }
 
   void _advance(_ArcadePort port) {
-    if ((port.control & 0x01) == 0) return;
-    if ((port.control & 0x10) != 0) {
+    if (!port.control.bit0) return;
+    if (port.control.bit4) {
       port.base = (port.base + _incrementValue(port)) & _baseMask;
     } else {
       port.offset = (port.offset + port.increment) & _wordMask;
@@ -108,39 +109,39 @@ class ArcadeCard {
 
   void writeData(int index, int value) {
     final port = _ports[index];
-    _memory[_address(port)] = value & 0xff;
+    _memory[_address(port)] = value.mask8;
     _advance(port);
   }
 
   /// Read a register in the I/O page, specified by its 13-bit offset.
   int read(int address) {
-    final reg = address & 0xff;
+    final reg = address.mask8;
     if (reg < 0x80) {
-      final port = _ports[(reg >> 4) & 3];
-      switch (reg & 0x0f) {
+      final port = _ports[(reg >> 4).mask2];
+      switch (reg.mask4) {
         case 0:
         case 1:
-          return readData((reg >> 4) & 3);
+          return readData((reg >> 4).mask2);
         case 2:
-          return port.base & 0xff;
+          return port.base.mask8;
         case 3:
-          return (port.base >> 8) & 0xff;
+          return (port.base >> 8).mask8;
         case 4:
-          return (port.base >> 16) & 0xff;
+          return (port.base >> 16).mask8;
         case 5:
-          return port.offset & 0xff;
+          return port.offset.mask8;
         case 6:
-          return (port.offset >> 8) & 0xff;
+          return (port.offset >> 8).mask8;
         case 7:
-          return port.increment & 0xff;
+          return port.increment.mask8;
         case 8:
-          return (port.increment >> 8) & 0xff;
+          return (port.increment >> 8).mask8;
         case 9:
           return port.control;
       }
     } else if (reg >= 0xe0) {
       if (reg <= 0xe3) {
-        return (_shiftData >> ((reg & 3) * 8)) & 0xff;
+        return (_shiftData >> ((reg & 3) * 8)).mask8;
       }
       switch (reg) {
         case 0xe4:
@@ -162,42 +163,42 @@ class ArcadeCard {
   /// Write a register in the I/O page, specified by its 13-bit offset.
   void write(int address, int value) {
     value &= 0xff;
-    final reg = address & 0xff;
+    final reg = address.mask8;
     if (reg < 0x80) {
-      final port = _ports[(reg >> 4) & 3];
-      switch (reg & 0x0f) {
+      final port = _ports[(reg >> 4).mask2];
+      switch (reg.mask4) {
         case 0:
         case 1:
-          writeData((reg >> 4) & 3, value);
+          writeData((reg >> 4).mask2, value);
         case 2:
           port.base = (port.base & 0xffff00) | value;
         case 3:
           port.base = (port.base & 0xff00ff) | (value << 8);
         case 4:
-          port.base = (port.base & 0x00ffff) | (value << 16);
+          port.base = (port.base.mask16) | (value << 16);
         case 5:
           port.offset = (port.offset & 0xff00) | value;
           if ((port.control & 0x60) == 0x20) _addOffset(port);
         case 6:
-          port.offset = (port.offset & 0x00ff) | (value << 8);
+          port.offset = (port.offset.mask8) | (value << 8);
           if ((port.control & 0x60) == 0x40) _addOffset(port);
         case 7:
           port.increment = (port.increment & 0xff00) | value;
         case 8:
-          port.increment = (port.increment & 0x00ff) | (value << 8);
+          port.increment = (port.increment.mask8) | (value << 8);
         case 9:
-          port.control = value & 0x7f;
+          port.control = value.mask7;
         case 10:
           if ((port.control & 0x60) == 0x60) _addOffset(port);
       }
     } else if (reg >= 0xe0) {
       if (reg <= 0xe3) {
-        final shift = (reg & 3) * 8;
+        final shift = (reg.mask2) * 8;
         _shiftData =
             ((_shiftData & ~(0xff << shift)) | (value << shift)) & _longMask;
       } else if (reg == 0xe4) {
         _shiftAmount = value;
-        final bits = value & 0x0f;
+        final bits = value.mask4;
         if (bits != 0) {
           _shiftData = bits < 8
               ? (_shiftData << bits) & _longMask
@@ -205,7 +206,7 @@ class ArcadeCard {
         }
       } else if (reg == 0xe5) {
         _rotateAmount = value;
-        final bits = value & 0x0f;
+        final bits = value.mask4;
         if (bits != 0) {
           final left = bits < 8 ? bits : bits - 16;
           final shift = left < 0 ? left + 32 : left;

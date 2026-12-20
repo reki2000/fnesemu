@@ -2,9 +2,11 @@ import 'dart:typed_data';
 
 import '../../benchmark_metrics.dart';
 import '../../state.dart';
+import '../../util/int.dart';
 import '../../util/uint8list.dart';
 import 'fault.dart';
 import 'vram_pages.dart';
+import '../../util/uint32list.dart';
 
 /// Functional HOLLY2 parameter conversion and object lists, System Architecture §3.7.
 /// Input and VRAM writes complete synchronously; FIFO and cache timing are pending.
@@ -276,7 +278,7 @@ class DcTa {
   void _writeU32(int addr, int word) {
     final u32 = _memU32;
     if (u32 != null) {
-      u32[addr >> 2] = word;
+      u32.setUint32LE(addr, word);
     } else {
       memory.setUint32LE(addr, word);
     }
@@ -285,7 +287,7 @@ class DcTa {
   @pragma('vm:prefer-inline')
   int _readU32(int addr) {
     final u32 = _memU32;
-    return u32 != null ? u32[addr >> 2] : memory.getUint32LE(addr);
+    return u32 != null ? u32.getUint32LE(addr) : memory.getUint32LE(addr);
   }
 
   Never _illegal(String reason) {
@@ -348,16 +350,16 @@ class DcTa {
       case 0x164:
         nextObjectInitial = value & 0xffffe0;
       case 0x144:
-        if (value & 0x80000000 != 0) initialize();
+        if (value.bit31) initialize();
       case 0x160:
-        if (value & 0x80000000 != 0) initialize(continuation: true);
+        if (value.bit31) initialize(continuation: true);
       default:
         throw DcUnsupported('unimplemented TA register: $offset');
     }
   }
 
   int _words(int list) {
-    final code = (_activeAllocation >> (list * 4)) & 3;
+    final code = (_activeAllocation >> (list * 4)).mask2;
     return code == 0 ? 0 : 4 << code;
   }
 
@@ -368,8 +370,8 @@ class DcTa {
     if (_vertexCount != 0 || _hasPending) {
       _illegal('initialization interrupts an unfinished strip or packet');
     }
-    _width = (globalClip & 63) + 1;
-    _height = ((globalClip >> 16) & 15) + 1;
+    _width = (globalClip.mask6) + 1;
+    _height = ((globalClip >> 16).mask4) + 1;
     // Bring-up accepts the full encoded clip field used by the retail BIOS.
     // This provisionally accepts values that the manual marks as prohibited.
     if (!continuation) {
@@ -411,7 +413,7 @@ class DcTa {
     // OL_LIMIT identifies the final permitted 32-byte block, not its first byte only.
     if (address < 0 ||
         address + length > memory.length ||
-        (_activeAllocation & 0x100000 == 0
+        (!_activeAllocation.bit20
             ? address + length > objectLimit + 32
             : address < objectLimit)) {
       onError(1 << 3);
@@ -423,7 +425,7 @@ class DcTa {
     if (_list >= 0) {
       return; // List type is sampled only at the first header/object set.
     }
-    final list = (pcw >> 24) & 7;
+    final list = (pcw >> 24).mask3;
     if (list > 4 || _ended & (1 << list) != 0) {
       _illegal('prohibited or repeated list');
     }
@@ -458,18 +460,18 @@ class DcTa {
     } else {
       final w0 = words[0];
       final type = w0 >> 29;
-      final list = _list >= 0 ? _list : (w0 >> 24) & 7;
+      final list = _list >= 0 ? _list : (w0 >> 24).mask3;
       final longGlobal = type == 4 &&
           list != 1 &&
           list != 3 &&
-          ((w0 >> 4) & 3) == 2 &&
+          ((w0 >> 4).mask2) == 2 &&
           w0 & 0x44 != 0;
       final longVertex = type == 7 &&
           _header &&
           _list >= 0 &&
           (_sprite ||
               _modifier ||
-              (_pcw & 8 != 0 && (_pcw & 0x40 != 0 || ((_pcw >> 4) & 3) == 1)));
+              (_pcw.bit3 && (_pcw.bit6 || ((_pcw >> 4).mask2) == 1)));
       if (longGlobal || longVertex) {
         _hasPending = true;
         return;
@@ -480,7 +482,7 @@ class DcTa {
       case 0:
         _endList();
       case 1:
-        _clip = [words[4] & 63, words[5] & 15, words[6] & 63, words[7] & 15];
+        _clip = [words[4].mask6, words[5].mask4, words[6].mask6, words[7].mask4];
         if (_clip[0] > _clip[2] ||
             _clip[1] > _clip[3] ||
             _clip[2] > 39 ||
@@ -490,8 +492,8 @@ class DcTa {
       case 2:
         if (_vertexCount != 0) _illegal('object set interrupts a strip');
         _selectList(pcw);
-        _register(words[1], words[4] & 63, words[5] & 15, words[6] & 63,
-            words[7] & 15);
+        _register(words[1], words[4].mask6, words[5].mask4, words[6].mask6,
+            words[7].mask4);
       case 4:
         _global(words);
       case 5:
@@ -509,16 +511,16 @@ class DcTa {
     _pcw = words[0];
     _modifier = _list == 1 || _list == 3;
     if (_modifier) {
-      if (sprite || _pcw & 0x80 != 0) _illegal('reserved modifier format');
-      final last = _pcw & 0x40 != 0;
+      if (sprite || _pcw.bit7) _illegal('reserved modifier format');
+      final last = _pcw.bit6;
       var instruction = last ? words[1] >> 29 : 0;
       // Some input streams place the terminal opcode in bits 25:24. Convert
       // that form to the documented CORE opcode. This compatibility encoding
       // is not established by the available hardware parameter tables.
-      if (last && instruction == 0) instruction = (words[1] >> 24) & 3;
+      if (last && instruction == 0) instruction = (words[1] >> 24).mask2;
       if (last && (instruction == 0 || instruction > 2)) {
         _illegal('modifier last flag and volume instruction disagree '
-            '(PCW=${_pcw.toRadixString(16)}, ISP=${words[1].toRadixString(16)})');
+            '(PCW=${_pcw.hex}, ISP=${words[1].hex})');
       }
       _sprite = false;
       // The PCW marks volume termination. For continuation headers, normalize
@@ -530,26 +532,26 @@ class DcTa {
       _header = true;
       return;
     }
-    final twoVolumes = _pcw & 0x40 != 0;
-    if (twoVolumes && (sprite || _pcw & 0x80 == 0 || ((_pcw >> 4) & 3) == 1)) {
+    final twoVolumes = _pcw.bit6;
+    if (twoVolumes && (sprite || !_pcw.bit7 || ((_pcw >> 4).mask2) == 1)) {
       _illegal('reserved two-volume format');
     }
-    if (sprite && ((_pcw & 0x32) != 0 || (_pcw & 8 != 0 && _pcw & 1 == 0))) {
+    if (sprite && ((_pcw & 0x32) != 0 || (_pcw.bit3 && !_pcw.bit0))) {
       _illegal('sprite requires packed flat color and 16-bit textured UV');
     }
     _sprite = sprite;
     _spriteColor = words[4];
     _spriteOffset = words[5];
     _group();
-    final colorType = (_pcw >> 4) & 3;
+    final colorType = (_pcw >> 4).mask2;
     if (twoVolumes && colorType == 2) {
       _face = [for (var i = 8; i < 12; i++) _component(words[i])];
       _face1 = [for (var i = 12; i < 16; i++) _component(words[i])];
       _faceOffset = _face;
     } else if (colorType == 2) {
-      final start = _pcw & 4 != 0 ? 8 : 4;
+      final start = _pcw.bit2 ? 8 : 4;
       _face = [for (var i = start; i < start + 4; i++) _component(words[i])];
-      if (_pcw & 4 != 0) {
+      if (_pcw.bit2) {
         _faceOffset = [for (var i = 12; i < 16; i++) _component(words[i])];
       }
     } else if (colorType == 3 &&
@@ -557,16 +559,16 @@ class DcTa {
       _illegal('intensity mode 2 has no preceding face color');
     }
     // Non-textured parameters force Offset to zero (System Architecture section 3.7.6.2).
-    final flags = (_pcw & 15) & (_pcw & 8 != 0 ? 15 : 11);
+    final flags = (_pcw.mask4) & (_pcw.bit3 ? 15 : 11);
     _isp = (words[1] & 0xfc3fffff) | (flags << 22);
     _tsp = words[2];
     _texture = words[3];
     _tsp1 = twoVolumes ? words[4] : 0;
     _texture1 = twoVolumes ? words[5] : 0;
-    if (_pcw & 8 != 0 &&
+    if (_pcw.bit3 &&
         colorType >= 2 &&
-        (((_texture >> 27) & 7) == 4 ||
-            (twoVolumes && ((_texture1 >> 27) & 7) == 4))) {
+        (((_texture >> 27).mask3) == 4 ||
+            (twoVolumes && ((_texture1 >> 27).mask3) == 4))) {
       _illegal('bump mapping cannot use intensity color input');
     }
     _header = true;
@@ -574,9 +576,9 @@ class DcTa {
   }
 
   void _group() {
-    if (_pcw & 0x800000 != 0) {
-      _stripLength = const [1, 2, 4, 6][(_pcw >> 18) & 3];
-      _clipMode = (_pcw >> 16) & 3;
+    if (_pcw.bit23) {
+      _stripLength = const [1, 2, 4, 6][(_pcw >> 18).mask2];
+      _clipMode = (_pcw >> 16).mask2;
       if (_clipMode == 1) _illegal('reserved user-clip mode');
     }
   }
@@ -592,7 +594,7 @@ class DcTa {
     for (var i = start; i < start + 4; i++) {
       color = (color << 8) | (_component(words[i]) * 255).truncate();
     }
-    return color & 0xffffffff;
+    return color.mask32;
   }
 
   int _intensityColor(List<int> words, List<double>? face, int index) {
@@ -602,7 +604,7 @@ class DcTa {
     for (var i = 1; i < 4; i++) {
       color |= (face[i] * intensity * 255).truncate() << (24 - 8 * i);
     }
-    return color & 0xffffffff;
+    return color.mask32;
   }
 
   void _vertex(List<int> words) {
@@ -618,12 +620,12 @@ class DcTa {
     for (var i = 1; i < 4; i++) {
       if (!_value(words[i]).isFinite) _illegal('nonfinite vertex coordinate');
     }
-    if (_pcw & 0x40 != 0) {
+    if (_pcw.bit6) {
       _twoVolumeVertex(words);
       return;
     }
-    final colorType = (_pcw >> 4) & 3;
-    final textured = _pcw & 8 != 0, offset = textured && _pcw & 4 != 0;
+    final colorType = (_pcw >> 4).mask2;
+    final textured = _pcw.bit3, offset = textured && _pcw.bit2;
     final color = switch (colorType) {
       0 => words[6],
       1 => _floatingColor(words, textured ? 8 : 4),
@@ -635,9 +637,9 @@ class DcTa {
     vertex[2] = words[3];
     var len = 3;
     if (textured) {
-      if (_pcw & 1 != 0) {
+      if (_pcw.bit0) {
         if (!_value(words[4] & 0xffff0000).isFinite ||
-            !_value((words[4] & 0xffff) << 16).isFinite) {
+            !_value((words[4].mask16) << 16).isFinite) {
           _illegal('nonfinite UV coordinate');
         }
         vertex[len++] = words[4];
@@ -649,7 +651,7 @@ class DcTa {
         vertex[len++] = words[5];
       }
     }
-    vertex[len++] = color & 0xffffffff;
+    vertex[len++] = color.mask32;
     if (offset) {
       vertex[len++] = switch (colorType) {
         0 => words[7],
@@ -661,7 +663,7 @@ class DcTa {
   }
 
   void _twoVolumeVertex(List<int> words) {
-    final textured = _pcw & 8 != 0, offset = textured && _pcw & 4 != 0;
+    final textured = _pcw.bit3, offset = textured && _pcw.bit2;
     final packed = (_pcw >> 4) & 3 == 0;
     final vertex = _vertexBuf[_vertexCount];
     vertex[0] = words[1];
@@ -671,9 +673,9 @@ class DcTa {
     for (var slot = 0; slot < 2; slot++) {
       final start = textured ? 4 + slot * 4 : 4 + slot;
       if (textured) {
-        if (_pcw & 1 != 0) {
+        if (_pcw.bit0) {
           if (!_value(words[start] & 0xffff0000).isFinite ||
-              !_value((words[start] & 0xffff) << 16).isFinite) {
+              !_value((words[start].mask16) << 16).isFinite) {
             _illegal('nonfinite two-volume UV');
           }
           vertex[len++] = words[start];
@@ -710,12 +712,12 @@ class DcTa {
       result |= (face[channel] * intensity * 255).truncate() <<
           (24 - channel * 8);
     }
-    return result & 0xffffffff;
+    return result.mask32;
   }
 
   void _finishVertex(int length, int pcw) {
     _vertexLen[_vertexCount++] = length;
-    final end = pcw & 0x10000000 != 0;
+    final end = pcw.bit28;
     if (end && _vertexCount < 3) {
       _illegal('strip has fewer than three vertices');
     }
@@ -739,7 +741,7 @@ class DcTa {
   }
 
   void _modifierVertex(List<int> words) {
-    if (words[0] & 0x10000000 == 0) {
+    if (!words[0].bit28) {
       _illegal('modifier vertex must end its object');
     }
     for (var i = 1; i <= 9; i++) {
@@ -760,13 +762,13 @@ class DcTa {
   }
 
   void _spriteVertex(List<int> words) {
-    if (words[0] & 0x10000000 == 0) {
+    if (!words[0].bit28) {
       _illegal('sprite vertex must end its object');
     }
     for (var i = 1; i <= 11; i++) {
       if (!_value(words[i]).isFinite) _illegal('nonfinite sprite coordinate');
     }
-    final textured = _pcw & 8 != 0, offset = textured && _pcw & 4 != 0;
+    final textured = _pcw.bit3, offset = textured && _pcw.bit2;
     for (var i = 0; i < 4; i++) {
       final vertex = _vertexBuf[i];
       if (i < 3) {
@@ -783,7 +785,7 @@ class DcTa {
       if (textured) {
         final uv = i < 3 ? words[13 + i] : 0;
         if (!_value(uv & 0xffff0000).isFinite ||
-            !_value((uv & 0xffff) << 16).isFinite) {
+            !_value((uv.mask16) << 16).isFinite) {
           _illegal('nonfinite sprite UV');
         }
         vertex[len++] = uv;
@@ -918,7 +920,7 @@ class DcTa {
     // not discard the converted parameters consumed separately by the CPU.
     if (touchedCount != 0 || _blocks[_list].isEmpty) {
       final stride = _vertexLen[0];
-      final twoVolumes = !_modifier && !_sprite && _pcw & 0x40 != 0;
+      final twoVolumes = !_modifier && !_sprite && _pcw.bit6;
       final header = twoVolumes ? 5 : 3;
       final size = (header + _vertexCount * stride) * 4;
       if (currentParameter < 0 ||
@@ -994,7 +996,7 @@ class DcTa {
       // overflow its object list area without it.
       final last = block.address + (block.used - 1) * 4;
       final previous = _readU32(last);
-      final count = (previous >> 25) & 15;
+      final count = (previous >> 25).mask4;
       if (previous >> 29 == 4 &&
           count < 15 &&
           (previous ^ pointer) & 0x01e00000 == 0 &&
@@ -1006,7 +1008,7 @@ class DcTa {
     }
     if (block.used == block.words - 1) {
       final bytes = block.words * 4;
-      final descending = _activeAllocation & 0x100000 != 0;
+      final descending = _activeAllocation.bit20;
       // In descending mode the cursor is the upper boundary of the new block.
       // Subtract this list's block size before linking it (Fig. 3-78).
       final address = descending ? nextObject - bytes : nextObject;

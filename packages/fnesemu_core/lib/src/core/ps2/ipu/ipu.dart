@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../dmac.dart';
 import '../quad_fifo.dart';
 import '../state.dart';
@@ -189,7 +190,7 @@ class Ipu {
 
   int read(int address, int size) {
     service();
-    switch (address & 0xff) {
+    switch (address.mask8) {
       case 0x00:
         final busy = _busy ? 1 << 63 : 0;
         if (_idle && !_busy && _available >= 32) return _peekRaw(32);
@@ -199,7 +200,7 @@ class Ipu {
       case 0x10:
         return _ctrl;
       case 0x20:
-        return (_shownBit & 0x7f) | _ifc << 8 | _fp << 16;
+        return (_shownBit.mask7) | _ifc << 8 | _fp << 16;
       case 0x30:
         _fill(32);
         final ready = _available >= 32;
@@ -212,22 +213,22 @@ class Ipu {
   }
 
   void write(int address, int size, int value) {
-    switch (address & 0xff) {
+    switch (address.mask8) {
       case 0x00:
-        _startCommand(value & 0xffffffff);
+        _startCommand(value.mask32);
       case 0x10:
-        if (value & 0x40000000 != 0) {
+        if (value.bit30) {
           // a reset during a command raises the interrupt (ps2tek)
           final wasBusy = _busy;
           reset();
           if (wasBusy) onInterrupt?.call();
         }
-        _idp = (value >> 16) & 3;
-        _alternateScan = value & (1 << 20) != 0;
-        _intraVlc1 = value & (1 << 21) != 0;
-        _nonlinearQ = value & (1 << 22) != 0;
-        _mpeg1 = value & (1 << 23) != 0;
-        _pictureType = (value >> 24) & 7;
+        _idp = (value >> 16).mask2;
+        _alternateScan = value.bit20;
+        _intraVlc1 = value.bit21;
+        _nonlinearQ = value.bit22;
+        _mpeg1 = value.bit23;
+        _pictureType = (value >> 24).mask3;
     }
   }
 
@@ -259,7 +260,7 @@ class Ipu {
   /// the CPU reads the output FIFO at 0x10007000 and writes the input FIFO
   /// at 0x10007010
   int readFifo(int address, int size) {
-    if (address & 8 != 0) return _readHigh;
+    if (address.bit3) return _readHigh;
     if (_out.isEmpty) {
       _readHigh = 0;
       return 0;
@@ -286,8 +287,8 @@ class Ipu {
     }
     final b = _in;
     for (var i = 0; i < 8; i++) {
-      b[_inLen + i] = (low >> (8 * i)) & 0xff;
-      b[_inLen + 8 + i] = (high >> (8 * i)) & 0xff;
+      b[_inLen + i] = (low >> (8 * i)).mask8;
+      b[_inLen + 8 + i] = (high >> (8 * i)).mask8;
     }
     _inLen += 16;
   }
@@ -335,7 +336,7 @@ class Ipu {
       final at = byte + i;
       v = v << 8 | (at < _inLen ? _in[at] : 0);
     }
-    return (v >> (40 - (_bit & 7) - n)) & ((1 << n) - 1);
+    return (v >> (40 - (_bit.mask3) - n)) & ((1 << n) - 1);
   }
 
   int _peek(int n) {
@@ -381,8 +382,8 @@ class Ipu {
     _stall = 0;
     _ecd = _scd = false;
     _idle = false;
-    _left = _option & 0x7ff;
-    _qsc = (_option >> 16) & 0x1f;
+    _left = _option.mask11;
+    _qsc = (_option >> 16).mask5;
     if (_command == 1 || _command == 2) _skipPending = true;
     service();
   }
@@ -447,11 +448,11 @@ class Ipu {
   /// One step of the command: a whole command, or one macroblock of IDEC,
   /// CSC and PACK. Returns true when the command is done.
   bool _step() {
-    final fb = _option & 0x3f;
+    final fb = _option.mask6;
     switch (_command) {
       case 0: // BCLR
         _clearInput();
-        _bit = _option & 0x7f;
+        _bit = _option.mask7;
         _idle = true;
         return true;
       case 1:
@@ -469,7 +470,7 @@ class Ipu {
         return true;
       case 5: // SETIQ
         _skip(fb);
-        final matrix = _option & (1 << 27) != 0 ? _nonIntraQ : _intraQ;
+        final matrix = _option.bit27 ? _nonIntraQ : _intraQ;
         for (var i = 0; i < 64; i++) {
           matrix[_zigzag[i]] = _bits(8);
         }
@@ -485,15 +486,15 @@ class Ipu {
       case 8:
         return _pack();
       case 9: // SETTH
-        _th0 = _option & 0x1ff;
-        _th1 = (_option >> 16) & 0x1ff;
+        _th0 = _option.mask9;
+        _th1 = (_option >> 16).mask9;
         return true;
     }
     return true;
   }
 
   void _vdec() {
-    final table = (_option >> 26) & 3;
+    final table = (_option >> 26).mask2;
     final vlc = switch (table) {
       0 => mbaiTable,
       1 => mbTypeTables[(_pictureType - 1).clamp(0, 3)],
@@ -506,7 +507,7 @@ class Ipu {
       _result = 0;
       return;
     }
-    _result = Vlc.lengthOf(entry) << 16 | (Vlc.aOf(entry) & 0xffff);
+    _result = Vlc.lengthOf(entry) << 16 | (Vlc.aOf(entry).mask16);
   }
 
   // ---- macroblocks ----
@@ -533,11 +534,11 @@ class Ipu {
   /// BDEC: one macroblock as 16-bit values
   void _bdec() {
     if (_skipPending) {
-      _skip(_option & 0x3f);
+      _skip(_option.mask6);
       _skipPending = false;
     }
-    if (_option & (1 << 26) != 0) _resetDc();
-    final intra = _option & (1 << 27) != 0;
+    if (_option.bit26) _resetDc();
+    final intra = _option.bit27;
     var cbp = 0x3f;
     if (!intra) {
       final entry = _vlc(cbpTable);
@@ -551,10 +552,10 @@ class Ipu {
     _decodeMacroblock(intra, cbp, _qsc, false);
     final mb = _mb;
     for (var i = 0; i < 384; i += 4) {
-      _pending.add((mb[i] & 0xffff) |
-          (mb[i + 1] & 0xffff) << 16 |
-          (mb[i + 2] & 0xffff) << 32 |
-          (mb[i + 3] & 0xffff) << 48);
+      _pending.add((mb[i].mask16) |
+          (mb[i + 1].mask16) << 16 |
+          (mb[i + 2].mask16) << 32 |
+          (mb[i + 3].mask16) << 48);
     }
   }
 
@@ -572,7 +573,7 @@ class Ipu {
         _idct.transform(block);
       }
       if (b < 4) {
-        final x0 = (b & 1) * 8;
+        final x0 = (b.mask1) * 8;
         for (var y = 0; y < 8; y++) {
           final row = fieldDct ? (b >> 1) + y * 2 : (b >> 1) * 8 + y;
           for (var x = 0; x < 8; x++) {
@@ -655,13 +656,13 @@ class Ipu {
       var v = intra
           ? (2 * level * matrix[pos] * qscale) ~/ 32
           : ((2 * level + (level > 0 ? 1 : -1)) * matrix[pos] * qscale) ~/ 32;
-      if (_mpeg1 && v & 1 == 0 && v != 0) v -= v > 0 ? 1 : -1;
+      if (_mpeg1 && !v.bit0 && v != 0) v -= v > 0 ? 1 : -1;
       v = v < -2048 ? -2048 : (v > 2047 ? 2047 : v);
       f[pos] = v;
       sum += v;
     }
     // MPEG-2 mismatch control
-    if (!_mpeg1 && sum & 1 == 0) f[63] ^= 1;
+    if (!_mpeg1 && !sum.bit0) f[63] ^= 1;
   }
 
   // ---- IDEC ----
@@ -670,7 +671,7 @@ class Ipu {
   /// at the end of the slice.
   bool _idec() {
     if (_skipPending) {
-      _skip(_option & 0x3f);
+      _skip(_option.mask6);
       _resetDc();
       _skipPending = false;
     }
@@ -689,7 +690,7 @@ class Ipu {
       _ecd = true;
       return true;
     }
-    final fieldDct = _option & (1 << 24) != 0 && _bits(1) == 1;
+    final fieldDct = _option.bit24 && _bits(1) == 1;
     var qsc = _qsc;
     if (Vlc.aOf(type) & mbQuant != 0) qsc = _bits(5);
     _decodeMacroblock(true, 0x3f, qsc, fieldDct);
@@ -700,9 +701,9 @@ class Ipu {
       mb[i] = v < 0 ? 0 : (v > 255 ? 255 : v);
     }
     _convert(_mb,
-        rgb16: _option & (1 << 27) != 0,
-        dither: _option & (1 << 26) != 0,
-        signed: _option & (1 << 25) != 0);
+        rgb16: _option.bit27,
+        dither: _option.bit26,
+        signed: _option.bit25);
     // the slice ends at the next start code: 23 zero bits
     final ended = _peek(23) == 0;
     if (ended) _scd = true;
@@ -719,7 +720,7 @@ class Ipu {
       mb[i] = _bits(8);
     }
     _convert(mb,
-        rgb16: _option & (1 << 27) != 0, dither: _option & (1 << 26) != 0);
+        rgb16: _option.bit27, dither: _option.bit26);
     _left--;
     return _left == 0;
   }
@@ -749,13 +750,13 @@ class Ipu {
             ? 0
             : (r < _th1 && g < _th1 && b < _th1 ? 0x40 : 0x80);
         if (signed) {
-          r = (r - 128) & 0xff;
-          g = (g - 128) & 0xff;
-          b = (b - 128) & 0xff;
+          r = (r - 128).mask8;
+          g = (g - 128).mask8;
+          b = (b - 128).mask8;
         }
         if (rgb16) {
           out.addAll(_rgb16(
-              r, g, b, alpha, dither ? _dither[(y & 3) * 4 + (x & 3)] : 0));
+              r, g, b, alpha, dither ? _dither[(y.mask2) * 4 + (x.mask2)] : 0));
         } else {
           out.addAll([r, g, b, alpha]);
         }
@@ -771,21 +772,21 @@ class Ipu {
     }
 
     final v = c(r) | c(g) << 5 | c(b) << 10 | (alpha != 0 ? 0x8000 : 0);
-    return [v & 0xff, v >> 8];
+    return [v.mask8, v >> 8];
   }
 
   /// PACK: a macroblock of RGB32 to RGB16 or to 4-bit indices of the VQ
   /// colour table
   bool _pack() {
     if (_left == 0) return true;
-    final rgb16 = _option & (1 << 27) != 0;
-    final dither = _option & (1 << 26) != 0;
+    final rgb16 = _option.bit27;
+    final dither = _option.bit26;
     final out = _bytes..clear();
     var pending = -1;
     for (var p = 0; p < 256; p++) {
       final r = _bits(8), g = _bits(8), b = _bits(8), a = _bits(8);
       if (rgb16) {
-        final d = dither ? _dither[((p >> 4) & 3) * 4 + (p & 3)] : 0;
+        final d = dither ? _dither[((p >> 4).mask2) * 4 + (p.mask2)] : 0;
         out.addAll(_rgb16(r, g, b, a, d));
       } else {
         final index = _nearest(r, g, b);
@@ -802,13 +803,14 @@ class Ipu {
     return _left == 0;
   }
 
+  @pragma('vm:prefer-inline')
   int _nearest(int r, int g, int b) {
     var best = 0, bestDistance = 1 << 30;
     for (var i = 0; i < 16; i++) {
       final c = _vq[i];
-      final dr = (c & 0x1f) * 8 - r;
-      final dg = ((c >> 5) & 0x1f) * 8 - g;
-      final db = ((c >> 10) & 0x1f) * 8 - b;
+      final dr = (c.mask5) * 8 - r;
+      final dg = ((c >> 5).mask5) * 8 - g;
+      final db = ((c >> 10).mask5) * 8 - b;
       final d = dr * dr + dg * dg + db * db;
       if (d < bestDistance) {
         bestDistance = d;

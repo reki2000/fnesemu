@@ -8,17 +8,19 @@
 /// bits are written as `eq` for cr0 and `4*cr1+eq` for the other fields.
 library;
 
-String _h(int v) => '0x${(v & 0xffffffff).toRadixString(16)}';
+import '../../../util/int.dart';
 
-String _word(int op) => '.word 0x${op.toRadixString(16).padLeft(8, '0')}';
+String _h(int v) => '0x${(v & 0xffffffff).hex}';
 
-int _s16(int v) => (v & 0xffff) - ((v & 0x8000) << 1);
+String _word(int op) => '.word 0x${op.hex.padLeft(8, '0')}';
+
+int _s16(int v) => (v.mask16) - ((v & 0x8000) << 1);
 
 const _crBitNames = ['lt', 'gt', 'eq', 'un'];
 
 String _crBit(int bit) {
   final f = bit >> 2;
-  final n = _crBitNames[bit & 3];
+  final n = _crBitNames[bit.mask2];
   return f == 0 ? n : '4*cr$f+$n';
 }
 
@@ -324,19 +326,19 @@ class _Insn {
   _Insn(this.op, this.pc);
 
   int get primary => op >>> 26;
-  int get d => (op >> 21) & 31;
-  int get a => (op >> 16) & 31;
-  int get b => (op >> 11) & 31;
-  int get c => (op >> 6) & 31;
-  int get xo10 => (op >> 1) & 1023;
-  int get xo9 => (op >> 1) & 511;
-  int get xo5 => (op >> 1) & 31;
-  bool get rc => op & 1 != 0;
-  bool get oe => op & 0x400 != 0;
+  int get d => (op >> 21).mask5;
+  int get a => (op >> 16).mask5;
+  int get b => (op >> 11).mask5;
+  int get c => (op >> 6).mask5;
+  int get xo10 => (op >> 1).mask10;
+  int get xo9 => (op >> 1).mask9;
+  int get xo5 => (op >> 1).mask5;
+  bool get rc => op.bit0;
+  bool get oe => op.bit10;
   int get simm => _s16(op);
-  int get uimm => op & 0xffff;
-  int get crfD => (op >> 23) & 7;
-  int get crfS => (op >> 18) & 7;
+  int get uimm => op.mask16;
+  int get crfD => (op >> 23).mask3;
+  int get crfS => (op >> 18).mask3;
   int get spr => a | (b << 5);
 
   String get dot => rc ? '.' : '';
@@ -413,22 +415,22 @@ class _Insn {
   /// predicts taken. [backward] tells a bc whose displacement is negative;
   /// the hint inverts the default prediction of backward taken.
   static String _hint(int bo, bool backward) {
-    if (bo & 0x14 == 0x14 || bo & 1 == 0) return '';
+    if (bo & 0x14 == 0x14 || !bo.bit0) return '';
     return backward ? '-' : '+';
   }
 
   /// The simplified mnemonic stem of a conditional branch and its
   /// condition operand, or null when BO has no simplified form.
   (String, String)? _branchCondition(int bo, int bi) {
-    if (bo & 4 == 0) {
+    if (!bo.bit2) {
       // decrement the count register
-      final z = bo & 2 != 0 ? 'dz' : 'dnz';
-      if (bo & 16 != 0) return (z, '');
-      return ('$z${bo & 8 != 0 ? 't' : 'f'}', _crBit(bi));
+      final z = bo.bit1 ? 'dz' : 'dnz';
+      if (bo.bit4) return (z, '');
+      return ('$z${bo.bit3 ? 't' : 'f'}', _crBit(bi));
     }
-    if (bo & 16 != 0) return null; // branch always
-    final t = bo & 8 != 0;
-    final cond = switch (bi & 3) {
+    if (bo.bit4) return null; // branch always
+    final t = bo.bit3;
+    final cond = switch (bi.mask2) {
       0 => t ? 'lt' : 'ge',
       1 => t ? 'gt' : 'le',
       2 => t ? 'eq' : 'ne',
@@ -438,8 +440,8 @@ class _Insn {
   }
 
   String _b() {
-    final aa = op & 2 != 0;
-    final lk = op & 1 != 0;
+    final aa = op.bit1;
+    final lk = op.bit0;
     final li = (op & 0x03fffffc) - ((op & 0x02000000) << 1);
     final target = aa ? li : pc + li;
     return 'b${lk ? 'l' : ''}${aa ? 'a' : ''} ${_h(target)}';
@@ -447,8 +449,8 @@ class _Insn {
 
   String _bc() {
     final bo = d, bi = a;
-    final aa = op & 2 != 0;
-    final lk = op & 1 != 0;
+    final aa = op.bit1;
+    final lk = op.bit0;
     final bd = _s16(op & 0xfffc);
     final target = _h(aa ? bd : pc + bd);
     final suffix = '${lk ? 'l' : ''}${aa ? 'a' : ''}';
@@ -462,8 +464,8 @@ class _Insn {
   /// bclr and bcctr; [to] is `lr` or `ctr`.
   String? _bcReg(String to) {
     final bo = d, bi = a;
-    final lk = op & 1 != 0 ? 'l' : '';
-    if (to == 'ctr' && bo & 4 == 0) return null; // decrement is invalid
+    final lk = op.bit0 ? 'l' : '';
+    if (to == 'ctr' && !bo.bit2) return null; // decrement is invalid
     if (bo & 0x14 == 0x14) return 'b$to$lk';
     final cond = _branchCondition(bo, bi);
     if (cond == null) return 'bc$to$lk $bo, ${_crBit(bi)}';
@@ -574,14 +576,14 @@ class _Insn {
       case 83:
         return 'mfmsr $rD';
       case 144:
-        final fxm = (op >> 12) & 0xff;
+        final fxm = (op >> 12).mask8;
         return fxm == 0xff ? 'mtcr $rD' : 'mtcrf $fxm, $rD';
       case 146:
         return 'mtmsr $rD';
       case 150:
         return rc ? 'stwcx. $rD, $rA0, $rB' : null;
       case 210:
-        return 'mtsr ${a & 15}, $rD';
+        return 'mtsr ${a.mask4}, $rD';
       case 242:
         return 'mtsrin $rD, $rB';
       case 306:
@@ -601,7 +603,7 @@ class _Insn {
       case 566:
         return 'tlbsync';
       case 595:
-        return 'mfsr $rD, ${a & 15}';
+        return 'mfsr $rD, ${a.mask4}';
       case 597:
         return 'lswi $rD, $rA0, $b';
       case 598:
@@ -661,9 +663,9 @@ class _Insn {
       38 => 'mtfsb1$dot $d',
       64 => 'mcrfs cr$crfD, cr$crfS',
       70 => 'mtfsb0$dot $d',
-      134 => 'mtfsfi$dot $crfD, ${(op >> 12) & 15}',
+      134 => 'mtfsfi$dot $crfD, ${(op >> 12).mask4}',
       583 => 'mffs$dot $fD',
-      711 => 'mtfsf$dot ${(op >> 17) & 0xff}, $fB',
+      711 => 'mtfsf$dot ${(op >> 17).mask8}, $fB',
       _ => null,
     };
   }
@@ -672,7 +674,7 @@ class _Insn {
 
   /// The W (one value instead of two) and I (GQR index) fields of a
   /// quantized load or store, at bit [shift] of the word.
-  String _wi(int shift) => '${(op >> (shift + 3)) & 1}, ${(op >> shift) & 7}';
+  String _wi(int shift) => '${(op >> (shift + 3)).mask1}, ${(op >> shift).mask3}';
 
   String _psq() {
     final name = switch (primary) {
@@ -681,14 +683,14 @@ class _Insn {
       60 => 'psq_st',
       _ => 'psq_stu',
     };
-    final d12 = (op & 0xfff) - ((op & 0x800) << 1);
+    final d12 = (op.mask12) - ((op & 0x800) << 1);
     return '$name $fD, $d12($rA0), ${_wi(12)}';
   }
 
   String? _paired() {
     final a = _aForm(_aPaired);
     if (a != null) return a;
-    final q = _psqIndexed[(op >> 1) & 63];
+    final q = _psqIndexed[(op >> 1).mask6];
     if (q != null) return '$q $fD, $rA0, $rB, ${_wi(7)}';
     final x = xo10;
     final move = _psMove[x];

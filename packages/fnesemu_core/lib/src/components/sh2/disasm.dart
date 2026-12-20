@@ -2,7 +2,7 @@
 import '../../util/int.dart';
 
 class Sh2Disasm {
-  static String _h(int v) => '0x${v.mask32.toRadixString(16)}';
+  static String _h(int v) => '0x${v.mask32.hex}';
 
   static String disasm(int op, int pc) {
     final n = op.shr8.mask4;
@@ -219,5 +219,5 @@ class Sh2Disasm {
   }
 
   static String _unknown(int op) =>
-      '.word 0x${op.toRadixString(16).padLeft(4, '0')}';
+      '.word 0x${op.hex.padLeft(4, '0')}';
 }

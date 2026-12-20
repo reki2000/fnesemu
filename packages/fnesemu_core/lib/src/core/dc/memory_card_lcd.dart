@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../state.dart';
 import '../../types.dart';
+import '../../util/int.dart';
 
 /// Memory card FT2 monochrome LCD packet state (memory card peripheral specification Rev. 1.00, FT2 Rev. 0.81).
 class DcMemoryCardLcd {
@@ -27,7 +28,7 @@ class DcMemoryCardLcd {
     final pixels = Uint32List(width * height);
     for (var y = 0; y < height; y++) {
       for (var x = 0; x < width; x++) {
-        final black = _pixels[y * 6 + (x >> 3)] & (0x80 >> (x & 7)) != 0;
+        final black = _pixels[y * 6 + (x >> 3)] & (0x80 >> (x.mask3)) != 0;
         pixels[y * width + x] = black ? 0xff000000 : 0xffffffff;
       }
     }

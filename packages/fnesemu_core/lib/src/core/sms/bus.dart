@@ -9,6 +9,7 @@ import '../../util/int.dart';
 import '../../util/state.dart';
 import 'pad.dart';
 import 'vdp.dart';
+import '../../util/uint8list.dart';
 
 enum SmsModel { tms, standard, mk3, gg }
 
@@ -53,7 +54,7 @@ class Bus implements Z80Bus {
 
   // the audio control port 0xf2: bit 0 adds the FM sound to the PSG
   int audioControl = 0;
-  bool get fmEnabled => audioControl & 1 != 0;
+  bool get fmEnabled => audioControl.bit0;
 
   Uint8List rom = Uint8List(0x4000);
   Mapper mapper = Mapper.none;
@@ -109,8 +110,8 @@ class Bus implements Z80Bus {
     if (body.length <= 0x8000 && model != SmsModel.tms) return Mapper.slots;
     if (body.length >= 0x8000) {
       // the page mapper header: a checksum and its complement at 0x7fe6
-      final sum = body[0x7fe6] | body[0x7fe7].shl8;
-      final inv = body[0x7fe8] | body[0x7fe9].shl8;
+      final sum = body.getUint16LE(32742);
+      final inv = body.getUint16LE(32744);
       if (sum + inv == 0x10000 && sum != 0) return Mapper.pages;
     }
     return Mapper.slots;
@@ -194,7 +195,7 @@ class Bus implements Z80Bus {
       case Mapper.none:
         if (addr < rom.length) return rom[addr];
         if (model == SmsModel.tms && addr >= 0x2000 && addr < 0x4000) {
-          return ram[addr & 0x1fff];
+          return ram[addr.mask13];
         }
         return 0xff;
       case Mapper.slots:
@@ -234,7 +235,7 @@ class Bus implements Z80Bus {
             addr >= 0x2000 &&
             addr < 0x4000 &&
             rom.length <= 0x2000) {
-          ram[addr & 0x1fff] = data;
+          ram[addr.mask13] = data;
         }
       case Mapper.slots:
         if (addr >= 0x8000 && ramControl.bit3) {
@@ -299,7 +300,7 @@ class Bus implements Z80Bus {
         case 0xf1:
           fm.writeData(data);
         default:
-          audioControl = data & 0x03;
+          audioControl = data.mask2;
       }
       return;
     }

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../state.dart';
+import '../../util/int.dart';
 import 'fault.dart';
 
 /// Functional color clamp and fog, System Architecture §§3.4.8, 3.7.9.2, 8.4.2.
@@ -30,14 +31,14 @@ class DcGpuFog {
   void _updateClamp() {
     _invertedClamp = false;
     for (var shift = 0; shift < 32; shift += 8) {
-      if ((_minimum >> shift) & 255 > (_maximum >> shift) & 255) {
+      if ((_minimum >> shift).mask8 > (_maximum >> shift).mask8) {
         _invertedClamp = true;
       }
     }
   }
 
   void _updateScale() {
-    final exponent = (_density & 255).toSigned(8);
+    final exponent = _density.rel8;
     _scale = ((_density >> 8) / 128) * math.pow(2.0, exponent);
   }
 
@@ -99,28 +100,29 @@ class DcGpuFog {
 
   void write(int offset, int value) {
     if (offset >= 0x200 && offset < 0x400 && offset & 3 == 0) {
-      _table[(offset - 0x200) ~/ 4] = value & 0xffff;
+      _table[(offset - 0x200) ~/ 4] = value.mask16;
       return;
     }
     switch (offset) {
       case 0xb0:
-        _tableColor = value & 0xffffff;
+        _tableColor = value.mask24;
       case 0xb4:
-        _vertexColor = value & 0xffffff;
+        _vertexColor = value.mask24;
       case 0xb8:
-        _density = value & 0xffff;
+        _density = value.mask16;
         _updateScale();
       case 0xbc:
-        _maximum = value & 0xffffffff;
+        _maximum = value.mask32;
         _updateClamp();
       case 0xc0:
-        _minimum = value & 0xffffffff;
+        _minimum = value.mask32;
         _updateClamp();
       default:
         throw const DcUnsupported('unimplemented fog register');
     }
   }
 
+  @pragma('vm:prefer-inline')
   double _coefficient(double depth) {
     final scaled = depth * _scale;
     var mantissa =
@@ -145,7 +147,7 @@ class DcGpuFog {
     index += whole;
     final fraction = position - whole;
     final pair = _table[index];
-    return (pair >> 8) * (1 - fraction) + (pair & 255) * fraction;
+    return (pair >> 8) * (1 - fraction) + (pair.mask8) * fraction;
   }
 
   /// The weight of the table fog color at [depth] in 1/256 steps, scaled
@@ -157,9 +159,9 @@ class DcGpuFog {
   /// as [apply] blends table fog without a color clamp.
   @pragma('vm:prefer-inline')
   int blendTable(int color, int weight) {
-    if (weight <= 0) return color & 0xffffffff;
+    if (weight <= 0) return color.mask32;
     if (weight >= 256) {
-      return ((color & 0xff000000) | (_tableColor & 0xffffff)) & 0xffffffff;
+      return ((color & 0xff000000) | (_tableColor & 0xffffff)).mask32;
     }
     const lanes = 0x00ff00ff00ff00ff, half = 0x0080008000800080;
     final blended = ((_lanes(color) * (256 - weight) +
@@ -177,7 +179,7 @@ class DcGpuFog {
       {required bool hasOffset}) {
     // The lanes are written out: a loop over the shifts keeps a range check
     // of each shift and a stack check in the compiled code.
-    if (tsp & 0x200000 != 0) {
+    if (tsp.bit21) {
       if (_invertedClamp) {
         throw const DcUnsupported('CORE inverted color clamp bounds');
       }
@@ -186,19 +188,19 @@ class DcGpuFog {
           _clampLane(color, 16) |
           _clampLane(color, 24);
     }
-    final mode = (tsp >> 22) & 3;
+    final mode = (tsp >> 22).mask2;
     if (mode == 2 || (mode == 1 && !hasOffset)) return color;
     final coefficient =
-        mode == 1 ? _bytes[(offsetColor >> 24) & 255] : _coefficient(depth);
+        mode == 1 ? _bytes[(offsetColor >> 24).mask8] : _coefficient(depth);
     final fogColor = mode == 1 ? _vertexColor : _tableColor;
     if (mode == 3) {
-      return ((coefficient.round() << 24) | fogColor) & 0xffffffff;
+      return ((coefficient.round() << 24) | fogColor).mask32;
     }
     // The blend of each lane returns the input at a zero coefficient and the
     // fog color at 255: input * 255 / 255 rounds back to the input.
-    if (coefficient == 0) return color & 0xffffffff;
+    if (coefficient == 0) return color.mask32;
     if (coefficient == 255) {
-      return ((color & 0xff000000) | (fogColor & 0xffffff)) & 0xffffffff;
+      return ((color & 0xff000000) | (fogColor & 0xffffff)).mask32;
     }
     // The RGB channels blend in 16-bit lanes with a weight in 1/256 steps,
     // which may differ from the exact blend by one unit.
@@ -221,8 +223,8 @@ class DcGpuFog {
 
   @pragma('vm:prefer-inline')
   int _clampLane(int color, int shift) {
-    final low = (_minimum >> shift) & 255, high = (_maximum >> shift) & 255;
-    final value = (color >> shift) & 255;
+    final low = (_minimum >> shift).mask8, high = (_maximum >> shift).mask8;
+    final value = (color >> shift).mask8;
     return (value < low ? low : (value > high ? high : value)) << shift;
   }
 }

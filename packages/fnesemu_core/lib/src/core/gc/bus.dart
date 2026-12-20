@@ -1,5 +1,8 @@
 import 'dart:typed_data';
 
+import '../../util/int.dart';
+import '../../util/bytedata.dart';
+
 /// A memory-mapped register block of the hardware at 0x0c000000.
 /// [offset] is relative to the start of the block; [size] is 1, 2 or 4.
 abstract class GcDevice {
@@ -16,14 +19,14 @@ abstract class GcWordDevice implements GcDevice {
   @override
   int read(int offset, int size) {
     if (size == 4) return readWord(offset);
-    final shift = (4 - size - (offset & 3)) * 8;
+    final shift = (4 - size - (offset.mask2)) * 8;
     return readWord(offset & ~3) >> shift & (1 << size * 8) - 1;
   }
 
   @override
   void write(int offset, int size, int value) {
     if (size == 4) return writeWord(offset, value);
-    final shift = (4 - size - (offset & 3)) * 8, mask = (1 << size * 8) - 1;
+    final shift = (4 - size - (offset.mask2)) * 8, mask = (1 << size * 8) - 1;
     writeWord(offset & ~3,
         readWord(offset & ~3) & ~(mask << shift) | (value & mask) << shift);
   }
@@ -39,22 +42,22 @@ abstract class GcHalfDevice implements GcDevice {
   int read(int offset, int size) => switch (size) {
         4 => readHalf(offset) << 16 | readHalf(offset + 2),
         2 => readHalf(offset),
-        _ => readHalf(offset & ~1) >> (offset & 1 == 0 ? 8 : 0) & 0xff,
+        _ => (readHalf(offset & ~1) >> (offset & 1 == 0 ? 8 : 0)).mask8,
       };
 
   @override
   void write(int offset, int size, int value) {
     switch (size) {
       case 4:
-        writeHalf(offset, value >> 16 & 0xffff);
-        writeHalf(offset + 2, value & 0xffff);
+        writeHalf(offset, (value >> 16).mask16);
+        writeHalf(offset + 2, value.mask16);
       case 2:
         writeHalf(offset, value);
       default:
         final old = readHalf(offset & ~1);
-        writeHalf(offset & ~1, offset & 1 == 0
-            ? old & 0xff | (value & 0xff) << 8
-            : old & 0xff00 | value & 0xff);
+        writeHalf(offset & ~1, !offset.bit0
+            ? old.mask8 | (value.mask8) << 8
+            : old & 0xff00 | value.mask8);
     }
   }
 }
@@ -112,7 +115,7 @@ class GcBus {
   /// Maps the register block at [base] (a multiple of 0x400 in
   /// 0x0c000000..0x0c00ffff) covering [pages] pages of 1 KiB.
   void map(int base, GcDevice device, {int pages = 1}) {
-    final first = (base >> 10) & 63;
+    final first = (base >> 10).mask6;
     for (var i = 0; i < pages; i++) {
       _devices[first + i] = device;
     }
@@ -128,52 +131,52 @@ class GcBus {
   int read8(int pa) => pa < ramSize ? ram[pa] : _read(pa, 1);
 
   @pragma('vm:prefer-inline')
-  int read16(int pa) => pa < ramSize - 1 ? _ram.getUint16(pa) : _read(pa, 2);
+  int read16(int pa) => pa < ramSize - 1 ? _ram.getUint16BE(pa) : _read(pa, 2);
 
   @pragma('vm:prefer-inline')
-  int read32(int pa) => pa < ramSize - 3 ? _ram.getUint32(pa) : _read(pa, 4);
+  int read32(int pa) => pa < ramSize - 3 ? _ram.getUint32BE(pa) : _read(pa, 4);
 
   @pragma('vm:prefer-inline')
   void write8(int pa, int value) {
     if (pa < ramSize) {
       ram[pa] = value;
     } else {
-      _write(pa, 1, value & 0xff);
+      _write(pa, 1, value.mask8);
     }
   }
 
   @pragma('vm:prefer-inline')
   void write16(int pa, int value) {
     if (pa < ramSize - 1) {
-      _ram.setUint16(pa, value);
+      _ram.setUint16BE(pa, value);
     } else {
-      _write(pa, 2, value & 0xffff);
+      _write(pa, 2, value.mask16);
     }
   }
 
   @pragma('vm:prefer-inline')
   void write32(int pa, int value) {
     if (pa < ramSize - 3) {
-      _ram.setUint32(pa, value);
+      _ram.setUint32BE(pa, value);
     } else {
-      _write(pa, 4, value & 0xffffffff);
+      _write(pa, 4, value.mask32);
     }
   }
 
   int _read(int pa, int size) {
     if (pa >= 0x0c000000 && pa < 0x0c010000) {
-      return _devices[(pa >> 10) & 63].read(pa & 0x3ff, size);
+      return _devices[(pa >> 10).mask6].read(pa.mask10, size);
     }
     final efb = this.efb;
     if (efb != null && pa >> 24 == 0x08) {
-      return efb.read(pa & 0xffffff, size);
+      return efb.read(pa.mask24, size);
     }
     final locked = pa - lockedCacheBase;
     if (locked >= 0 && locked <= lockedCacheSize - size) {
       return switch (size) {
         1 => lockedCache[locked],
-        2 => _locked.getUint16(locked),
-        _ => _locked.getUint32(locked),
+        2 => _locked.getUint16BE(locked),
+        _ => _locked.getUint32BE(locked),
       };
     }
     unmapped[pa] = (unmapped[pa] ?? 0) + 1;
@@ -182,12 +185,12 @@ class GcBus {
 
   void _write(int pa, int size, int value) {
     if (pa >= 0x0c000000 && pa < 0x0c010000) {
-      _devices[(pa >> 10) & 63].write(pa & 0x3ff, size, value);
+      _devices[(pa >> 10).mask6].write(pa.mask10, size, value);
       return;
     }
     final efb = this.efb;
     if (efb != null && pa >> 24 == 0x08) {
-      efb.write(pa & 0xffffff, size, value);
+      efb.write(pa.mask24, size, value);
       return;
     }
     final locked = pa - lockedCacheBase;
@@ -196,9 +199,9 @@ class GcBus {
         case 1:
           lockedCache[locked] = value;
         case 2:
-          _locked.setUint16(locked, value);
+          _locked.setUint16BE(locked, value);
         default:
-          _locked.setUint32(locked, value);
+          _locked.setUint32BE(locked, value);
       }
       return;
     }

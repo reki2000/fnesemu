@@ -117,21 +117,21 @@ class V30mz {
   static final _parity = List<bool>.generate(256, (v) {
     var c = 0;
     for (var i = 0; i < 8; i++) {
-      c += v >> i & 1;
+      c += (v >> i).mask1;
     }
     return c.isEven;
   });
 
   void _setSZP8(int v) {
     flags = flags & ~(sf | zf | pf) |
-        (v & 0x80 != 0 ? sf : 0) |
+        (v.bit7 ? sf : 0) |
         (v.mask8 == 0 ? zf : 0) |
         (_parity[v.mask8] ? pf : 0);
   }
 
   void _setSZP16(int v) {
     flags = flags & ~(sf | zf | pf) |
-        (v & 0x8000 != 0 ? sf : 0) |
+        (v.bit15 ? sf : 0) |
         (v.mask16 == 0 ? zf : 0) |
         (_parity[v.mask8] ? pf : 0);
   }
@@ -269,7 +269,7 @@ class V30mz {
     _setSZP(res, word);
     flags = flags & ~(cf | af | of) |
         (res > mask ? cf : 0) |
-        ((a ^ b ^ res) & 0x10 != 0 ? af : 0) |
+        ((a ^ b ^ res).bit4 ? af : 0) |
         ((res ^ a) & (res ^ b) & sign != 0 ? of : 0);
     return res & mask;
   }
@@ -281,7 +281,7 @@ class V30mz {
     _setSZP(res & mask, word);
     flags = flags & ~(cf | af | of) |
         (res < 0 ? cf : 0) |
-        ((a ^ b ^ res) & 0x10 != 0 ? af : 0) |
+        ((a ^ b ^ res).bit4 ? af : 0) |
         ((a ^ b) & (a ^ res) & sign != 0 ? of : 0);
     return res & mask;
   }
@@ -337,23 +337,23 @@ class V30mz {
           v = (v << 1 | out) & mask;
           _setFlag(cf, out != 0);
         case 1: // ror
-          final out = v & 1;
+          final out = v.mask1;
           v = v >> 1 | out << (bits - 1);
           _setFlag(cf, out != 0);
         case 2: // rcl
           _setFlag(cf, v & sign != 0);
           v = (v << 1 | c) & mask;
         case 3: // rcr
-          _setFlag(cf, v & 1 != 0);
+          _setFlag(cf, v.bit0);
           v = v >> 1 | c << (bits - 1);
         case 4: // shl
           _setFlag(cf, v & sign != 0);
           v = (v << 1) & mask;
         case 5: // shr
-          _setFlag(cf, v & 1 != 0);
+          _setFlag(cf, v.bit0);
           v >>= 1;
         default: // sar
-          _setFlag(cf, v & 1 != 0);
+          _setFlag(cf, v.bit0);
           v = v >> 1 | v & sign;
       }
     }
@@ -457,10 +457,10 @@ class V30mz {
   }
 
   bool _exec(int op) {
-    if (op < 0x40 && op & 7 < 6) {
+    if (op < 0x40 && op.mask3 < 6) {
       final aluOp = op >> 3;
       final word = op.bit0;
-      switch (op & 7) {
+      switch (op.mask3) {
         case 0:
         case 1:
           _modrm();
@@ -504,13 +504,13 @@ class V30mz {
       case 0x3f: // aas
         _aaa(true);
       case >= 0x40 && <= 0x47:
-        r[op & 7] = _inc(r[op & 7], true);
+        r[op.mask3] = _inc(r[op.mask3], true);
       case >= 0x48 && <= 0x4f:
-        r[op & 7] = _dec(r[op & 7], true);
+        r[op.mask3] = _dec(r[op.mask3], true);
       case >= 0x50 && <= 0x57:
-        push(op == 0x54 ? (r[sp] - 2).mask16 : r[op & 7]);
+        push(op == 0x54 ? (r[sp] - 2).mask16 : r[op.mask3]);
       case >= 0x58 && <= 0x5f:
-        r[op & 7] = pop();
+        r[op.mask3] = pop();
       case 0x60: // pusha
         final t = r[sp];
         for (var i = 0; i < 8; i++) {
@@ -547,7 +547,7 @@ class V30mz {
         _string(op);
       case >= 0x70 && <= 0x7f:
         final rel = _fetchS8();
-        if (_cond(op & 15)) _jumpRel(rel);
+        if (_cond(op.mask4)) _jumpRel(rel);
       case 0x80:
       case 0x81:
       case 0x82:
@@ -600,8 +600,8 @@ class V30mz {
         break;
       case >= 0x91 && <= 0x97:
         final t = r[ax];
-        r[ax] = r[op & 7];
-        r[op & 7] = t;
+        r[ax] = r[op.mask3];
+        r[op.mask3] = t;
       case 0x98: // cbw
         r[ax] = reg8(0).rel8.mask16;
       case 0x99: // cwd
@@ -640,9 +640,9 @@ class V30mz {
       case 0xa9:
         _logic(r[ax] & fetch16(), true);
       case >= 0xb0 && <= 0xb7:
-        setReg8(op & 7, fetch8());
+        setReg8(op.mask3, fetch8());
       case >= 0xb8 && <= 0xbf:
-        r[op & 7] = fetch16();
+        r[op.mask3] = fetch16();
       case 0xc0:
       case 0xc1:
       case 0xd0:

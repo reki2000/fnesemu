@@ -1,3 +1,5 @@
+import '../../util/int.dart';
+
 // Calendar arithmetic for the real-time clock services.
 //
 // The hardware tick is a count of microseconds since 0001-01-01 UTC. The day formulas are linear in the month and day fields, so out of range fields convert the same way the hardware's arithmetic converts them instead of being rejected; whether a date is valid is a separate query (rtcCheckValid).
@@ -141,24 +143,25 @@ int rtcTickAddYears(int tick, int years) => rtcTickAddMonths(tick, years * 12);
 
 /// The broken-down time of a packed DOS date and time, with every field used as stored.
 RtcDateTime rtcDateTimeFromDos(int dos) => RtcDateTime(
-      1980 + ((dos >> 25) & 0x7f),
-      (dos >> 21) & 0xf,
-      (dos >> 16) & 0x1f,
-      (dos >> 11) & 0x1f,
-      (dos >> 5) & 0x3f,
-      (dos & 0x1f) * 2,
+      1980 + ((dos >> 25).mask7),
+      (dos >> 21).mask4,
+      (dos >> 16).mask5,
+      (dos >> 11).mask5,
+      (dos >> 5).mask6,
+      (dos.mask5) * 2,
       0,
     );
 
 /// The packed DOS date and time of a broken-down time, or null when the year is outside the DOS range of 1980..2107; the other fields are packed as stored, each masked to its field width.
+@pragma('vm:prefer-inline')
 int? rtcDosFromDateTime(RtcDateTime time) {
   if (time.year < 1980 || time.year > 2107) return null;
   return ((time.year - 1980) << 25) |
-      ((time.month & 0xf) << 21) |
-      ((time.day & 0x1f) << 16) |
-      ((time.hour & 0x1f) << 11) |
-      ((time.minute & 0x3f) << 5) |
-      ((time.second >> 1) & 0x1f);
+      ((time.month.mask4) << 21) |
+      ((time.day.mask5) << 16) |
+      ((time.hour.mask5) << 11) |
+      ((time.minute.mask6) << 5) |
+      ((time.second >> 1).mask5);
 }
 
 const List<String> _weekdayShort = <String>[
@@ -185,7 +188,7 @@ const List<String> _monthShort = <String>[
   'Dec'
 ];
 
-String _two(int value) => value.toString().padLeft(2, '0');
+String _two(int value) => value.d2z;
 String _four(int value) => value.toString().padLeft(4, '0');
 
 String _zoneOffset(int tzMinutes, String separator) {

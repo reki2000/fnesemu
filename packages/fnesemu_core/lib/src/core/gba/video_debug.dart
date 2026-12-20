@@ -30,7 +30,7 @@ extension PpuVideoDebug on Ppu {
               originalBackground: _debugBackground,
               palettes: _debugPalettes(bits, 256, 'OBJ'),
               readPixel: (n, x, y) => debugPackedPixel(
-                  (a) => bus.vram[0x10000 + (a & 0x7fff)], n * bits * 8, x, y,
+                  (a) => bus.vram[0x10000 + (a.mask15)], n * bits * 8, x, y,
                   bits: bits, stride: bits)),
       ];
   DebugPatternTable _debugBgPatterns(int bg) {
@@ -143,9 +143,9 @@ extension PpuVideoDebug on Ppu {
         }
         final address = screenBase +
             (text
-                ? block * 0x800 + ((y & 31) * 32 + (x & 31)) * 2
+                ? block * 0x800 + ((y.mask5) * 32 + (x.mask5)) * 2
                 : y * (w ~/ 8) + x);
-        final entry = text ? _vram16(address) : bus.vram[address & 0xffff];
+        final entry = text ? _vram16(address) : bus.vram[address.mask16];
         final number = text ? entry.mask10 : entry;
         canvas.tile(number, x * 8, y * 8, 8, 8, (px, py) {
           final a = charBase + number * bits * 8;
@@ -241,7 +241,7 @@ extension PpuVideoDebug on Ppu {
           for (var tx = 0; tx < w ~/ 8; tx++) {
             final number = base + ty * stride + tx * units;
             final tile = DebugOutline.rect(tx * 8, ty * 8, 8, 8,
-                label: number.toRadixString(16).toUpperCase());
+                label: number.hex.toUpperCase());
             final outline = inverse.outline(tile).clipped(
                 x.toDouble(), y.toDouble(), bw.toDouble(), bh.toDouble());
             if (outline.hasArea) canvas.patterns.add(outline);
@@ -258,7 +258,7 @@ extension PpuVideoDebug on Ppu {
                 y + (a1.bit13 ? h - 8 - ty * 8 : ty * 8),
                 8,
                 8,
-                label: number.toRadixString(16).toUpperCase()));
+                label: number.hex.toUpperCase()));
           }
       }
     }
@@ -301,11 +301,11 @@ extension PpuVideoDebug on Ppu {
           }
           if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
           final number = base + sy ~/ 8 * stride + sx ~/ 8 * units;
-          final c = debugPackedPixel((a) => bus.vram[0x10000 + (a & 0x7fff)],
-              number * 32, sx & 7, sy & 7,
+          final c = debugPackedPixel((a) => bus.vram[0x10000 + (a.mask15)],
+              number * 32, sx.mask3, sy.mask3,
               bits: bits, stride: bits);
           if (c == 0) continue;
-          final dest = ((y + dy) & 255) * 512 + ((x + dx) & 511);
+          final dest = ((y + dy).mask8) * 512 + ((x + dx).mask9);
           if (prio <= priority[dest]) {
             priority[dest] = prio;
             canvas.pixels[dest] = Ppu._rgba[

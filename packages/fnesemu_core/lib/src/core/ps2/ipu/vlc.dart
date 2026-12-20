@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
+
 /// A variable length code table, looked up with the next [bits] bits of the
 /// stream.
 ///
@@ -26,7 +28,7 @@ class Vlc {
   void _add(String code, int a, int b) {
     final n = code.length;
     final prefix = int.parse(code, radix: 2) << (bits - n);
-    final entry = a << 16 | (b & 0xff) << 8 | n;
+    final entry = a << 16 | (b.mask8) << 8 | n;
     for (var i = 0; i < 1 << (bits - n); i++) {
       if (_table[prefix | i] != 0) {
         throw StateError('code $code overlaps another code');
@@ -38,9 +40,9 @@ class Vlc {
   /// the entry for the next [bits] bits, or 0 when no code matches
   int lookup(int next) => _table[next];
 
-  static int lengthOf(int entry) => entry & 0xff;
+  static int lengthOf(int entry) => entry.mask8;
   static int aOf(int entry) => entry >> 16;
-  static int bOf(int entry) => (entry >> 8) & 0xff;
+  static int bOf(int entry) => (entry >> 8).mask8;
 }
 
 // The tables of ISO/IEC 13818-2 Annex B, for 4:2:0 video.

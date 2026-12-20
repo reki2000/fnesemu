@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../state.dart';
+import '../../util/int.dart';
 import 'fault.dart';
 import 'vram_pages.dart';
 
@@ -15,10 +16,10 @@ class DcGpuYuv {
   int _base = 0, _control = 0, _count = 0, _position = 0;
   bool _frameComplete = false;
   int get completedBlocks => _count;
-  int get _columns => (_control & 63) + 1;
-  int get _rows => ((_control >> 8) & 63) + 1;
-  bool get _separate => _control & 0x10000 != 0;
-  bool get _form422 => _control & 0x1000000 != 0;
+  int get _columns => (_control.mask6) + 1;
+  int get _rows => ((_control >> 8).mask6) + 1;
+  bool get _separate => _control.bit16;
+  bool get _form422 => _control.bit24;
 
   void saveState(StateWriter writer) {
     writer.section('dc.gpu.yuv');
@@ -38,11 +39,11 @@ class DcGpuYuv {
         v[2] & ~0x1013f3f != 0 ||
         v[3] > 4096 ||
         v[4] & 31 != 0 ||
-        v[4] >= (v[2] & 0x1000000 != 0 ? 512 : 384) ||
+        v[4] >= (v[2].bit24 ? 512 : 384) ||
         input.length != 512) {
       throw const StateMismatch('GPU YUV input state');
     }
-    final columns = (v[2] & 63) + 1, rows = ((v[2] >> 8) & 63) + 1;
+    final columns = (v[2].mask6) + 1, rows = ((v[2] >> 8).mask6) + 1;
     if ((complete && (v[3] == 0 || v[4] != 0)) ||
         (!complete && v[3] >= columns * rows)) {
       throw const StateMismatch('GPU YUV frame state');
@@ -130,11 +131,11 @@ class DcGpuYuv {
     for (var y = firstRow; y < firstRow + 8; y++) {
       for (var x = 0; x < 16; x++) {
         final uvBase = _form422 ? (y ~/ 8) * 256 : 0;
-        final uvRow = _form422 ? y & 7 : y ~/ 2;
+        final uvRow = _form422 ? y.mask3 : y ~/ 2;
         final uv = uvBase + uvRow * 8 + (x ~/ 2) + (x.isOdd ? 64 : 0);
         final luma = _form422
-            ? uvBase + 128 + (x ~/ 8) * 64 + (y & 7) * 8 + (x & 7)
-            : 128 + ((y ~/ 8) * 2 + (x ~/ 8)) * 64 + (y & 7) * 8 + (x & 7);
+            ? uvBase + 128 + (x ~/ 8) * 64 + (y.mask3) * 8 + (x.mask3)
+            : 128 + ((y ~/ 8) * 2 + (x ~/ 8)) * 64 + (y.mask3) * 8 + (x.mask3);
         final address = blockBase + y * pitch + x * 2;
         for (final (delta, value) in [(0, _input[uv]), (1, _input[luma])]) {
           final target = address + delta;
@@ -142,7 +143,7 @@ class DcGpuYuv {
             throw const DcUnsupported('YUV output exceeds retail VRAM');
           }
           final offset =
-              (target & 3) | ((target >> 1) & 0x3ffffc) | ((target & 4) << 20);
+              (target.mask2) | ((target >> 1) & 0x3ffffc) | ((target & 4) << 20);
           writes.add((offset, value));
         }
       }

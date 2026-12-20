@@ -50,7 +50,7 @@ class Pad {
 
   // active low bits: right left up down / a b select start
   int get _directions => _levels() >> 4;
-  int get _actions => _levels() & 0x0f;
+  int get _actions => _levels().mask4;
 
   int _levels() {
     var v = 0xff;

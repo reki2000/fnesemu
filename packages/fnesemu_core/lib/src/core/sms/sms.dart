@@ -337,10 +337,10 @@ class Sms extends Core {
         [cpu.r.af, cpu.r.bc, cpu.r.de, cpu.r.hl, cpu.r.ix, cpu.r.iy, cpu.r.sp],
         frame: vdp.frames,
         scanline: vdp.line,
-        flow: traceZ80Flow(bus.read(pc), pc, cpu.r.af & 255,
+        flow: traceZ80Flow(bus.read(pc), pc, cpu.r.af.mask8,
             operand:
-                bus.read((pc + 1) & 0xffff) | bus.read((pc + 2) & 0xffff) << 8,
-            second: bus.read((pc + 1) & 0xffff)));
+                bus.read((pc + 1).mask16) | bus.read((pc + 2).mask16) << 8,
+            second: bus.read((pc + 1).mask16)));
   }
 
   @override

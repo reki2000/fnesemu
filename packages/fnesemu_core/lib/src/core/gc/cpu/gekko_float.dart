@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import 'gekko.dart';
 
 // FPSCR bit masks (PowerPC bit 0 = MSB = 1 << 31).
@@ -68,7 +69,7 @@ int _f32ToBits(double v) {
 @pragma('vm:prefer-inline')
 double _loadDouble(Gekko c, int ea) {
   _scratch.setUint32(0, c.load32(ea), Endian.big);
-  _scratch.setUint32(4, c.load32((ea + 4) & 0xffffffff), Endian.big);
+  _scratch.setUint32(4, c.load32((ea + 4).mask32), Endian.big);
   return _scratch.getFloat64(0, Endian.big);
 }
 
@@ -76,7 +77,7 @@ double _loadDouble(Gekko c, int ea) {
 void _storeDouble(Gekko c, int ea, double v) {
   _scratch.setFloat64(0, v, Endian.big);
   c.store32(ea, _scratch.getUint32(0, Endian.big));
-  c.store32((ea + 4) & 0xffffffff, _scratch.getUint32(4, Endian.big));
+  c.store32((ea + 4).mask32, _scratch.getUint32(4, Endian.big));
 }
 
 @pragma('vm:prefer-inline')
@@ -106,7 +107,7 @@ double _nabs(double v) {
 @pragma('vm:prefer-inline')
 double _packLowWord(int low32) {
   _scratch.setUint32(0, 0xfff80000, Endian.big);
-  _scratch.setUint32(4, low32 & 0xffffffff, Endian.big);
+  _scratch.setUint32(4, low32.mask32, Endian.big);
   return _scratch.getFloat64(0, Endian.big);
 }
 
@@ -148,7 +149,7 @@ void _raiseException(Gekko c, int bit) {
 bool _isSNaN(double v) {
   if (!v.isNaN) return false;
   _scratch.setFloat64(0, v, Endian.big);
-  return (_scratch.getUint32(0, Endian.big) & 0x00080000) == 0;
+  return !_scratch.getUint32(0, Endian.big).bit19;
 }
 
 @pragma('vm:prefer-inline')
@@ -259,18 +260,18 @@ int _toInt32(Gekko c, double v, int mode) {
     case 0: // round to nearest, ties to even
       final fl = v.floorToDouble();
       final diff = v - fl;
-      if (diff > 0.5) return (fl.toInt() + 1) & 0xffffffff;
-      if (diff < 0.5) return fl.toInt() & 0xffffffff;
+      if (diff > 0.5) return (fl.toInt() + 1).mask32;
+      if (diff < 0.5) return fl.toInt().mask32;
       final i = fl.toInt();
-      return ((i & 1) == 0 ? i : i + 1) & 0xffffffff;
+      return ((i & 1) == 0 ? i : i + 1).mask32;
     case 1: // round toward zero
-      return v.truncate() & 0xffffffff;
+      return v.truncate().mask32;
     case 2: // round toward +infinity
-      return v.ceil() & 0xffffffff;
+      return v.ceil().mask32;
     case 3: // round toward -infinity
-      return v.floor() & 0xffffffff;
+      return v.floor().mask32;
     default:
-      return v.truncate() & 0xffffffff;
+      return v.truncate().mask32;
   }
 }
 
@@ -319,14 +320,14 @@ void _quantize(Gekko c, int ea, double v, int type, int scale) {
       final iv = s.isNaN
           ? 0
           : (s <= -128.0 ? -128 : (s >= 127.0 ? 127 : s.truncate()));
-      c.store8(ea, iv & 0xff);
+      c.store8(ea, iv.mask8);
       return;
     case 7:
       final s = v * _quantScale[scale];
       final iv = s.isNaN
           ? 0
           : (s <= -32768.0 ? -32768 : (s >= 32767.0 ? 32767 : s.truncate()));
-      c.store16(ea, iv & 0xffff);
+      c.store16(ea, iv.mask16);
       return;
     default:
       c.stopReason = 'invalid GQR store type $type';
@@ -352,8 +353,8 @@ int _gqrElemSize(int type) {
 
 void _psqLoad(Gekko c, int d, int a, int ea, int w, int gqrIdx, bool update) {
   final gqr = c.gqr[gqrIdx];
-  final type = (gqr >> 16) & 7;
-  final scale = (gqr >> 24) & 0x3f;
+  final type = (gqr >> 16).mask3;
+  final scale = (gqr >> 24).mask6;
   final step = _gqrElemSize(type);
   if (step == 0) {
     c.stopReason = 'invalid GQR load type $type';
@@ -362,7 +363,7 @@ void _psqLoad(Gekko c, int d, int a, int ea, int w, int gqrIdx, bool update) {
   final v0 = _dequantize(c, ea, type, scale);
   final v1 = w != 0
       ? 1.0
-      : _dequantize(c, (ea + step) & 0xffffffff, type, scale);
+      : _dequantize(c, (ea + step).mask32, type, scale);
   c.ps0[d] = v0;
   c.ps1[d] = v1;
   if (update) c.r[a] = ea;
@@ -370,8 +371,8 @@ void _psqLoad(Gekko c, int d, int a, int ea, int w, int gqrIdx, bool update) {
 
 void _psqStore(Gekko c, int s, int a, int ea, int w, int gqrIdx, bool update) {
   final gqr = c.gqr[gqrIdx];
-  final type = gqr & 7;
-  final scale = (gqr >> 8) & 0x3f;
+  final type = gqr.mask3;
+  final scale = (gqr >> 8).mask6;
   final step = _gqrElemSize(type);
   if (step == 0) {
     c.stopReason = 'invalid GQR store type $type';
@@ -379,22 +380,22 @@ void _psqStore(Gekko c, int s, int a, int ea, int w, int gqrIdx, bool update) {
   }
   _quantize(c, ea, c.ps0[s], type, scale);
   if (w == 0) {
-    _quantize(c, (ea + step) & 0xffffffff, c.ps1[s], type, scale);
+    _quantize(c, (ea + step).mask32, c.ps1[s], type, scale);
   }
   if (update) c.r[a] = ea;
 }
 
 @pragma('vm:prefer-inline')
-int _simm16(int op) => ((op & 0xffff) ^ 0x8000) - 0x8000;
+int _simm16(int op) => ((op.mask16) ^ 0x8000) - 0x8000;
 
 @pragma('vm:prefer-inline')
-int _simm12(int op) => ((op & 0xfff) ^ 0x800) - 0x800;
+int _simm12(int op) => ((op.mask12) ^ 0x800) - 0x800;
 
 /// Executes a floating point or paired-single instruction (primary opcodes
 /// 4, 31 FP load/store, and 48..63) of [c].
 void executeFloat(Gekko c, int op) {
   // MSR[FP] (bit 18 in PowerPC numbering, mask 0x2000) must be set.
-  if (c.msr & 0x2000 == 0) {
+  if (!c.msr.bit13) {
     c.exception(Gekko.fpUnavailableVector, c.pc);
     return;
   }
@@ -408,91 +409,91 @@ void executeFloat(Gekko c, int op) {
       _execIndexedLoadStore(c, op);
       return;
     case 48: // lfs
-      final d = (op >> 21) & 31;
-      final a = (op >> 16) & 31;
-      final ea = ((a == 0 ? 0 : c.r[a]) + _simm16(op)) & 0xffffffff;
+      final d = (op >> 21).mask5;
+      final a = (op >> 16).mask5;
+      final ea = ((a == 0 ? 0 : c.r[a]) + _simm16(op)).mask32;
       final v = _bitsToF32(c.load32(ea));
       c.ps0[d] = v;
       c.ps1[d] = v;
       return;
     case 49: // lfsu
-      final d = (op >> 21) & 31;
-      final a = (op >> 16) & 31;
-      final ea = (c.r[a] + _simm16(op)) & 0xffffffff;
+      final d = (op >> 21).mask5;
+      final a = (op >> 16).mask5;
+      final ea = (c.r[a] + _simm16(op)).mask32;
       final v = _bitsToF32(c.load32(ea));
       c.ps0[d] = v;
       c.ps1[d] = v;
       c.r[a] = ea;
       return;
     case 50: // lfd
-      final d = (op >> 21) & 31;
-      final a = (op >> 16) & 31;
-      final ea = ((a == 0 ? 0 : c.r[a]) + _simm16(op)) & 0xffffffff;
+      final d = (op >> 21).mask5;
+      final a = (op >> 16).mask5;
+      final ea = ((a == 0 ? 0 : c.r[a]) + _simm16(op)).mask32;
       c.ps0[d] = _loadDouble(c, ea);
       return;
     case 51: // lfdu
-      final d = (op >> 21) & 31;
-      final a = (op >> 16) & 31;
-      final ea = (c.r[a] + _simm16(op)) & 0xffffffff;
+      final d = (op >> 21).mask5;
+      final a = (op >> 16).mask5;
+      final ea = (c.r[a] + _simm16(op)).mask32;
       c.ps0[d] = _loadDouble(c, ea);
       c.r[a] = ea;
       return;
     case 52: // stfs
-      final s = (op >> 21) & 31;
-      final a = (op >> 16) & 31;
-      final ea = ((a == 0 ? 0 : c.r[a]) + _simm16(op)) & 0xffffffff;
+      final s = (op >> 21).mask5;
+      final a = (op >> 16).mask5;
+      final ea = ((a == 0 ? 0 : c.r[a]) + _simm16(op)).mask32;
       c.store32(ea, _f32ToBits(c.ps0[s]));
       return;
     case 53: // stfsu
-      final s = (op >> 21) & 31;
-      final a = (op >> 16) & 31;
-      final ea = (c.r[a] + _simm16(op)) & 0xffffffff;
+      final s = (op >> 21).mask5;
+      final a = (op >> 16).mask5;
+      final ea = (c.r[a] + _simm16(op)).mask32;
       c.store32(ea, _f32ToBits(c.ps0[s]));
       c.r[a] = ea;
       return;
     case 54: // stfd
-      final s = (op >> 21) & 31;
-      final a = (op >> 16) & 31;
-      final ea = ((a == 0 ? 0 : c.r[a]) + _simm16(op)) & 0xffffffff;
+      final s = (op >> 21).mask5;
+      final a = (op >> 16).mask5;
+      final ea = ((a == 0 ? 0 : c.r[a]) + _simm16(op)).mask32;
       _storeDouble(c, ea, c.ps0[s]);
       return;
     case 55: // stfdu
-      final s = (op >> 21) & 31;
-      final a = (op >> 16) & 31;
-      final ea = (c.r[a] + _simm16(op)) & 0xffffffff;
+      final s = (op >> 21).mask5;
+      final a = (op >> 16).mask5;
+      final ea = (c.r[a] + _simm16(op)).mask32;
       _storeDouble(c, ea, c.ps0[s]);
       c.r[a] = ea;
       return;
     case 56: // psq_l
-      final d = (op >> 21) & 31;
-      final a = (op >> 16) & 31;
-      final w = (op >> 15) & 1;
-      final i = (op >> 12) & 7;
-      final ea = ((a == 0 ? 0 : c.r[a]) + _simm12(op)) & 0xffffffff;
+      final d = (op >> 21).mask5;
+      final a = (op >> 16).mask5;
+      final w = (op >> 15).mask1;
+      final i = (op >> 12).mask3;
+      final ea = ((a == 0 ? 0 : c.r[a]) + _simm12(op)).mask32;
       _psqLoad(c, d, a, ea, w, i, false);
       return;
     case 57: // psq_lu
-      final d = (op >> 21) & 31;
-      final a = (op >> 16) & 31;
-      final w = (op >> 15) & 1;
-      final i = (op >> 12) & 7;
-      final ea = (c.r[a] + _simm12(op)) & 0xffffffff;
+      final d = (op >> 21).mask5;
+      final a = (op >> 16).mask5;
+      final w = (op >> 15).mask1;
+      final i = (op >> 12).mask3;
+      final ea = (c.r[a] + _simm12(op)).mask32;
       _psqLoad(c, d, a, ea, w, i, true);
       return;
     case 60: // psq_st
-      final s = (op >> 21) & 31;
-      final a = (op >> 16) & 31;
-      final w = (op >> 15) & 1;
-      final i = (op >> 12) & 7;
-      final ea = ((a == 0 ? 0 : c.r[a]) + _simm12(op)) & 0xffffffff;
+      final s = (op >> 21).mask5;
+      final a = (op >> 16).mask5;
+      final w = (op >> 15).mask1;
+      final i = (op >> 12).mask3;
+      final ea = ((a == 0 ? 0 : c.r[a]) + _simm12(op)).mask32;
       _psqStore(c, s, a, ea, w, i, false);
       return;
     case 61: // psq_stu
-      final s = (op >> 21) & 31;
-      final a = (op >> 16) & 31;
-      final w = (op >> 15) & 1;
-      final i = (op >> 12) & 7;
-      final ea = (c.r[a] + _simm12(op)) & 0xffffffff;
+      final s = (op >> 21).mask5;
+      final a = (op >> 16).mask5;
+      final w = (op >> 15).mask1;
+      final i = (op >> 12).mask3;
+      final ea = (c.r[a] + _simm12(op)).mask32;
       _psqStore(c, s, a, ea, w, i, true);
       return;
     case 59:
@@ -502,17 +503,17 @@ void executeFloat(Gekko c, int op) {
       _execDouble(c, op);
       return;
     default:
-      c.stopReason = 'unimplemented floating point op ${op.toRadixString(16)}';
+      c.stopReason = 'unimplemented floating point op ${op.hex}';
       return;
   }
 }
 
 void _execIndexedLoadStore(Gekko c, int op) {
-  final d = (op >> 21) & 31;
-  final a = (op >> 16) & 31;
-  final b = (op >> 11) & 31;
-  final xo = (op >> 1) & 1023;
-  final ea = ((a == 0 ? 0 : c.r[a]) + c.r[b]) & 0xffffffff;
+  final d = (op >> 21).mask5;
+  final a = (op >> 16).mask5;
+  final b = (op >> 11).mask5;
+  final xo = (op >> 1).mask10;
+  final ea = ((a == 0 ? 0 : c.r[a]) + c.r[b]).mask32;
   switch (xo) {
     case 535: // lfsx
       final v = _bitsToF32(c.load32(ea));
@@ -551,17 +552,17 @@ void _execIndexedLoadStore(Gekko c, int op) {
       return;
     default:
       c.stopReason =
-          'unimplemented floating point op31 xo=$xo (${op.toRadixString(16)})';
+          'unimplemented floating point op31 xo=$xo (${op.hex})';
       return;
   }
 }
 
 void _execSingle(Gekko c, int op) {
-  final d = (op >> 21) & 31;
-  final a = (op >> 16) & 31;
-  final b = (op >> 11) & 31;
-  final cr = (op >> 6) & 31;
-  final xo = (op >> 1) & 31;
+  final d = (op >> 21).mask5;
+  final a = (op >> 16).mask5;
+  final b = (op >> 11).mask5;
+  final cr = (op >> 6).mask5;
+  final xo = (op >> 1).mask5;
   double res;
   switch (xo) {
     case 18: // fdivs
@@ -609,21 +610,21 @@ void _execSingle(Gekko c, int op) {
       _checkFmaFlags(c, va, vb, vc, res);
     default:
       c.stopReason =
-          'unimplemented op59 xo=$xo (${op.toRadixString(16)})';
+          'unimplemented op59 xo=$xo (${op.hex})';
       return;
   }
   c.ps0[d] = res;
   c.ps1[d] = res;
   _setFprf(c, res);
-  if ((op & 1) != 0) _updateCr1(c);
+  if (op.bit0) _updateCr1(c);
 }
 
 void _execDouble(Gekko c, int op) {
-  final d = (op >> 21) & 31;
-  final a = (op >> 16) & 31;
-  final b = (op >> 11) & 31;
-  final cr = (op >> 6) & 31;
-  final xo5 = (op >> 1) & 31;
+  final d = (op >> 21).mask5;
+  final a = (op >> 16).mask5;
+  final b = (op >> 11).mask5;
+  final cr = (op >> 6).mask5;
+  final xo5 = (op >> 1).mask5;
   switch (xo5) {
     case 18: // fdiv
       final va = c.ps0[a], vb = c.ps0[b];
@@ -631,7 +632,7 @@ void _execDouble(Gekko c, int op) {
       _checkDivFlags(c, va, vb, res);
       c.ps0[d] = res;
       _setFprf(c, res);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 20: // fsub
       final va = c.ps0[a], vb = c.ps0[b];
@@ -639,7 +640,7 @@ void _execDouble(Gekko c, int op) {
       _checkAddSubFlags(c, va, vb, res);
       c.ps0[d] = res;
       _setFprf(c, res);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 21: // fadd
       final va = c.ps0[a], vb = c.ps0[b];
@@ -647,12 +648,12 @@ void _execDouble(Gekko c, int op) {
       _checkAddSubFlags(c, va, vb, res);
       c.ps0[d] = res;
       _setFprf(c, res);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 23: // fsel
       final va = c.ps0[a];
       c.ps0[d] = va >= 0.0 ? c.ps0[cr] : c.ps0[b];
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 25: // fmul
       final va = c.ps0[a], vc = c.ps0[cr];
@@ -660,7 +661,7 @@ void _execDouble(Gekko c, int op) {
       _checkMulFlags(c, va, vc, res);
       c.ps0[d] = res;
       _setFprf(c, res);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 26: // frsqrte
       final vb = c.ps0[b];
@@ -679,7 +680,7 @@ void _execDouble(Gekko c, int op) {
       }
       c.ps0[d] = res;
       _setFprf(c, res);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 28: // fmsub
       final va = c.ps0[a], vb = c.ps0[b], vc = c.ps0[cr];
@@ -687,7 +688,7 @@ void _execDouble(Gekko c, int op) {
       _checkFmaFlags(c, va, vb, vc, res);
       c.ps0[d] = res;
       _setFprf(c, res);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 29: // fmadd
       final va = c.ps0[a], vb = c.ps0[b], vc = c.ps0[cr];
@@ -695,7 +696,7 @@ void _execDouble(Gekko c, int op) {
       _checkFmaFlags(c, va, vb, vc, res);
       c.ps0[d] = res;
       _setFprf(c, res);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 30: // fnmsub
       final va = c.ps0[a], vb = c.ps0[b], vc = c.ps0[cr];
@@ -703,7 +704,7 @@ void _execDouble(Gekko c, int op) {
       _checkFmaFlags(c, va, vb, vc, res);
       c.ps0[d] = res;
       _setFprf(c, res);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 31: // fnmadd
       final va = c.ps0[a], vb = c.ps0[b], vc = c.ps0[cr];
@@ -711,16 +712,16 @@ void _execDouble(Gekko c, int op) {
       _checkFmaFlags(c, va, vb, vc, res);
       c.ps0[d] = res;
       _setFprf(c, res);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     default:
       break;
   }
 
-  final xo10 = (op >> 1) & 1023;
+  final xo10 = (op >> 1).mask10;
   switch (xo10) {
     case 0: // fcmpu
-      _compare(c, (op >> 23) & 7, c.ps0[a], c.ps0[b], false);
+      _compare(c, (op >> 23).mask3, c.ps0[a], c.ps0[b], false);
       return;
     case 12: // frsp
       final vb = c.ps0[b];
@@ -729,18 +730,18 @@ void _execDouble(Gekko c, int op) {
       c.ps0[d] = res;
       c.ps1[d] = res;
       _setFprf(c, res);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 14: // fctiw
-      c.ps0[d] = _packLowWord(_toInt32(c, c.ps0[b], c.fpscr & 3));
-      if ((op & 1) != 0) _updateCr1(c);
+      c.ps0[d] = _packLowWord(_toInt32(c, c.ps0[b], c.fpscr.mask2));
+      if (op.bit0) _updateCr1(c);
       return;
     case 15: // fctiwz
       c.ps0[d] = _packLowWord(_toInt32(c, c.ps0[b], 1));
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 32: // fcmpo
-      _compare(c, (op >> 23) & 7, c.ps0[a], c.ps0[b], true);
+      _compare(c, (op >> 23).mask3, c.ps0[a], c.ps0[b], true);
       return;
     case 38: // mtfsb1
       final bit = 1 << (31 - d);
@@ -748,18 +749,18 @@ void _execDouble(Gekko c, int op) {
         c.fpscr |= bit;
         _recomputeSummary(c);
       }
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 40: // fneg
       c.ps0[d] = _neg(c.ps0[b]);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 64: // mcrfs
-      final crfD = (op >> 23) & 7;
-      final crfS = (op >> 18) & 7;
+      final crfD = (op >> 23).mask3;
+      final crfS = (op >> 18).mask3;
       final sShift = 28 - (crfS << 2);
       final dShift = 28 - (crfD << 2);
-      final nib = (c.fpscr >>> sShift) & 0xf;
+      final nib = (c.fpscr >>> sShift).mask4;
       c.cr = (c.cr & ~(0xf << dShift)) | (nib << dShift);
       final clearMask = (0xf << sShift) & _fpscrMcrfsClear;
       if (clearMask != 0) {
@@ -773,35 +774,35 @@ void _execDouble(Gekko c, int op) {
         c.fpscr &= ~bit;
         _recomputeSummary(c);
       }
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 72: // fmr
       c.ps0[d] = c.ps0[b];
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 134: // mtfsfi
-      final crfD = (op >> 23) & 7;
-      final imm = (op >> 12) & 0xf;
+      final crfD = (op >> 23).mask3;
+      final imm = (op >> 12).mask4;
       final shift = 28 - (crfD << 2);
       final mask = (0xf << shift) & ~(_fpscrSummaryMask | _fpscrReserved);
       c.fpscr = (c.fpscr & ~mask) | ((imm << shift) & mask);
       _recomputeSummary(c);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 136: // fnabs
       c.ps0[d] = _nabs(c.ps0[b]);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 264: // fabs
       c.ps0[d] = _abs(c.ps0[b]);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 583: // mffs
       c.ps0[d] = _packLowWord(c.fpscr);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 711: // mtfsf
-      final fm = (op >> 17) & 0xff;
+      final fm = (op >> 17).mask8;
       final val = _unpackLowWord(c.ps0[b]);
       var mask = 0;
       for (var i = 0; i < 8; i++) {
@@ -812,46 +813,46 @@ void _execDouble(Gekko c, int op) {
       mask &= ~(_fpscrSummaryMask | _fpscrReserved);
       c.fpscr = (c.fpscr & ~mask) | (val & mask);
       _recomputeSummary(c);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     default:
       c.stopReason =
-          'unimplemented op63 xo=$xo10 (${op.toRadixString(16)})';
+          'unimplemented op63 xo=$xo10 (${op.hex})';
       return;
   }
 }
 
 void _execPairedSingle(Gekko c, int op) {
-  final d = (op >> 21) & 31;
-  final a = (op >> 16) & 31;
-  final b = (op >> 11) & 31;
-  final cr = (op >> 6) & 31;
-  final xo5 = (op >> 1) & 31;
+  final d = (op >> 21).mask5;
+  final a = (op >> 16).mask5;
+  final b = (op >> 11).mask5;
+  final cr = (op >> 6).mask5;
+  final xo5 = (op >> 1).mask5;
   switch (xo5) {
     case 6: // psq_lx / psq_lux
-      final xo6 = (op >> 1) & 63;
-      final w = (op >> 10) & 1;
-      final i = (op >> 7) & 7;
-      final ea = ((a == 0 ? 0 : c.r[a]) + c.r[b]) & 0xffffffff;
+      final xo6 = (op >> 1).mask6;
+      final w = (op >> 10).mask1;
+      final i = (op >> 7).mask3;
+      final ea = ((a == 0 ? 0 : c.r[a]) + c.r[b]).mask32;
       if (xo6 == 6) {
         _psqLoad(c, d, a, ea, w, i, false);
       } else if (xo6 == 38) {
         _psqLoad(c, d, a, ea, w, i, true);
       } else {
-        c.stopReason = 'unimplemented op4 xo6=$xo6 (${op.toRadixString(16)})';
+        c.stopReason = 'unimplemented op4 xo6=$xo6 (${op.hex})';
       }
       return;
     case 7: // psq_stx / psq_stux
-      final xo6 = (op >> 1) & 63;
-      final w = (op >> 10) & 1;
-      final i = (op >> 7) & 7;
-      final ea = ((a == 0 ? 0 : c.r[a]) + c.r[b]) & 0xffffffff;
+      final xo6 = (op >> 1).mask6;
+      final w = (op >> 10).mask1;
+      final i = (op >> 7).mask3;
+      final ea = ((a == 0 ? 0 : c.r[a]) + c.r[b]).mask32;
       if (xo6 == 7) {
         _psqStore(c, d, a, ea, w, i, false);
       } else if (xo6 == 39) {
         _psqStore(c, d, a, ea, w, i, true);
       } else {
-        c.stopReason = 'unimplemented op4 xo6=$xo6 (${op.toRadixString(16)})';
+        c.stopReason = 'unimplemented op4 xo6=$xo6 (${op.hex})';
       }
       return;
     case 10: // ps_sum0
@@ -861,7 +862,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = c1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 11: // ps_sum1
       final a0 = c.ps0[a], b1 = c.ps1[b], c0 = c.ps0[cr];
@@ -870,7 +871,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = c0;
       c.ps1[d] = r1;
       _setFprf(c, r1);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 12: // ps_muls0
       final a0 = c.ps0[a], a1 = c.ps1[a], c0 = c.ps0[cr];
@@ -881,7 +882,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = r1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 13: // ps_muls1
       final a0 = c.ps0[a], a1 = c.ps1[a], c1 = c.ps1[cr];
@@ -892,7 +893,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = r1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 14: // ps_madds0
       final a0 = c.ps0[a], a1 = c.ps1[a];
@@ -905,7 +906,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = r1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 15: // ps_madds1
       final a0 = c.ps0[a], a1 = c.ps1[a];
@@ -918,7 +919,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = r1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 18: // ps_div
       final a0 = c.ps0[a], a1 = c.ps1[a];
@@ -930,7 +931,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = r1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 20: // ps_sub
       final a0 = c.ps0[a], a1 = c.ps1[a];
@@ -942,7 +943,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = r1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 21: // ps_add
       final a0 = c.ps0[a], a1 = c.ps1[a];
@@ -954,7 +955,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = r1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 23: // ps_sel
       final a0 = c.ps0[a], a1 = c.ps1[a];
@@ -962,7 +963,7 @@ void _execPairedSingle(Gekko c, int op) {
       final c0 = c.ps0[cr], c1 = c.ps1[cr];
       c.ps0[d] = a0 >= 0.0 ? c0 : b0;
       c.ps1[d] = a1 >= 0.0 ? c1 : b1;
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 24: // ps_res
       final b0 = c.ps0[b], b1 = c.ps1[b];
@@ -971,7 +972,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = r1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 25: // ps_mul
       final a0 = c.ps0[a], a1 = c.ps1[a];
@@ -983,7 +984,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = r1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 26: // ps_rsqrte
       final b0 = c.ps0[b], b1 = c.ps1[b];
@@ -992,7 +993,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = r1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 28: // ps_msub
       final a0 = c.ps0[a], a1 = c.ps1[a];
@@ -1005,7 +1006,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = r1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 29: // ps_madd
       final a0 = c.ps0[a], a1 = c.ps1[a];
@@ -1018,7 +1019,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = r1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 30: // ps_nmsub
       final a0 = c.ps0[a], a1 = c.ps1[a];
@@ -1031,7 +1032,7 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = r1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 31: // ps_nmadd
       final a0 = c.ps0[a], a1 = c.ps1[a];
@@ -1044,80 +1045,80 @@ void _execPairedSingle(Gekko c, int op) {
       c.ps0[d] = r0;
       c.ps1[d] = r1;
       _setFprf(c, r0);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     default:
       break;
   }
 
-  final xo10 = (op >> 1) & 1023;
+  final xo10 = (op >> 1).mask10;
   switch (xo10) {
     case 0: // ps_cmpu0
-      _compare(c, (op >> 23) & 7, c.ps0[a], c.ps0[b], false);
+      _compare(c, (op >> 23).mask3, c.ps0[a], c.ps0[b], false);
       return;
     case 32: // ps_cmpo0
-      _compare(c, (op >> 23) & 7, c.ps0[a], c.ps0[b], true);
+      _compare(c, (op >> 23).mask3, c.ps0[a], c.ps0[b], true);
       return;
     case 40: // ps_neg
       final b0 = c.ps0[b], b1 = c.ps1[b];
       c.ps0[d] = _neg(b0);
       c.ps1[d] = _neg(b1);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 64: // ps_cmpu1
-      _compare(c, (op >> 23) & 7, c.ps1[a], c.ps1[b], false);
+      _compare(c, (op >> 23).mask3, c.ps1[a], c.ps1[b], false);
       return;
     case 72: // ps_mr
       final b0 = c.ps0[b], b1 = c.ps1[b];
       c.ps0[d] = b0;
       c.ps1[d] = b1;
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 96: // ps_cmpo1
-      _compare(c, (op >> 23) & 7, c.ps1[a], c.ps1[b], true);
+      _compare(c, (op >> 23).mask3, c.ps1[a], c.ps1[b], true);
       return;
     case 136: // ps_nabs
       final b0 = c.ps0[b], b1 = c.ps1[b];
       c.ps0[d] = _nabs(b0);
       c.ps1[d] = _nabs(b1);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 264: // ps_abs
       final b0 = c.ps0[b], b1 = c.ps1[b];
       c.ps0[d] = _abs(b0);
       c.ps1[d] = _abs(b1);
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 528: // ps_merge00
       final a0 = c.ps0[a], b0 = c.ps0[b];
       c.ps0[d] = a0;
       c.ps1[d] = b0;
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 560: // ps_merge01
       final a0 = c.ps0[a], b1 = c.ps1[b];
       c.ps0[d] = a0;
       c.ps1[d] = b1;
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 592: // ps_merge10
       final a1 = c.ps1[a], b0 = c.ps0[b];
       c.ps0[d] = a1;
       c.ps1[d] = b0;
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 624: // ps_merge11
       final a1 = c.ps1[a], b1 = c.ps1[b];
       c.ps0[d] = a1;
       c.ps1[d] = b1;
-      if ((op & 1) != 0) _updateCr1(c);
+      if (op.bit0) _updateCr1(c);
       return;
     case 1014: // dcbz_l (handled outside floating point)
       c.stopReason = 'unimplemented dcbz_l';
       return;
     default:
       c.stopReason =
-          'unimplemented op4 xo=$xo10 (${op.toRadixString(16)})';
+          'unimplemented op4 xo=$xo10 (${op.hex})';
       return;
   }
 }

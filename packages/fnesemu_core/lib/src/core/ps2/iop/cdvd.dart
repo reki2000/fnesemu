@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:typed_data';
 
 import '../../../cdrom_drive.dart';
+import '../../../util/int.dart';
 import '../state.dart';
 
 /// N commands complete asynchronously through I_STAT and the CDVD interrupt;
@@ -78,6 +79,9 @@ class Cdvd {
 
   /// true if the inserted disc is a DVD
   bool dvd = false;
+
+  /// the sectors of the first layer of a dual-layer DVD, 0 for one layer
+  int layer0Sectors = 0;
 
   /// the disc key bytes 0-14 and the flags of the valid key groups
   final _keyBytes = Uint8List(15);
@@ -210,7 +214,7 @@ class Cdvd {
     if (address >= _key && address < _keyFlags) {
       final o = address - _key;
       // three groups of five bytes at 0x20, 0x28 and 0x30
-      if ((o & 7) < 5) return _keyBytes[(o >> 3) * 5 + (o & 7)];
+      if ((o.mask3) < 5) return _keyBytes[(o >> 3) * 5 + (o.mask3)];
     }
     return 0;
   }
@@ -350,12 +354,12 @@ class Cdvd {
     final c = match[1]!.codeUnits;
     final n = int.parse('${match[2]}${match[3]}');
     _keyBytes
-      ..[0] = (n >> 10) & 0x7f | (c[3] & 1) << 7
-      ..[1] = (c[3] >> 1) & 0x3f | (c[2] & 3) << 6
-      ..[2] = (c[2] >> 2) & 0x1f | (c[1] & 7) << 5
-      ..[3] = (c[1] >> 3) & 0x0f | (c[0] & 0xf) << 4
-      ..[4] = (c[0] >> 4) & 0x07 | (n & 0x1f) << 3
-      ..[14] = ((n >> 5) & 0x1f) << 3;
+      ..[0] = (n >> 10).mask7 | (c[3].mask1) << 7
+      ..[1] = (c[3] >> 1).mask6 | (c[2].mask2) << 6
+      ..[2] = (c[2] >> 2).mask5 | (c[1].mask3) << 5
+      ..[3] = (c[1] >> 3).mask4 | (c[0].mask4) << 4
+      ..[4] = (c[0] >> 4).mask3 | (n.mask5) << 3
+      ..[14] = ((n >> 5).mask5) << 3;
     _keyValid = 7;
   }
 
@@ -440,7 +444,7 @@ class Cdvd {
     final out = Uint8List.fromList(block);
     for (var i = start; i < start + 2048; i++) {
       final v = out[i] ^ key;
-      out[i] = (v << 3 | v >> 5) & 0xff;
+      out[i] = (v << 3 | v >> 5).mask8;
     }
     return out;
   }
@@ -456,38 +460,53 @@ class Cdvd {
     return Uint8List.sublistView(raw, start, start + _blockSize);
   }
 
-  /// a ReadDvd block: the layer number plus 0x20, the sector number plus
-  /// 0x30000 (big endian), 8 bytes of zero, the user data and 4 bytes of
-  /// zero. The zero fields hold the error detection and copy protection
-  /// bytes of a real DVD sector; their values are not documented.
+  /// a ReadDvd block: the layer number plus 0x20, the physical sector
+  /// number in that layer (big endian), 8 bytes of zero, the user data and 4
+  /// bytes of zero. The zero fields hold the error detection and copy
+  /// protection bytes of a real DVD sector; their values are not documented.
+  /// Each layer of a dual-layer disc numbers its sectors from 0x30000 here,
+  /// as on a disc with parallel track paths.
   Uint8List _dvdBlock(Uint8List raw) {
-    final sector = _lba + 0x30000;
+    final second = layer0Sectors > 0 && _lba >= layer0Sectors;
+    final sector = (second ? _lba - layer0Sectors : _lba) + 0x30000;
     final offset = raw[15] == 2 ? 24 : 16;
     return Uint8List(_dvdBlockSize)
-      ..[0] = 0x20
+      ..[0] = second ? 0x21 : 0x20
       ..[1] = sector >> 16
       ..[2] = sector >> 8
       ..[3] = sector
       ..setRange(12, 12 + 2048, raw, offset);
   }
 
-  /// The GetToc block of a DVD: 2064 bytes that start with the physical
-  /// format information of the disc (ECMA-267): book type, disc size, one
-  /// layer, and the first and last physical sector numbers of the data area.
-  /// Where the drive places this structure in the block is not documented;
-  /// this assumes offset 0. The TOC block of a CD is 1024 bytes of zero, as
-  /// its layout is not documented either.
+  /// The GetToc block of a DVD: 2064 bytes with the physical format
+  /// information of the disc (ECMA-267) from byte 12: book type, disc size,
+  /// the layers, and the first and last physical sector numbers of the data
+  /// area and of the first layer. The libraries of the games read the number
+  /// of layers at byte 14 and take the second layer to start after the last
+  /// sector of the data area; the first 12 bytes are not documented and are
+  /// zero here. A dual-layer disc is described with parallel track paths,
+  /// each layer numbering its sectors from 0x30000; which track path the
+  /// discs use is not documented. The TOC block of a CD is 1024 bytes of
+  /// zero, as its layout is not documented either.
   Uint8List _dvdToc() {
     final sectors = drive?.status.toc.totalSectors ?? 0;
-    final last = 0x30000 + (sectors > 0 ? sectors - 1 : 0);
+    final layer0 = layer0Sectors > 0 && layer0Sectors < sectors
+        ? layer0Sectors
+        : sectors;
+    final last = 0x30000 + (layer0 > 0 ? layer0 - 1 : 0);
     return Uint8List(_dvdBlockSize)
-      ..[0] = 0x01 // DVD-ROM, part version 1
-      ..[1] = 0x02 // 120 mm, maximum rate 10.08 Mbps
-      ..[2] = 0x01 // one layer, parallel track path, embossed
-      ..[5] = 0x03 // first data sector 0x030000
-      ..[9] = last >> 16
-      ..[10] = last >> 8
-      ..[11] = last;
+      ..[12] = 0x01 // DVD-ROM, part version 1
+      ..[13] = 0x02 // 120 mm, maximum rate 10.08 Mbps
+      ..[14] = layer0 < sectors
+          ? 0x21 // two layers, parallel track paths, embossed
+          : 0x01 // one layer, parallel track path, embossed
+      ..[17] = 0x03 // first data sector 0x030000
+      ..[21] = last >> 16
+      ..[22] = last >> 8
+      ..[23] = last
+      ..[25] = last >> 16
+      ..[26] = last >> 8
+      ..[27] = last;
   }
 
   /// takes up to [count] bytes of sector data
@@ -500,7 +519,7 @@ class Cdvd {
 
   static int _bcd(int v) => (v ~/ 10) << 4 | v % 10;
 
-  static int _fromBcd(int v) => (v >> 4) * 10 + (v & 15);
+  static int _fromBcd(int v) => (v >> 4) * 10 + (v.mask4);
 
   void _sCommandWrite(int command) {
     _lastCommand = command;

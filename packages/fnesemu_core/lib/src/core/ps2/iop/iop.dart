@@ -1,5 +1,6 @@
 import '../../../components/r3000/bus.dart';
 import '../../../components/r3000/r3000.dart';
+import '../../../util/int.dart';
 import '../state.dart';
 
 /// Memory interface of the IOP, the shared R3000 bus under its established name.
@@ -57,12 +58,12 @@ class Iop extends R3000Core {
   }
 
   @override
-  void copAbsent(int op) => exception(excCopUnusable, coprocessor: op & 3);
+  void copAbsent(int op) => exception(excCopUnusable, coprocessor: op.mask2);
 
   @override
   void exception(int code, {int coprocessor = 0, int? badvaddr}) {
     final sr = cop0[cop0Status];
-    final bev = sr & 0x00400000 != 0;
+    final bev = sr.bit22;
     var cause = cop0[cop0Cause] & ~0x8000007c & ~0x30000000;
     cause |= code << 2;
     cause |= coprocessor << 28;
@@ -106,7 +107,7 @@ class Iop extends R3000Core {
     }
     final ir = bus.read32(loop);
     final self = ir == 0x1000ffff || // BEQ zero, zero to itself
-        (ir >>> 26 == 2 && (ir & 0x3ffffff) << 2 == loop & 0x0ffffffc);
+        (ir >>> 26 == 2 && (ir.mask26) << 2 == loop & 0x0ffffffc);
     if (!self ||
         loop & 0xf0000000 != (loop + 4) & 0xf0000000 ||
         bus.read32(loop + 4) != 0) {
@@ -136,7 +137,7 @@ class Iop extends R3000Core {
 
   bool _interruptPending() {
     final sr = cop0[cop0Status];
-    if (sr & 1 == 0) return false;
+    if (!sr.bit0) return false;
     final ip = (cop0[cop0Cause] & 0x300) | (_hwInterrupt ? 0x400 : 0);
     return ip & sr & 0xff00 != 0;
   }
@@ -225,7 +226,7 @@ class Iop extends R3000Core {
     final at = pc;
     instPc = at;
     inDelaySlot = inBranchDelay;
-    if (sr & 1 != 0 && (ip & sr & 0xff00) != 0) {
+    if (sr.bit0 && (ip & sr & 0xff00) != 0) {
       // the interrupted instruction is not executed; EPC points at it. The
       // load of the previous instruction still completes.
       if (nextDelayReg != 0) r[nextDelayReg] = nextDelayVal;

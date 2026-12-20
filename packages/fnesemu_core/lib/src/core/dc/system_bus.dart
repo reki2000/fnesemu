@@ -5,6 +5,7 @@ import '../../util/int.dart';
 import 'fault.dart';
 import 'gpu_dma.dart';
 import 'sort_dma.dart';
+import '../../util/uint32list.dart';
 
 /// HOLLY interrupt status, masks and DMA trigger selection.
 /// Dev.Box System Architecture §§2.7 and 8.4.1.1.
@@ -61,7 +62,7 @@ class DcSystemBus {
       }
     }
     for (var i = 0; i < triggers.length; i++) {
-      if (triggers[i] < 0 || triggers[i] & ~_sourceMask(i & 1) != 0) {
+      if (triggers[i] < 0 || triggers[i] & ~_sourceMask(i.mask1) != 0) {
         throw const StateMismatch('HOLLY DMA trigger');
       }
     }
@@ -107,8 +108,8 @@ class DcSystemBus {
 
   void raiseError(int sources) => _error |= sources & errorMask;
   void setExternal(int sources) {
-    final rising = sources & ~_external & 15;
-    _external = sources & 15;
+    final rising = (sources & ~_external).mask4;
+    _external = sources.mask4;
     if (dmaTriggersEnabled && rising & _triggers[1] != 0) gpuDma.trigger();
     if (rising & _triggers[3] != 0) onG2Trigger?.call();
   }
@@ -122,7 +123,7 @@ class DcSystemBus {
     _setup.fillRange(0, _setup.length, 0);
     _setup[0] = 0x10000000;
     _setup[4] = _setup[5] = 0x08000000;
-    _setup[0x4c ~/ 4] = 1;
+    _setup.setUint32LE(0x4c, 1);
     gpuDma.reset();
     sortDma.reset();
   }
@@ -145,13 +146,13 @@ class DcSystemBus {
       (_normal & _triggers[2]) != 0 || (_external & _triggers[3]) != 0;
   int get g2NormalMask => _triggers[2];
   int get gpuNormalMask => _triggers[0];
-  bool get c2DmaActive => _setup[2] & 1 != 0;
+  bool get c2DmaActive => _setup[2].bit0;
   int get c2Destination => _setup[0];
 
   void completeC2Burst() {
     if (!c2DmaActive) return;
-    if (_setup[0] & 0x01000000 != 0) _setup[0] += 32;
-    _setup[1] = (_setup[1] - 32) & 0xffffff;
+    if (_setup[0].bit24) _setup[0] += 32;
+    _setup[1] = (_setup[1] - 32).mask24;
     if (_setup[1] == 0) {
       _setup[2] = 0;
       raiseNormal(1 << 19);
@@ -159,10 +160,10 @@ class DcSystemBus {
   }
 
   int? _maskIndex(int offset) {
-    if (offset < 0x10 || offset > 0x38 || offset & 15 > 8 || offset & 3 != 0) {
+    if (offset < 0x10 || offset > 0x38 || offset.mask4 > 8 || offset & 3 != 0) {
       return null;
     }
-    return ((offset >> 4) - 1) * 3 + ((offset & 15) >> 2);
+    return ((offset >> 4) - 1) * 3 + ((offset.mask4) >> 2);
   }
 
   int? _triggerIndex(int offset) =>
@@ -176,7 +177,7 @@ class DcSystemBus {
       if ((size != 1 && size != 2) || offset & (size - 1) != 0) {
         throw DcUnsupported('HOLLY interrupt registers require aligned access');
       }
-      final shift = (offset & 3) * 8;
+      final shift = (offset.mask2) * 8;
       return (read(offset & ~3, 4) >>> shift) & ((1 << (size * 8)) - 1);
     }
     if (((offset >= 0x1300 && offset <= 0x1318) ||
@@ -195,7 +196,7 @@ class DcSystemBus {
       if (register == 0x9c) return normalMask == 0x3fffff ? 0x0b : 2;
       if (register == 0x8c) return 0; // Functional empty transfer FIFOs.
       if (const [0, 4, 8, 0x40, 0x44, 0x48, 0x4c, 0xa0].contains(register)) {
-        return _setup[register ~/ 4];
+        return _setup.getUint32LE(register);
       }
       throw DcUnsupported('unimplemented HOLLY setup read: $register');
     }
@@ -242,7 +243,7 @@ class DcSystemBus {
         _ => throw DcUnsupported('unimplemented HOLLY setup write: $register'),
       };
       final fixed = register == 0 ? 0x10000000 : 0;
-      _setup[register ~/ 4] = (value & mask) | fixed;
+      _setup.setUint32LE(register, (value & mask) | fixed);
       return;
     }
     if (offset == 0) {
@@ -264,7 +265,7 @@ class DcSystemBus {
     final trigger = _triggerIndex(offset);
     if (trigger != null) {
       final previous = _triggers[trigger];
-      _triggers[trigger] = value & _sourceMask(trigger & 1);
+      _triggers[trigger] = value & _sourceMask(trigger.mask1);
       if ((trigger == 0 && _normal & _triggers[trigger] & ~previous != 0) ||
           (trigger == 1 && _external & _triggers[trigger] & ~previous != 0)) {
         gpuDma.trigger();

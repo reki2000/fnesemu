@@ -1,7 +1,5 @@
 import 'dart:typed_data';
 
-import 'int.dart';
-
 extension Uint8ListEx on Uint8List {
   List<Uint8List> split(int size) {
     return List.generate(
@@ -17,37 +15,57 @@ extension Uint8ListEx on Uint8List {
     return List.generate(count, (_) => Uint8List(size));
   }
 
+  @pragma('vm:prefer-inline')
   int getUint16BE(int index) {
-    return this[index].shl8 | this[index + 1];
+    return (this[index] << 8) | this[index + 1];
   }
 
+  @pragma('vm:prefer-inline')
   int getUint32BE(int index) {
-    return this[index].shl24 |
-        this[index + 1].shl16 |
-        this[index + 2].shl8 |
+    return (this[index] << 24) |
+        (this[index + 1] << 16) |
+        (this[index + 2] << 8) |
         this[index + 3];
   }
 
+  @pragma('vm:prefer-inline')
   int getUint16LE(int index) {
-    return this[index + 1].shl8 | this[index];
+    return (this[index + 1] << 8) | this[index];
   }
 
+  @pragma('vm:prefer-inline')
   int getUint32LE(int index) {
-    return this[index + 3].shl24 |
-        this[index + 2].shl16 |
-        this[index + 1].shl8 |
-        this[index + 0];
+    return (this[index + 3] << 24) |
+        (this[index + 2] << 16) |
+        (this[index + 1] << 8) |
+        this[index];
   }
 
+  @pragma('vm:prefer-inline')
+  void setUint16BE(int index, int value) {
+    this[index] = (value >> 8) & 0xff;
+    this[index + 1] = value & 0xff;
+  }
+
+  @pragma('vm:prefer-inline')
+  void setUint32BE(int index, int value) {
+    this[index] = (value >> 24) & 0xff;
+    this[index + 1] = (value >> 16) & 0xff;
+    this[index + 2] = (value >> 8) & 0xff;
+    this[index + 3] = value & 0xff;
+  }
+
+  @pragma('vm:prefer-inline')
   void setUint16LE(int index, int value) {
     this[index] = value & 0xff;
-    this[index + 1] = value.shr8 & 0xff;
+    this[index + 1] = (value >> 8) & 0xff;
   }
 
+  @pragma('vm:prefer-inline')
   void setUint32LE(int index, int value) {
     this[index] = value & 0xff;
-    this[index + 1] = value.shr8 & 0xff;
-    this[index + 2] = value.shr16 & 0xff;
-    this[index + 3] = value.shr24 & 0xff;
+    this[index + 1] = (value >> 8) & 0xff;
+    this[index + 2] = (value >> 16) & 0xff;
+    this[index + 3] = (value >> 24) & 0xff;
   }
 }

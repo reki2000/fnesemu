@@ -21,6 +21,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import '../../../compute_sink.dart';
+import '../../../util/int.dart';
 import 'efb.dart';
 import 'fog.dart';
 import 'gx_compute_shader.dart';
@@ -350,7 +351,7 @@ class GxComputeSink implements GxRasterSink {
     }
     final indirect = maps.length;
     for (var j = 0; j < s.indirect[GxIndirect.stages] && j < 4; j++) {
-      maps.add(s.indirect[GxIndirect.reference] >> j * 6 & 7);
+      maps.add((s.indirect[GxIndirect.reference] >> j * 6).mask3);
     }
     for (var m = 0; m < maps.length; m++) {
       final t = maps[m] * GxTex.fields;
@@ -358,7 +359,7 @@ class GxComputeSink implements GxRasterSink {
       if (format >= 8 && format <= 10) palette = true;
       // the levels of a mipmap when the minification filter uses them
       var w = s.textures[t + GxTex.width], h = s.textures[t + GxTex.height];
-      final mip = s.textures[t + GxTex.filter] >> 1 & 3;
+      final mip = (s.textures[t + GxTex.filter] >> 1).mask2;
       final levels = m < indirect && (mip == 1 || mip == 2)
           ? GxSampler.lastLevel(w, h) + 1
           : 1;
@@ -555,7 +556,7 @@ class GxComputeSink implements GxRasterSink {
       hi++;
     }
     _prims
-      ..[at] = hi & 0xffffffff
+      ..[at] = hi.mask32
       ..[at + 1] = lo;
   }
 
@@ -564,9 +565,9 @@ class GxComputeSink implements GxRasterSink {
   void _edge(int at, int a, int b, int dx, int dy) {
     final e = a * dx + b * dy;
     _prims
-      ..[at] = a & 0xffffffff
-      ..[at + 1] = b & 0xffffffff
-      ..[at + 2] = e & 0xffffffff;
+      ..[at] = a.mask32
+      ..[at + 1] = b.mask32
+      ..[at + 2] = e.mask32;
     _primF[at + 3] = e.toDouble();
   }
 
@@ -821,7 +822,7 @@ class GxComputeSink implements GxRasterSink {
   void poke(int x, int y, bool depth, int value) {
     if (x < 0 || y < 0 || x >= _w || y >= _h) return;
     _submit();
-    final word = Uint32List(1)..[0] = depth ? value & 0xffffff : value;
+    final word = Uint32List(1)..[0] = depth ? value.mask24 : value;
     _program.write(_efbBinding, ((depth ? _pixels : 0) + y * _w + x) * 4, word);
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../util/crc32.dart';
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 import 'dsp.dart';
 import 'dsp_voices.dart';
@@ -90,7 +91,7 @@ class GcDspTaskProgram extends GcDspProgram {
       _countdown = requestClocks;
     } else if (value >>> 16 == request) {
       _wantAddress = true;
-      _requestValue = value & 0xffff;
+      _requestValue = value.mask16;
     } else if (value == switchAnswer) {
       host.enterLoader();
     }
@@ -146,7 +147,7 @@ class GcDspTaskLoader extends GcDspProgram {
 
   @override
   void mail(int value) {
-    _mails.add(value & 0xffffffff);
+    _mails.add(value.mask32);
     if (_mails.length < 10) return;
     final m = List.of(_mails);
     _mails.clear();
@@ -155,7 +156,7 @@ class GcDspTaskLoader extends GcDspProgram {
     final end = (start + m[4]).clamp(start, ram.length);
     final hash = crc32(Uint8List.sublistView(ram, start, end));
     onStart(GcDspMicrocode(
-        m[3], end - start, m[5] & 0xffff, 0, m[6] & 0xffff, hash));
+        m[3], end - start, m[5].mask16, 0, m[6].mask16, hash));
   }
 
   @override
@@ -260,7 +261,7 @@ class GcDspCommandTaskProgram extends GcDspTaskProgram {
         host.enterLoader();
         return;
       }
-      final low = value & 0xffff;
+      final low = value.mask16;
       if (low == 0) {
         _syncLeft = 2;
       } else if (low < 0x100) {
@@ -276,7 +277,7 @@ class GcDspCommandTaskProgram extends GcDspTaskProgram {
     if (--_wordsLeft > 0) return;
     commandWork?.command(host, _words);
     if (_first >>> 24 == passCommand) {
-      _passes = _first >>> 16 & 0xff;
+      _passes = (_first >>> 16).mask8;
       _pass = 0;
       if (_passes == 0) _schedule(switchPointMail);
     } else {

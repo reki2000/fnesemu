@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../../../util/state.dart';
+import '../../../util/bytedata.dart';
 
 /// A vertex as the loader reads it, before the transform.
 class GcRawVertex {
@@ -90,7 +92,7 @@ class GcVertexLoader {
   }
 
   void write(int reg, int value) {
-    final i = reg & 7;
+    final i = reg.mask3;
     switch (reg & 0xf0) {
       case 0x30:
         matrixA = value;
@@ -112,23 +114,23 @@ class GcVertexLoader {
         vatC[i] = value;
         _dirty |= 1 << i;
       case 0xa0:
-        arrayBase[reg & 15] = value & 0x3ffffff;
+        arrayBase[reg.mask4] = value.mask26;
       case 0xb0:
-        arrayStride[reg & 15] = value & 0xff;
+        arrayStride[reg.mask4] = value.mask8;
       case 0x20:
         // YAGCD lists CP 0x20 without a description. Assumption: it selects
         // what the vertex cache performance counters count, so it does not
         // change the vertices.
         break;
       default:
-        final key = 'cp reg 0x${reg.toRadixString(16)}';
+        final key = 'cp reg 0x${reg.hex}';
         unimplemented[key] = (unimplemented[key] ?? 0) + 1;
     }
     generation++;
   }
 
   int read(int reg) {
-    final i = reg & 7;
+    final i = reg.mask3;
     switch (reg & 0xf0) {
       case 0x30:
         return matrixA;
@@ -145,9 +147,9 @@ class GcVertexLoader {
       case 0x90:
         return vatC[i];
       case 0xa0:
-        return arrayBase[reg & 15];
+        return arrayBase[reg.mask4];
       case 0xb0:
-        return arrayStride[reg & 15];
+        return arrayStride[reg.mask4];
       default:
         return 0;
     }
@@ -165,40 +167,40 @@ class GcVertexLoader {
   void _build(int vat) {
     _dirty &= ~(1 << vat);
     final a = vatA[vat], b = vatB[vat], c = vatC[vat];
-    final dequant = a & 0x40000000 != 0;
-    _normal3[vat] = a >> 31 & 1;
+    final dequant = a.bit30;
+    _normal3[vat] = (a >> 31).mask1;
     var size = 0;
     for (var n = 0; n < _attributes; n++) {
       final o = (vat * _attributes + n) * _fields;
       int mode, count = 0, format = 0, shift = 0;
       if (n == 0) {
-        mode = vcdLo & 1;
+        mode = vcdLo.mask1;
       } else if (n < _pos) {
-        mode = vcdLo >> n & 1;
+        mode = (vcdLo >> n).mask1;
       } else if (n < _tex0) {
-        mode = vcdLo >> (9 + (n - _pos) * 2) & 3;
+        mode = (vcdLo >> (9 + (n - _pos) * 2)).mask2;
       } else {
-        mode = vcdHi >> ((n - _tex0) * 2) & 3;
+        mode = (vcdHi >> ((n - _tex0) * 2)).mask2;
       }
       var element = 1;
       switch (n) {
         case _pos:
-          count = (a & 1) + 2;
-          format = a >> 1 & 7;
-          shift = a >> 4 & 31;
+          count = (a.mask1) + 2;
+          format = (a >> 1).mask3;
+          shift = (a >> 4).mask5;
           element = count * _coordSize[format];
         case _nrm:
-          count = a >> 9 & 1 != 0 ? 9 : 3;
-          format = a >> 10 & 7;
+          count = a.bit9 ? 9 : 3;
+          format = (a >> 10).mask3;
           // the fraction of the normals is fixed: 6 bits for bytes, 14 for
           // halfwords
           shift = _coordSize[format] == 1 ? 6 : 14;
           element = count * _coordSize[format];
         case _col0:
-          format = a >> 14 & 7;
+          format = (a >> 14).mask3;
           element = _colorSize[format];
         case _col1:
-          format = a >> 18 & 7;
+          format = (a >> 18).mask3;
           element = _colorSize[format];
         default:
           if (n >= _tex0) {
@@ -206,25 +208,25 @@ class GcVertexLoader {
             int bits;
             switch (t) {
               case 0:
-                bits = a >> 21 & 1 | (a >> 22 & 7) << 1 | (a >> 25 & 31) << 4;
+                bits = (a >> 21).mask1 | ((a >> 22).mask3) << 1 | ((a >> 25).mask5) << 4;
               case 1:
-                bits = b & 0x1ff;
+                bits = b.mask9;
               case 2:
-                bits = b >> 9 & 0x1ff;
+                bits = (b >> 9).mask9;
               case 3:
-                bits = b >> 18 & 0x1ff;
+                bits = (b >> 18).mask9;
               case 4:
-                bits = b >> 27 & 0xf | (c & 31) << 4;
+                bits = (b >> 27).mask4 | (c.mask5) << 4;
               case 5:
-                bits = c >> 5 & 0x1ff;
+                bits = (c >> 5).mask9;
               case 6:
-                bits = c >> 14 & 0x1ff;
+                bits = (c >> 14).mask9;
               default:
-                bits = c >> 23 & 0x1ff;
+                bits = (c >> 23).mask9;
             }
-            count = (bits & 1) + 1;
-            format = bits >> 1 & 7;
-            shift = bits >> 4 & 31;
+            count = (bits.mask1) + 1;
+            format = (bits >> 1).mask3;
+            shift = (bits >> 4).mask5;
             element = count * _coordSize[format];
           }
       }
@@ -255,18 +257,18 @@ class GcVertexLoader {
     final plan = _plan, base = vat * _attributes;
     final m = v.matrix;
     // the default matrix indices
-    m[0] = matrixA & 63;
-    m[1] = matrixA >> 6 & 63;
-    m[2] = matrixA >> 12 & 63;
-    m[3] = matrixA >> 18 & 63;
-    m[4] = matrixA >> 24 & 63;
-    m[5] = matrixB & 63;
-    m[6] = matrixB >> 6 & 63;
-    m[7] = matrixB >> 12 & 63;
-    m[8] = matrixB >> 18 & 63;
+    m[0] = matrixA.mask6;
+    m[1] = (matrixA >> 6).mask6;
+    m[2] = (matrixA >> 12).mask6;
+    m[3] = (matrixA >> 18).mask6;
+    m[4] = (matrixA >> 24).mask6;
+    m[5] = matrixB.mask6;
+    m[6] = (matrixB >> 6).mask6;
+    m[7] = (matrixB >> 12).mask6;
+    m[8] = (matrixB >> 18).mask6;
     for (var n = 0; n < 9; n++) {
       if (plan[(base + n) * _fields] != 0) {
-        m[n] = src.getUint8(p) & 63;
+        m[n] = src.getUint8(p).mask6;
         p++;
       }
     }
@@ -293,7 +295,7 @@ class GcVertexLoader {
           // three indices, one per vector, biased by the vector size
           final wide = mode == 3;
           for (var k = 0; k < 3; k++) {
-            final index = wide ? src.getUint16(p) : src.getUint8(p);
+            final index = wide ? src.getUint16BE(p) : src.getUint8(p);
             p += wide ? 2 : 1;
             final at = arrayBase[1] +
                 index * arrayStride[1] +
@@ -303,7 +305,7 @@ class GcVertexLoader {
           v.hasNormal = true;
           continue;
         }
-        final index = mode == 3 ? src.getUint16(p) : src.getUint8(p);
+        final index = mode == 3 ? src.getUint16BE(p) : src.getUint8(p);
         p += mode == 3 ? 2 : 1;
         data = _ram;
         address = arrayBase[array] + index * arrayStride[array];
@@ -348,11 +350,11 @@ class GcVertexLoader {
         case 1:
           out[o + i] = d.getInt8(address + i) * scale;
         case 2:
-          out[o + i] = d.getUint16(address + i * 2) * scale;
+          out[o + i] = d.getUint16BE(address + i * 2) * scale;
         case 3:
-          out[o + i] = d.getInt16(address + i * 2) * scale;
+          out[o + i] = d.getInt16BE(address + i * 2) * scale;
         case 4:
-          out[o + i] = d.getFloat32(address + i * 4);
+          out[o + i] = d.getFloat32BE(address + i * 4);
         default:
           out[o + i] = 0.0;
       }
@@ -362,8 +364,8 @@ class GcVertexLoader {
   static int _readColor(ByteData d, int a, int format) {
     switch (format) {
       case 0: // RGB565
-        final c = d.getUint16(a);
-        final r = c >> 11, g = c >> 5 & 63, b = c & 31;
+        final c = d.getUint16BE(a);
+        final r = c >> 11, g = (c >> 5).mask6, b = c.mask5;
         return (r << 3 | r >> 2) << 24 |
             (g << 2 | g >> 4) << 16 |
             (b << 3 | b >> 2) << 8 |
@@ -374,23 +376,23 @@ class GcVertexLoader {
             d.getUint8(a + 2) << 8 |
             0xff;
       case 2: // RGB888x
-        return d.getUint32(a) | 0xff;
+        return d.getUint32BE(a) | 0xff;
       case 3: // RGBA4444
-        final c = d.getUint16(a);
+        final c = d.getUint16BE(a);
         return (c >> 12) * 0x11 << 24 |
-            (c >> 8 & 15) * 0x11 << 16 |
-            (c >> 4 & 15) * 0x11 << 8 |
-            (c & 15) * 0x11;
+            ((c >> 8).mask4) * 0x11 << 16 |
+            ((c >> 4).mask4) * 0x11 << 8 |
+            (c.mask4) * 0x11;
       case 4: // RGBA6666
         final c =
             d.getUint8(a) << 16 | d.getUint8(a + 1) << 8 | d.getUint8(a + 2);
-        final r = c >> 18, g = c >> 12 & 63, b = c >> 6 & 63, al = c & 63;
+        final r = c >> 18, g = (c >> 12).mask6, b = (c >> 6).mask6, al = c.mask6;
         return (r << 2 | r >> 4) << 24 |
             (g << 2 | g >> 4) << 16 |
             (b << 2 | b >> 4) << 8 |
             (al << 2 | al >> 4);
       default: // RGBA8888
-        return d.getUint32(a);
+        return d.getUint32BE(a);
     }
   }
 }

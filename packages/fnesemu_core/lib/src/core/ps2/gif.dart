@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import 'dmac.dart';
 import 'gs/gs.dart';
 import 'quad_fifo.dart';
@@ -106,17 +107,17 @@ class GifPath extends DmaEndpoint {
 
   void _tag(int low, int high) {
     onTag?.call(low, high);
-    _loops = low & 0x7fff;
-    lastEop = (low >> 15) & 1 != 0;
+    _loops = low.mask15;
+    lastEop = low.bit15;
     gs.setQ(0x3f800000);
     if (_loops == 0) return;
-    _flg = (low >> 58) & 3;
-    _nreg = (low >> 60) & 15;
+    _flg = (low >> 58).mask2;
+    _nreg = (low >> 60).mask4;
     if (_nreg == 0) _nreg = 16;
     _regs = high;
     _index = 0;
-    if (_flg <= _reglist && (low >> 46) & 1 != 0) {
-      gs.writeRegister(0, (low >> 47) & 0x7ff);
+    if (_flg <= _reglist && (low >> 46).bit0) {
+      gs.writeRegister(0, (low >> 47).mask11);
     }
     _dataLeft = switch (_flg) {
       _packed => _loops * _nreg,
@@ -135,7 +136,7 @@ class GifPath extends DmaEndpoint {
     for (var n = 0; n < quads; n++) {
       final w = q * 4;
       final d0 = data[w], d1 = data[w + 1], d2 = data[w + 2], d3 = data[w + 3];
-      final desc = (_regs >> (_index * 4)) & 15;
+      final desc = (_regs >> (_index * 4)).mask4;
       if (_dataLeft > 0 &&
           _flg == _packed &&
           (desc >= 1 && desc <= 5 || desc == 12 || desc == 13)) {
@@ -150,10 +151,10 @@ class GifPath extends DmaEndpoint {
             gs.packedUv(d0, d1);
           case 4 || 12:
             gs.packedVertex(
-                d0, d1, d2, d3, true, desc == 4 && (d3 >> 15) & 1 == 0);
+                d0, d1, d2, d3, true, desc == 4 && !d3.bit15);
           default:
             gs.packedVertex(
-                d0, d1, d2, d3, false, desc == 5 && (d3 >> 15) & 1 == 0);
+                d0, d1, d2, d3, false, desc == 5 && !d3.bit15);
         }
       } else {
         put(d0 | (d1 << 32), d2 | (d3 << 32));
@@ -164,49 +165,49 @@ class GifPath extends DmaEndpoint {
   }
 
   void _packedQuad(int low, int high) {
-    final desc = (_regs >> (_index * 4)) & 15;
+    final desc = (_regs >> (_index * 4)).mask4;
     if (++_index == _nreg) _index = 0;
     _dataLeft--;
     switch (desc) {
       case 0:
-        gs.writeRegister(0, low & 0x7ff);
+        gs.writeRegister(0, low.mask11);
       case 1:
         gs.writeRegister(
             1,
-            (low & 0xff) |
-                (((low >> 32) & 0xff) << 8) |
-                ((high & 0xff) << 16) |
-                (((high >> 32) & 0xff) << 24) |
+            (low.mask8) |
+                (((low >> 32).mask8) << 8) |
+                ((high.mask8) << 16) |
+                (((high >> 32).mask8) << 24) |
                 (gs.qBits << 32));
       case 2:
         gs.writeRegister(2, low);
         gs.setQ(high);
       case 3:
-        gs.writeRegister(3, (low & 0x3fff) | (((low >> 32) & 0x3fff) << 16));
+        gs.writeRegister(3, (low.mask14) | (((low >> 32).mask14) << 16));
       case 4 || 12:
-        final adc = (high >> 47) & 1 != 0;
-        final data = (low & 0xffff) |
-            (((low >> 32) & 0xffff) << 16) |
-            (((high >> 4) & 0xffffff) << 32) |
-            (((high >> 36) & 0xff) << 56);
+        final adc = (high >> 47).bit0;
+        final data = (low.mask16) |
+            (((low >> 32).mask16) << 16) |
+            (((high >> 4).mask24) << 32) |
+            (((high >> 36).mask8) << 56);
         gs.writeRegister(desc == 12 || adc ? 0x0c : 0x04, data);
       case 5 || 13:
-        final adc = (high >> 47) & 1 != 0;
-        final data = (low & 0xffff) |
-            (((low >> 32) & 0xffff) << 16) |
-            ((high & 0xffffffff) << 32);
+        final adc = (high >> 47).bit0;
+        final data = (low.mask16) |
+            (((low >> 32).mask16) << 16) |
+            ((high.mask32) << 32);
         gs.writeRegister(desc == 13 || adc ? 0x0d : 0x05, data);
       case 6 || 7 || 8 || 9:
         gs.writeRegister(desc, low);
       case 10:
-        gs.writeRegister(0x0a, ((high >> 36) & 0xff) << 56);
+        gs.writeRegister(0x0a, ((high >> 36).mask8) << 56);
       case 14:
-        gs.writeRegister(high & 0xff, low);
+        gs.writeRegister(high.mask8, low);
     }
   }
 
   void _regValue(int value) {
-    final desc = (_regs >> (_index * 4)) & 15;
+    final desc = (_regs >> (_index * 4)).mask4;
     if (++_index == _nreg) _index = 0;
     _dataLeft--;
     if (desc <= 0x0d && desc != 0x0b) gs.writeRegister(desc, value);
@@ -304,7 +305,7 @@ class Gif {
 
   Gif(this.gs);
 
-  bool get _path3Masked => mode & 1 != 0 || vifMask || ctrl & _pse != 0;
+  bool get _path3Masked => mode.bit0 || vifMask || ctrl & _pse != 0;
 
   void Function(int, int) _tag(int path) => (low, high) {
         _tagLow = low;
@@ -338,15 +339,15 @@ class Gif {
     return switch (address & 0xfff0) {
       0x3010 => mode,
       0x3020 => _stat,
-      0x3040 => _tagLow & 0xffffffff,
+      0x3040 => _tagLow.mask32,
       0x3050 => _tagLow >>> 32,
-      0x3060 => _tagHigh & 0xffffffff,
+      0x3060 => _tagHigh.mask32,
       0x3070 => _tagHigh >>> 32,
       0x3080 => _active == null
           ? 0
-          : (_active!.loopsLeft & 0x7fff) | (_active!.regIndex << 16),
-      0x3090 => path3.loopsLeft & 0x7fff,
-      0x30a0 => _lastPath == 3 ? _tagLow & 0xffffffff : 0,
+          : (_active!.loopsLeft.mask15) | (_active!.regIndex << 16),
+      0x3090 => path3.loopsLeft.mask15,
+      0x30a0 => _lastPath == 3 ? _tagLow.mask32 : 0,
       _ => 0,
     };
   }
@@ -361,7 +362,7 @@ class Gif {
             : path3.busy
                 ? 3
                 : 0;
-    return (mode & 1) |
+    return (mode.mask1) |
         (vifMask ? 2 : 0) |
         (mode & 4) |
         (ctrl & _pse) |
@@ -408,7 +409,7 @@ class Gif {
     switch (address & 0xfff0) {
       case 0x3000:
         ctrl = value & _pse;
-        if (value & 1 != 0) {
+        if (value.bit0) {
           path1.reset();
           path2.reset();
           path3.reset();

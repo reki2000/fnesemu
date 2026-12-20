@@ -1,3 +1,4 @@
+import '../../../util/int.dart';
 import '../state.dart';
 
 /// The USB host controller of the IOP at 0x1f801600, an OpenHCI controller
@@ -45,7 +46,7 @@ class Ohci {
 
   int _get(int offset) => _regs[offset >> 2];
 
-  void _set(int offset, int value) => _regs[offset >> 2] = value & 0xffffffff;
+  void _set(int offset, int value) => _regs[offset >> 2] = value.mask32;
 
   int read(int address) {
     final offset = (address - base) & ~3;

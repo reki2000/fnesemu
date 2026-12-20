@@ -1,5 +1,7 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
+import '../../../util/int.dart';
+
 /// Each GPR is one i64 SSA value; word results are truncated and
 /// sign-extended explicitly.
 final class Vr4300Translator {
@@ -19,8 +21,8 @@ final class Vr4300Translator {
   final bool nativeFpu;
   int _tag = 0;
   bool get _fpEnabled =>
-      (cop1 || nativeFpu || fpuHelper != null) && (_tag & 2) != 0;
-  int _fpWord(int r) => ctxFpu + r * ((_tag & 1) != 0 ? 2 : 1);
+      (cop1 || nativeFpu || fpuHelper != null) && _tag.bit1;
+  int _fpWord(int r) => ctxFpu + r * (_tag.bit0 ? 2 : 1);
   final int maxInstructions;
   final bool inlineJumps;
   final int? Function(int) fetch;
@@ -115,16 +117,16 @@ final class Vr4300Translator {
   bool _branch(int op) {
     final code = op >>> 26;
     return code >= 1 && code <= 7 ||
-        code == 0 && const [8, 9].contains(op & 63) ||
+        code == 0 && const [8, 9].contains(op.mask6) ||
         code >= 20 && code <= 23 ||
-        _fpEnabled && code == 17 && ((op >>> 21) & 31) == 8;
+        _fpEnabled && code == 17 && ((op >>> 21).mask5) == 8;
   }
 
   // MFC0 and DMFC0 of a register other than Count and Cause, which the CPU
   // updates as it polls, and MTC0 of Status.
   bool _cop0Move(int op) {
     if (op >>> 26 != 16) return false;
-    final s = (op >>> 21) & 31, d = (op >>> 11) & 31;
+    final s = (op >>> 21).mask5, d = (op >>> 11).mask5;
     return (s == 0 || s == 1) && d != 9 && d != 13 || s == 4 && d == 12;
   }
 
@@ -133,7 +135,7 @@ final class Vr4300Translator {
     if (code == 16) return _cop0Move(op);
     if (code == 17) {
       if (!_fpEnabled) return false;
-      final fmt = (op >>> 21) & 31, fn = op & 63;
+      final fmt = (op >>> 21).mask5, fn = op.mask6;
       return const [0, 1, 2, 4, 5, 6].contains(fmt) ||
           _nativeFpuOp(fmt, fn) ||
           fpuHelper != null &&
@@ -178,7 +180,7 @@ final class Vr4300Translator {
         60,
         62,
         63
-      ].contains(op & 63);
+      ].contains(op.mask6);
     }
     return const [
       8,
@@ -206,7 +208,7 @@ final class Vr4300Translator {
   }
 
   bool _trapping(int op) =>
-      op >>> 26 == 8 || (op >>> 26 == 0 && const [32, 34].contains(op & 63));
+      op >>> 26 == 8 || (op >>> 26 == 0 && const [32, 34].contains(op.mask6));
 
   IrValue _checkedWord(IrValue a, IrValue value, IrExit exit,
       {bool subtract = false}) {
@@ -221,7 +223,7 @@ final class Vr4300Translator {
       _memory(op) ||
       _cop0Move(op) && (op >>> 21) & 31 == 4 ||
       _trapping(op) ||
-      op >>> 26 == 17 && _nativeFpuOp((op >>> 21) & 31, op & 63);
+      op >>> 26 == 17 && _nativeFpuOp((op >>> 21).mask5, op.mask6);
 
   // C.EQ, C.LT and C.LE for the single and double formats.
   static const _nativeCompares = [0x32, 0x3c, 0x3e];
@@ -262,11 +264,11 @@ final class Vr4300Translator {
   }
 
   bool _nativeFloat(int op, IrExit? exit) {
-    final fmt = (op >>> 21) & 31, fn = op & 63;
+    final fmt = (op >>> 21).mask5, fn = op.mask6;
     if (!_nativeFpuOp(fmt, fn)) return false;
     final compare = _nativeCompares.contains(fn);
     final type = fmt == 16 ? IrType.i32 : IrType.i64;
-    final fs = (op >>> 11) & 31, ft = (op >>> 16) & 31, fd = (op >>> 6) & 31;
+    final fs = (op >>> 11).mask5, ft = (op >>> 16).mask5, fd = (op >>> 6).mask5;
     if (fmt == 20) {
       // The bits 0x43300000 : (word ^ 0x80000000) are 2^52 + 2^31 + word,
       // so the difference with 2^52 + 2^31 is the word exactly.
@@ -330,7 +332,7 @@ final class Vr4300Translator {
           exit);
     }
     if (compare) {
-      final cond = _fpCompare(fn & 15, a, value, type);
+      final cond = _fpCompare(fn.mask4, a, value, type);
       // Only the condition bit (FCSR bit 23) changes.
       final fcsr = b.ctxLoad(ctxFpuControl);
       b.ctxStore(ctxFpuControl,
@@ -369,30 +371,30 @@ final class Vr4300Translator {
       if (op == null) return end();
       visited.add(at);
       if (_branch(op)) {
-        final code = op >>> 26, rt = (op >>> 16) & 31;
+        final code = op >>> 26, rt = (op >>> 16).mask5;
         if (code == 1 && !const [0, 1, 2, 3, 16, 17, 18, 19].contains(rt))
           return end();
-        final slot = fetch((at + 4) & 0xffffffff);
+        final slot = fetch((at + 4).mask32);
         if (slot == null || !_supported(slot)) return end();
-        final target = ((at + 4) & 0xf0000000) | ((op & 0x3ffffff) << 2);
+        final target = ((at + 4) & 0xf0000000) | ((op.mask26) << 2);
         // Let the CPU recognize its existing idle-loop optimization.
         if (slot == 0 && (op == 0x1000ffff || code == 2 && target == at)) {
           return end();
         }
         _guard(at, op);
-        _guard((at + 4) & 0xffffffff, slot);
+        _guard((at + 4).mask32, slot);
         final beforeBranch = _mayExit(slot) ? _snapshot(at, spent) : null;
         final term = _branchTerm(op, at);
         final likely = code >= 20 && code <= 23 ||
-            (code == 1 || code == 17) && (rt & 2) != 0;
+            (code == 1 || code == 17) && rt.bit1;
         if (likely) {
           b.exitIf(
               b.eq((term as IrBranch).cond, _c(0)),
-              _snapshot((at + 8) & 0xffffffff, spent + 1,
+              _snapshot((at + 8).mask32, spent + 1,
                   reason: JitReason.miss, link: true));
         }
         _execute(slot, beforeBranch);
-        visited.add((at + 4) & 0xffffffff);
+        visited.add((at + 4).mask32);
         if (inlineJumps &&
             code == 2 &&
             spent + 2 < maxInstructions &&
@@ -409,7 +411,7 @@ final class Vr4300Translator {
       _guard(at, op);
       _execute(op, _mayExit(op) ? _snapshot(at, spent) : null);
       spent++;
-      at = (at + 4) & 0xffffffff;
+      at = (at + 4).mask32;
     }
     _flush();
     return b.finish(IrJump(at, tag: _tag), cost: spent);
@@ -418,7 +420,7 @@ final class Vr4300Translator {
   void _guard(int pc, int op) {
     protect(pc);
     // RAM is big endian; compiled guard loads are little endian.
-    final raw = ((op & 255) << 24) |
+    final raw = ((op.mask8) << 24) |
         ((op & 0xff00) << 8) |
         ((op >>> 8) & 0xff00) |
         (op >>> 24);
@@ -427,17 +429,17 @@ final class Vr4300Translator {
 
   IrTerm _branchTerm(int op, int at) {
     var code = op >>> 26;
-    final s = (op >>> 21) & 31, t = (op >>> 16) & 31, d = (op >>> 11) & 31;
-    final next = (at + 8) & 0xffffffff;
-    final target = (at + 4 + (op & 0xffff).toSigned(16) * 4) & 0xffffffff;
+    final s = (op >>> 21).mask5, t = (op >>> 16).mask5, d = (op >>> 11).mask5;
+    final next = (at + 8).mask32;
+    final target = (at + 4 + (op & 0xffff).toSigned(16) * 4).mask32;
     if (code == 0) {
       final destination = _low(s);
-      if ((op & 63) == 9) _word(d, _c(next));
+      if ((op.mask6) == 9) _word(d, _c(next));
       return IrJumpDyn(destination, tag: _tag);
     }
     if (code == 2 || code == 3) {
       if (code == 3) _word(31, _c(next));
-      return IrJump(((at + 4) & 0xf0000000) | ((op & 0x3ffffff) << 2),
+      return IrJump(((at + 4) & 0xf0000000) | ((op.mask26) << 2),
           tag: _tag);
     }
     if (code == 17) {
@@ -460,11 +462,12 @@ final class Vr4300Translator {
   }
 
   void _execute(int op, IrExit? sideExit) {
-    final code = op >>> 26, s = (op >>> 21) & 31;
-    final t = (op >>> 16) & 31, d = (op >>> 11) & 31;
-    final n = (op >>> 6) & 31, imm = (op & 0xffff).toSigned(16);
+    final code = op >>> 26, s = (op >>> 21).mask5;
+    final t = (op >>> 16).mask5, d = (op >>> 11).mask5;
+    final n = (op >>> 6).mask5;
+    final unsignedImm = op.mask16, imm = unsignedImm.rel16;
     if (code == 0) {
-      final fn = op & 63;
+      final fn = op.mask6;
       if (fn == 15 || op == 0) return;
       switch (fn) {
         case 0:
@@ -577,7 +580,7 @@ final class Vr4300Translator {
       return;
     }
     if (code == 16) {
-      final d = (op >>> 11) & 31;
+      final d = (op >>> 11).mask5;
       if (s != 4) {
         _word(t, b.ctxLoad(ctxCop0 + 2 * d));
         return;
@@ -605,13 +608,13 @@ final class Vr4300Translator {
       case 11:
         _word(t, b.ltU(_get64(s), _c64(imm)));
       case 12:
-        _put64(t, b.and(_get64(s), _c64(op & 0xffff)));
+        _put64(t, b.and(_get64(s), _c64(unsignedImm)));
       case 13:
-        _put64(t, b.or(_get64(s), _c64(op & 0xffff)));
+        _put64(t, b.or(_get64(s), _c64(unsignedImm)));
       case 14:
-        _put64(t, b.xor(_get64(s), _c64(op & 0xffff)));
+        _put64(t, b.xor(_get64(s), _c64(unsignedImm)));
       case 15:
-        _word(t, _c((op & 0xffff) << 16));
+        _word(t, _c(unsignedImm << 16));
       case 25:
         _put64(t, b.add(_get64(s), _c64(imm)));
       case 47:

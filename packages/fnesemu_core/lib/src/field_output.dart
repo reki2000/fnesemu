@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'state.dart';
 import 'types.dart';
+import 'util/int.dart';
 
 /// How the missing rows of an interlaced picture are shown.
 enum Deinterlace {
@@ -821,7 +822,7 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
       int source;
       if (wasInterlaced == interlaced) {
         source = r;
-        if (interlaced && onlyParity != null && (r & 1) != onlyParity) {
+        if (interlaced && onlyParity != null && (r.mask1) != onlyParity) {
           final line = r >> 1;
           final marked = _progressAny &&
               line < _progress.length &&
@@ -963,18 +964,18 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
   /// of [moved] is set
   static int _pick(int w, int p, int q, int moved) {
     final bob = (p | q) - (((p ^ q) & 0xfefefefe) >> 1);
-    return w ^ ((w ^ bob) & -(moved & 1));
+    return w ^ ((w ^ bob) & -(moved.mask1));
   }
 
   /// [_pick] for two pixels, whose bits are bit 0 and bit 8 of [moved]
   static int _pickPair(int w, int p, int q, int moved) {
     final bob = (p | q) - (((p ^ q) & _evenBytes) >>> 1);
-    final lanes = (moved & 1) | ((moved & 0x100) << 24);
+    final lanes = (moved.mask1) | ((moved & 0x100) << 24);
     return w ^ ((w ^ bob) & (lanes * 0xffffffff));
   }
 
   static int _luma(int c) =>
-      ((c >> 16) & 255) + ((c >> 7) & 0x1fe) + (c & 255) >> 2;
+      ((c >> 16).mask8) + ((c >> 7) & 0x1fe) + (c.mask8) >> 2;
 
   /// the luma of two pixels, in a 32-bit lane each
   static int _luma2(int v) {
@@ -1080,10 +1081,10 @@ class FieldOutput implements FieldProducer, FieldOutputConfig {
       for (var g = 0, x = 0; g < groups; g++, x += 4) {
         final c = column[g + 1];
         final d = c |
-            ((c << 8) & 0xffffffff) |
+            ((c << 8).mask32) |
             (c >> 8) |
             (column[g] >> 24) |
-            ((column[g + 2] & 0xff) << 24);
+            ((column[g + 2].mask8) << 24);
         final at = missing + x;
         if (pairs) {
           final j = jm + (x >> 1), q = ja + (x >> 1), r = jb + (x >> 1);
@@ -1293,7 +1294,7 @@ class _Parity {
           bits[o] = FieldOutput._bytes(r0) | (FieldOutput._bytes(r1) << 16);
           any |= r0 | r1;
         }
-        if (width & 2 != 0) {
+        if (width.bit1) {
           final r0 = FieldOutput._change(
               FieldOutput._luma2(now64[j]), FieldOutput._luma2(before64[j]));
           bits[o] = FieldOutput._bytes(r0);
@@ -1309,7 +1310,7 @@ class _Parity {
         for (var x = 0; x < width; x++) {
           final d = FieldOutput._luma(now[row + x]) -
               FieldOutput._luma(before[row + x]);
-          final bit = ((FieldOutput._threshold - (d < 0 ? -d : d)) >> 63) & 1;
+          final bit = ((FieldOutput._threshold - (d < 0 ? -d : d)) >> 63).mask1;
           bytes[bitRow + x] = bit;
           any |= bit;
         }

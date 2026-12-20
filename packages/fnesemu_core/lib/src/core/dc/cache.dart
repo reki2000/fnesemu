@@ -46,12 +46,12 @@ class DcCache {
   }
 
   set ccr(int value) {
-    if (value & 8 != 0) {
+    if (value.bit3) {
       for (var i = 0; i < 512; i++) {
         _operandTags[i] &= ~3;
       }
     }
-    if (value & 0x800 != 0) {
+    if (value.bit11) {
       for (var i = 0; i < 256; i++) {
         _instructionTags[i] &= ~1;
       }
@@ -66,9 +66,9 @@ class DcCache {
   bool _operandIndexFold = false;
 
   void _deriveIndexModes() {
-    _instructionIndexMode = _ccr & 0x8000 != 0;
-    _operandIndexMode = _ccr & 0x80 != 0;
-    _operandIndexFold = _ccr & 0x20 != 0;
+    _instructionIndexMode = _ccr.bit15;
+    _operandIndexMode = _ccr.bit7;
+    _operandIndexFold = _ccr.bit5;
   }
 
   void reset({bool manual = false}) {
@@ -124,8 +124,8 @@ class DcCache {
 
   int? _ramOffset(int address) {
     if (!isRamArea(address) || _ccr & 0x21 != 0x21) return null;
-    final bank = _operandIndexMode ? (address >> 25) & 1 : (address >> 13) & 1;
-    return 0x1000 | (bank << 13) | (address & 0xfff);
+    final bank = _operandIndexMode ? (address >> 25).mask1 : (address >> 13).mask1;
+    return 0x1000 | (bank << 13) | (address.mask12);
   }
 
   int _index(int address, bool instruction) {
@@ -133,7 +133,7 @@ class DcCache {
         instruction ? _instructionIndexMode : _operandIndexMode;
     var result = indexMode
         ? ((address >> 5) & (instruction ? 127 : 255)) |
-            (((address >> 25) & 1) << (instruction ? 7 : 8))
+            (((address >> 25).mask1) << (instruction ? 7 : 8))
         : (address >> 5) & (instruction ? 255 : 511);
     if (!instruction && _operandIndexFold) result &= ~128;
     return result;
@@ -141,13 +141,13 @@ class DcCache {
 
   bool _hit(int address, int index, bool instruction) {
     final entry = (instruction ? _instructionTags : _operandTags)[index];
-    return entry & 1 != 0 && entry & 0x1ffffc00 == address & 0x1ffffc00;
+    return entry.bit0 && entry & 0x1ffffc00 == address & 0x1ffffc00;
   }
 
   void _writeBack(int index) {
     final entry = _operandTags[index];
     if (entry & 3 != 3) return;
-    final address = (entry & 0x1ffffc00) | ((index & 31) << 5);
+    final address = (entry & 0x1ffffc00) | ((index.mask5) << 5);
     final (bytes, offset) = external(address, 32, true);
     if (writeExternal != null) {
       writeExternal!(address,
@@ -182,41 +182,38 @@ class DcCache {
   /// An untranslated 16-bit instruction fetch that hits the instruction cache,
   /// or -1 when the full path must decide.
   int instructionHit(int address) {
-    if (_ccr & 0x100 == 0 || !_cacheable(address) || isRamArea(address)) {
+    if (!_ccr.bit8 || !_cacheable(address) || isRamArea(address)) {
       return -1;
     }
     final index = _index(address, true);
     if (!_hit(address, index, true)) return -1;
-    final offset = index * 32 + (address & 31);
-    return _instruction[offset] | (_instruction[offset + 1] << 8);
+    final offset = index * 32 + (address.mask5);
+    return _instruction.getUint16LE(offset);
   }
 
   static int _load(Uint8List bytes, int offset, int size) => switch (size) {
         1 => bytes[offset],
-        2 => bytes[offset] | (bytes[offset + 1] << 8),
-        _ => bytes[offset] |
-            (bytes[offset + 1] << 8) |
-            (bytes[offset + 2] << 16) |
-            (bytes[offset + 3] << 24),
+        2 => bytes.getUint16LE(offset),
+        _ => bytes.getUint32LE(offset),
       };
 
   /// An untranslated aligned operand read that hits the operand cache, or -1.
   int operandHit(int address, int size) {
-    if (_ccr & 1 == 0 || !_cacheable(address)) return -1;
+    if (!_ccr.bit0 || !_cacheable(address)) return -1;
     final index = _index(address, false);
     if (!_hit(address, index, false)) return -1;
-    return _load(_operand, index * 32 + (address & 31), size);
+    return _load(_operand, index * 32 + (address.mask5), size);
   }
 
   /// Writes an untranslated aligned operand into a hit copy-back line.
   /// Returns false when the full path must decide.
   bool operandWriteHit(int address, int size, int value) {
-    if (_ccr & 1 == 0 || !_cacheable(address)) return false;
-    final through = address >= 0x80000000 ? _ccr & 4 == 0 : _ccr & 2 != 0;
+    if (!_ccr.bit0 || !_cacheable(address)) return false;
+    final through = address >= 0x80000000 ? !_ccr.bit2 : _ccr.bit1;
     if (through) return false;
     final index = _index(address, false);
     if (!_hit(address, index, false)) return false;
-    final offset = index * 32 + (address & 31);
+    final offset = index * 32 + (address.mask5);
     for (var i = 0; i < size; i++) {
       _operand[offset + i] = value >> (i * 8);
     }
@@ -261,7 +258,7 @@ class DcCache {
       if (!fill) return (rawBytes, rawOffset);
       _fill(physical ?? address, index, instruction);
     }
-    return (instruction ? _instruction : _operand, index * 32 + (address & 31));
+    return (instruction ? _instruction : _operand, index * 32 + (address.mask5));
   }
 
   void write(int address, Uint8List values,
@@ -280,7 +277,7 @@ class DcCache {
       return;
     }
     final (raw, rawOffset) = external(physical ?? address, size, true);
-    if (!(cacheable ?? _cacheable(address)) || _coherent || _ccr & 1 == 0) {
+    if (!(cacheable ?? _cacheable(address)) || _coherent || !_ccr.bit0) {
       if (writeExternal != null) {
         writeExternal!(physical ?? address, values);
       } else {
@@ -290,7 +287,7 @@ class DcCache {
     }
     final index = _index(address, false);
     final through =
-        writeThrough ?? (address >= 0x80000000 ? _ccr & 4 == 0 : _ccr & 2 != 0);
+        writeThrough ?? (address >= 0x80000000 ? !_ccr.bit2 : _ccr.bit1);
     final hit = _hit(physical ?? address, index, false);
     if (!hit && !through) {
       _fill(physical ?? address, index, false, allocate: allocate);
@@ -303,7 +300,7 @@ class DcCache {
       }
     }
     if (hit || !through) {
-      final offset = index * 32 + (address & 31);
+      final offset = index * 32 + (address.mask5);
       _operand.setRange(offset, offset + size, values);
       if (!through) _operandTags[index] |= 2;
     }
@@ -313,7 +310,7 @@ class DcCache {
     address = address.mask32;
     if (!(cacheable ?? _cacheable(address)) ||
         _coherent ||
-        _ccr & 1 == 0 ||
+        !_ccr.bit0 ||
         _ramOffset(address) != null) {
       return;
     }
@@ -327,7 +324,7 @@ class DcCache {
     address = address.mask32;
     if (!(cacheable ?? _cacheable(address)) ||
         _coherent ||
-        _ccr & 1 == 0 ||
+        !_ccr.bit0 ||
         isRamArea(address)) {
       return;
     }
@@ -348,10 +345,10 @@ class DcCache {
 
   int readArray(int address) {
     if (address & 3 != 0) throw DcUnsupported('unaligned cache array access');
-    final instruction = (address >> 24) & 4 == 0;
+    final instruction = !address.bit26;
     final mask = instruction ? 0x1fff : 0x3fff;
     final index = (address & mask) >> 5;
-    if (address & 0x01000000 == 0) {
+    if (!address.bit24) {
       return (instruction ? _instructionTags : _operandTags)[index];
     }
     return (instruction ? _instruction : _operand)
@@ -361,17 +358,17 @@ class DcCache {
 
   void writeArray(int address, int value) {
     if (address & 3 != 0) throw DcUnsupported('unaligned cache array access');
-    final instruction = (address >> 24) & 4 == 0;
+    final instruction = !address.bit26;
     final mask = instruction ? 0x1fff : 0x3fff;
     final index = (address & mask) >> 5;
-    if (address & 0x01000000 != 0) {
+    if (address.bit24) {
       (instruction ? _instruction : _operand)
           .setUint32LE(address & mask, value);
       return;
     }
     final entries = instruction ? _instructionTags : _operandTags;
     final flags = instruction ? 1 : 3;
-    if (address & 8 != 0) {
+    if (address.bit3) {
       if (!_hit(value, index, instruction)) return;
       if (!instruction && value & 3 != 3) _writeBack(index);
       entries[index] = (entries[index] & ~flags) | (value & flags);

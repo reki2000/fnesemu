@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'bus.dart';
 import 'cpu/gekko.dart';
 import 'disc.dart';
+import '../../util/bytedata.dart';
 
 /// One section of a DOL executable.
 class GcDolSection {
@@ -26,13 +27,13 @@ class GcDol {
     final v = ByteData.sublistView(header);
     final sections = <GcDolSection>[];
     for (var i = 0; i < 18; i++) {
-      final size = v.getUint32(0x90 + i * 4);
+      final size = v.getUint32BE(0x90 + i * 4);
       if (size == 0) continue;
-      sections.add(GcDolSection(v.getUint32(i * 4),
-          v.getUint32(0x48 + i * 4), size, i < 7));
+      sections.add(GcDolSection(v.getUint32BE(i * 4),
+          v.getUint32BE(0x48 + i * 4), size, i < 7));
     }
-    return GcDol._(sections, v.getUint32(0xd8), v.getUint32(0xdc),
-        v.getUint32(0xe0));
+    return GcDol._(sections, v.getUint32BE(0xd8), v.getUint32BE(0xdc),
+        v.getUint32BE(0xe0));
   }
 
   /// The length of the file: the end of its last section.
@@ -76,15 +77,15 @@ abstract final class GcBoot {
   static Future<GcDiscBoot> readDisc(GcDisc disc) async {
     final header = await disc.read(0, 0x440);
     final h = ByteData.sublistView(header);
-    final dolOffset = h.getUint32(0x420);
+    final dolOffset = h.getUint32BE(0x420);
     final dol = GcDol.parse(await disc.read(dolOffset, 0x100));
     return GcDiscBoot._(
         header,
         dol,
         await disc.read(dolOffset, dol.fileSize),
         await disc.read(0x440, 0x2000),
-        await disc.read(h.getUint32(0x424), h.getUint32(0x428)),
-        h.getUint32(0x42c));
+        await disc.read(h.getUint32BE(0x424), h.getUint32BE(0x428)),
+        h.getUint32BE(0x42c));
   }
 
   /// Boots the main executable of a disc the way the apploader leaves it:

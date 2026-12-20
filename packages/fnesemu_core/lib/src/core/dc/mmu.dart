@@ -14,7 +14,7 @@ class _TlbEntry {
   _TlbEntry(this._highs, this._lows, this._pageMasks, this._index,
       [this._bucket, this._other])
       : _word = _index >> 5,
-        _bit = 1 << (_index & 31) {
+        _bit = 1 << (_index.mask5) {
     _pageMasks[_index] = 0xfffffc00;
   }
 
@@ -40,9 +40,9 @@ class _TlbEntry {
       }
       _indexedSlot = -1;
     }
-    if (_lows[_index] & 0x100 != 0) {
+    if (_lows[_index].bit8) {
       if (_offsetMask == 0xfff) {
-        final slot = (_highs[_index] >>> 12) & 255;
+        final slot = (_highs[_index] >>> 12).mask8;
         bucket[slot] |= _bit;
         _indexedSlot = slot;
       } else {
@@ -62,14 +62,14 @@ class _TlbEntry {
   int get low => _lows[_index];
   set low(int value) {
     _lows[_index] = value;
-    final mask = switch (((value >> 6) & 2) | ((value >> 4) & 1)) {
+    final mask = switch (((value >> 6) & 2) | ((value >> 4).mask1)) {
       0 => 0x3ff,
       1 => 0xfff,
       2 => 0xffff,
       _ => 0xfffff,
     };
     _offsetMask = mask;
-    _pageMasks[_index] = ~mask & 0xffffffff;
+    _pageMasks[_index] = (~mask).mask32;
     _reindex();
     version++;
   }
@@ -77,19 +77,19 @@ class _TlbEntry {
   void setBoth(int highValue, int lowValue) {
     _highs[_index] = highValue;
     _lows[_index] = lowValue;
-    final mask = switch (((lowValue >> 6) & 2) | ((lowValue >> 4) & 1)) {
+    final mask = switch (((lowValue >> 6) & 2) | ((lowValue >> 4).mask1)) {
       0 => 0x3ff,
       1 => 0xfff,
       2 => 0xffff,
       _ => 0xfffff,
     };
     _offsetMask = mask;
-    _pageMasks[_index] = ~mask & 0xffffffff;
+    _pageMasks[_index] = (~mask).mask32;
     _reindex();
     version++;
   }
 
-  bool get valid => _lows[_index] & 0x100 != 0;
+  bool get valid => _lows[_index].bit8;
   @pragma('vm:prefer-inline')
   int get offsetMask => _offsetMask;
 }
@@ -114,15 +114,15 @@ class DcMmu {
   int pteh = 0, ptel = 0, ptea = 0, ttb = 0;
   int _control = 0;
   int get control => _control;
-  bool get enabled => _control & 1 != 0;
+  bool get enabled => _control.bit0;
 
   set control(int value) {
-    if (value & 4 != 0) {
+    if (value.bit2) {
       for (final entry in [..._unified, ..._instruction]) {
         entry.low &= ~0x100;
       }
     }
-    if (value & 4 != 0 || (value ^ _control) & 0x101 != 0) onFlush?.call();
+    if (value.bit2 || (value ^ _control) & 0x101 != 0) onFlush?.call();
     _control = value & 0xfcfcff01;
   }
 
@@ -208,10 +208,10 @@ class DcMmu {
   }
 
   void load() {
-    final entry = _unified[(_control >> 10) & 63];
+    final entry = _unified[(_control >> 10).mask6];
     _changing(entry);
     _assign(entry, pteh & 0xfffffcff, ptel & 0x1ffffdff);
-    entry.assistance = ptea & 15;
+    entry.assistance = ptea.mask4;
   }
 
   /// Sets [entry] and keeps the lookup memos, apart from the pages that the
@@ -228,9 +228,9 @@ class DcMmu {
   }
 
   void _forgetPages(int high, int mask) {
-    final first = (high & ~mask & 0xffffffff) >>> 10;
+    final first = ((high & ~mask).mask32) >>> 10;
     for (var page = first; page <= first + (mask >> 10); page++) {
-      _memoKeys[page & 1023] = 0;
+      _memoKeys[page.mask10] = 0;
     }
   }
 
@@ -240,8 +240,8 @@ class DcMmu {
   int _find(List<_TlbEntry> entries, int address, bool privileged,
       {bool instruction = false}) {
     // Entries match whole 1 KiB pages at least, so the page decides the result.
-    final single = _control & 0x100 != 0 && privileged;
-    final ptehAsid = pteh & 255;
+    final single = _control.bit8 && privileged;
+    final ptehAsid = pteh.mask8;
     final asid = single ? 256 : ptehAsid;
     if (_memoVersion != _TlbEntry.version) {
       if (++_memoEpoch >= 0x40000000) {
@@ -254,17 +254,17 @@ class DcMmu {
         (asid << 22) |
         (instruction ? 1 << 31 : 0) |
         (_memoEpoch << 32);
-    final slot = (address >>> 10) & 1023;
+    final slot = (address >>> 10).mask10;
     if (_memoKeys[slot] == key) return _memoValues[slot];
     var found = -1;
     if (instruction) {
       final highs = _iHigh, lows = _iLow, masks = _iPageMask;
       for (var i = 0; i < 4; i++) {
         final low = lows[i];
-        if (low & 0x100 == 0) continue;
+        if (!low.bit8) continue;
         final high = highs[i];
         if (((high ^ address) & masks[i]) != 0) continue;
-        if (low & 2 == 0 && !single && (high & 255) != ptehAsid) continue;
+        if (!low.bit1 && !single && (high.mask8) != ptehAsid) continue;
         if (found >= 0) {
           throw DcCpuException(0x140, address: address, reset: true);
         }
@@ -272,28 +272,28 @@ class DcMmu {
       }
     } else {
       final highs = _uHigh, lows = _uLow, masks = _uPageMask;
-      final bucket = (address >>> 12) & 255;
+      final bucket = (address >>> 12).mask8;
       var lo = _uBucketLo[bucket] | _uOther[0];
       var hi = _uBucketHi[bucket] | _uOther[1];
       while (lo != 0) {
-        final bit = (lo & -lo) & 0xffffffff;
+        final bit = (lo & -lo).mask32;
         lo ^= bit;
         final i = bit.bitLength - 1;
         final high = highs[i];
         if (((high ^ address) & masks[i]) != 0) continue;
-        if (lows[i] & 2 == 0 && !single && (high & 255) != ptehAsid) continue;
+        if (!lows[i].bit1 && !single && (high.mask8) != ptehAsid) continue;
         if (found >= 0) {
           throw DcCpuException(0x140, address: address, reset: true);
         }
         found = i;
       }
       while (hi != 0) {
-        final bit = (hi & -hi) & 0xffffffff;
+        final bit = (hi & -hi).mask32;
         hi ^= bit;
         final i = 31 + bit.bitLength;
         final high = highs[i];
         if (((high ^ address) & masks[i]) != 0) continue;
-        if (lows[i] & 2 == 0 && !single && (high & 255) != ptehAsid) continue;
+        if (!lows[i].bit1 && !single && (high.mask8) != ptehAsid) continue;
         if (found >= 0) {
           throw DcCpuException(0x140, address: address, reset: true);
         }
@@ -306,14 +306,14 @@ class DcMmu {
   }
 
   void _advanceCounter() {
-    var next = (((_control >> 10) & 63) + 1) & 63;
-    final boundary = (_control >> 18) & 63;
+    var next = (((_control >> 10) & 63) + 1).mask6;
+    final boundary = (_control >> 18).mask6;
     if (boundary != 0 && next == boundary) next = 0;
     _control = (_control & ~0xfc00) | (next << 10);
   }
 
   int _replacement() {
-    final lru = (_control >> 26) & 63;
+    final lru = (_control >> 26).mask6;
     if (lru & 0x38 == 0x38) return 0;
     if (lru & 0x26 == 0x06) return 1;
     if (lru & 0x15 == 0x01) return 2;
@@ -325,7 +325,7 @@ class DcMmu {
     const clear = [0x38, 0x26, 0x15, 0x0b];
     const set = [0, 0x20, 0x14, 0x0b];
     final lru = ((_control >> 26) & ~clear[index]) | set[index];
-    _control = (_control & 0x03ffffff) | (lru << 26);
+    _control = (_control.mask26) | (lru << 26);
   }
 
   /// Direct regions return null so the bus retains their existing access policy.
@@ -337,7 +337,7 @@ class DcMmu {
       bool ram = false}) {
     address = address.mask32;
     final queue = address >= 0xe0000000 && address < 0xe4000000;
-    if (queue && !privileged && _control & 0x200 != 0) {
+    if (queue && !privileged && _control.bit9) {
       throw DcCpuException(write ? 0x100 : 0xe0, address: address);
     }
     if (!enabled ||
@@ -371,18 +371,18 @@ class DcMmu {
       }
     }
     if (instruction && touch) _touchInstruction(instructionIndex);
-    final protection = (entry.low >> 5) & 3;
+    final protection = (entry.low >> 5).mask2;
     if ((!privileged && protection < 2) ||
-        (!instruction && write && protection & 1 == 0)) {
+        (!instruction && write && !protection.bit0)) {
       throw DcCpuException(write ? 0xc0 : 0xa0, address: address);
     }
-    if (write && entry.low & 4 == 0) {
+    if (write && !entry.low.bit2) {
       throw DcCpuException(0x80, address: address);
     }
     final physical = (entry.low & (0x1ffffc00 & ~entry.offsetMask)) |
         (address & entry.offsetMask);
     onTranslate?.call(address, physical, entry.offsetMask, write, privileged);
-    return DcTranslation(physical, entry.low & 8 != 0, entry.low & 1 != 0);
+    return DcTranslation(physical, entry.low.bit3, entry.low.bit0);
   }
 
   /// The fault of the last [tryTranslateStoreQueue] that returned -2.
@@ -399,7 +399,7 @@ class DcMmu {
   /// [translateStoreQueue] without a Dart exception: a fault is left in
   /// [storeQueueFault] and `-2` returned, after the same side effects.
   int tryTranslateStoreQueue(int address, {required bool privileged}) {
-    if (!privileged && _control & 0x200 != 0) {
+    if (!privileged && _control.bit9) {
       storeQueueFault = DcCpuException(0xe0, address: address);
       return -2;
     }
@@ -412,7 +412,7 @@ class DcMmu {
       return -2;
     }
     final low = _uLow[index];
-    final protection = (low >> 5) & 3;
+    final protection = (low >> 5).mask2;
     if (!privileged && protection < 2) {
       storeQueueFault = DcCpuException(0xa0, address: address);
       return -2;
@@ -495,12 +495,12 @@ class DcMmu {
     if (report == null) return;
     final entry = _unified[index];
     final low = _uLow[index];
-    final protection = (low >> 5) & 3;
+    final protection = (low >> 5).mask2;
     if (!privileged && protection < 2) return;
     final mask = entry.offsetMask;
     final physical = (low & (0x1ffffc00 & ~mask)) | (address & mask);
     report(address, physical, mask, false, privileged);
-    if (protection & 1 != 0 && low & 4 != 0) {
+    if (protection.bit0 && low.bit2) {
       report(address, physical, mask, true, privileged);
     }
   }
@@ -515,8 +515,8 @@ class DcMmu {
     return DcTranslation(
         (entry.low & (0x1ffffc00 & ~entry.offsetMask)) |
             (address & entry.offsetMask),
-        entry.low & 8 != 0,
-        entry.low & 1 != 0);
+        entry.low.bit3,
+        entry.low.bit0);
   }
 
   static bool isArray(int address) => switch (address.mask32 >> 24) {
@@ -526,19 +526,19 @@ class DcMmu {
 
   (_TlbEntry, bool, bool) _arrayEntry(int address) {
     if (address & 3 != 0) throw DcUnsupported('unaligned TLB array access');
-    final instruction = address & 0x04000000 == 0;
+    final instruction = !address.bit26;
     return (
       (instruction
           ? _instruction
           : _unified)[(address >> 8) & (instruction ? 3 : 63)],
-      address & 0x01000000 != 0,
+      address.bit24,
       instruction
     );
   }
 
   int readArray(int address) {
     final (entry, data, instruction) = _arrayEntry(address);
-    if (data) return address & 0x800000 != 0 ? entry.assistance : entry.low;
+    if (data) return address.bit23 ? entry.assistance : entry.low;
     return entry.high |
         (entry.low & 0x100) |
         (instruction ? 0 : (entry.low & 4) << 7);
@@ -548,12 +548,12 @@ class DcMmu {
     final (entry, data, instruction) = _arrayEntry(address);
     if (data) {
       _changing(entry);
-      if (address & 0x800000 != 0) {
-        entry.assistance = value & 15;
+      if (address.bit23) {
+        entry.assistance = value.mask4;
       } else {
         entry.low = value & (instruction ? 0x1ffffdda : 0x1ffffdff);
       }
-    } else if (!instruction && address & 0x80 != 0) {
+    } else if (!instruction && address.bit7) {
       final unified = _find(_unified, value & 0xfffffc00, privileged);
       final insn = _find(_instruction, value & 0xfffffc00, privileged,
           instruction: true);

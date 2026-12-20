@@ -5,6 +5,7 @@ import '../../util/int.dart';
 import '../../util/state.dart';
 import '../../video_debug.dart';
 import 'bus.dart';
+import '../../util/uint8list.dart';
 
 part 'video_debug.dart';
 
@@ -42,14 +43,14 @@ class Ppu {
 
   // --- register / memory access --------------------------------------------
 
-  int _io16(int r) => bus.io[r] | bus.io[r + 1].shl8;
+  int _io16(int r) => bus.io.getUint16LE(r);
   int _io32(int r) => _io16(r) | _io16(r + 2).shl16;
-  int _vram16(int a) => bus.vram[a] | bus.vram[a + 1].shl8;
-  int _oam16(int a) => bus.oam[a] | bus.oam[a + 1].shl8;
+  int _vram16(int a) => bus.vram.getUint16LE(a);
+  int _oam16(int a) => bus.oam.getUint16LE(a);
 
   /// palette entry [index] (0..511) as a BGR555 value.
   int _pal(int index) =>
-      bus.paletteRam[index.shl1] | bus.paletteRam[index.shl1 + 1].shl8;
+      bus.paletteRam.getUint16LE(index.shl1);
 
   // per-layer scanline buffers (BGR555 colour, -1 = transparent)
   final _bg = List.generate(4, (_) => Int32List(width), growable: false);

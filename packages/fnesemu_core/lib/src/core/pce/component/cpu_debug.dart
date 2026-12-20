@@ -81,8 +81,8 @@ extension CpuDebugger on Cpu {
         _reg().toUpperCase(), [regs.a, regs.x, regs.y, regs.p, regs.s],
         flow: trace6502Flow(read(regs.pc), regs.pc,
             pce: true,
-            operand: read((regs.pc + 1) & 0xffff) |
-                read((regs.pc + 2) & 0xffff) << 8));
+            operand: read((regs.pc + 1).mask16) |
+                read((regs.pc + 2).mask16) << 8));
   }
 
   String dumpDisasm(int addr) {

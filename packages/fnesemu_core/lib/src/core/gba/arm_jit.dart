@@ -3,9 +3,11 @@ import 'dart:typed_data';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../components/arm7/jit/translator.dart';
+import '../../util/int.dart';
 import '../../util/jit_adapter.dart';
 import 'arm7tdmi/arm7.dart';
 import 'bus.dart';
+import '../../util/uint8list.dart';
 
 /// Compiled ARM7TDMI code shares runtime-owned work RAM, cartridge ROM and
 /// registers with the interpreter. The native runtime can map only its own
@@ -148,19 +150,16 @@ final class GbaJit extends JitAdapter {
     if (region == null) return null;
     final (buffer, offset) = region;
     if (offset + 4 > buffer.length) return null;
-    return buffer[offset] |
-        (buffer[offset + 1] << 8) |
-        (buffer[offset + 2] << 16) |
-        (buffer[offset + 3] << 24);
+    return buffer.getUint32LE(offset);
   }
 
   int? _fetchHalf(int pc) {
-    if (pc & 1 != 0) return null;
+    if (pc.bit0) return null;
     final region = _codeRegion(pc);
     if (region == null) return null;
     final (buffer, offset) = region;
     if (offset + 2 > buffer.length) return null;
-    return buffer[offset] | (buffer[offset + 1] << 8);
+    return buffer.getUint16LE(offset);
   }
 
   // The runtime's fallback access path; translated code only reaches

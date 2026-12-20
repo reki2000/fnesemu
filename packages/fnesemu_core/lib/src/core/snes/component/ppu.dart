@@ -4,6 +4,7 @@ import '../../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../../types.dart';
 import '../../../util/int.dart';
 import '../../../util/state.dart';
+import '../../../util/uint8list.dart';
 
 /// per-BG register group (BG1-4 share the same register shapes).
 class BgRegs {
@@ -250,7 +251,7 @@ class Ppu {
   // For example, 0b1010 becomes [1, 0, 1, 0], packed as 0x00010001.
   final expandPlane = Uint32List.fromList([
     for (var bits = 0; bits < 16; bits++)
-      (bits >> 3 & 1) | (bits >> 2 & 1) << 8 | (bits >> 1 & 1) << 16 | (bits & 1) << 24
+      ((bits >> 3).mask1) | ((bits >> 2).mask1) << 8 | ((bits >> 1).mask1) << 16 | (bits.mask1) << 24
   ]);
   final bgPaletteBase = Int32List(4);
   final bgPaletteStep = Int32List(4);
@@ -267,11 +268,11 @@ class Ppu {
   @pragma('vm:prefer-inline')
   void updateCgramEntry(int index) {
     final base = index << 1;
-    final c = cgram[base] | (cgram[base + 1] << 8);
+    final c = cgram.getUint16LE(base);
     cgram15[index] = c;
-    final r5 = c & 0x1f;
-    final g5 = (c >> 5) & 0x1f;
-    final b5 = (c >> 10) & 0x1f;
+    final r5 = c.mask5;
+    final g5 = (c >> 5).mask5;
+    final b5 = (c >> 10).mask5;
     final r = (r5 << 3) | (r5 >> 2);
     final g = (g5 << 3) | (g5 >> 2);
     final b = (b5 << 3) | (b5 >> 2);
@@ -441,7 +442,7 @@ class Ppu {
 
   void _refreshVramReadBuf() {
     final a = vramAddr.mask15 * 2;
-    _vramReadBuf = vram[a] | vram[a + 1].shl8;
+    _vramReadBuf = vram.getUint16LE(a);
   }
 
   // ----------------------------------------------------- $2118/2119 VMDATA

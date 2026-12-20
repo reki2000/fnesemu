@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import 'r5900.dart';
+import '../../../util/bytedata.dart';
 
 /// Packed multimedia instructions require little-endian register storage. HI
 /// and LO are 128 bits wide: [R5900.hi] and [R5900.lo] hold words 0 and 1,
@@ -18,28 +20,28 @@ extension R5900Mmi on R5900 {
     return switch (width) {
       1 => signed ? v.getInt8(offset) : v.getUint8(offset),
       2 => signed
-          ? v.getInt16(offset, Endian.little)
-          : v.getUint16(offset, Endian.little),
+          ? v.getInt16LE(offset)
+          : v.getUint16LE(offset),
       _ => signed
-          ? v.getInt32(offset, Endian.little)
-          : v.getUint32(offset, Endian.little),
+          ? v.getInt32LE(offset)
+          : v.getUint32LE(offset),
     };
   }
 
   void _setOut(int width, int index, int value) {
     switch (width) {
       case 1:
-        _out.setUint8(index, value & 0xff);
+        _out.setUint8(index, value.mask8);
       case 2:
-        _out.setUint16(index * 2, value & 0xffff, Endian.little);
+        _out.setUint16LE(index * 2, value.mask16);
       default:
-        _out.setUint32(index * 4, value & 0xffffffff, Endian.little);
+        _out.setUint32LE(index * 4, value.mask32);
     }
   }
 
   void _commit(int rd) {
-    gpr[rd * 2] = _out.getInt64(0, Endian.little);
-    gpr[rd * 2 + 1] = _out.getInt64(8, Endian.little);
+    gpr[rd * 2] = _out.getInt64LE(0);
+    gpr[rd * 2 + 1] = _out.getInt64LE(8);
   }
 
   /// rd lane i = f(rs lane i, rt lane i)
@@ -98,9 +100,9 @@ extension R5900Mmi on R5900 {
   }
 
   bool executeMmi(int ir, int at) {
-    final rs = (ir >>> 21) & 31, rt = (ir >>> 16) & 31, rd = (ir >>> 11) & 31;
-    final sa = (ir >>> 6) & 31;
-    switch (ir & 63) {
+    final rs = (ir >>> 21).mask5, rt = (ir >>> 16).mask5, rd = (ir >>> 11).mask5;
+    final sa = (ir >>> 6).mask5;
+    switch (ir.mask6) {
       case 0x00:
         _madd(rs, rt, rd, true, false);
       case 0x01:
@@ -145,11 +147,11 @@ extension R5900Mmi on R5900 {
             _lane(rs, 4, 2, true), _lane(rs, 4, 3, true),
             keepOdd: true);
       case 0x34:
-        _shift(rt, rd, 2, false, sa & 15, (v, n) => v << n);
+        _shift(rt, rd, 2, false, sa.mask4, (v, n) => v << n);
       case 0x36:
-        _shift(rt, rd, 2, false, sa & 15, (v, n) => v >>> n);
+        _shift(rt, rd, 2, false, sa.mask4, (v, n) => v >>> n);
       case 0x37:
-        _shift(rt, rd, 2, true, sa & 15, (v, n) => v >> n);
+        _shift(rt, rd, 2, true, sa.mask4, (v, n) => v >> n);
       case 0x3c:
         _shift(rt, rd, 4, false, sa, (v, n) => v << n);
       case 0x3e:
@@ -166,17 +168,17 @@ extension R5900Mmi on R5900 {
   int _leadingSigns(int w) {
     var v = (w < 0 ? ~w : w) & 0x7fffffff;
     var n = 0;
-    for (var bit = 30; bit >= 0 && (v >> bit) & 1 == 0; bit--) {
+    for (var bit = 30; bit >= 0 && !(v >> bit).bit0; bit--) {
       n++;
     }
     return n;
   }
 
   void _madd(int rs, int rt, int rd, bool signed, bool pipe1) {
-    final a = signed ? reg(rs).toSigned(32) : reg(rs) & 0xffffffff;
-    final b = signed ? reg(rt).toSigned(32) : reg(rt) & 0xffffffff;
+    final a = signed ? reg(rs).toSigned(32) : reg(rs).mask32;
+    final b = signed ? reg(rt).toSigned(32) : reg(rt).mask32;
     final h = pipe1 ? hi1 : hi, l = pipe1 ? lo1 : lo;
-    final acc = (h << 32) | (l & 0xffffffff);
+    final acc = (h << 32) | (l.mask32);
     final r = acc + a * b;
     final nl = r.toSigned(32), nh = (r >> 32).toSigned(32);
     if (pipe1) {
@@ -190,8 +192,8 @@ extension R5900Mmi on R5900 {
   }
 
   void _mult1(int rs, int rt, int rd, bool signed) {
-    final a = signed ? reg(rs).toSigned(32) : reg(rs) & 0xffffffff;
-    final b = signed ? reg(rt).toSigned(32) : reg(rt) & 0xffffffff;
+    final a = signed ? reg(rs).toSigned(32) : reg(rs).mask32;
+    final b = signed ? reg(rt).toSigned(32) : reg(rt).mask32;
     final p = a * b;
     lo1 = p.toSigned(32);
     hi1 = (p >> 32).toSigned(32);
@@ -212,7 +214,7 @@ extension R5900Mmi on R5900 {
         hi1 = n.remainder(d);
       }
     } else {
-      final n = a & 0xffffffff, d = b & 0xffffffff;
+      final n = a.mask32, d = b.mask32;
       if (d == 0) {
         lo1 = -1;
         hi1 = n.toSigned(32);
@@ -226,30 +228,30 @@ extension R5900Mmi on R5900 {
   bool _pmfhl(int variant, int rd) {
     switch (variant) {
       case 0: // LW
-        _set128(rd, (hi.toSigned(32) << 32) | (lo & 0xffffffff),
-            (hi1.toSigned(32) << 32) | (lo1 & 0xffffffff));
+        _set128(rd, (hi.toSigned(32) << 32) | (lo.mask32),
+            (hi1.toSigned(32) << 32) | (lo1.mask32));
       case 1: // UW
-        _set128(rd, ((hi >> 32) << 32) | ((lo >> 32) & 0xffffffff),
-            ((hi1 >> 32) << 32) | ((lo1 >> 32) & 0xffffffff));
+        _set128(rd, ((hi >> 32) << 32) | ((lo >> 32).mask32),
+            ((hi1 >> 32) << 32) | ((lo1 >> 32).mask32));
       case 2: // SLW
         int saturate(int h, int l) {
-          final acc = (h << 32) | (l & 0xffffffff);
+          final acc = (h << 32) | (l.mask32);
           return _clamp(acc, -0x80000000, 0x7fffffff);
         }
         _set128(rd, saturate(hi, lo), saturate(hi1, lo1));
       case 3: // LH
         _set128(
             rd,
-            lo & 0xffff |
-                (lo >> 32 & 0xffff) << 16 |
-                (hi & 0xffff) << 32 |
-                (hi >> 32 & 0xffff) << 48,
-            lo1 & 0xffff |
-                (lo1 >> 32 & 0xffff) << 16 |
-                (hi1 & 0xffff) << 32 |
-                (hi1 >> 32 & 0xffff) << 48);
+            lo.mask16 |
+                ((lo >> 32).mask16) << 16 |
+                (hi.mask16) << 32 |
+                ((hi >> 32).mask16) << 48,
+            lo1.mask16 |
+                ((lo1 >> 32).mask16) << 16 |
+                (hi1.mask16) << 32 |
+                ((hi1 >> 32).mask16) << 48);
       case 4: // SH
-        int sat(int v) => _clamp(v.toSigned(32), -0x8000, 0x7fff) & 0xffff;
+        int sat(int v) => _clamp(v.toSigned(32), -0x8000, 0x7fff).mask16;
         _set128(
             rd,
             sat(lo) | sat(lo >> 32) << 16 | sat(hi) << 32 | sat(hi >> 32) << 48,
@@ -275,7 +277,7 @@ extension R5900Mmi on R5900 {
       int hi3w = 0,
       bool keepOdd = false}) {
     int pair(int even, int odd, int old) =>
-        (keepOdd ? old >> 32 : odd) << 32 | (even & 0xffffffff);
+        (keepOdd ? old >> 32 : odd) << 32 | (even.mask32);
     lo = pair(lo0, lo1w, lo);
     hi = pair(hi0, hi1w, hi);
     lo1 = pair(lo2, lo3w, lo1);
@@ -394,10 +396,10 @@ extension R5900Mmi on R5900 {
           _setOut(
               4,
               i,
-              (v & 0x1f) << 3 |
-                  (v >> 5 & 0x1f) << 11 |
-                  (v >> 10 & 0x1f) << 19 |
-                  (v >> 15 & 1) << 31);
+              (v.mask5) << 3 |
+                  ((v >> 5).mask5) << 11 |
+                  ((v >> 10).mask5) << 19 |
+                  ((v >> 15).mask1) << 31);
         }
         _commit(rd);
       case 0x1f: // PPAC5
@@ -406,10 +408,10 @@ extension R5900Mmi on R5900 {
           _setOut(
               4,
               i,
-              v >> 3 & 0x1f |
-                  (v >> 11 & 0x1f) << 5 |
-                  (v >> 19 & 0x1f) << 10 |
-                  (v >> 31 & 1) << 15);
+              (v >> 3).mask5 |
+                  ((v >> 11).mask5) << 5 |
+                  ((v >> 19).mask5) << 10 |
+                  ((v >> 31).mask1) << 15);
         }
         _commit(rd);
       default:
@@ -462,13 +464,13 @@ extension R5900Mmi on R5900 {
       case 0x1b: // QFSRV: rs:rt shifted right by the SA bytes
         final bytes = Uint8List(32);
         final view = ByteData.sublistView(bytes)
-          ..setInt64(0, gpr[rt * 2], Endian.little)
-          ..setInt64(8, gpr[rt * 2 + 1], Endian.little)
-          ..setInt64(16, gpr[rs * 2], Endian.little)
-          ..setInt64(24, gpr[rs * 2 + 1], Endian.little);
-        final shift = this.sa & 15;
-        _set128(rd, view.getInt64(shift, Endian.little),
-            view.getInt64(shift + 8, Endian.little));
+          ..setInt64LE(0, gpr[rt * 2])
+          ..setInt64LE(8, gpr[rt * 2 + 1])
+          ..setInt64LE(16, gpr[rs * 2])
+          ..setInt64LE(24, gpr[rs * 2 + 1]);
+        final shift = this.sa.mask4;
+        _set128(rd, view.getInt64LE(shift),
+            view.getInt64LE(shift + 8));
       default:
         return false;
     }
@@ -482,7 +484,7 @@ extension R5900Mmi on R5900 {
       case 0x02: // PSLLVW
         _variableShift(rs, rt, rd, (v, n) => v << n);
       case 0x03: // PSRLVW
-        _variableShift(rs, rt, rd, (v, n) => (v & 0xffffffff) >>> n);
+        _variableShift(rs, rt, rd, (v, n) => (v.mask32) >>> n);
       case 0x04:
         _pmadd(rs, rt, rd, true, -1);
       case 0x08: // PMFHI
@@ -574,7 +576,7 @@ extension R5900Mmi on R5900 {
   /// rd double word i = f(rt word 2i, rs word 2i), as a sign extended word
   void _variableShift(int rs, int rt, int rd, int Function(int, int) f) {
     int one(int i) =>
-        f(_lane(rt, 4, 2 * i, true), _lane(rs, 4, 2 * i, false) & 31)
+        f(_lane(rt, 4, 2 * i, true), _lane(rs, 4, 2 * i, false).mask5)
             .toSigned(32);
     _set128(rd, one(0), one(1));
   }
@@ -596,9 +598,9 @@ extension R5900Mmi on R5900 {
   /// PMADDW / PMADDUW ([sign] 1) and PMSUBW ([sign] -1)
   void _pmadd(int rs, int rt, int rd, bool signed, int sign) {
     final a0 =
-        ((hi << 32) | (lo & 0xffffffff)) + sign * _product(rs, rt, 0, signed);
+        ((hi << 32) | (lo.mask32)) + sign * _product(rs, rt, 0, signed);
     final a1 =
-        ((hi1 << 32) | (lo1 & 0xffffffff)) + sign * _product(rs, rt, 1, signed);
+        ((hi1 << 32) | (lo1.mask32)) + sign * _product(rs, rt, 1, signed);
     lo = a0.toSigned(32);
     hi = (a0 >> 32).toSigned(32);
     lo1 = a1.toSigned(32);

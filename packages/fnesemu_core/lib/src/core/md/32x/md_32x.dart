@@ -11,6 +11,7 @@ import '../../../util/state.dart';
 import 'pwm.dart';
 import 'sh2/sh2.dart';
 import 'video.dart';
+import '../../../util/uint8list.dart';
 
 /// MD 32x adapter, dual SH-2 buses and shared peripherals.
 class Md32x {
@@ -219,7 +220,7 @@ class Md32x {
     }
   }
 
-  int _word(int offset) => registers[offset].shl8 | registers[offset + 1];
+  int _word(int offset) => registers.getUint16BE(offset);
   void _setWord(int offset, int value) {
     registers[offset] = value.shr8.mask8;
     registers[offset + 1] = value.mask8;
@@ -311,7 +312,7 @@ class Md32x {
             : cpu.run(sliceEnd < target + 1 ? sliceEnd : target + 1);
         if (!ok) {
           stoppedReason =
-              'SH-2 $i unsupported opcode ${cpu.lastOpcode.toRadixString(16)} at ${cpu.pc.toRadixString(16)}';
+              'SH-2 $i unsupported opcode ${cpu.lastOpcode.hex} at ${cpu.pc.hex}';
           return (false, executed0, executed1);
         }
         if (i == 0) {
@@ -530,18 +531,18 @@ class Md32x {
         final i = a & 0x3ffff;
         if (a < 0x06040000 && i < 0x3ffff) {
           final ram = this.ram;
-          return ram[i] << 8 | ram[i + 1];
+          return ram.getUint16BE(i);
         }
       } else if (a < 0x800) {
         final boot = cpu == 0 ? masterBoot : slaveBoot;
         if (a + 1 < boot.length) {
-          return biosLoaded ? boot[a] << 8 | boot[a + 1] : 0xffff;
+          return biosLoaded ? boot.getUint16BE(a) : 0xffff;
         }
       } else if (a >= 0x02000000) {
         final i = a - 0x02000000;
         final rom = this.rom;
         if (i + 1 < rom.length && a < 0x02400000 && !romToVram) {
-          return rom[i] << 8 | rom[i + 1];
+          return rom.getUint16BE(i);
         }
       }
     }
@@ -570,13 +571,13 @@ class Md32x {
         final i = a & 0x3ffff;
         if (a < 0x06040000 && i < 0x3fffd) {
           final ram = this.ram;
-          return ram[i] << 24 | ram[i + 1] << 16 | ram[i + 2] << 8 | ram[i + 3];
+          return ram.getUint32BE(i);
         }
       } else if (a >= 0x02000000) {
         final i = a - 0x02000000;
         final rom = this.rom;
         if (i + 3 < rom.length && a < 0x02400000 && !romToVram) {
-          return rom[i] << 24 | rom[i + 1] << 16 | rom[i + 2] << 8 | rom[i + 3];
+          return rom.getUint32BE(i);
         }
       }
     }

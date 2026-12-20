@@ -37,6 +37,23 @@ Future<bool> isDvd(CdromDrive drive) async {
   return false;
 }
 
+/// The sectors of the first layer of a dual-layer DVD in [drive], or 0 for
+/// a single-layer disc. A disc image holds no layer information, but each
+/// layer of a PS2 DVD carries its own ISO 9660 volume: the primary volume
+/// descriptor of the first one gives the size of the first layer, and the
+/// one of the second layer lies at the first sector after it.
+Future<int> dvdLayer0Sectors(CdromDrive drive) async {
+  final start = drive.firstDataLba;
+  if (start == null) return 0;
+  final pvd = userData(await drive.readWhenReady(start + 16));
+  if (pvd.length < 84 || String.fromCharCodes(pvd, 1, 6) != 'CD001') return 0;
+  final size = pvd[80] | pvd[81] << 8 | pvd[82] << 16 | pvd[83] << 24;
+  if (size <= 16 || size >= drive.status.toc.totalSectors - start) return 0;
+  final second = userData(await drive.readWhenReady(start + size));
+  if (second.length < 6 || second[0] != 1) return 0;
+  return String.fromCharCodes(second, 1, 6) == 'CD001' ? size : 0;
+}
+
 /// The file name of the BOOT2 line in SYSTEM.CNF without the directory and
 /// the version, such as `ABCD_123.45`, or null
 String? bootFileName(String systemCnf) {

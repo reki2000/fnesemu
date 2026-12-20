@@ -1,10 +1,12 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import '../../util/state.dart';
 import 'allegrex.dart';
 import 'ge_compute.dart';
 import 'memory.dart';
+import '../../util/bytedata.dart';
 
 /// One queued display list. Execution is synchronous in this core: a list
 /// runs when it is queued (or when its stall address moves) and then sits
@@ -180,25 +182,25 @@ class PspGe {
   // anything higher resolves through the shared physical map, which is
   // how textures in main memory are reached.
   int _addr(int low24, int widthArg) {
-    final phys = PspMemory.physical(low24 | ((widthArg >> 16) & 0xff) << 24);
+    final phys = PspMemory.physical(low24 | ((widthArg >> 16).mask8) << 24);
     return phys < PspMemory.vramAt ? PspMemory.vramAt + phys : phys;
   }
 
   int get _fbAddr => _addr(regs[0x9c], regs[0x9d]);
-  int get _fbWidth => regs[0x9d] & 0xffff;
-  int get _fbFormat => regs[0xd2] & 3;
+  int get _fbWidth => regs[0x9d].mask16;
+  int get _fbFormat => regs[0xd2].mask2;
   int get _zAddr => _addr(regs[0x9e], regs[0x9f]);
-  int get _zWidth => regs[0x9f] & 0xffff;
+  int get _zWidth => regs[0x9f].mask16;
 
   int _effective(int arg) =>
-      _offset + ((_base & 0xff000000) | (arg & 0xffffff));
+      _offset + ((_base & 0xff000000) | (arg.mask24));
 
   static final _argBits = Uint32List(1);
   static final _argFloat = Float32List.view(_argBits.buffer);
 
   @pragma('vm:prefer-inline')
   static double _floatArg(int arg) {
-    _argBits[0] = (arg << 8) & 0xffffffff;
+    _argBits[0] = (arg << 8).mask32;
     return _argFloat[0];
   }
 
@@ -221,11 +223,11 @@ class PspGe {
       final word = mem.read32(pc);
       pc += 4;
       final op = word >>> 24;
-      final arg = word & 0xffffff;
+      final arg = word.mask24;
       if (op != 0x04) regs[op] = arg;
       // the behavior of a SIGNAL just before this command, or -1
       final signalBefore = signal;
-      signal = op == 0x0e ? (arg >> 16) & 0xff : -1;
+      signal = op == 0x0e ? (arg >> 16).mask8 : -1;
       switch (op) {
         case 0x00: // NOP
           break;
@@ -240,7 +242,7 @@ class PspGe {
         case 0x0f: // FINISH
           if (entry.state != stateDone) entry.state = stateDrawingDone;
           if (finishFunc != 0) {
-            callbackRunner?.call(cpu, finishFunc, arg & 0xffff, finishArg);
+            callbackRunner?.call(cpu, finishFunc, arg.mask16, finishArg);
             compute?.invalidateRam();
           }
         case 0x0e: // SIGNAL
@@ -277,7 +279,7 @@ class PspGe {
           regs[op] = arg;
           _prim(arg);
         case 0x2a: // bone matrix number: 12 elements per bone
-          _boneIndex = arg & 0x7f;
+          _boneIndex = arg.mask7;
         case 0x2b:
           if (_boneIndex < 96) {
             final bone = _boneIndex ~/ 12, i = _boneIndex % 12;
@@ -288,7 +290,7 @@ class PspGe {
         case 0x3c:
         case 0x3e:
         case 0x40:
-          _matrixIndex[op] = arg & 0xf;
+          _matrixIndex[op] = arg.mask4;
         case 0x3b:
           _matrixData(world, 0x3a, arg, packed: true);
         case 0x3d:
@@ -332,8 +334,8 @@ class PspGe {
   }
 
   void _signal(Allegrex cpu, int arg) {
-    final behavior = (arg >> 16) & 0xff;
-    final value = arg & 0xffff;
+    final behavior = (arg >> 16).mask8;
+    final value = arg.mask16;
     switch (behavior) {
       case 0x10: // jump
       case 0x11: // call
@@ -352,9 +354,9 @@ class PspGe {
   void _loadClut(int arg) {
     // The high address bits ride in bits 16-23 of the second command,
     // as with the other buffer pointers.
-    final addr = (((regs[0xb1] >> 16) & 0xff) << 24) | regs[0xb0];
-    final format = regs[0xc5] & 3;
-    final blocks = (arg & 0x3f) == 0 ? 64 : arg & 0x3f;
+    final addr = (((regs[0xb1] >> 16).mask8) << 24) | regs[0xb0];
+    final format = regs[0xc5].mask2;
+    final blocks = (arg.mask6) == 0 ? 64 : arg.mask6;
     // One block holds 32 bytes of palette: 8 entries at 32 bits, 16 at 16.
     final total = blocks * (format == 3 ? 8 : 16);
     final phys = PspMemory.physical(addr);
@@ -370,23 +372,24 @@ class PspGe {
     }
   }
 
+  @pragma('vm:prefer-inline')
   static int _expand16(int v, int format) {
     switch (format) {
       case 0:
-        final r = (v & 0x1f) << 3 | (v & 0x1f) >> 2;
-        final g = (v >> 5 & 0x3f) << 2 | (v >> 5 & 0x3f) >> 4;
-        final b = (v >> 11 & 0x1f) << 3 | (v >> 11 & 0x1f) >> 2;
+        final r = (v.mask5) << 3 | (v.mask5) >> 2;
+        final g = ((v >> 5).mask6) << 2 | ((v >> 5).mask6) >> 4;
+        final b = ((v >> 11).mask5) << 3 | ((v >> 11).mask5) >> 2;
         return 0xff000000 | r | g << 8 | b << 16;
       case 1:
-        final r = (v & 0x1f) << 3 | (v & 0x1f) >> 2;
-        final g = (v >> 5 & 0x1f) << 3 | (v >> 5 & 0x1f) >> 2;
-        final b = (v >> 10 & 0x1f) << 3 | (v >> 10 & 0x1f) >> 2;
-        return (v & 0x8000 != 0 ? 0xff000000 : 0) | r | g << 8 | b << 16;
+        final r = (v.mask5) << 3 | (v.mask5) >> 2;
+        final g = ((v >> 5).mask5) << 3 | ((v >> 5).mask5) >> 2;
+        final b = ((v >> 10).mask5) << 3 | ((v >> 10).mask5) >> 2;
+        return (v.bit15 ? 0xff000000 : 0) | r | g << 8 | b << 16;
       case 2:
-        final r = (v & 0xf) << 4 | v & 0xf;
-        final g = (v >> 4 & 0xf) << 4 | (v >> 4 & 0xf);
-        final b = (v >> 8 & 0xf) << 4 | (v >> 8 & 0xf);
-        final a = (v >> 12 & 0xf) << 4 | (v >> 12 & 0xf);
+        final r = (v.mask4) << 4 | v.mask4;
+        final g = ((v >> 4).mask4) << 4 | ((v >> 4).mask4);
+        final b = ((v >> 8).mask4) << 4 | ((v >> 8).mask4);
+        final a = ((v >> 12).mask4) << 4 | ((v >> 12).mask4);
         return a << 24 | r | g << 8 | b << 16;
       default:
         return v; // 32-bit entries are stored red first, as in memory
@@ -396,13 +399,13 @@ class PspGe {
   void _transfer(int arg) {
     final src = _addr(regs[0xb2], regs[0xb3]);
     final dst = _addr(regs[0xb4], regs[0xb5]);
-    final srcPitch = regs[0xb3] & 0x7ff;
-    final dstPitch = regs[0xb5] & 0x7ff;
+    final srcPitch = regs[0xb3].mask11;
+    final dstPitch = regs[0xb5].mask11;
     if (srcPitch == 0 || dstPitch == 0) return;
-    final sx = regs[0xeb] & 0x3ff, sy = (regs[0xeb] >> 10) & 0x3ff;
-    final dx = regs[0xec] & 0x3ff, dy = (regs[0xec] >> 10) & 0x3ff;
-    final w = (regs[0xee] & 0x3ff) + 1, h = ((regs[0xee] >> 10) & 0x3ff) + 1;
-    final bpp = (arg & 1) == 0 ? 2 : 4;
+    final sx = regs[0xeb].mask10, sy = (regs[0xeb] >> 10).mask10;
+    final dx = regs[0xec].mask10, dy = (regs[0xec] >> 10).mask10;
+    final w = (regs[0xee].mask10) + 1, h = ((regs[0xee] >> 10).mask10) + 1;
+    final bpp = !arg.bit0 ? 2 : 4;
     if (compute?.transfer(src + (sy * srcPitch + sx) * bpp, srcPitch * bpp,
             dst + (dy * dstPitch + dx) * bpp, dstPitch * bpp, w * bpp, h) ??
         false) {
@@ -509,18 +512,18 @@ extension PspGeDrawing on PspGe {
   static final _f32 = ByteData(4);
 
   static double _bitsToFloat(int bits) {
-    _f32.setUint32(0, bits & 0xffffffff);
-    return _f32.getFloat32(0).toDouble();
+    _f32.setUint32BE(0, bits.mask32);
+    return _f32.getFloat32BE(0).toDouble();
   }
 
   /// Executes one PRIM command: decodes the vertices and rasterizes.
   void _prim(int arg) {
-    final count = arg & 0xffff;
-    final type = (arg >> 16) & 7;
+    final count = arg.mask16;
+    final type = (arg >> 16).mask3;
     if (count == 0 || type > 6) return;
     final vertices = _readVertices(count);
     if (vertices.isEmpty) return;
-    if (regs[0xd3] & 1 != 0) {
+    if (regs[0xd3].bit0) {
       _clearPrim(type, vertices);
       return;
     }
@@ -573,7 +576,7 @@ extension PspGeDrawing on PspGe {
   }
 
   void _clearPrim(int type, List<_Vertex> vertices) {
-    final flags = (regs[0xd3] >> 8) & 0xff;
+    final flags = (regs[0xd3] >> 8).mask8;
     if (type == 6) {
       for (var i = 0; i + 1 < vertices.length; i += 2) {
         _clearRect(vertices[i], vertices[i + 1], flags);
@@ -613,12 +616,12 @@ extension PspGeDrawing on PspGe {
     // Flag 1 clears the color bits and flag 2 the alpha (stencil) bits.
     final full = _fbFormat == 3 ? 0xffffffff : 0xffff;
     final alpha = _alphaMask;
-    final cleared = ((flags & 1 != 0 ? ~alpha : 0) |
-            (flags & 2 != 0 ? alpha : 0)) &
+    final cleared = ((flags.bit0 ? ~alpha : 0) |
+            (flags.bit1 ? alpha : 0)) &
         full;
     final gpu = compute;
     if (gpu != null &&
-        (flags & 4 == 0 || _zWidth > 0) &&
+        (!flags.bit2 || _zWidth > 0) &&
         gpu.target(_fbAddr, _fbWidth, _fbFormat, _zAddr, _zWidth, _maxY())) {
       gpu
         ..reserve()
@@ -626,7 +629,7 @@ extension PspGeDrawing on PspGe {
         ..word(1, depth)
         ..word(2, cleared)
         ..word(3, flags)
-        ..emit(GeCompute.clear, x0, y0, x1, y1, flags & 4 != 0);
+        ..emit(GeCompute.clear, x0, y0, x1, y1, flags.bit2);
       return;
     }
     for (var y = y0; y < y1; y++) {
@@ -636,7 +639,7 @@ extension PspGeDrawing on PspGe {
         } else if (cleared != 0) {
           _writeRaw(x, y, (_readRaw(x, y) & ~cleared) | (color & cleared));
         }
-        if (flags & 4 != 0) _writeDepth(x, y, depth);
+        if (flags.bit2) _writeDepth(x, y, depth);
       }
     }
   }
@@ -647,8 +650,8 @@ extension PspGeDrawing on PspGe {
     var x0 = 0, y0 = 0, x1 = _fbWidth, y1 = _maxY();
     final r1 = regs[0x15], r2 = regs[0x16];
     if (r2 != 0) {
-      final a = r1 & 0x3ff, b = (r1 >> 10) & 0x3ff;
-      final c = (r2 & 0x3ff) + 1, d = ((r2 >> 10) & 0x3ff) + 1;
+      final a = r1.mask10, b = (r1 >> 10).mask10;
+      final c = (r2.mask10) + 1, d = ((r2 >> 10).mask10) + 1;
       if (a > x0) x0 = a;
       if (b > y0) y0 = b;
       if (c < x1) x1 = c;
@@ -656,8 +659,8 @@ extension PspGeDrawing on PspGe {
     }
     final s1 = regs[0xd4], s2 = regs[0xd5];
     if (s2 != 0) {
-      final a = s1 & 0x3ff, b = (s1 >> 10) & 0x3ff;
-      final c = (s2 & 0x3ff) + 1, d = ((s2 >> 10) & 0x3ff) + 1;
+      final a = s1.mask10, b = (s1 >> 10).mask10;
+      final c = (s2.mask10) + 1, d = ((s2 >> 10).mask10) + 1;
       if (a > x0) x0 = a;
       if (b > y0) y0 = b;
       if (c < x1) x1 = c;
@@ -702,14 +705,14 @@ extension PspGeDrawing on PspGe {
 
   List<_Vertex> _readVertices(int count) {
     final vtype = regs[0x12];
-    final texType = vtype & 3;
-    final colorType = (vtype >> 2) & 7;
-    final normalType = (vtype >> 5) & 3;
-    final posType = (vtype >> 7) & 3;
-    final weightType = (vtype >> 9) & 3;
-    final indexType = (vtype >> 11) & 3;
-    final numWeights = ((vtype >> 14) & 7) + 1;
-    final through = vtype & 0x800000 != 0;
+    final texType = vtype.mask2;
+    final colorType = (vtype >> 2).mask3;
+    final normalType = (vtype >> 5).mask2;
+    final posType = (vtype >> 7).mask2;
+    final weightType = (vtype >> 9).mask2;
+    final indexType = (vtype >> 11).mask2;
+    final numWeights = ((vtype >> 14).mask3) + 1;
+    final through = vtype.bit23;
     if (posType == 0) return const [];
 
     // Component layout: weights, texture, color, normal, position; each
@@ -771,8 +774,8 @@ extension PspGeDrawing on PspGe {
       _vpTz = PspGe._floatArg(regs[0x47]);
       _vpOffX = regs[0x4c] * 0.0625;
       _vpOffY = regs[0x4d] * 0.0625;
-      _vpMinZ = 0.0 + (regs[0xd6] & 0xffff);
-      _vpMaxZ = 0.0 + (regs[0xd7] & 0xffff);
+      _vpMinZ = 0.0 + (regs[0xd6].mask16);
+      _vpMaxZ = 0.0 + (regs[0xd7].mask16);
     }
     final pool = _vertexPool;
     while (pool.length < count) {
@@ -823,18 +826,18 @@ extension PspGeDrawing on PspGe {
       // A vertex without a color takes the material's ambient color and
       // alpha, which the color commands of the libraries set.
       final c = regs[0x55];
-      v.r = u8[c & 0xff];
-      v.g = u8[c >> 8 & 0xff];
-      v.b = u8[c >> 16 & 0xff];
-      v.a = u8[regs[0x58] & 0xff];
+      v.r = u8[c.mask8];
+      v.g = u8[(c >> 8).mask8];
+      v.b = u8[(c >> 16).mask8];
+      v.a = u8[regs[0x58].mask8];
     } else {
       final c = colorType == 7
           ? mem.read32(at + colorAt)
           : PspGe._expand16(mem.read16(at + colorAt), colorType - 4);
-      v.r = u8[c & 0xff];
-      v.g = u8[c >> 8 & 0xff];
-      v.b = u8[c >> 16 & 0xff];
-      v.a = u8[c >> 24 & 0xff];
+      v.r = u8[c.mask8];
+      v.g = u8[(c >> 8).mask8];
+      v.b = u8[(c >> 16).mask8];
+      v.a = u8[(c >> 24).mask8];
     }
     final posSize = posType == 1
         ? 1
@@ -924,7 +927,7 @@ extension PspGeDrawing on PspGe {
         // position, the texture coordinates or the normal to (s, t, q),
         // and the coordinates are s / q and t / q.
         var sx = px, sy = py, sz = pz;
-        final source = (regs[0xc0] >> 8) & 3;
+        final source = (regs[0xc0] >> 8).mask2;
         if (source == 1) {
           sx = v.tu;
           sy = v.tv;
@@ -1038,8 +1041,8 @@ extension PspGeDrawing on PspGe {
 }
 
 extension PspGeRaster on PspGe {
-  bool get _textured => regs[0x1e] & 1 != 0;
-  bool get _smooth => regs[0x50] & 1 != 0;
+  bool get _textured => regs[0x1e].bit0;
+  bool get _smooth => regs[0x50].bit0;
 
   void _sprite(_Vertex a, _Vertex b,
       {bool useGpu = false, bool useGpuDepth = false}) {
@@ -1110,9 +1113,9 @@ extension PspGeRaster on PspGe {
       }
       return;
     }
-    if (regs[0x1d] & 1 != 0) {
+    if (regs[0x1d].bit0) {
       final area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-      final ccwFront = regs[0x9b] & 1 != 0;
+      final ccwFront = regs[0x9b].bit0;
       // The viewport flip makes a counter-clockwise front face appear
       // with a positive screen-space area.
       final front = ccwFront ? area > 0 : area < 0;
@@ -1258,22 +1261,22 @@ extension PspGeRaster on PspGe {
     }
     final s = gpu.state;
     final textured = _textured;
-    final depth = regs[0x23] & 1 != 0 && _zWidth > 0;
-    final through = regs[0x12] & 0x800000 != 0;
+    final depth = regs[0x23].bit0 && _zWidth > 0;
+    final through = regs[0x12].bit23;
     final filter = regs[0xc6];
     s
       ..[0] = (textured ? 1 : 0) |
-          (regs[0x22] & 1 != 0 ? 2 : 0) |
-          (regs[0x24] & 1 != 0 && _fbFormat != 0 ? 4 : 0) |
+          (regs[0x22].bit0 ? 2 : 0) |
+          (regs[0x24].bit0 && _fbFormat != 0 ? 4 : 0) |
           (depth ? 8 : 0) |
-          (depth && regs[0xe7] & 1 == 0 ? 16 : 0) |
-          (regs[0x21] & 1 != 0 ? 32 : 0) |
+          (depth && !regs[0xe7].bit0 ? 16 : 0) |
+          (regs[0x21].bit0 ? 32 : 0) |
           (through ? 64 : 0) |
           (!through && regs[0xc0] & 3 == 0 ? 128 : 0) |
-          (((filter >> 8) & 7) == 1 || (filter & 7) == 1 ? 256 : 0) |
-          (regs[0xc2] & 1 != 0 ? 512 : 0) |
-          ((regs[0xc9] >> 8) & 1 != 0 ? 1024 : 0)
-      ..[1] = regs[0xc9] & 7
+          (((filter >> 8).mask3) == 1 || (filter.mask3) == 1 ? 256 : 0) |
+          (regs[0xc2].bit0 ? 512 : 0) |
+          (regs[0xc9].bit8 ? 1024 : 0)
+      ..[1] = regs[0xc9].mask3
       ..[2] = regs[0xca]
       ..[3] = regs[0xdb]
       ..[4] = regs[0xdc]
@@ -1287,13 +1290,13 @@ extension PspGeRaster on PspGe {
     if (!textured) return gpu.setState(0, 0, _palette, 0, 0, false);
     final level = _textureLevel();
     final size = regs[0xb8 + level];
-    final texW = 1 << (size & 0xff).clamp(0, 10);
-    final texH = 1 << ((size >> 8) & 0xff).clamp(0, 10);
-    final format = regs[0xc3] & 0xf;
-    final bufWidth = regs[0xa8 + level] & 0xffff;
+    final texW = 1 << (size.mask8).clamp(0, 10);
+    final texH = 1 << ((size >> 8).mask8).clamp(0, 10);
+    final format = regs[0xc3].mask4;
+    final bufWidth = regs[0xa8 + level].mask16;
     final pitch = bufWidth == 0 ? texW : bufWidth;
     final base = _addr(regs[0xa0 + level], regs[0xa8 + level]);
-    final swizzled = regs[0xc2] & 1 != 0;
+    final swizzled = regs[0xc2].bit0;
     // the bytes from the base up to the last texel, which every texel
     // offset stays below as it grows with x and y
     final bytes = switch (format) {
@@ -1326,12 +1329,12 @@ extension PspGeRaster on PspGe {
     var r = v.r, g = v.g, b = v.b, a = v.a;
     if (_textured) {
       final tex = _sample(v);
-      final func = regs[0xc9] & 7;
-      final rgba = (regs[0xc9] >> 8) & 1 != 0;
+      final func = regs[0xc9].mask3;
+      final rgba = regs[0xc9].bit8;
       final env = regs[0xca];
-      final er = (env & 0xff) / 255,
-          eg = (env >> 8 & 0xff) / 255,
-          eb = (env >> 16 & 0xff) / 255;
+      final er = (env.mask8) / 255,
+          eg = ((env >> 8).mask8) / 255,
+          eb = ((env >> 16).mask8) / 255;
       switch (func) {
         case 0: // modulate
           r *= tex[0];
@@ -1366,35 +1369,35 @@ extension PspGeRaster on PspGe {
       }
     }
     final x = v.x.floor(), y = v.y.floor();
-    if (regs[0x22] & 1 != 0) {
+    if (regs[0x22].bit0) {
       final test = regs[0xdb];
-      final ref = (test >> 8) & 0xff, mask = (test >> 16) & 0xff;
+      final ref = (test >> 8).mask8, mask = (test >> 16).mask8;
       final value = (a * 255).round() & mask;
-      if (!_compare(test & 7, value, ref & mask)) return;
+      if (!_compare(test.mask3, value, ref & mask)) return;
     }
     final dstRaw = _readRaw(x, y);
     // The stencil is the frame buffer's alpha (none in 5650).
-    final stencilOn = regs[0x24] & 1 != 0 && _fbFormat != 0;
+    final stencilOn = regs[0x24].bit0 && _fbFormat != 0;
     if (stencilOn) {
       final test = regs[0xdc];
-      final ref = (test >> 8) & 0xff, mask = (test >> 16) & 0xff;
+      final ref = (test >> 8).mask8, mask = (test >> 16).mask8;
       // The reference is compared against the stored value, in that
       // order; the order of the less and greater functions is unverified.
-      if (!_compare(test & 7, ref & mask, _stencil8(dstRaw) & mask)) {
-        _writeStencil(x, y, dstRaw, regs[0xdd] & 7);
+      if (!_compare(test.mask3, ref & mask, _stencil8(dstRaw) & mask)) {
+        _writeStencil(x, y, dstRaw, regs[0xdd].mask3);
         return;
       }
     }
     final z = v.z.round().clamp(0, 65535);
-    if (regs[0x23] & 1 != 0 && _zWidth > 0) {
+    if (regs[0x23].bit0 && _zWidth > 0) {
       final stored = _readDepth(x, y);
-      if (!_compare(regs[0xde] & 7, z, stored)) {
-        if (stencilOn) _writeStencil(x, y, dstRaw, (regs[0xdd] >> 8) & 7);
+      if (!_compare(regs[0xde].mask3, z, stored)) {
+        if (stencilOn) _writeStencil(x, y, dstRaw, (regs[0xdd] >> 8).mask3);
         return;
       }
     }
     var out = _encodePixel(r, g, b, a);
-    if (regs[0x21] & 1 != 0) {
+    if (regs[0x21].bit0) {
       final dst = _decodePixel(dstRaw);
       out = _encodePixel(
           _blendChannel(r, dst[0], a, dst[3], 0),
@@ -1407,12 +1410,12 @@ extension PspGeRaster on PspGe {
     // a game whose stencil shadow needs the alpha a clear left behind.
     final alpha = _alphaMask;
     final stencil = stencilOn
-        ? _stencilRaw(_stencilOp((regs[0xdd] >> 16) & 7, dstRaw))
+        ? _stencilRaw(_stencilOp((regs[0xdd] >> 16).mask3, dstRaw))
         : dstRaw & alpha;
     out = (out & ~alpha) | stencil;
     final keep = _keepMask;
     _writeRaw(x, y, (dstRaw & keep) | (out & ~keep));
-    if (regs[0x23] & 1 != 0 && regs[0xe7] & 1 == 0 && _zWidth > 0) {
+    if (regs[0x23].bit0 && !regs[0xe7].bit0 && _zWidth > 0) {
       _writeDepth(x, y, z);
     }
   }
@@ -1422,16 +1425,16 @@ extension PspGeRaster on PspGe {
 
   /// The frame buffer bits the pixel mask protects from writes.
   int get _keepMask {
-    final rgb = regs[0xe8], al = regs[0xe9] & 0xff;
+    final rgb = regs[0xe8], al = regs[0xe9].mask8;
     return _encodeBytes(
-        rgb & 0xff, (rgb >> 8) & 0xff, (rgb >> 16) & 0xff, al);
+        rgb.mask8, (rgb >> 8).mask8, (rgb >> 16).mask8, al);
   }
 
   /// The stencil of a frame buffer pixel at the format's width.
   int _stencilOf(int raw) => switch (_fbFormat) {
-        1 => (raw >> 15) & 1,
-        2 => (raw >> 12) & 0xf,
-        3 => (raw >> 24) & 0xff,
+        1 => (raw >> 15).mask1,
+        2 => (raw >> 12).mask4,
+        3 => (raw >> 24).mask8,
         _ => 0,
       };
 
@@ -1460,7 +1463,7 @@ extension PspGeRaster on PspGe {
       case 1:
         return 0;
       case 2:
-        return ((regs[0xdc] >> 8) & 0xff) >> (8 - bits);
+        return ((regs[0xdc] >> 8).mask8) >> (8 - bits);
       case 3:
         return max - value;
       case 4:
@@ -1506,12 +1509,12 @@ extension PspGeRaster on PspGe {
     // The source factor sits in bits 0-3, the destination factor in bits
     // 4-7 and the equation in bits 8-11.
     final mode = regs[0xdf];
-    final op = (mode >> 8) & 7;
+    final op = (mode >> 8).mask3;
     if (op == 3) return math.min(src, dst);
     if (op == 4) return math.max(src, dst);
-    final sf = _blendFactor(mode & 0xf, dst, srcA, dstA, regs[0xe0], channel);
+    final sf = _blendFactor(mode.mask4, dst, srcA, dstA, regs[0xe0], channel);
     final df =
-        _blendFactor((mode >> 4) & 0xf, src, srcA, dstA, regs[0xe1], channel);
+        _blendFactor((mode >> 4).mask4, src, srcA, dstA, regs[0xe1], channel);
     switch (op) {
       case 1:
         return (src * sf - dst * df).clamp(0.0, 1.0);
@@ -1550,7 +1553,7 @@ extension PspGeRaster on PspGe {
       case 9:
         return math.max(0.0, 1 - 2 * dstA);
       case 10: // the fixed color's matching channel
-        return (fixed >> (channel * 8) & 0xff) / 255;
+        return ((fixed >> (channel * 8)).mask8) / 255;
       default:
         return 1;
     }
@@ -1565,16 +1568,16 @@ extension PspGeRaster on PspGe {
   int _textureLevel() {
     final mode = regs[0xc8];
     if (mode & 3 != 1) return 0;
-    final offset = ((mode >> 16) & 0xff).toSigned(8);
-    final maxLevel = (regs[0xc2] >> 16) & 7;
+    final offset = (mode >> 16).rel8;
+    final maxLevel = (regs[0xc2] >> 16).mask3;
     return ((offset + 8) >> 4).clamp(0, maxLevel);
   }
 
   List<double> _sample(_Vertex v) {
     final level = _textureLevel();
     final size = regs[0xb8 + level];
-    final texW = 1 << (size & 0xff).clamp(0, 10);
-    final texH = 1 << ((size >> 8) & 0xff).clamp(0, 10);
+    final texW = 1 << (size.mask8).clamp(0, 10);
+    final texH = 1 << ((size >> 8).mask8).clamp(0, 10);
     var u = v.su, w = v.sv;
     if (v.invW != 0 && v.invW != 1) {
       u /= v.invW;
@@ -1582,7 +1585,7 @@ extension PspGeRaster on PspGe {
     }
     // Through vertices address texels directly; transformed ones use
     // normalized coordinates scaled by the texture size.
-    final throughTex = regs[0x12] & 0x800000 != 0;
+    final throughTex = regs[0x12].bit23;
     // The scale and offset apply to the texture coordinate mapping of
     // transformed vertices only, not to the texture matrix, environment
     // mapping or the texel coordinates of through vertices.
@@ -1596,7 +1599,7 @@ extension PspGeRaster on PspGe {
       tv *= texH;
     }
     final filter = regs[0xc6];
-    final linear = ((filter >> 8) & 7) == 1 || (filter & 7) == 1;
+    final linear = ((filter >> 8).mask3) == 1 || (filter.mask3) == 1;
     if (!linear) {
       return _texel(tu.floor(), tv.floor(), texW, texH, level);
     }
@@ -1616,21 +1619,21 @@ extension PspGeRaster on PspGe {
 
   List<double> _texel(int x, int y, int texW, int texH, int level) {
     final wrap = regs[0xc7];
-    x = (wrap & 0xff) == 1 ? x.clamp(0, texW - 1) : ((x % texW) + texW) % texW;
-    y = ((wrap >> 8) & 0xff) == 1
+    x = (wrap.mask8) == 1 ? x.clamp(0, texW - 1) : ((x % texW) + texW) % texW;
+    y = ((wrap >> 8).mask8) == 1
         ? y.clamp(0, texH - 1)
         : ((y % texH) + texH) % texH;
-    final format = regs[0xc3] & 0xf;
-    final bufWidth = regs[0xa8 + level] & 0xffff;
+    final format = regs[0xc3].mask4;
+    final bufWidth = regs[0xa8 + level].mask16;
     final pitch = bufWidth == 0 ? texW : bufWidth;
     final base = _addr(regs[0xa0 + level], regs[0xa8 + level]);
-    final swizzled = regs[0xc2] & 1 != 0;
+    final swizzled = regs[0xc2].bit0;
     int rgba;
     if (format >= 4 && format <= 7) {
       final index = _texelIndex(x, y, pitch, base, format, swizzled);
       final clut = regs[0xc5];
-      final shift = (clut >> 2) & 0x1f, mask = (clut >> 8) & 0xff;
-      final start = (clut >> 16) & 0xff;
+      final shift = (clut >> 2).mask5, mask = (clut >> 8).mask8;
+      final start = (clut >> 16).mask8;
       var at = ((index >> shift) & mask) + start;
       if (at >= _paletteCount) at = _paletteCount - 1;
       rgba = at < 0 ? 0 : _palette[at];
@@ -1643,10 +1646,10 @@ extension PspGeRaster on PspGe {
       rgba = 0xffffffff;
     }
     return [
-      (rgba & 0xff) / 255,
-      (rgba >> 8 & 0xff) / 255,
-      (rgba >> 16 & 0xff) / 255,
-      (rgba >> 24 & 0xff) / 255
+      (rgba.mask8) / 255,
+      ((rgba >> 8).mask8) / 255,
+      ((rgba >> 16).mask8) / 255,
+      ((rgba >> 24).mask8) / 255
     ];
   }
 
@@ -1664,7 +1667,7 @@ extension PspGeRaster on PspGe {
     // Two texels share a byte; a swizzled block is 32 texels wide.
     final byte =
         mem.read8(base + _texelOffset(x >> 1, y, pitch >> 1, 1, swizzled));
-    return (x & 1) == 0 ? byte & 0xf : byte >> 4;
+    return !x.bit0 ? byte.mask4 : byte >> 4;
   }
 
   /// The byte offset of a texel inside its buffer, applying the block
@@ -1678,8 +1681,8 @@ extension PspGeRaster on PspGe {
       final byteX = x * bpp;
       return ((y >> 3) * (blockPitch << 3)) +
           ((byteX >> 4) << 7) +
-          ((y & 7) << 4) +
-          (byteX & 15);
+          ((y.mask3) << 4) +
+          (byteX.mask4);
     }
     return y * pitchBytes + x * bpp;
   }
@@ -1710,18 +1713,18 @@ extension PspGeRaster on PspGe {
   List<double> _decodePixel(int raw) {
     if (_fbFormat == 3) {
       return [
-        (raw & 0xff) / 255,
-        (raw >> 8 & 0xff) / 255,
-        (raw >> 16 & 0xff) / 255,
-        (raw >> 24 & 0xff) / 255
+        (raw.mask8) / 255,
+        ((raw >> 8).mask8) / 255,
+        ((raw >> 16).mask8) / 255,
+        ((raw >> 24).mask8) / 255
       ];
     }
     final v = PspGe._expand16(raw, _fbFormat);
     return [
-      (v & 0xff) / 255,
-      (v >> 8 & 0xff) / 255,
-      (v >> 16 & 0xff) / 255,
-      (v >> 24 & 0xff) / 255
+      (v.mask8) / 255,
+      ((v >> 8).mask8) / 255,
+      ((v >> 16).mask8) / 255,
+      ((v >> 24).mask8) / 255
     ];
   }
 

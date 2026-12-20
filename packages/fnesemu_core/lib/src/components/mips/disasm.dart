@@ -2,20 +2,22 @@
 /// VR4300, R5900 and Allegrex share. It never reads machine state.
 library;
 
+import '../../util/int.dart';
+
 /// The fields of one instruction and the formats of the instructions that
 /// the MIPS CPUs have in common. A disassembler formats its own
 /// instructions first and then calls [common] and [cop1].
 class MipsDisasm {
   MipsDisasm(int word, this.pc, {this.note})
-      : word = word & 0xffffffff,
-        op = (word >>> 26) & 63,
-        rs = (word >>> 21) & 31,
-        rt = (word >>> 16) & 31,
-        rd = (word >>> 11) & 31,
-        sa = (word >>> 6) & 31,
-        fn = word & 63,
-        imm = word & 0xffff,
-        simm = (word & 0xffff).toSigned(16);
+      : word = word.mask32,
+        op = (word >>> 26).mask6,
+        rs = (word >>> 21).mask5,
+        rt = (word >>> 16).mask5,
+        rd = (word >>> 11).mask5,
+        sa = (word >>> 6).mask5,
+        fn = word.mask6,
+        imm = word.mask16,
+        simm = word.rel16;
 
   static const gpr = [
     'zero', 'at', 'v0', 'v1', 'a0', 'a1', 'a2', 'a3', //
@@ -38,12 +40,11 @@ class MipsDisasm {
   String get t => gpr[rt];
   String get d => gpr[rd];
 
-  static String hex(int value) =>
-      '0x${(value & 0xffffffff).toRadixString(16).padLeft(8, '0')}';
+  static String hex(int value) => '0x${value.x8}';
 
   String get branch => hex(pc + 4 + simm * 4);
-  String get jump => hex((pc + 4) & 0xf0000000 | (word & 0x3ffffff) << 2);
-  String get code => '0x${((word >>> 6) & 0xfffff).toRadixString(16)}';
+  String get jump => hex((pc + 4) & 0xf0000000 | (word.mask26) << 2);
+  String get code => '0x${((word >>> 6) & 0xfffff).hex}';
   String get unknown => '.word ${hex(word)}';
 
   /// The memory operand of a load or a store.
@@ -124,11 +125,11 @@ class MipsDisasm {
       case 24 || 25 when wide:
         return '${op == 24 ? 'daddi' : 'daddiu'} $t, $s, $simm';
       case 12 || 13 || 14:
-        return '${_logic[op - 12]} $t, $s, 0x${imm.toRadixString(16)}';
+        return '${_logic[op - 12]} $t, $s, 0x${imm.hex}';
       case 15:
-        return 'lui $t, 0x${imm.toRadixString(16)}';
+        return 'lui $t, 0x${imm.hex}';
       case 47 when mips2:
-        return 'cache 0x${rt.toRadixString(16)}, $address';
+        return 'cache 0x${rt.hex}, $address';
     }
     final name = _memory[op] ??
         (mips2 ? _memoryMips2[op] : null) ??

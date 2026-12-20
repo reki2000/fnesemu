@@ -10,7 +10,7 @@ extension VoiceAdpcmDecoder on Voice {
     }
 
     spu.checkIrqRange(_addr, 16);
-    final header = spu.ram[_addr] | spu.ram[_addr + 1].shl8;
+    final header = spu.ram.getUint16LE(_addr);
     final loop = header.shr8;
 
     if (loop.bit2) {

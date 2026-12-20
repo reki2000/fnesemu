@@ -5,6 +5,7 @@ import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import '../../components/arm7/jit/translator.dart';
 import '../../util/jit_adapter.dart';
 import 'arm7di.dart';
+import '../../util/uint8list.dart';
 
 /// Compiled AICA ARM execution over sound RAM, which this runtime owns.
 /// Registers live in the runtime context and the interpreter shares them.
@@ -61,10 +62,7 @@ final class DcArmJit extends JitAdapter {
 
   int? _fetch(int pc) {
     if (pc & 3 != 0 || pc + 4 > memory.length) return null;
-    return memory[pc] |
-        (memory[pc + 1] << 8) |
-        (memory[pc + 2] << 16) |
-        (memory[pc + 3] << 24);
+    return memory.getUint32LE(pc);
   }
 
   /// Runs compiled blocks from the ARM state for up to [budget] cycles and

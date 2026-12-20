@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'types.dart';
+import 'util/int.dart';
 
 /// Images and colours use the same little-endian RGBA words as ImageBuffer.
 enum DebugView { cpu, layers, patterns }
@@ -279,7 +280,7 @@ class DebugPatternRegions {
       : _cells = Int32List(width * height)..fillRange(0, width * height, -1);
   void mark(int x, int y, Object cell, int number) {
     _cells[y * width + x] = _ids.putIfAbsent(cell, () {
-      _labels.add(number.toRadixString(16).toUpperCase());
+      _labels.add(number.hex.toUpperCase());
       return _labels.length - 1;
     });
   }
@@ -353,7 +354,7 @@ class DebugCanvas {
       bool paintPixels = true,
       String? label}) {
     final shape = DebugOutline.rect(x, y, w, h,
-        label: label ?? number.toRadixString(16).toUpperCase());
+        label: label ?? number.hex.toUpperCase());
     for (final sy in wrapY
         ? [
             0.0,
@@ -468,7 +469,7 @@ int debugPlanarPixel(
   var color = 0;
   for (var plane = 0; plane < planes.length; plane++) {
     color |=
-        ((read(base + planes[plane] + y * rowStride) >> (7 - x)) & 1) << plane;
+        ((read(base + planes[plane] + y * rowStride) >> (7 - x)).mask1) << plane;
   }
   return color;
 }
@@ -477,14 +478,14 @@ int debugPackedPixel(int Function(int) read, int base, int x, int y,
     {int bits = 4, int stride = 4, bool highFirst = false}) {
   final byte = read(base + y * stride + (x * bits ~/ 8));
   if (bits == 8) return byte;
-  final shift = ((x & 1) == (highFirst ? 0 : 1)) ? 4 : 0;
-  return (byte >> shift) & 15;
+  final shift = ((x.mask1) == (highFirst ? 0 : 1)) ? 4 : 0;
+  return (byte >> shift).mask4;
 }
 
 int debugRgb555(int color) {
   int expand(int c) => (c << 3) | (c >> 2);
   return 0xff000000 |
-      expand(color & 31) |
-      expand((color >> 5) & 31) << 8 |
-      expand((color >> 10) & 31) << 16;
+      expand(color.mask5) |
+      expand((color >> 5).mask5) << 8 |
+      expand((color >> 10).mask5) << 16;
 }

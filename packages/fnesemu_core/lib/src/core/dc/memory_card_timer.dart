@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../pad_button.dart';
 import '../../state.dart';
+import '../../util/int.dart';
 import '../../util/uint8list.dart';
 import 'fault.dart';
 
@@ -119,7 +120,7 @@ class DcMemoryCardTimer {
           0,
           0,
           8,
-          current.year & 255,
+          current.year.mask8,
           current.year >> 8,
           current.month,
           current.day,

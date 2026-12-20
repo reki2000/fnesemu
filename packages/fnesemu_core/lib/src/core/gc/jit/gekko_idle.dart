@@ -1,3 +1,5 @@
+import '../../../util/int.dart';
+
 /// Finds the short loops of Gekko code that only poll, so that an adapter
 /// can skip the time they wait.
 ///
@@ -36,16 +38,16 @@ abstract final class GekkoIdle {
     final exits = <int>[];
     var length = 0, callee = 0, calleeLength = 0;
     for (var i = 0; i < maxLength && length == 0; i++) {
-      final pc = head + i * 4 & 0xffffffff;
+      final pc = (head + i * 4).mask32;
       final op = fetch(pc);
       if (op == null) return null;
       final code = op >>> 26;
       if (code == 18 && op & 3 == 1 && callee == 0) {
         // bl to a leaf function, whose instructions run here
-        callee = pc + (op & 0x3fffffc ^ 0x2000000) - 0x2000000 & 0xffffffff;
+        callee = (pc + (op & 0x3fffffc ^ 0x2000000) - 0x2000000).mask32;
         for (var j = 0;; j++) {
           if (j == maxCallee) return null;
-          final inner = fetch(callee + j * 4 & 0xffffffff);
+          final inner = fetch((callee + j * 4).mask32);
           if (inner == null) return null;
           if (inner == 0x4e800020) {
             calleeLength = j + 1;
@@ -62,16 +64,16 @@ abstract final class GekkoIdle {
       }
       if (code == 18 || code == 16) {
         // no link, no CTR decrement
-        if (op & 1 != 0) return null;
-        final bo = op >> 21 & 31;
-        if (code == 16 && bo & 4 == 0) return null;
+        if (op.bit0) return null;
+        final bo = (op >> 21).mask5;
+        if (code == 16 && !bo.bit2) return null;
         final d = code == 18
             ? (op & 0x3fffffc ^ 0x2000000) - 0x2000000
             : (op & 0xfffc ^ 0x8000) - 0x8000;
-        final target = (op & 2 != 0 ? d : pc + d) & 0xffffffff;
+        final target = (op & 2 != 0 ? d : pc + d).mask32;
         reads.add(0);
         writes.add(0);
-        crReads.add(code == 16 && bo & 16 == 0 ? 1 << (op >> 18 & 7) : 0);
+        crReads.add(code == 16 && !bo.bit4 ? 1 << ((op >> 18).mask3) : 0);
         crWrites.add(0);
         if (target == head) {
           length = i + 1;
@@ -113,12 +115,13 @@ abstract final class GekkoIdle {
   /// as masks, or null when it is not allowed in an idle loop. The
   /// compares and the Rc forms also read XER[SO], which is never written
   /// in an idle loop, and the other CR fields, which they keep.
+  @pragma('vm:prefer-inline')
   static (int, int, int)? _effect(int op) {
-    final rd = op >> 21 & 31, ra = op >> 16 & 31, rb = op >> 11 & 31;
+    final rd = (op >> 21).mask5, ra = (op >> 16).mask5, rb = (op >> 11).mask5;
     final d = 1 << rd, a = 1 << ra, b = 1 << rb;
     final a0 = ra == 0 ? 0 : a;
-    final rc = op & 1;
-    final field = 1 << (op >> 23 & 7);
+    final rc = op.mask1;
+    final field = 1 << ((op >> 23).mask3);
     switch (op >>> 26) {
       case 32 || 34 || 40 || 42: // lwz, lbz, lhz, lha
         return (a0, d, 0);
@@ -133,7 +136,7 @@ abstract final class GekkoIdle {
       case 21: // rlwinm
         return (d, a, rc);
       case 31:
-        switch (op >> 1 & 0x3ff) {
+        switch ((op >> 1).mask10) {
           case 0 || 32: // cmp, cmpl
             return (a | b, 0, field);
           case 23 || 87 || 279 || 343: // lwzx, lbzx, lhzx, lhax
@@ -152,7 +155,7 @@ abstract final class GekkoIdle {
           case 26 || 922 || 954: // cntlzw, extsh, extsb
             return (d, a, rc);
           case 266 || 40: // add, subf, without OE
-            return op & 0x400 != 0 ? null : (a | b, d, rc);
+            return op.bit10 ? null : (a | b, d, rc);
           case 598 || 854: // sync, eieio
             return (0, 0, 0);
         }

@@ -1,9 +1,11 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 import '../bus.dart';
 import '../disc.dart';
 import 'pi.dart';
+import '../../../util/uint32list.dart';
 
 /// The DVD interface at 0x0c006000 with the drive behind it: the command
 /// buffers, the DMA into main memory and the transfer, error and break
@@ -78,7 +80,7 @@ class GcDi extends GcWordDevice {
   int readWord(int offset) => switch (offset) {
         0x00 => _status,
         0x04 => _cover,
-        0x08 || 0x0c || 0x10 => _command[(offset - 8) >> 2],
+        0x08 || 0x0c || 0x10 => _command.getUint32LE(offset - 8),
         0x14 => _mar,
         0x18 => _length,
         0x1c => _control,
@@ -93,20 +95,20 @@ class GcDi extends GcWordDevice {
       case 0x00:
         // bits 6, 4 and 2 clear when written with one; the masks are kept
         _status = _status & ~(value & 0x54) & 0x54 | value & 0x2a;
-        if (value & 1 != 0) _status |= 1; // break request
+        if (value.bit0) _status |= 1; // break request
         _update();
       case 0x04:
         _cover = _cover & ~(value & 4) & 5 | value & 2;
         _update();
       case 0x08 || 0x0c || 0x10:
-        _command[(offset - 8) >> 2] = value;
+        _command.setUint32LE(offset - 8, value);
       case 0x14:
         _mar = value & 0x03ffffe0;
       case 0x18:
         _length = value & 0x03ffffe0;
       case 0x1c:
-        _control = value & 7;
-        if (value & 1 != 0) _start();
+        _control = value.mask3;
+        if (value.bit0) _start();
       case 0x20:
         _immediate = value;
     }
@@ -116,9 +118,9 @@ class GcDi extends GcWordDevice {
     final s = _status;
     pi.set(
         GcIrq.di,
-        s & 0x40 != 0 && s & 0x20 != 0 ||
-            s & 0x10 != 0 && s & 0x08 != 0 ||
-            s & 0x04 != 0 && s & 0x02 != 0 ||
+        s.bit6 && s.bit5 ||
+            s.bit4 && s.bit3 ||
+            s.bit2 && s.bit1 ||
             _cover & 6 == 6);
   }
 
@@ -167,7 +169,7 @@ class GcDi extends GcWordDevice {
 
   /// The disc offset and length of the read command.
   (int, int) get _readRange {
-    final sub = _command[0] & 0xff;
+    final sub = _command[0].mask8;
     return sub == 0x40 ? (0, 0x20) : (_command[1] << 2, _length);
   }
 

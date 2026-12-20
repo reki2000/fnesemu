@@ -94,7 +94,7 @@ class DcDmac {
     if (ownerId != null) {
       final expected = 0x000850c1 | (write ? 0x300 : 0x200);
       if (ownerId.isEmpty ||
-          status[0] & 0x8000 == 0 ||
+          !status[0].bit15 ||
           values[2][0] != 1 ||
           values[3][0] != expected) {
         throw const StateMismatch('SH4 DMA DDT request state');
@@ -174,11 +174,11 @@ class DcDmac {
     _ddtOwner = _ddtTransfer = null;
   }
 
-  bool get addressError => _operation & 4 != 0;
+  bool get addressError => _operation.bit2;
 
   /// Enabled unfinished channels must be terminated before deep sleep entry.
   bool get hasEnabledTransfers {
-    if (_operation & 1 == 0) return false;
+    if (!_operation.bit0) return false;
     for (var channel = 0; channel < 4; channel++) {
       if (_control[channel] & 3 == 1) return true;
     }
@@ -197,10 +197,11 @@ class DcDmac {
   }
 
   /// Device-visible writes need individual bus edges even when unrelated devices are idle.
+  @pragma('vm:prefer-inline')
   bool hasAutoMemoryTransferTo(bool Function(int) matches) {
     if (_operation & 7 != 1) return false;
     for (var channel = 0; channel < 4; channel++) {
-      if (channel == 0 && _operation & 0x8000 != 0) continue;
+      if (channel == 0 && _operation.bit15) continue;
       final control = _control[channel];
       if (control & 3 == 1 &&
           (control >> 8) & 15 == 4 &&
@@ -216,7 +217,7 @@ class DcDmac {
     if (_operation & 7 != 1) return false;
     for (var channel = 0; channel < 4; channel++) {
       final control = _control[channel];
-      if (control & 3 == 1 && (0x6f60 >> ((control >> 8) & 15)) & 1 != 0) {
+      if (control & 3 == 1 && (0x6f60 >> ((control >> 8) & 15)).bit0) {
         return true;
       }
     }
@@ -237,7 +238,7 @@ class DcDmac {
       throw DcUnsupported('unsupported DMAC register: $offset');
     }
     final channel = offset >> 4;
-    switch (offset & 15) {
+    switch (offset.mask4) {
       case 0:
         return _source[channel];
       case 4:
@@ -245,7 +246,7 @@ class DcDmac {
       case 8:
         return _count[channel];
       default:
-        if (sideEffects && _control[channel] & 2 != 0) {
+        if (sideEffects && _control[channel].bit1) {
           _observedEnd |= 1 << channel;
         }
         return _control[channel];
@@ -256,7 +257,7 @@ class DcDmac {
     if (offset == 0x40) {
       final preserved = (_operation & 6) & ~(_observedErrors & ~value);
       _operation = (value & 0x8301) | preserved;
-      if (_operation & 0x8000 == 0) _ddtOwner = _ddtTransfer = null;
+      if (!_operation.bit15) _ddtOwner = _ddtTransfer = null;
       _observedErrors &= preserved;
       return;
     }
@@ -264,19 +265,19 @@ class DcDmac {
       throw DcUnsupported('unsupported DMAC register: $offset');
     }
     final channel = offset >> 4;
-    if (channel == 0 && _operation & 0x8000 != 0) {
+    if (channel == 0 && _operation.bit15) {
       throw const DcUnsupported('CPU write to channel 0 in SH7750 DDT mode');
     }
-    switch (offset & 15) {
+    switch (offset.mask4) {
       case 0:
         _source[channel] = value;
       case 4:
         _destination[channel] = value;
       case 8:
-        _count[channel] = value & 0xffffff;
+        _count[channel] = value.mask24;
       default:
         var end = _control[channel] & 2;
-        if (value & 2 == 0 && _observedEnd & (1 << channel) != 0) {
+        if (!value.bit1 && _observedEnd & (1 << channel) != 0) {
           end = 0;
           _observedEnd &= ~(1 << channel);
         }
@@ -286,9 +287,9 @@ class DcDmac {
   }
 
   bool _requested(int channel) {
-    if (channel == 0 && _operation & 0x8000 != 0) return _ddtTransfer != null;
+    if (channel == 0 && _operation.bit15) return _ddtTransfer != null;
     if (_control[channel] & 3 != 1) return false;
-    final resource = (_control[channel] >> 8) & 15;
+    final resource = (_control[channel] >> 8).mask4;
     if (resource >= 4 && resource <= 6) return true;
     if (resource == 1 || resource == 7 || resource == 15) {
       throw DcUnsupported('prohibited DMAC request source');
@@ -305,31 +306,31 @@ class DcDmac {
     ];
     for (var unit = 0; unit < units; unit++) {
       if (_operation & 7 != 1) return;
-      final mode = (_operation >> 8) & 3;
+      final mode = (_operation >> 8).mask2;
       var selected = -1;
       for (var slot = 0; slot < 4; slot++) {
-        final channel = mode == 3 ? (_next + slot) & 3 : priorities[mode][slot];
+        final channel = mode == 3 ? (_next + slot).mask2 : priorities[mode][slot];
         if (_requested(channel)) {
           selected = channel;
           break;
         }
       }
       if (selected < 0) return;
-      if (selected == 0 && _operation & 0x8000 != 0) {
+      if (selected == 0 && _operation.bit15) {
         _transferDdt();
         _next = 1;
         continue;
       }
       final control = _control[selected];
-      final sizeCode = (control >> 4) & 7;
+      final sizeCode = (control >> 4).mask3;
       if (sizeCode > 4 ||
-          ((control >> 12) & 3) == 3 ||
-          ((control >> 14) & 3) == 3) {
+          ((control >> 12).mask2) == 3 ||
+          ((control >> 14).mask2) == 3) {
         throw DcUnsupported('prohibited DMAC size or address mode');
       }
       final size = const [8, 1, 2, 4, 32][sizeCode];
       final source = _source[selected], destination = _destination[selected];
-      final resource = (control >> 8) & 15;
+      final resource = (control >> 8).mask4;
       final peripheralSource =
           resource == 6 || resource == 9 || resource == 11 || resource == 14;
       final peripheralDestination =
@@ -349,15 +350,15 @@ class DcDmac {
       }
       const direction = [0, 1, -1];
       _source[selected] =
-          (source + size * direction[(control >> 12) & 3]).mask32;
+          (source + size * direction[(control >> 12).mask2]).mask32;
       _destination[selected] =
-          (destination + size * direction[(control >> 14) & 3]).mask32;
-      _count[selected] = (_count[selected] - 1) & 0xffffff;
+          (destination + size * direction[(control >> 14).mask2]).mask32;
+      _count[selected] = (_count[selected] - 1).mask24;
       if (_count[selected] == 0) {
         _control[selected] |= 2;
         _observedEnd &= ~(1 << selected);
       }
-      _next = (selected + 1) & 3;
+      _next = (selected + 1).mask2;
     }
   }
 }

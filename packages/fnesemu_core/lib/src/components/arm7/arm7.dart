@@ -347,7 +347,7 @@ abstract class Arm7Core {
     // data processing faults as a reserved PSR encoding.
     if ((op & 0x0ffffff0) == 0x012fff10) {
       if (!hasThumb) unsupported('ARM7DI reserved PSR encoding');
-      bx(regs.r[op & 15]);
+      bx(regs.r[op.mask4]);
       return 3;
     }
 
@@ -647,7 +647,7 @@ abstract class Arm7Core {
     }
     final address = regs.r[rn];
     final byte = op.bit22;
-    final value = byte ? readMem(address, 1) & 0xff : loadWordRotated(address);
+    final value = byte ? readMem(address, 1).mask8 : loadWordRotated(address);
     writeMem(byte ? address : address & ~3, byte ? 1 : 4, regs.r[rm]);
     regs.r[rd] = value;
     return 4;
@@ -696,7 +696,7 @@ abstract class Arm7Core {
     final address = pre ? modified : base;
 
     if (load) {
-      final v = byte ? readMem(address, 1) & 0xff : loadWordRotated(address);
+      final v = byte ? readMem(address, 1).mask8 : loadWordRotated(address);
       // Writeback before the load result so Rn == Rd ends up with the
       // loaded value (the DI core faults that overlap instead).
       if (back) regs.r[rn] = modified;

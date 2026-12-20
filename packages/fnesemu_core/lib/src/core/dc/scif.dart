@@ -2,6 +2,7 @@ import 'dart:collection';
 
 import '../../state.dart';
 
+import '../../util/int.dart';
 import 'fault.dart';
 
 /// SH7750 asynchronous SCIF with completed-frame input and output endpoints.
@@ -18,26 +19,26 @@ class DcScif {
   bool clockEnabled = true;
   void Function(int byte)? onTransmit;
 
-  int get bitClocks => 32 * (_baud + 1) * (1 << (2 * (_mode & 3)));
+  int get bitClocks => 32 * (_baud + 1) * (1 << (2 * (_mode.mask2)));
   int get frameBits =>
       1 +
-      (_mode & 0x40 == 0 ? 8 : 7) +
-      (_mode & 0x20 == 0 ? 0 : 1) +
-      (_mode & 8 == 0 ? 1 : 2);
-  int get _receiveTrigger => [1, 4, 8, 14][(_fifoControl >> 6) & 3];
-  int get _transmitTrigger => [8, 4, 2, 1][(_fifoControl >> 4) & 3];
+      (!_mode.bit6 ? 8 : 7) +
+      (!_mode.bit5 ? 0 : 1) +
+      (!_mode.bit3 ? 1 : 2);
+  int get _receiveTrigger => [1, 4, 8, 14][(_fifoControl >> 6).mask2];
+  int get _transmitTrigger => [8, 4, 2, 1][(_fifoControl >> 4).mask2];
   bool get ctsHigh => _ctsHigh;
   set ctsHigh(bool value) {
     _ctsHigh = value;
     _startIfIdle();
   }
 
-  bool get _rtsHigh => _fifoControl & 8 != 0
-      ? (_control & 0x10 == 0 || _receive.length >= 15)
-      : (_port & 0x80 != 0 ? _port & 0x40 != 0 : rtsInputHigh);
+  bool get _rtsHigh => _fifoControl.bit3
+      ? (!_control.bit4 || _receive.length >= 15)
+      : (_port.bit7 ? _port.bit6 : rtsInputHigh);
   bool get _canStart =>
-      _control & 0x20 != 0 &&
-      (_fifoControl & 8 == 0 || !(_fifoControl & 1 != 0 ? _rtsHigh : _ctsHigh));
+      _control.bit5 &&
+      (!_fifoControl.bit3 || !(_fifoControl.bit0 ? _rtsHigh : _ctsHigh));
 
   void reset() {
     _transmit.clear();
@@ -154,16 +155,17 @@ class DcScif {
     _status |= flags;
   }
 
+  @pragma('vm:prefer-inline')
   int get interruptEvent {
     final errorsEnabled = _control & 0x48 != 0;
-    if (errorsEnabled && _status & 0x80 != 0) return 0x700;
-    if (_control & 0x40 != 0 && _status & 3 != 0) return 0x720;
-    if (errorsEnabled && (_status & 0x10 != 0 || _line != 0)) return 0x740;
-    if (_control & 0x80 != 0 && _status & 0x20 != 0) return 0x760;
+    if (errorsEnabled && _status.bit7) return 0x700;
+    if (_control.bit6 && _status & 3 != 0) return 0x720;
+    if (errorsEnabled && (_status.bit4 || _line != 0)) return 0x740;
+    if (_control.bit7 && _status.bit5) return 0x760;
     return 0;
   }
 
-  bool get transmitRequest => _status & 0x20 != 0;
+  bool get transmitRequest => _status.bit5;
   bool get receiveRequest => _status & 3 != 0;
 
   void dmaWrite(int byte) {
@@ -184,11 +186,11 @@ class DcScif {
   int get _statusValue {
     var parity = 0, framing = 0;
     for (final entry in _receive) {
-      if (entry.$2 & 4 != 0) parity++;
-      if (entry.$2 & 8 != 0) framing++;
+      if (entry.$2.bit2) parity++;
+      if (entry.$2.bit3) framing++;
     }
     final head = _receive.isEmpty ? 0 : _receive.first.$2;
-    return _status | head | ((parity & 15) << 12) | ((framing & 15) << 8);
+    return _status | head | ((parity.mask4) << 12) | ((framing.mask4) << 8);
   }
 
   int read(int offset, int size, {bool sideEffects = true}) {
@@ -215,8 +217,8 @@ class DcScif {
       case 0x1c:
         return (_transmit.length << 8) | _receive.length;
       case 0x20:
-        final cts = _fifoControl & 8 == 0 && _port & 0x20 != 0
-            ? _port & 0x10 != 0
+        final cts = !_fifoControl.bit3 && _port.bit5
+            ? _port.bit4
             : _ctsHigh;
         return (_port & 0xa2) |
             (_rtsHigh ? 0x40 : 0) |
@@ -232,12 +234,12 @@ class DcScif {
 
   void write(int offset, int size, int value) {
     if (size == 1 && offset == 4) {
-      _baud = value & 255;
+      _baud = value.mask8;
       return;
     }
     if (size == 1 && offset == 0xc) {
-      if (_fifoControl & 4 == 0 && _transmit.length < 16) {
-        _transmit.add(value & 255);
+      if (!_fifoControl.bit2 && _transmit.length < 16) {
+        _transmit.add(value.mask8);
         _dataWritten = true;
         _startIfIdle();
       }
@@ -250,11 +252,11 @@ class DcScif {
       case 0:
         _mode = value & 0x7b;
       case 8:
-        if (value & 2 != 0) {
+        if (value.bit1) {
           throw DcUnsupported('SCIF external clock is unimplemented');
         }
         _control = value & 0xfa;
-        if (_control & 0x20 == 0) {
+        if (!_control.bit5) {
           _shift = _nextShift = null;
           _remaining = 0;
           _setStatus(0x40);
@@ -263,28 +265,28 @@ class DcScif {
         }
       case 0x10:
         var clear = _observed & ~value & 0x90;
-        if (_dataWritten && _control & 0x20 != 0) {
+        if (_dataWritten && _control.bit5) {
           clear |= _observed & ~value & 0x40;
         }
         if (_transmit.length > _transmitTrigger) {
           clear |= _observed & ~value & 0x20;
         }
         if (_receive.length < _receiveTrigger) clear |= _observed & ~value & 2;
-        if (_receive.isEmpty) clear |= _observed & ~value & 1;
+        if (_receive.isEmpty) clear |= (_observed & ~value).mask1;
         _status &= ~clear;
         _observed &= ~clear;
       case 0x18:
-        _fifoControl = value & 255;
-        if (_fifoControl & 4 != 0) {
+        _fifoControl = value.mask8;
+        if (_fifoControl.bit2) {
           _transmit.clear();
           _setStatus(0x20);
         }
-        if (_fifoControl & 2 != 0) _receive.clear();
+        if (_fifoControl.bit1) _receive.clear();
         _startIfIdle();
       case 0x20:
         _port = value & 0xf3;
       case 0x24:
-        if (value & 1 == 0 && _observedOverrun) {
+        if (!value.bit0 && _observedOverrun) {
           _line = 0;
           _observedOverrun = false;
         }
@@ -296,9 +298,9 @@ class DcScif {
   void receiveFrame(int byte,
       {bool parityError = false, bool framingError = false}) {
     if (!clockEnabled ||
-        _control & 0x10 == 0 ||
-        _fifoControl & 2 != 0 ||
-        _status & 0x10 != 0 ||
+        !_control.bit4 ||
+        _fifoControl.bit1 ||
+        _status.bit4 ||
         _line != 0) {
       return;
     }
@@ -308,15 +310,15 @@ class DcScif {
       return;
     }
     final errors =
-        (parityError && _mode & 0x20 != 0 ? 4 : 0) | (framingError ? 8 : 0);
-    _receive.add((byte & (_mode & 0x40 == 0 ? 255 : 127), errors));
+        (parityError && _mode.bit5 ? 4 : 0) | (framingError ? 8 : 0);
+    _receive.add((byte & (!_mode.bit6 ? 255 : 127), errors));
     _idle = 0;
     if (errors != 0) _setStatus(0x80);
     if (_receive.length >= _receiveTrigger) _setStatus(2);
   }
 
   int _takeTransmit() {
-    final result = _transmit.removeFirst() & (_mode & 0x40 == 0 ? 255 : 127);
+    final result = _transmit.removeFirst() & (!_mode.bit6 ? 255 : 127);
     if (_transmit.length <= _transmitTrigger) _setStatus(0x20);
     return result;
   }
@@ -326,12 +328,12 @@ class DcScif {
         _shift != null ||
         !_canStart ||
         _transmit.isEmpty ||
-        _fifoControl & 4 != 0) {
+        _fifoControl.bit2) {
       return;
     }
     _shift = _takeTransmit();
     _remaining = bitClocks * frameBits;
-    _stopClocks = bitClocks * (_mode & 8 == 0 ? 1 : 2);
+    _stopClocks = bitClocks * (!_mode.bit3 ? 1 : 2);
     _stopPrepared = false;
   }
 
@@ -347,7 +349,7 @@ class DcScif {
       final timeout = bitClocks * 15;
       final waiting = _receive.isNotEmpty &&
           _receive.length < _receiveTrigger &&
-          _status & 1 == 0;
+          !_status.bit0;
       if (waiting && timeout - _idle < elapsed) elapsed = timeout - _idle;
       if (elapsed < 0) elapsed = 0;
       clocks -= elapsed;
@@ -369,12 +371,12 @@ class DcScif {
         _nextShift = null;
         if (_shift != null) {
           _remaining = bitClocks * frameBits;
-          _stopClocks = bitClocks * (_mode & 8 == 0 ? 1 : 2);
+          _stopClocks = bitClocks * (!_mode.bit3 ? 1 : 2);
           _stopPrepared = false;
         } else {
           _startIfIdle();
         }
-        if (_fifoControl & 1 != 0) receiveFrame(sent);
+        if (_fifoControl.bit0) receiveFrame(sent);
         onTransmit?.call(sent);
       }
     }

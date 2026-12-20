@@ -6,6 +6,7 @@ import '../../util/state.dart';
 import '../../video_debug.dart';
 
 import 'vdp.dart';
+import '../../util/uint8list.dart';
 
 part 'video_debug.dart';
 
@@ -111,7 +112,7 @@ class _Plane {
 
     final a = addr.mask16;
     pattern =
-        vram[a].shl24 | vram[a + 1].shl16 | vram[a + 2].shl8 | vram[a + 3];
+        vram.getUint32BE(a);
   }
 
   @pragma('vm:prefer-inline')
@@ -268,10 +269,10 @@ extension VdpRenderer on Vdp {
       final a1 = (base + 2).mask16;
       final a2 = (base + 4).mask16;
       final a3 = (base + 6).mask16;
-      final d0 = vram[a0].shl8 | vram[a0 + 1];
-      final d1 = vram[a1].shl8 | vram[a1 + 1];
-      final d2 = vram[a2].shl8 | vram[a2 + 1];
-      final d3 = vram[a3].shl8 | vram[a3 + 1];
+      final d0 = vram.getUint16BE(a0);
+      final d1 = vram.getUint16BE(a1);
+      final d2 = vram.getUint16BE(a2);
+      final d3 = vram.getUint16BE(a3);
 
       final spY = d0 & (interlaced ? 0x3ff : 0x1ff);
       final vCells = d1.shr8.mask2 + 1;
@@ -382,10 +383,7 @@ extension VdpRenderer on Vdp {
           final addr =
               (patternBase + ((x2 * vCells + y2) << bitsTileV | y1).shl2)
                   .mask16;
-          pattern = vram[addr].shl24 |
-              vram[addr + 1].shl16 |
-              vram[addr + 2].shl8 |
-              vram[addr + 3];
+          pattern = vram.getUint32BE(addr);
         }
 
         final colorNo = (pattern >> (7 - x1).shl2) & _pixelColorNumberMask;
@@ -507,12 +505,12 @@ extension VdpRenderer on Vdp {
 
     final ctxA = s.a
       ..init(reg[2].shl10 & 0xe000,
-          (vram[hScrollAddr].shl8 | vram[hScrollAddr + 1]).mask10, 0, 0);
+          (vram.getUint16BE(hScrollAddr)).mask10, 0, 0);
     _setVScroll(ctxA, vsram[0]);
 
     final ctxB = s.b
       ..init(reg[4].shl13 & 0xe000,
-          (vram[hScrollAddr + 2].shl8 | vram[hScrollAddr + 3]).mask10, 0, 0);
+          (vram.getUint16BE(hScrollAddr + 2)).mask10, 0, 0);
     _setVScroll(ctxB, vsram[1]);
 
     final ctxWindow = s.window

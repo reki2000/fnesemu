@@ -1,10 +1,12 @@
 import 'dart:typed_data';
 
 import '../../../sram.dart';
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 import '../bus.dart';
 import 'memcard.dart';
 import 'pi.dart';
+import '../../../util/uint8list.dart';
 
 /// External Interface (EXI) at 0x0c006800.
 ///
@@ -64,13 +66,14 @@ class GcExi extends GcWordDevice {
 
   /// Computes the two 16-bit SRAM checksums over bytes 0x0c..0x13 per YAGCD
   /// chapter 10.5.3.
+  @pragma('vm:prefer-inline')
   static (int, int) computeSramChecksums(Uint8List data) {
     var c1 = 0;
     var c2 = 0;
     for (var i = 0; i < 4; i++) {
-      final hw = (data[0x0c + i * 2] << 8) | data[0x0c + i * 2 + 1];
-      c1 = (c1 + hw) & 0xffff;
-      c2 = (c2 + (hw ^ 0xffff)) & 0xffff;
+      final hw = data.getUint16BE(0x0c + i * 2);
+      c1 = (c1 + hw).mask16;
+      c2 = (c2 + (hw ^ 0xffff)).mask16;
     }
     return (c1, c2);
   }
@@ -80,10 +83,10 @@ class GcExi extends GcWordDevice {
     // Standard flags: stereo audio (bit 2), English language (byte 0x12 = 0).
     sram[0x13] = 0x04;
     final (c1, c2) = computeSramChecksums(sram);
-    sram[0] = (c1 >> 8) & 0xff;
-    sram[1] = c1 & 0xff;
-    sram[2] = (c2 >> 8) & 0xff;
-    sram[3] = c2 & 0xff;
+    sram[0] = (c1 >> 8).mask8;
+    sram[1] = c1.mask8;
+    sram[2] = (c2 >> 8).mask8;
+    sram[3] = c2.mask8;
   }
 
   /// Attaches [sram] as the Slot A memory card (ch0 dev0), or detaches it
@@ -159,7 +162,7 @@ class GcExi extends GcWordDevice {
 
   int _rtcSeconds() {
     final diff = _now().toUtc().difference(_rtcEpoch).inSeconds;
-    return diff & 0xffffffff;
+    return diff.mask32;
   }
 
   int _iplReadByte() {
@@ -170,13 +173,13 @@ class GcExi extends GcWordDevice {
     if (addr == 0x20000000) {
       // RTC: 4-byte big-endian seconds since 2000-01-01 00:00:00 UTC.
       if (dataPos < 4) {
-        return (_rtcSeconds() >> (24 - dataPos * 8)) & 0xff;
+        return (_rtcSeconds() >> (24 - dataPos * 8)).mask8;
       }
       return 0;
     }
     if (addr >= 0x20000100 && addr < 0x20001100) {
-      final base = ((addr - 0x20000100) >> 6) & 0x3f;
-      return sram[(base + dataPos) & 0x3f];
+      final base = ((addr - 0x20000100) >> 6).mask6;
+      return sram[(base + dataPos).mask6];
     }
     // IPL ROM (0x00000000) and unmapped regions return 0 for HLE boot.
     return 0;
@@ -186,21 +189,21 @@ class GcExi extends GcWordDevice {
     final pos = _iplBytePos++;
     if (pos < 4) {
       _iplCmd = (_iplCmd & ~(0xff << (24 - pos * 8))) |
-          ((byte & 0xff) << (24 - pos * 8));
+          ((byte.mask8) << (24 - pos * 8));
       return;
     }
-    if ((_iplCmd & 0x80000000) == 0) return; // read command ignores writes
+    if (!_iplCmd.bit31) return; // read command ignores writes
     final dataPos = pos - 4;
     final addr = _iplCmd & 0x7fffffff;
     if (addr >= 0x20000100 && addr < 0x20001100) {
-      final base = ((addr - 0x20000100) >> 6) & 0x3f;
-      sram[(base + dataPos) & 0x3f] = byte & 0xff;
+      final base = ((addr - 0x20000100) >> 6).mask6;
+      sram[(base + dataPos).mask6] = byte.mask8;
     }
   }
 
   void _runTransfer(int ch) {
     final cr = _cr[ch];
-    final rw = (cr >> 2) & 3;
+    final rw = (cr >> 2).mask2;
     final isDma = (cr & _dma) != 0;
     final cs = _csr[ch] & _csMask;
     final isIpl = ch == 0 && cs == 0x0100;
@@ -234,7 +237,7 @@ class GcExi extends GcWordDevice {
       _mar[ch] = (addr + len) & 0x03ffffe0;
       _length[ch] = 0;
     } else {
-      final len = ((cr >> 4) & 3) + 1;
+      final len = ((cr >> 4).mask2) + 1;
       if (rw == 0) {
         // Immediate read into MSB-aligned bytes of DATA.
         var word = 0;
@@ -242,14 +245,14 @@ class GcExi extends GcWordDevice {
           final v = isIpl
               ? _iplReadByte()
               : (isCardA ? _memCardA.readByte() : 0);
-          word |= (v & 0xff) << (24 - i * 8);
+          word |= (v.mask8) << (24 - i * 8);
         }
         _data[ch] = word;
       } else if (rw == 1) {
         // Immediate write from MSB-aligned bytes of DATA.
         final word = _data[ch];
         for (var i = 0; i < len; i++) {
-          final v = (word >> (24 - i * 8)) & 0xff;
+          final v = (word >> (24 - i * 8)).mask8;
           if (isIpl) {
             _iplWriteByte(v);
           } else if (isCardA) {
@@ -261,7 +264,7 @@ class GcExi extends GcWordDevice {
         final outWord = _data[ch];
         var inWord = 0;
         for (var i = 0; i < len; i++) {
-          final outByte = (outWord >> (24 - i * 8)) & 0xff;
+          final outByte = (outWord >> (24 - i * 8)).mask8;
           final inByte = isIpl
               ? _iplReadByte()
               : (isCardA ? _memCardA.readByte() : 0);
@@ -271,7 +274,7 @@ class GcExi extends GcWordDevice {
           } else if (isCardA) {
             _memCardA.writeByte(outByte);
           }
-          inWord |= (inByte & 0xff) << (24 - i * 8);
+          inWord |= (inByte.mask8) << (24 - i * 8);
         }
         _data[ch] = inWord;
       }
@@ -331,7 +334,7 @@ class GcExi extends GcWordDevice {
       case 0x08:
         _length[ch] = value & 0x03ffffe0;
       case 0x0c:
-        _cr[ch] = value & 0x3f;
+        _cr[ch] = value.mask6;
         if ((value & _tStart) != 0) {
           _runTransfer(ch);
         }

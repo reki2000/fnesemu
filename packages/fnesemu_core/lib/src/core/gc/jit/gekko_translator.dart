@@ -1,5 +1,6 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
+import '../../../util/int.dart';
 import '../cpu/gekko.dart';
 import 'gekko_idle.dart';
 
@@ -258,6 +259,7 @@ final class GekkoTranslator {
     return b.finish(IrJump(at, tag: tag), cost: _spent);
   }
 
+  @pragma('vm:prefer-inline')
   static bool _stores(int op) {
     final code = op >>> 26;
     if (code >= 36 && code <= 39 ||
@@ -286,10 +288,10 @@ final class GekkoTranslator {
           727,
           759,
           983
-        ].contains(op >> 1 & 0x3ff);
+        ].contains((op >> 1).mask10);
   }
 
-  static int _simm(int op) => (op & 0xffff ^ 0x8000) - 0x8000;
+  static int _simm(int op) => (op.mask16 ^ 0x8000) - 0x8000;
 
   /// The mask of rlwinm, rlwimi and rlwnm.
   static int _mask(int mb, int me) {
@@ -341,11 +343,11 @@ final class GekkoTranslator {
   /// Writes the sum [s] of [x] and [y] (and a carry in) to rD with the OE
   /// and Rc forms.
   void _sum(int op, IrValue x, IrValue y, IrValue s) {
-    if (op & 0x400 != 0) {
+    if (op.bit10) {
       _overflow(b.shrU(b.and(b.xor(x, s), b.xor(y, s)), _c(31)));
     }
-    _put(op >> 21 & 31, s);
-    if (op & 1 != 0) _cr0(s);
+    _put((op >> 21).mask5, s);
+    if (op.bit0) _cr0(s);
   }
 
   void _sumCarry(int op, IrValue x, IrValue y, IrValue? carryIn) {
@@ -356,14 +358,14 @@ final class GekkoTranslator {
 
   /// Writes a logical result to rA with the Rc form.
   void _logical(int op, IrValue v) {
-    _put(op >> 16 & 31, v);
-    if (op & 1 != 0) _cr0(v);
+    _put((op >> 16).mask5, v);
+    if (op.bit0) _cr0(v);
   }
 
   /// The product or quotient result [v] in rD with the Rc form.
   void _result(int op, IrValue v) {
-    _put(op >> 21 & 31, v);
-    if (op & 1 != 0) _cr0(v);
+    _put((op >> 21).mask5, v);
+    if (op.bit0) _cr0(v);
   }
 
   IrValue _rotate(IrValue v, int n) =>
@@ -372,7 +374,7 @@ final class GekkoTranslator {
   IrValue _crBit(int n) => b.and(b.shrU(_get(_cr), _c(31 - n)), _c(1));
 
   void _setCrBit(int op, IrValue bit) {
-    final shift = 31 - (op >> 21 & 31);
+    final shift = 31 - ((op >> 21).mask5);
     _put(
         _cr,
         b.or(b.and(_get(_cr), _c(~(1 << shift))),
@@ -467,14 +469,14 @@ final class GekkoTranslator {
       bool update = false,
       IrEndian endian = IrEndian.big}) {
     final v = _load(size, ea, signed: signed, endian: endian);
-    _put(op >> 21 & 31, v);
-    if (update) _put(op >> 16 & 31, ea);
+    _put((op >> 21).mask5, v);
+    if (update) _put((op >> 16).mask5, ea);
   }
 
   void _storeFrom(int op, IrValue ea, int size,
       {bool update = false, IrEndian endian = IrEndian.big}) {
-    _store(size, ea, _get(op >> 21 & 31), endian: endian);
-    if (update) _put(op >> 16 & 31, ea);
+    _store(size, ea, _get((op >> 21).mask5), endian: endian);
+    if (update) _put((op >> 16).mask5, ea);
   }
 
   // branches
@@ -482,23 +484,23 @@ final class GekkoTranslator {
   /// The condition of BO and BI, decrementing CTR when BO asks for it and
   /// [decrement] allows it, or null for an unconditional branch.
   IrValue? _condition(int op, {bool decrement = true}) {
-    final bo = op >> 21 & 31, bi = op >> 16 & 31;
+    final bo = (op >> 21).mask5, bi = (op >> 16).mask5;
     IrValue? cond;
-    if (decrement && bo & 4 == 0) {
+    if (decrement && !bo.bit2) {
       final ctr = b.sub(_get(_ctr), _c(1));
       _put(_ctr, ctr);
-      cond = bo & 2 != 0 ? b.eq(ctr, _c(0)) : b.ne(ctr, _c(0));
+      cond = bo.bit1 ? b.eq(ctr, _c(0)) : b.ne(ctr, _c(0));
     }
-    if (bo & 16 == 0) {
+    if (!bo.bit4) {
       final bit = b.and(_get(_cr), _c(1 << (31 - bi)));
-      final ok = bo & 8 != 0 ? b.ne(bit, _c(0)) : b.eq(bit, _c(0));
+      final ok = bo.bit3 ? b.ne(bit, _c(0)) : b.eq(bit, _c(0));
       cond = cond == null ? ok : b.and(cond, ok);
     }
     return cond;
   }
 
   void _link(int op) {
-    if (op & 1 != 0) _put(_lr, _c(_pc + 4));
+    if (op.bit0) _put(_lr, _c(_pc + 4));
   }
 
   void _branchTo(IrValue target, IrValue? cond) {
@@ -514,7 +516,7 @@ final class GekkoTranslator {
   /// words of its start, as [GekkoJit] looks for the blocks holding an
   /// address there.
   bool _follows(int op, int target) =>
-      op & 1 == 0 &&
+      !op.bit0 &&
       target > _pc &&
       target - _pc <= maxSkip * 4 &&
       target < _start + maxInstructions * 4;
@@ -526,7 +528,7 @@ final class GekkoTranslator {
   /// when [cond] holds, or always) with [reasonIdle], and returns whether
   /// it did.
   bool _closesIdleLoop(int op, int target, IrValue? cond) {
-    if (op & 1 != 0 || target > _pc) return false;
+    if (op.bit0 || target > _pc) return false;
     final length = (_pc - target >> 2) + 1;
     if (length > GekkoIdle.maxLength ||
         GekkoIdle.loopAt(target, fetch) != length) {
@@ -551,7 +553,7 @@ final class GekkoTranslator {
   /// Lowers [op], or returns false before emitting anything when the
   /// interpreter must execute it.
   bool _lower(int op) {
-    final rd = op >> 21 & 31, ra = op >> 16 & 31;
+    final rd = (op >> 21).mask5, ra = (op >> 16).mask5;
     switch (op >>> 26) {
       case 7: // mulli
         _put(rd, b.mul(_get(ra), _c(_simm(op))));
@@ -560,25 +562,25 @@ final class GekkoTranslator {
         _put(rd, s);
         _carry(ca);
       case 10: // cmpli
-        _compare(op >> 23 & 7, _get(ra), _c(op & 0xffff), signed: false);
+        _compare((op >> 23).mask3, _get(ra), _c(op.mask16), signed: false);
       case 11: // cmpi
-        _compare(op >> 23 & 7, _get(ra), _c(_simm(op)), signed: true);
+        _compare((op >> 23).mask3, _get(ra), _c(_simm(op)), signed: true);
       case 12: // addic
       case 13: // addic.
         final (s, ca) = _add(_get(ra), _c(_simm(op)), null);
         _put(rd, s);
         _carry(ca);
-        if (op & 0x4000000 != 0) _cr0(s);
+        if (op.bit26) _cr0(s);
       case 14: // addi
         _put(rd, ra == 0 ? _c(_simm(op)) : b.add(_get(ra), _c(_simm(op))));
       case 15: // addis
-        final v = (op & 0xffff) << 16;
+        final v = (op.mask16) << 16;
         _put(rd, ra == 0 ? _c(v) : b.add(_get(ra), _c(v)));
       case 16: // bc
         _link(op);
         final cond = _condition(op);
         final d = (op & 0xfffc ^ 0x8000) - 0x8000;
-        final target = (op & 2 != 0 ? d : _pc + d) & _m;
+        final target = (op.bit1 ? d : _pc + d) & _m;
         if (_closesIdleLoop(op, target, cond)) return true;
         if (_follows(op, target)) {
           // the other way leaves through a linked exit
@@ -603,7 +605,7 @@ final class GekkoTranslator {
       case 18: // b
         _link(op);
         final d = (op & 0x3fffffc ^ 0x2000000) - 0x2000000;
-        final target = (op & 2 != 0 ? d : _pc + d) & _m;
+        final target = (op.bit1 ? d : _pc + d) & _m;
         if (_closesIdleLoop(op, target, null)) return true;
         if (_follows(op, target)) {
           _next = target;
@@ -613,33 +615,33 @@ final class GekkoTranslator {
       case 19:
         return _lower19(op);
       case 20: // rlwimi
-        final m = _mask(op >> 6 & 31, op >> 1 & 31);
+        final m = _mask((op >> 6).mask5, (op >> 1).mask5);
         _logical(
             op,
-            b.or(b.and(_rotate(_get(rd), op >> 11 & 31), _c(m)),
+            b.or(b.and(_rotate(_get(rd), (op >> 11).mask5), _c(m)),
                 b.and(_get(ra), _c(~m))));
       case 21: // rlwinm
-        final m = _mask(op >> 6 & 31, op >> 1 & 31);
-        _logical(op, b.and(_rotate(_get(rd), op >> 11 & 31), _c(m)));
+        final m = _mask((op >> 6).mask5, (op >> 1).mask5);
+        _logical(op, b.and(_rotate(_get(rd), (op >> 11).mask5), _c(m)));
       case 23: // rlwnm
-        final m = _mask(op >> 6 & 31, op >> 1 & 31);
-        final n = b.and(_get(op >> 11 & 31), _c(31));
+        final m = _mask((op >> 6).mask5, (op >> 1).mask5);
+        final n = b.and(_get((op >> 11).mask5), _c(31));
         final v = _get(rd);
         // a count of zero shifts right by 32 & 31 = 0, which ORs v with v
         final rotated = b.or(b.shl(v, n), b.shrU(v, b.sub(_c(32), n)));
         _logical(op, b.and(rotated, _c(m)));
       case 24: // ori
-        _put(ra, b.or(_get(rd), _c(op & 0xffff)));
+        _put(ra, b.or(_get(rd), _c(op.mask16)));
       case 25: // oris
-        _put(ra, b.or(_get(rd), _c((op & 0xffff) << 16)));
+        _put(ra, b.or(_get(rd), _c((op.mask16) << 16)));
       case 26: // xori
-        _put(ra, b.xor(_get(rd), _c(op & 0xffff)));
+        _put(ra, b.xor(_get(rd), _c(op.mask16)));
       case 27: // xoris
-        _put(ra, b.xor(_get(rd), _c((op & 0xffff) << 16)));
+        _put(ra, b.xor(_get(rd), _c((op.mask16) << 16)));
       case 28: // andi.
-        _logical(op | 1, b.and(_get(rd), _c(op & 0xffff)));
+        _logical(op | 1, b.and(_get(rd), _c(op.mask16)));
       case 29: // andis.
-        _logical(op | 1, b.and(_get(rd), _c((op & 0xffff) << 16)));
+        _logical(op | 1, b.and(_get(rd), _c((op.mask16) << 16)));
       case 31:
         return _lower31(op);
       case 32: // lwz
@@ -713,7 +715,7 @@ final class GekkoTranslator {
   /// Primary opcode 19: the branches to LR and CTR, the CR logic and
   /// isync. rfi is left to the interpreter.
   bool _lower19(int op) {
-    switch (op >> 1 & 0x3ff) {
+    switch ((op >> 1).mask10) {
       case 0: // mcrf
         final d = 28 - (op >> 21 & 0x1c), s = 28 - (op >> 16 & 0x1c);
         final cr = _get(_cr);
@@ -731,25 +733,25 @@ final class GekkoTranslator {
             _condition(op, decrement: false));
       case 33: // crnor
         _setCrBit(
-            op, b.not(b.or(_crBit(op >> 16 & 31), _crBit(op >> 11 & 31))));
+            op, b.not(b.or(_crBit((op >> 16).mask5), _crBit((op >> 11).mask5))));
       case 129: // crandc
         _setCrBit(
-            op, b.and(_crBit(op >> 16 & 31), b.not(_crBit(op >> 11 & 31))));
+            op, b.and(_crBit((op >> 16).mask5), b.not(_crBit((op >> 11).mask5))));
       case 193: // crxor
-        _setCrBit(op, b.xor(_crBit(op >> 16 & 31), _crBit(op >> 11 & 31)));
+        _setCrBit(op, b.xor(_crBit((op >> 16).mask5), _crBit((op >> 11).mask5)));
       case 225: // crnand
         _setCrBit(
-            op, b.not(b.and(_crBit(op >> 16 & 31), _crBit(op >> 11 & 31))));
+            op, b.not(b.and(_crBit((op >> 16).mask5), _crBit((op >> 11).mask5))));
       case 257: // crand
-        _setCrBit(op, b.and(_crBit(op >> 16 & 31), _crBit(op >> 11 & 31)));
+        _setCrBit(op, b.and(_crBit((op >> 16).mask5), _crBit((op >> 11).mask5)));
       case 289: // creqv
         _setCrBit(
-            op, b.not(b.xor(_crBit(op >> 16 & 31), _crBit(op >> 11 & 31))));
+            op, b.not(b.xor(_crBit((op >> 16).mask5), _crBit((op >> 11).mask5))));
       case 417: // crorc
         _setCrBit(
-            op, b.or(_crBit(op >> 16 & 31), b.not(_crBit(op >> 11 & 31))));
+            op, b.or(_crBit((op >> 16).mask5), b.not(_crBit((op >> 11).mask5))));
       case 449: // cror
-        _setCrBit(op, b.or(_crBit(op >> 16 & 31), _crBit(op >> 11 & 31)));
+        _setCrBit(op, b.or(_crBit((op >> 16).mask5), _crBit((op >> 11).mask5)));
       case 50: // rfi
         // Compiled when only MSR[EE] and MSR[RI] change, as for mtmsr. When
         // EE turns on with an interrupt pending, the interpreter executes
@@ -779,14 +781,14 @@ final class GekkoTranslator {
   /// the indexed loads and stores, dcbz, the cache hints and the moves of
   /// CR, XER, LR and CTR.
   bool _lower31(int op) {
-    final rd = op >> 21 & 31, ra = op >> 16 & 31, rb = op >> 11 & 31;
+    final rd = (op >> 21).mask5, ra = (op >> 16).mask5, rb = (op >> 11).mask5;
     IrValue indexed() => b.add(_base(ra), _get(rb));
     IrValue updated() => b.add(_get(ra), _get(rb));
-    switch (op >> 1 & 0x3ff) {
+    switch ((op >> 1).mask10) {
       case 0: // cmp
-        _compare(op >> 23 & 7, _get(ra), _get(rb), signed: true);
+        _compare((op >> 23).mask3, _get(ra), _get(rb), signed: true);
       case 32: // cmpl
-        _compare(op >> 23 & 7, _get(ra), _get(rb), signed: false);
+        _compare((op >> 23).mask3, _get(ra), _get(rb), signed: false);
 
       // arithmetic; the OE forms are the codes plus 512
       case 266: // add
@@ -833,7 +835,7 @@ final class GekkoTranslator {
       case 747:
         final x = _get(ra), y = _get(rb);
         final low = b.mul(x, y);
-        if (op & 0x400 != 0) {
+        if (op.bit10) {
           _overflow(b.ne(b.mulHiS(x, y), b.shrS(low, _c(31))));
         }
         _result(op, low);
@@ -845,14 +847,14 @@ final class GekkoTranslator {
         final bad = b.or(
             b.eq(y, _c(0)), b.and(b.eq(x, _c(0x80000000)), b.eq(y, _c(_m))));
         final v = b.select(bad, b.shrS(x, _c(31)), b.divS(x, y));
-        if (op & 0x400 != 0) _overflow(bad);
+        if (op.bit10) _overflow(bad);
         _result(op, v);
       case 459: // divwu
       case 971:
         // the IR gives zero for a zero divisor, as the interpreter does
         final y = _get(rb);
         final v = b.divU(_get(ra), y);
-        if (op & 0x400 != 0) _overflow(b.eq(y, _c(0)));
+        if (op.bit10) _overflow(b.eq(y, _c(0)));
         _result(op, v);
 
       // logical, shifts and extensions: rS is in the rD field
@@ -876,7 +878,7 @@ final class GekkoTranslator {
       case 536: // srw
         final n = _get(rb);
         final s = _get(rd);
-        final shifted = (op >> 1 & 0x3ff) == 24 ? b.shl(s, n) : b.shrU(s, n);
+        final shifted = ((op >> 1).mask10) == 24 ? b.shl(s, n) : b.shrU(s, n);
         _logical(op, b.select(b.and(n, _c(32)), _c(0), shifted));
       case 792: // sraw
         final n = _get(rb), s = _get(rd);
@@ -902,9 +904,9 @@ final class GekkoTranslator {
         _put(rd, _get(_cr));
       case 144: // mtcrf
         var mask = 0;
-        final crm = op >> 12 & 0xff;
+        final crm = (op >> 12).mask8;
         for (var i = 0; i < 8; i++) {
-          if (crm >> (7 - i) & 1 != 0) mask |= 0xf << (28 - 4 * i);
+          if ((crm >> (7 - i)).bit0) mask |= 0xf << (28 - 4 * i);
         }
         _put(_cr, b.or(b.and(_get(_cr), _c(~mask)), b.and(_get(rd), _c(mask))));
       case 512: // mcrxr
@@ -980,12 +982,12 @@ final class GekkoTranslator {
       case 339: // mfspr
         final n = ra | rb << 5, index = _spr(n);
         if (index == null) return false;
-        if (n & 0x10 != 0) _supervisor();
+        if (n.bit4) _supervisor();
         _put(rd, _get(index));
       case 467: // mtspr
         final n = ra | rb << 5, index = _spr(n);
         if (index == null) return false;
-        if (n & 0x10 != 0) _supervisor();
+        if (n.bit4) _supervisor();
         final v = _get(rd);
         _put(index, index == _xer ? b.and(v, _c(0xe000007f)) : v);
 
@@ -1110,7 +1112,7 @@ final class GekkoTranslator {
       case 28 || 29 || 30 || 31: // msub, madd, nmsub, nmadd
         final p = _op(IrOp.floatMul, _finite(x()), _finite(z()));
         final r =
-            _op(xo & 1 != 0 ? IrOp.floatAdd : IrOp.floatSub, p, _finite(y()));
+            _op(xo.bit0 ? IrOp.floatAdd : IrOp.floatSub, p, _finite(y()));
         return xo >= 30 ? _negate(r) : r;
     }
     return null;
@@ -1141,7 +1143,7 @@ final class GekkoTranslator {
 
   /// CR1 from FPSCR for an Rc form.
   void _cr1(int op) {
-    if (op & 1 == 0) return;
+    if (!op.bit0) return;
     _put(
         _cr,
         b.or(b.and(_get(_cr), _c(0xf0ffffff)),
@@ -1177,9 +1179,9 @@ final class GekkoTranslator {
   /// Opcode 59: the single precision arithmetic, whose result goes to
   /// both halves.
   bool _single(int op) {
-    final d = op >> 21 & 31, a = op >> 16 & 31;
-    final fb = op >> 11 & 31, c = op >> 6 & 31;
-    final xo = op >> 1 & 31;
+    final d = (op >> 21).mask5, a = (op >> 16).mask5;
+    final fb = (op >> 11).mask5, c = (op >> 6).mask5;
+    final xo = (op >> 1).mask5;
     final IrValue r;
     if (xo == 24) {
       // fres
@@ -1200,12 +1202,12 @@ final class GekkoTranslator {
   /// Opcode 63: the double precision arithmetic, which writes ps0, fsel,
   /// the compares, frsp, the conversions to integer, mffs and the moves.
   bool _double(int op) {
-    final d = op >> 21 & 31, a = op >> 16 & 31;
-    final fb = op >> 11 & 31, c = op >> 6 & 31;
-    switch (op >> 1 & 31) {
+    final d = (op >> 21).mask5, a = (op >> 16).mask5;
+    final fb = (op >> 11).mask5, c = (op >> 6).mask5;
+    switch ((op >> 1).mask5) {
       case 18 || 20 || 21 || 25 || 28 || 29 || 30 || 31:
         final r = _arithmetic(
-            op >> 1 & 31, () => _fpr(a), () => _fpr(fb), () => _fpr(c))!;
+            (op >> 1).mask5, () => _fpr(a), () => _fpr(fb), () => _fpr(c))!;
         _fail(_nonfinite(r));
         _checkBad();
         _setFpr(d, r);
@@ -1224,7 +1226,7 @@ final class GekkoTranslator {
         _cr1(op);
         return true;
     }
-    switch (op >> 1 & 0x3ff) {
+    switch ((op >> 1).mask10) {
       case 0 || 32: // fcmpu, fcmpo
         _compareFloat(op, _fpr(a), _fpr(fb));
         return true;
@@ -1242,7 +1244,7 @@ final class GekkoTranslator {
         final v = _fpr(fb);
         final e = b.and(b.shrU(_high(v), _c(20)), _c(0x7ff));
         _fail(b.ltU(_c(1052), e));
-        final truncate = op & 2 != 0;
+        final truncate = op.bit1;
         if (!truncate) _fail(b.ne(b.and(_get(_fpscr), _c(3)), _c(0)));
         _checkBad();
         final i = b.floatToInt(v, truncate: truncate);
@@ -1259,9 +1261,9 @@ final class GekkoTranslator {
 
   /// Opcode 4: the paired-single instructions but dcbz_l.
   bool _paired(int op) {
-    final d = op >> 21 & 31, a = op >> 16 & 31;
-    final fb = op >> 11 & 31, c = op >> 6 & 31;
-    final xo = op >> 1 & 31;
+    final d = (op >> 21).mask5, a = (op >> 16).mask5;
+    final fb = (op >> 11).mask5, c = (op >> 6).mask5;
+    final xo = (op >> 1).mask5;
     IrValue fa(bool ps1) => _fpr(a, ps1: ps1);
     IrValue fB(bool ps1) => _fpr(fb, ps1: ps1);
     IrValue fc(bool ps1) => _fpr(c, ps1: ps1);
@@ -1283,7 +1285,7 @@ final class GekkoTranslator {
         _cr1(op);
         return true;
       case 12 || 13 || 14 || 15: // ps_muls0/1, ps_madds0/1
-        final z = fc(xo & 1 != 0);
+        final z = fc(xo.bit0);
         r0 = _round(lane(xo < 14 ? 25 : 29, false, z));
         r1 = _round(lane(xo < 14 ? 25 : 29, true, z));
       case 18 || 20 || 21 || 25 || 28 || 29 || 30 || 31:
@@ -1300,9 +1302,9 @@ final class GekkoTranslator {
         r0 = _round(_reciprocal(fB(false), root: xo == 26));
         r1 = _round(_reciprocal(fB(true), root: xo == 26));
       default:
-        switch (op >> 1 & 0x3ff) {
+        switch ((op >> 1).mask10) {
           case 0 || 32 || 64 || 96: // ps_cmpu0, ps_cmpo0, ps_cmpu1, ps_cmpo1
-            final ps1 = op & 0x80 != 0;
+            final ps1 = op.bit7;
             _compareFloat(op, fa(ps1), fB(ps1));
             return true;
         }
@@ -1319,10 +1321,10 @@ final class GekkoTranslator {
   /// lfs, lfsu, lfd, lfdu, stfs, stfsu, stfd and stfdu. The update forms
   /// add the displacement to rA, also to r0, as the interpreter does.
   bool _floatMemory(int op) {
-    final code = op >>> 26, ra = op >> 16 & 31;
-    final update = code & 1 != 0;
+    final code = op >>> 26, ra = (op >> 16).mask5;
+    final update = code.bit0;
     final ea = b.add(update ? _get(ra) : _base(ra), _c(_simm(op)));
-    _floatAccess(op, ea, double: code & 2 != 0, store: code >= 52);
+    _floatAccess(op, ea, double: code.bit1, store: code >= 52);
     if (update) _put(ra, ea);
     return true;
   }
@@ -1330,22 +1332,22 @@ final class GekkoTranslator {
   /// The indexed forms, whose effective address is rA|0 + rB also for the
   /// update forms, as in the interpreter, and stfiwx.
   bool _floatIndexed(int op) {
-    final ra = op >> 16 & 31;
-    final xo = op >> 1 & 0x3ff;
-    final ea = b.add(_base(ra), _get(op >> 11 & 31));
+    final ra = (op >> 16).mask5;
+    final xo = (op >> 1).mask10;
+    final ea = b.add(_base(ra), _get((op >> 11).mask5));
     if (xo == 983) {
       // stfiwx: the low word of the bits
-      _store(4, ea, b.trunc32(_fpr(op >> 21 & 31)));
+      _store(4, ea, b.trunc32(_fpr((op >> 21).mask5)));
       return true;
     }
-    _floatAccess(op, ea, double: xo & 64 != 0, store: xo >= 663);
-    if (xo & 32 != 0) _put(ra, ea);
+    _floatAccess(op, ea, double: xo.bit6, store: xo >= 663);
+    if (xo.bit5) _put(ra, ea);
     return true;
   }
 
   void _floatAccess(int op, IrValue ea,
       {required bool double, required bool store}) {
-    final f = op >> 21 & 31;
+    final f = (op >> 21).mask5;
     if (double) {
       if (store) {
         _store(8, ea, _fpr(f));
@@ -1373,22 +1375,22 @@ final class GekkoTranslator {
 
   /// psq_l, psq_lu, psq_st and psq_stu, whose displacement has 12 bits.
   bool _quantizedImmediate(int op) {
-    final code = op >>> 26, ra = op >> 16 & 31;
-    final update = code & 1 != 0;
+    final code = op >>> 26, ra = (op >> 16).mask5;
+    final update = code.bit0;
     final ea = b.add(
-        update ? _get(ra) : _base(ra), _c((op & 0xfff ^ 0x800) - 0x800));
-    return _quantized(op >> 21 & 31, ea, op >> 15 & 1, op >> 12 & 7,
+        update ? _get(ra) : _base(ra), _c((op.mask12 ^ 0x800) - 0x800));
+    return _quantized((op >> 21).mask5, ea, (op >> 15).mask1, (op >> 12).mask3,
         store: code >= 60, update: update ? ra : null);
   }
 
   /// psq_lx, psq_lux, psq_stx and psq_stux, at rA|0 + rB also for the
   /// update forms, as in the interpreter.
   bool _quantizedIndexed(int op) {
-    final ra = op >> 16 & 31;
-    final xo = op >> 1 & 63;
-    final ea = b.add(_base(ra), _get(op >> 11 & 31));
-    return _quantized(op >> 21 & 31, ea, op >> 10 & 1, op >> 7 & 7,
-        store: xo & 1 != 0, update: xo & 32 != 0 ? ra : null);
+    final ra = (op >> 16).mask5;
+    final xo = (op >> 1).mask6;
+    final ea = b.add(_base(ra), _get((op >> 11).mask5));
+    return _quantized((op >> 21).mask5, ea, (op >> 10).mask1, (op >> 7).mask3,
+        store: xo.bit0, update: xo.bit5 ? ra : null);
   }
 
   /// The quantized load or store of FPR [f] at [ea] with GQR [i], one
@@ -1404,7 +1406,7 @@ final class GekkoTranslator {
     // a GQR that the block wrote has no type known at translation
     if (_isDirty[word]) return false;
     final current = gqr(i);
-    final type = store ? current & 7 : current >> 16 & 7;
+    final type = store ? current.mask3 : (current >> 16).mask3;
     final size = switch (type) {
       0 => 4,
       4 || 6 => 1,
@@ -1487,8 +1489,8 @@ final class GekkoTranslator {
   /// of opcode 4 (ps_mr, ps_neg, ps_abs, ps_nabs and the merges), which
   /// copy the bits, with their Rc forms.
   bool _floatMove(int op, bool paired) {
-    final d = op >> 21 & 31, a = op >> 16 & 31, fb = op >> 11 & 31;
-    final xo = op >> 1 & 0x3ff;
+    final d = (op >> 21).mask5, a = (op >> 16).mask5, fb = (op >> 11).mask5;
+    final xo = (op >> 1).mask10;
     final sign = _c64(0x80000000);
     IrValue apply(IrValue v) => switch (xo) {
           40 => b.xor(v, sign), // neg
@@ -1507,8 +1509,8 @@ final class GekkoTranslator {
         }
       case 528 || 560 || 592 || 624 when paired:
         // ps_mergeXY: ps0 from half X of fA, ps1 from half Y of fB
-        final x = _fpr(a, ps1: xo & 64 != 0);
-        final y = _fpr(fb, ps1: xo & 32 != 0);
+        final x = _fpr(a, ps1: xo.bit6);
+        final y = _fpr(fb, ps1: xo.bit5);
         _setFpr(d, x);
         _setFpr(d, y, ps1: true);
       default:

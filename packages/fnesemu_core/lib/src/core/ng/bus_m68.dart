@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 
 import '../../components/m68k/bus.dart';
+import '../../util/int.dart';
 import '../../util/state.dart';
+import '../../util/uint8list.dart';
 import 'bus_z80.dart';
 import 'lspc.dart';
 import 'pad.dart';
@@ -79,7 +81,7 @@ class NgM68Bus implements M68Bus {
 
   @override
   int read8(int address) {
-    final addr = address & 0xffffff;
+    final addr = address.mask24;
     final region = addr >> 20;
 
     switch (region) {
@@ -89,7 +91,7 @@ class NgM68Bus implements M68Bus {
         }
         return _readRomByte(addr);
       case 0x1:
-        return workRam[addr & 0xffff];
+        return workRam[addr.mask16];
       case 0x2:
         return _readBankedPRomByte(addr);
       case 0x3:
@@ -99,19 +101,19 @@ class NgM68Bus implements M68Bus {
       case 0x6:
       case 0x7:
         final word = lspc.readPalette16(addr);
-        return (addr & 1) == 0 ? (word >> 8) : (word & 0xff);
+        return !addr.bit0 ? (word >> 8) : (word.mask8);
       case 0x8:
       case 0x9:
       case 0xa:
       case 0xb:
-        if ((addr & 1) == 1) {
-          return memCard[(addr >> 1) & 0x1fff];
+        if (addr.bit0) {
+          return memCard[(addr >> 1).mask13];
         }
         return 0xff;
       case 0xc:
         return _readBiosByte(addr & 0x1ffff);
       case 0xd:
-        return arcadeMode ? backupRam[addr & 0xffff] : 0xff;
+        return arcadeMode ? backupRam[addr.mask16] : 0xff;
       default:
         return 0xff;
     }
@@ -129,8 +131,7 @@ class NgM68Bus implements M68Bus {
         }
         return (_readRomByte(addr) << 8) | _readRomByte(addr + 1);
       case 0x1:
-        final off = addr & 0xffff;
-        return (workRam[off] << 8) | workRam[off + 1];
+        return workRam.getUint16BE(addr.mask16);
       case 0x2:
         return _readBankedPRom16(addr);
       case 0x3:
@@ -147,14 +148,13 @@ class NgM68Bus implements M68Bus {
       case 0x9:
       case 0xa:
       case 0xb:
-        return 0xff00 | memCard[(addr >> 1) & 0x1fff];
+        return 0xff00 | memCard[(addr >> 1).mask13];
       case 0xc:
         final off = addr & 0x1ffff;
         return (_readBiosByte(off) << 8) | _readBiosByte(off + 1);
       case 0xd:
         if (!arcadeMode) return 0xffff;
-        final off = addr & 0xffff;
-        return (backupRam[off] << 8) | backupRam[off + 1];
+        return backupRam.getUint16BE(addr.mask16);
       default:
         return 0xffff;
     }
@@ -162,13 +162,13 @@ class NgM68Bus implements M68Bus {
 
   @override
   void write8(int address, int value) {
-    final addr = address & 0xffffff;
-    final v = value & 0xff;
+    final addr = address.mask24;
+    final v = value.mask8;
     final region = addr >> 20;
 
     switch (region) {
       case 0x1:
-        workRam[addr & 0xffff] = v;
+        workRam[addr.mask16] = v;
       case 0x2:
         if (addr >= 0x2ffff0) {
           _setBank(v);
@@ -180,18 +180,18 @@ class NgM68Bus implements M68Bus {
       case 0x6:
       case 0x7:
         final prev = lspc.readPalette16(addr);
-        final next = (addr & 1) == 0 ? ((v << 8) | (prev & 0xff)) : ((prev & 0xff00) | v);
+        final next = !addr.bit0 ? ((v << 8) | (prev.mask8)) : ((prev & 0xff00) | v);
         lspc.writePalette16(addr, next);
       case 0x8:
       case 0x9:
       case 0xa:
       case 0xb:
-        if ((addr & 1) == 1) {
-          memCard[(addr >> 1) & 0x1fff] = v;
+        if (addr.bit0) {
+          memCard[(addr >> 1).mask13] = v;
         }
       case 0xd:
         if (arcadeMode && !sramLocked) {
-          backupRam[addr & 0xffff] = v;
+          backupRam[addr.mask16] = v;
         }
     }
   }
@@ -199,24 +199,22 @@ class NgM68Bus implements M68Bus {
   @override
   void write16(int address, int value) {
     final addr = address & 0xfffffe;
-    final v = value & 0xffff;
+    final v = value.mask16;
     final region = addr >> 20;
 
     switch (region) {
       case 0x1:
-        final off = addr & 0xffff;
-        workRam[off] = v >> 8;
-        workRam[off + 1] = v & 0xff;
+        workRam.setUint16BE(addr.mask16, v);
       case 0x2:
         if (addr >= 0x2ffff0) {
-          _setBank(v & 0xff);
+          _setBank(v.mask8);
         }
       case 0x3:
         if (addr >= 0x3c0000 && addr < 0x3e0000) {
           lspc.writeReg16(addr, v);
         } else {
           _writeIo8(addr, v >> 8);
-          _writeIo8(addr + 1, v & 0xff);
+          _writeIo8(addr + 1, v.mask8);
         }
       case 0x4:
       case 0x5:
@@ -227,12 +225,10 @@ class NgM68Bus implements M68Bus {
       case 0x9:
       case 0xa:
       case 0xb:
-        memCard[(addr >> 1) & 0x1fff] = v & 0xff;
+        memCard[(addr >> 1).mask13] = v.mask8;
       case 0xd:
         if (arcadeMode && !sramLocked) {
-          final off = addr & 0xffff;
-          backupRam[off] = v >> 8;
-          backupRam[off + 1] = v & 0xff;
+          backupRam.setUint16BE(addr.mask16, v);
         }
     }
   }
@@ -257,13 +253,13 @@ class NgM68Bus implements M68Bus {
           // REG_SYSTYPE: bit 7 = Test (active low), bit 6 = 0 (2-slot)
           return 0x80;
         }
-        if ((addr & 1) == 0) {
+        if (!addr.bit0) {
           return pad.readP1();
         }
         // REG_DIPSW (active low, all off = 0xFF)
         return 0xff;
       case 0x320000:
-        if ((addr & 1) == 0) {
+        if (!addr.bit0) {
           return z80Bus.soundReply;
         }
         // REG_STATUS_A: bit 7 = RTC data, bit 6 = RTC pulse, bits 4..0 = coins/service
@@ -272,16 +268,16 @@ class NgM68Bus implements M68Bus {
             0x20 |
             pad.readStatusACoins();
       case 0x340000:
-        return (addr & 1) == 0 ? pad.readP2() : 0xff;
+        return !addr.bit0 ? pad.readP2() : 0xff;
       case 0x380000:
-        if ((addr & 1) == 0) {
+        if (!addr.bit0) {
           // REG_STATUS_B: bit 7 = arcade (1) or console (0), bits 6..4 = memcard status (not inserted = 111)
           return (arcadeMode ? 0x80 : 0x00) | 0x70 | pad.readStatusBButtons();
         }
         return 0xff;
       case 0x3c0000:
         final word = lspc.readReg16(addr);
-        return (addr & 1) == 0 ? (word >> 8) : (word & 0xff);
+        return !addr.bit0 ? (word >> 8) : (word.mask8);
       default:
         return 0xff;
     }
@@ -291,23 +287,23 @@ class NgM68Bus implements M68Bus {
     switch (addr & 0x3e0000) {
       case 0x300000:
         // REG_WATCHDOG ($300001)
-        if ((addr & 1) == 1) watchdog = 0;
+        if (addr.bit0) watchdog = 0;
       case 0x320000:
         // REG_SOUND ($320000)
-        if ((addr & 1) == 0) {
+        if (!addr.bit0) {
           z80Bus.writeCommandFromM68(value);
         }
       case 0x380000:
         // REG_RTCCTRL ($380051)
-        if ((addr & 0x00007f) == 0x000051) {
+        if ((addr.mask7) == 0x000051) {
           rtc.writeControl(value);
         }
       case 0x3a0000:
-        _writeSystemLatch(addr & 0x1f);
+        _writeSystemLatch(addr.mask5);
       case 0x3c0000:
         final prev = lspc.readReg16(addr);
-        final next = (addr & 1) == 0
-            ? ((value << 8) | (prev & 0xff))
+        final next = !addr.bit0
+            ? ((value << 8) | (prev.mask8))
             : ((prev & 0xff00) | value);
         lspc.writeReg16(addr, next);
     }

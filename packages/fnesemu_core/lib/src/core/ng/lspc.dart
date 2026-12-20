@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../types.dart';
+import '../../util/int.dart';
 import '../../util/state.dart';
 
 /// LSPC2-A2 video controller and line renderer for the NG system.
@@ -161,38 +162,38 @@ class Lspc {
     if (vramAddr < 0x8000) {
       return vramLow[vramAddr];
     }
-    return vramHigh[vramAddr & 0x7ff];
+    return vramHigh[vramAddr.mask11];
   }
 
   void writeVram(int value) {
-    final v = value & 0xffff;
+    final v = value.mask16;
     if (vramAddr < 0x8000) {
       vramLow[vramAddr] = v;
-      vramAddr = (vramAddr + vramMod) & 0x7fff;
+      vramAddr = (vramAddr + vramMod).mask15;
     } else {
-      vramHigh[vramAddr & 0x7ff] = v;
-      vramAddr = 0x8000 | ((vramAddr + vramMod) & 0x7ff);
+      vramHigh[vramAddr.mask11] = v;
+      vramAddr = 0x8000 | ((vramAddr + vramMod).mask11);
     }
   }
 
   void writeVramAddr(int value) {
-    vramAddr = value & 0xffff;
+    vramAddr = value.mask16;
   }
 
   void writeVramMod(int value) {
-    vramMod = value.toSigned(16);
+    vramMod = value.rel16;
   }
 
   // ---- Palette RAM ----
 
   int readPalette16(int byteOffset) {
-    final index = (paletteBank << 12) | ((byteOffset >> 1) & 0xfff);
+    final index = (paletteBank << 12) | ((byteOffset >> 1).mask12);
     return paletteRam[index];
   }
 
   void writePalette16(int byteOffset, int value) {
-    final index = (paletteBank << 12) | ((byteOffset >> 1) & 0xfff);
-    final v = value & 0xffff;
+    final index = (paletteBank << 12) | ((byteOffset >> 1).mask12);
+    final v = value.mask16;
     paletteRam[index] = v;
     final rgba = _decodeColor(v, shadow: false);
     _paletteRgba[index] = rgba;
@@ -208,12 +209,13 @@ class Lspc {
   }
 
   /// Converts 16-bit color (`D R0 G0 B0 R4..R1 G4..G1 B4..B1`) to ABGR.
+  @pragma('vm:prefer-inline')
   static int _decodeColor(int color, {required bool shadow}) {
-    final dark = (color >> 15) & 1;
+    final dark = (color >> 15).mask1;
     // 5-bit component from upper 4 bits plus per-channel LSB.
-    var r5 = (((color >> 8) & 0x0f) << 1) | ((color >> 14) & 1);
-    var g5 = (((color >> 4) & 0x0f) << 1) | ((color >> 13) & 1);
-    var b5 = ((color & 0x0f) << 1) | ((color >> 12) & 1);
+    var r5 = (((color >> 8).mask4) << 1) | ((color >> 14).mask1);
+    var g5 = (((color >> 4).mask4) << 1) | ((color >> 13).mask1);
+    var b5 = ((color.mask4) << 1) | ((color >> 12).mask1);
     // Dark bit extends resolution to 6 bits by shifting down when clear?
     // On hardware, dark bit clear makes color slightly dimmer;
     // scale 6-bit value (c5 << 1 | dark) into 8-bit 0..255.
@@ -236,7 +238,7 @@ class Lspc {
       case 0x02:
         return readVram();
       case 0x04:
-        return vramMod & 0xffff;
+        return vramMod.mask16;
       case 0x06:
         return readLspcMode();
       default:
@@ -253,21 +255,21 @@ class Lspc {
       case 0x04:
         writeVramMod(value);
       case 0x06:
-        lspcMode = value & 0xffff;
+        lspcMode = value.mask16;
       case 0x08:
-        timerReload = (timerReload & 0x0000ffff) | ((value & 0xffff) << 16);
+        timerReload = (timerReload.mask16) | ((value.mask16) << 16);
       case 0x0a:
-        timerReload = (timerReload & 0xffff0000) | (value & 0xffff);
-        if ((lspcMode & 0x0020) != 0) {
+        timerReload = (timerReload & 0xffff0000) | (value.mask16);
+        if (lspcMode.bit5) {
           timerCounter = timerReload;
         }
       case 0x0c:
         // Bit 2: VBlank ack (IRQ1), Bit 1: Timer ack (IRQ2), Bit 0: Reset ack (IRQ3)
-        if ((value & 0x04) != 0) onClearIrq?.call(1);
-        if ((value & 0x02) != 0) onClearIrq?.call(2);
-        if ((value & 0x01) != 0) onClearIrq?.call(3);
+        if (value.bit2) onClearIrq?.call(1);
+        if (value.bit1) onClearIrq?.call(2);
+        if (value.bit0) onClearIrq?.call(3);
       case 0x0e:
-        timerStop = (value & 0x01) != 0;
+        timerStop = value.bit0;
     }
   }
 
@@ -276,19 +278,19 @@ class Lspc {
     final vCounter =
         scanline < 8 ? (0x0f8 + scanline) : (0x100 + (scanline - 8));
     // Bits 2..0: auto-animation counter
-    return ((vCounter & 0x1ff) << 7) | (autoAnimCounter & 0x07);
+    return ((vCounter.mask9) << 7) | (autoAnimCounter.mask3);
   }
 
   // ---- Timer and scanline progression ----
 
   /// Advances the 6 MHz pixel-clock raster timer by [m68Clocks] (12 MHz cycles).
   void advanceTimer(int m68Clocks) {
-    if (timerStop || (lspcMode & 0x0010) == 0) return;
+    if (timerStop || !lspcMode.bit4) return;
 
     // 1 pixel clock (6 MHz) = 2 M68K clocks (12 MHz).
     final total = _timerPixelRemainder + m68Clocks;
     final pixels = total >> 1;
-    _timerPixelRemainder = total & 1;
+    _timerPixelRemainder = total.mask1;
     if (pixels <= 0) return;
 
     var rem = pixels;
@@ -299,7 +301,7 @@ class Lspc {
       }
       rem -= timerCounter + 1;
       onIrq?.call(2); // Timer interrupt = autovector 2 ($68)
-      if ((lspcMode & 0x0080) != 0) {
+      if (lspcMode.bit7) {
         timerCounter = timerReload;
         // Avoid spinning forever on a zero reload value.
         if (timerReload == 0) return;
@@ -316,7 +318,7 @@ class Lspc {
     final line = scanline;
 
     // Timer auto-reload at the start of VBlank (mode bit 6).
-    if (line == vBlankLine && (lspcMode & 0x0040) != 0 && !timerStop) {
+    if (line == vBlankLine && lspcMode.bit6 && !timerStop) {
       timerCounter = timerReload;
     }
 
@@ -338,12 +340,12 @@ class Lspc {
   }
 
   void _tickAutoAnimation() {
-    if ((lspcMode & 0x0008) != 0) return; // AA disabled
-    final speed = (lspcMode >> 8) & 0xff;
+    if (lspcMode.bit3) return; // AA disabled
+    final speed = (lspcMode >> 8).mask8;
     autoAnimTimer++;
     if (autoAnimTimer > speed) {
       autoAnimTimer = 0;
-      autoAnimCounter = (autoAnimCounter + 1) & 0x07;
+      autoAnimCounter = (autoAnimCounter + 1).mask3;
     }
   }
 
@@ -383,24 +385,24 @@ class Lspc {
       final scb3 = vramHigh[0x200 + s]; // $8200..$83FF
       final scb4 = vramHigh[0x400 + s]; // $8400..$85FF
 
-      final sticky = (scb3 & 0x0040) != 0;
-      final hShrink = (scb2 >> 8) & 0x0f;
+      final sticky = scb3.bit6;
+      final hShrink = (scb2 >> 8).mask4;
       int spriteX;
       int spriteY;
       int tileCount;
       int vZoom;
 
       if (sticky) {
-        spriteX = (lastX + lastHShrink + 1) & 0x1ff;
+        spriteX = (lastX + lastHShrink + 1).mask9;
         spriteY = lastY;
         tileCount = lastHeight;
         vZoom = lastVZoom;
       } else {
-        final rawY = (scb3 >> 7) & 0x1ff;
-        spriteY = (496 - rawY) & 0x1ff;
-        spriteX = (scb4 >> 7) & 0x1ff;
-        tileCount = scb3 & 0x3f;
-        vZoom = scb2 & 0xff;
+        final rawY = (scb3 >> 7).mask9;
+        spriteY = (496 - rawY).mask9;
+        spriteX = (scb4 >> 7).mask9;
+        tileCount = scb3.mask6;
+        vZoom = scb2.mask8;
       }
 
       lastX = spriteX;
@@ -414,11 +416,11 @@ class Lspc {
       // SCB3 sets the display window independently of vertical shrinking.
       final windowHeight = tileCount > 32 ? (vZoom + 1) << 1 : tileCount << 4;
 
-      final dy = (screenY - spriteY) & 0x1ff;
+      final dy = (screenY - spriteY).mask9;
       if (dy >= windowHeight) continue;
 
       _lineSprites[count] = s;
-      _lineSpriteLine[count] = (spriteX << 16) | (dy & 0xfff);
+      _lineSpriteLine[count] = (spriteX << 16) | (dy.mask12);
       _lineSpriteYZoom[count] = (vZoom << 8) | hShrink;
       count++;
       if (count >= maxSpritesPerLine) break;
@@ -428,45 +430,45 @@ class Lspc {
     for (var i = 0; i < count; i++) {
       final s = _lineSprites[i];
       final packedPos = _lineSpriteLine[i];
-      var sx = (packedPos >> 16) & 0x1ff;
+      var sx = (packedPos >> 16).mask9;
       if (sx >= 512 - 16) sx -= 512;
       if (sx >= width) continue;
-      final dy = packedPos & 0xfff;
+      final dy = packedPos.mask12;
 
       final packedAttr = _lineSpriteYZoom[i];
       final vZoom = packedAttr >> 8;
-      final hShrink = packedAttr & 0x0f;
+      final hShrink = packedAttr.mask4;
 
       // Map destination line dy through the L0 vertical shrink table.
       int tileSlot;
       int tileRow;
       if (dy < 256) {
         final entry = _loRom[(vZoom << 8) | dy];
-        tileSlot = (entry >> 4) & 0x0f;
-        tileRow = entry & 0x0f;
+        tileSlot = (entry >> 4).mask4;
+        tileRow = entry.mask4;
       } else {
-        final idx = (511 - dy) & 0xff;
+        final idx = (511 - dy).mask8;
         final entry = _loRom[(vZoom << 8) | idx];
-        tileSlot = ((entry >> 4) & 0x0f) ^ 0x1f;
-        tileRow = (entry & 0x0f) ^ 0x0f;
+        tileSlot = ((entry >> 4).mask4) ^ 0x1f;
+        tileRow = (entry.mask4) ^ 0x0f;
       }
 
       final scb1Addr = (s << 6) | (tileSlot << 1);
       var tileIndex = vramLow[scb1Addr];
       final attr = vramLow[scb1Addr + 1];
-      final palIndex = (attr >> 8) & 0xff;
+      final palIndex = (attr >> 8).mask8;
       tileIndex |= (attr & 0x00f0) << 12;
 
-      if ((attr & 0x0008) != 0) {
+      if (attr.bit3) {
         tileIndex = (tileIndex & ~0x07) | aa;
-      } else if ((attr & 0x0004) != 0) {
-        tileIndex = (tileIndex & ~0x03) | (aa & 0x03);
+      } else if (attr.bit2) {
+        tileIndex = (tileIndex & ~0x03) | (aa.mask2);
       }
 
       if (tileIndex > maxTileIndex) tileIndex %= (maxTileIndex + 1);
 
-      final vFlip = (attr & 0x0002) != 0;
-      final hFlip = (attr & 0x0001) != 0;
+      final vFlip = attr.bit1;
+      final hFlip = attr.bit0;
       final srcRow = vFlip ? (15 - tileRow) : tileRow;
 
       _drawSpriteRow(
@@ -482,6 +484,7 @@ class Lspc {
     }
   }
 
+  @pragma('vm:prefer-inline')
   void _drawSpriteRow({
     required int rowOffset,
     required int x,
@@ -495,7 +498,7 @@ class Lspc {
     final tileBase = tileIndex * 128;
     // Block order inside a 128-byte tile: TR(0), BR(32), TL(64), BL(96).
     final bottom = srcRow >= 8;
-    final subRow = srcRow & 7;
+    final subRow = srcRow.mask3;
     final leftOff = tileBase + (bottom ? 96 : 64) + (subRow << 2);
     final rightOff = tileBase + (bottom ? 32 : 0) + (subRow << 2);
 
@@ -513,7 +516,7 @@ class Lspc {
     var dstX = x;
 
     for (var px = 0; px < 16; px++) {
-      if ((mask & (1 << px)) == 0) continue;
+      if (!mask.bit(px)) continue;
       final screenX = dstX++;
       if (screenX < 0 || screenX >= width) continue;
 
@@ -521,16 +524,16 @@ class Lspc {
       final int color;
       if (srcPx < 8) {
         final bit = srcPx;
-        color = ((l0 >> bit) & 1) |
-            (((l1 >> bit) & 1) << 1) |
-            (((l2 >> bit) & 1) << 2) |
-            (((l3 >> bit) & 1) << 3);
+        color = ((l0 >> bit).mask1) |
+            (((l1 >> bit).mask1) << 1) |
+            (((l2 >> bit).mask1) << 2) |
+            (((l3 >> bit).mask1) << 3);
       } else {
         final bit = srcPx - 8;
-        color = ((r0 >> bit) & 1) |
-            (((r1 >> bit) & 1) << 1) |
-            (((r2 >> bit) & 1) << 2) |
-            (((r3 >> bit) & 1) << 3);
+        color = ((r0 >> bit).mask1) |
+            (((r1 >> bit).mask1) << 1) |
+            (((r2 >> bit).mask1) << 2) |
+            (((r3 >> bit).mask1) << 3);
       }
       if (color != 0) {
         framebuffer[rowOffset + screenX] = palTable[palBase | color];
@@ -549,12 +552,12 @@ class Lspc {
     // Fix layer skips the top 2 rows (16 pixels) in 224-line NTSC mode.
     final fixY = y + 16;
     final tileRow = fixY >> 3;
-    final fineY = fixY & 7;
+    final fineY = fixY.mask3;
 
     for (var col = 0; col < 40; col++) {
       final entry = vramLow[0x7000 + (col << 5) + tileRow];
-      final palIndex = (entry >> 12) & 0x0f;
-      var tileIndex = entry & 0x0fff;
+      final palIndex = (entry >> 12).mask4;
+      var tileIndex = entry.mask12;
       if (tileIndex >= maxTile) tileIndex %= maxTile;
 
       final base = (tileIndex << 5) + fineY;
@@ -568,13 +571,13 @@ class Lspc {
       final dst = rowOffset + (col << 3);
       final pBase = palBase | (palIndex << 4);
 
-      final c0 = p01 & 0x0f;
+      final c0 = p01.mask4;
       final c1 = p01 >> 4;
-      final c2 = p23 & 0x0f;
+      final c2 = p23.mask4;
       final c3 = p23 >> 4;
-      final c4 = p45 & 0x0f;
+      final c4 = p45.mask4;
       final c5 = p45 >> 4;
-      final c6 = p67 & 0x0f;
+      final c6 = p67.mask4;
       final c7 = p67 >> 4;
 
       if (c0 != 0) framebuffer[dst] = palTable[pBase | c0];

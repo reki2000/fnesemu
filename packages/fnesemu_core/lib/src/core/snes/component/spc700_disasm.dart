@@ -2,6 +2,8 @@
 /// documentation; never reads machine state.
 library;
 
+import '../../../util/int.dart';
+
 class Spc700Disasm {
   /// The instruction of each opcode. Operand tokens name a byte after the
   /// opcode by its index: {bN} a direct page address, {iN} an immediate,
@@ -269,12 +271,12 @@ class Spc700Disasm {
   static final _token = RegExp(r'\{([bwirmu])(\d)\}');
 
   static String _hex(int value, int digits) =>
-      '\$${value.toRadixString(16).padLeft(digits, '0')}';
+      '\$${value.hex.padLeft(digits, '0')}';
 
   /// The length of the instruction with [opcode].
   static int length(int opcode) {
     var length = 1;
-    for (final m in _token.allMatches(_ops[opcode & 0xff])) {
+    for (final m in _token.allMatches(_ops[opcode.mask8])) {
       final index = int.parse(m[2]!);
       final end = index + (m[1] == 'w' || m[1] == 'm' ? 2 : 1);
       if (end > length) length = end;
@@ -286,16 +288,16 @@ class Spc700Disasm {
   /// the text and the length.
   static (String, int) disasm(List<int> bytes, int pc) {
     final n = length(bytes[0]);
-    final text = _ops[bytes[0] & 0xff].replaceAllMapped(_token, (m) {
+    final text = _ops[bytes[0].mask8].replaceAllMapped(_token, (m) {
       final index = int.parse(m[2]!);
-      final b = bytes[index] & 0xff;
-      int w() => b | (bytes[index + 1] & 0xff) << 8;
+      final b = bytes[index].mask8;
+      int w() => b | (bytes[index + 1].mask8) << 8;
       return switch (m[1]) {
         'b' => _hex(b, 2),
         'i' => '#${_hex(b, 2)}',
         'w' => '!${_hex(w(), 4)}',
-        'm' => '${_hex(w() & 0x1fff, 4)}.${w() >> 13}',
-        'r' => _hex((pc + n + b.toSigned(8)) & 0xffff, 4),
+        'm' => '${_hex(w().mask13, 4)}.${w() >> 13}',
+        'r' => _hex((pc + n + b.toSigned(8)).mask16, 4),
         _ => _hex(0xff00 | b, 4),
       };
     });

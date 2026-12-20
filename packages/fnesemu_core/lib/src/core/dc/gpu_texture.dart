@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import 'fault.dart';
 import 'gpu_math.dart';
 import 'gpu_palette.dart';
@@ -10,23 +11,23 @@ import 'gpu_palette.dart';
 class DcGpuTexture {
   DcGpuTexture(this.memory,
       {required int tcw, required int tsp, int control = 0, this.palette}) {
-    width = 8 << ((tsp >> 3) & 7);
-    format = (tcw >> 27) & 7;
+    width = 8 << ((tsp >> 3).mask3);
+    format = (tcw >> 27).mask3;
     final indexed = format == 5 || format == 6;
-    twiddled = indexed || tcw & 0x04000000 == 0;
-    mipMapped = twiddled && tcw & 0x80000000 != 0;
-    height = mipMapped ? width : 8 << (tsp & 7);
+    twiddled = indexed || !tcw.bit26;
+    mipMapped = twiddled && tcw.bit31;
+    height = mipMapped ? width : 8 << (tsp.mask3);
     _maxLevel = width.bitLength - 1;
-    _adjust = ((tsp >> 8) & 15) / 4;
+    _adjust = ((tsp >> 8).mask4) / 4;
     if (mipMapped && _adjust == 0) {
       throw const DcUnsupported('CORE MIP D-adjust zero is prohibited');
     }
-    selector = format == 5 ? ((tcw >> 21) & 63) * 16 : ((tcw >> 25) & 3) * 256;
+    selector = format == 5 ? ((tcw >> 21).mask6) * 16 : ((tcw >> 25).mask2) * 256;
     if (indexed && palette == null) {
       throw const DcUnsupported('CORE palette RAM is not connected');
     }
     base = (tcw & 0x1fffff) * 8;
-    compressed = tcw & 0x40000000 != 0;
+    compressed = tcw.bit30;
     if (compressed &&
         (!twiddled || width != height || format == 3 || format == 4)) {
       throw const DcUnsupported(
@@ -48,17 +49,17 @@ class DcGpuTexture {
       throw const DcUnsupported(
           'CORE alternate texture bank position is pending');
     }
-    stride = !twiddled && tcw & 0x02000000 != 0 ? (control & 31) * 32 : width;
+    stride = !twiddled && tcw.bit25 ? (control.mask5) * 32 : width;
     if (stride == 0 || stride > width) {
       throw const DcUnsupported('CORE invalid texture stride');
     }
-    superSample = tsp & 0x1000 != 0;
-    clampU = tsp & 0x10000 != 0;
-    clampV = tsp & 0x8000 != 0;
-    flipU = tsp & 0x40000 != 0;
-    flipV = tsp & 0x20000 != 0;
+    superSample = tsp.bit12;
+    clampU = tsp.bit16;
+    clampV = tsp.bit15;
+    flipU = tsp.bit18;
+    flipV = tsp.bit17;
     // Trilinear passes without an effective MIP flag are documented point samples.
-    filterMode = (tsp >> 13) & 3;
+    filterMode = (tsp >> 13).mask2;
     bilinear = filterMode == 1 || trilinear;
   }
   final Uint8List memory;
@@ -174,9 +175,9 @@ class DcGpuTexture {
     if (weight == 1) return color;
     var output = 0;
     for (var shift = 0; shift < 32; shift += 8) {
-      output |= roundByte(((color >> shift) & 255) * weight) << shift;
+      output |= roundByte(((color >> shift).mask8) * weight) << shift;
     }
-    return output & 0xffffffff;
+    return output.mask32;
   }
 
   double footprint(double duDx, double dvDx, double duDy, double dvDy) {
@@ -189,7 +190,7 @@ class DcGpuTexture {
   /// Bit `i` of the index moves to bit `2i`.
   static final _spread = Uint32List.fromList([
     for (var i = 0; i < 1024; i++)
-      [for (var bit = 0; bit < 10; bit++) ((i >> bit) & 1) << (bit * 2)]
+      [for (var bit = 0; bit < 10; bit++) ((i >> bit).mask1) << (bit * 2)]
           .fold(0, (a, b) => a | b)
   ]);
 
@@ -243,7 +244,7 @@ class DcGpuTexture {
     v = (v | (v >> 1)) & 0x33333333;
     v = (v | (v >> 2)) & 0x0f0f0f0f;
     v = (v | (v >> 4)) & 0x00ff00ff;
-    return (v | (v >> 8)) & 0xffff;
+    return (v | (v >> 8)).mask16;
   }
 
   int _byte(int address) {
@@ -251,7 +252,7 @@ class DcGpuTexture {
       throw const DcUnsupported('CORE texture read outside retail VRAM');
     }
     final offset =
-        (address & 3) | ((address >> 1) & 0x3ffffc) | ((address & 4) << 20);
+        (address.mask2) | ((address >> 1) & 0x3ffffc) | ((address & 4) << 20);
     return memory[offset];
   }
 
@@ -311,13 +312,13 @@ class DcGpuTexture {
       final code = _byte(base + 0x800 + (index >> bits));
       final local = index & ((1 << bits) - 1);
       final value = _byte(base + code * 8 + (format == 5 ? local ~/ 2 : local));
-      final entry = format == 5 ? (value >> ((local & 1) * 4)) & 15 : value;
+      final entry = format == 5 ? (value >> ((local & 1) * 4)).mask4 : value;
       return palette!.color(selector + entry);
     }
     if (format == 5) {
       final nibble = index + paletteOffset;
       final packed = _byte(base + nibble ~/ 2);
-      return palette!.color(selector + ((packed >> ((nibble & 1) * 4)) & 15));
+      return palette!.color(selector + ((packed >> ((nibble & 1) * 4)).mask4));
     }
     if (format == 6) {
       return palette!.color(selector + _byte(base + paletteOffset + index));
@@ -344,7 +345,7 @@ class DcGpuTexture {
                     (mipMapped ? _vqOffsets[exponent] : 0) +
                     (index >> 2)) *
                 8 +
-            (mipMapped && w == 1 ? 3 : index & 3) * 2
+            (mipMapped && w == 1 ? 3 : index.mask2) * 2
         : base + (mipMapped ? _rgbOffsets[exponent] : 0) + index * 2;
     final value = _byte(address) | (_byte(address + 1) << 8);
     if (format == 4) return bumpColor(value, bumpParameters);
@@ -374,11 +375,11 @@ class DcGpuTexture {
     for (var shift = 0; shift < 32; shift += 8) {
       var sum = 0;
       for (final color in colors) {
-        sum += (color >> shift) & 255;
+        sum += (color >> shift).mask8;
       }
       result |= ((sum + 2) ~/ 4) << shift;
     }
-    return result & 0xffffffff;
+    return result.mask32;
   }
 
   int _sample(double u, double v,
@@ -587,7 +588,7 @@ class DcGpuTexture {
     final x0 = _wrap(left, w, flipU), x1 = _wrap(left + 1, w, flipU);
     final y0 = _wrap(top, h, flipV), y1 = _wrap(top + 1, h, flipV);
     final row0 = base + y0 * w, row1 = base + y1 * w;
-    final fx = ((su & 0xffff) + 128) >> 8, fy = ((sv & 0xffff) + 128) >> 8;
+    final fx = ((su.mask16) + 128) >> 8, fy = ((sv.mask16) + 128) >> 8;
     return _blend4Lanes(texels[row0 + x0], texels[row0 + x1],
         texels[row1 + x0], texels[row1 + x1], fx, fy);
   }
@@ -622,7 +623,7 @@ class DcGpuTexture {
     final w = width, cache = this.cache!;
     final row0 = cache.levelOffsets[0] + (sv >> 16) * w + (su >> 16);
     final row1 = row0 + w, texels = cache.texels;
-    final fx = ((su & 0xffff) + 128) >> 8, fy = ((sv & 0xffff) + 128) >> 8;
+    final fx = ((su.mask16) + 128) >> 8, fy = ((sv.mask16) + 128) >> 8;
     // A zero weight leaves an axis unblended, as in magnified textures
     // sampled on texel centers.
     if (fy == 0) {
@@ -732,16 +733,16 @@ class DcGpuTexture {
   /// System Architecture sections 3.4.7.3.1 and 3.6.1.3, with host-double trig/rounding.
   static int bumpColor(int sr, int parameters) {
     int endpoint(int value) => value == 255 ? 256 : value;
-    final s = endpoint((sr >> 8) & 255) * math.pi / 512;
-    final r = endpoint(sr & 255) * (2 * math.pi / 256);
-    final q = endpoint(parameters & 255) * (2 * math.pi / 256);
-    final k1 = (parameters >> 24) & 255;
-    final k2 = (parameters >> 16) & 255;
-    final k3 = (parameters >> 8) & 255;
+    final s = endpoint((sr >> 8).mask8) * math.pi / 512;
+    final r = endpoint(sr.mask8) * (2 * math.pi / 256);
+    final q = endpoint(parameters.mask8) * (2 * math.pi / 256);
+    final k1 = (parameters >> 24).mask8;
+    final k2 = (parameters >> 16).mask8;
+    final k3 = (parameters >> 8).mask8;
     final alpha = (k1 + k2 * math.sin(s) + k3 * math.cos(s) * math.cos(r - q))
         .round()
         .clamp(0, 255);
-    return ((alpha << 24) | 0x00ffffff) & 0xffffffff;
+    return ((alpha << 24) | 0x00ffffff).mask32;
   }
 
   /// The original CORE coefficients use full-range Y and unsigned chroma centered at 128.
@@ -750,7 +751,7 @@ class DcGpuTexture {
     final r = ((y * 8 + 11 * dv) ~/ 8).clamp(0, 255);
     final g = ((y * 32 - 11 * du - 22 * dv) ~/ 32).clamp(0, 255);
     final b = ((y * 32 + 55 * du) ~/ 32).clamp(0, 255);
-    return (0xff000000 | (r << 16) | (g << 8) | b) & 0xffffffff;
+    return (0xff000000 | (r << 16) | (g << 8) | b).mask32;
   }
 
   /// [shade] in mode 1, or mode 3 with an opaque color, where the color
@@ -758,7 +759,7 @@ class DcGpuTexture {
   /// the texel.
   @pragma('vm:prefer-inline')
   static int shadeGray(int texel, int gray, int offset, int alpha) =>
-      shadeGrayLanes(_lanes(texel), gray, _lanes(offset & 0xffffff), alpha);
+      shadeGrayLanes(_lanes(texel), gray, _lanes(offset.mask24), alpha);
 
   /// [shadeGray] of a texel and an RGB offset with their channels in
   /// [_lanes] order.
@@ -779,9 +780,9 @@ class DcGpuTexture {
 
   @pragma('vm:prefer-inline')
   static int shade(int color, int texel, int offset, int tsp) {
-    if (tsp & 0x80000 != 0) texel |= 0xff000000;
-    final alpha = (texel >> 24) & 255, mode = (tsp >> 6) & 3;
-    final tr = (texel >> 16) & 255, tg = (texel >> 8) & 255, tb = texel & 255;
+    if (tsp.bit19) texel |= 0xff000000;
+    final alpha = (texel >> 24).mask8, mode = (tsp >> 6).mask2;
+    final tr = (texel >> 16).mask8, tg = (texel >> 8).mask8, tb = texel.mask8;
     int r, g, b, a;
     if (mode == 0) {
       r = tr;
@@ -789,8 +790,8 @@ class DcGpuTexture {
       b = tb;
       a = alpha;
     } else {
-      final cr = (color >> 16) & 255, cg = (color >> 8) & 255;
-      final cb = color & 255, ca = (color >> 24) & 255;
+      final cr = (color >> 16).mask8, cg = (color >> 8).mask8;
+      final cb = color.mask8, ca = (color >> 24).mask8;
       if (mode == 2) {
         final inverse = 255 - alpha;
         r = div255(tr * alpha + cr * inverse + 127);
@@ -809,12 +810,12 @@ class DcGpuTexture {
     var lanes = ((r << 20) | (g << 10) | b) +
         (((offset & 0xff0000) << 4) |
             ((offset & 0xff00) << 2) |
-            (offset & 255));
+            (offset.mask8));
     lanes |= ((lanes >> 8) & 0x100401) * 255;
     return (a << 24) |
         ((lanes >> 4) & 0xff0000) |
         ((lanes >> 2) & 0xff00) |
-        (lanes & 0xff);
+        (lanes.mask8);
   }
 }
 

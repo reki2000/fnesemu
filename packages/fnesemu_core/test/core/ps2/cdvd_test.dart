@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/cdrom_drive.dart';
 import 'package:fnesemu_core/src/core/ps2/iop/cdvd.dart';
+import 'package:fnesemu_core/src/core/ps2/iso9660.dart';
 import 'package:fnesemu_core/src/core/ps2/ps2.dart';
 import 'package:test/test.dart';
 
@@ -161,11 +162,46 @@ void main() {
     _write(cdvd, 0x09, [0]);
     final toc = cdvd.takeData(4096);
     expect(toc.length, 2064);
-    expect(toc.sublist(4, 12), [0, 3, 0, 0, 0, 3, 0, 1]);
+    expect(toc.sublist(12, 15), [1, 2, 0x01]);
+    expect(toc.sublist(16, 24), [0, 3, 0, 0, 0, 3, 0, 1]);
     for (var i = 0; i < 1000 && cdvd.istat & 2 == 0; i++) {
       cdvd.advance(50000);
     }
     expect(cdvd.istat & 2, 2);
+  });
+
+  agg.add('a dual-layer DVD gives the end of its first layer', () {
+    final cdvd = Cdvd()
+      ..drive = FakeCdromDrive(List.generate(40, _sector))
+      ..dvd = true
+      ..layer0Sectors = 32;
+    _write(cdvd, 0x09, [0]);
+    final toc = cdvd.takeData(4096);
+    expect(toc[14], 0x21);
+    expect(toc.sublist(20, 28), [0, 3, 0, 31, 0, 3, 0, 31]);
+    for (var i = 0; i < 1000 && cdvd.istat & 2 == 0; i++) {
+      cdvd.advance(50000);
+    }
+    _write(cdvd, 0x08, [33, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+    final data = <int>[];
+    for (var i = 0; i < 1000 && data.length < 2064; i++) {
+      cdvd.advance(50000);
+      data.addAll(cdvd.takeData(4096));
+    }
+    expect(data.sublist(0, 4), [0x21, 0x03, 0x00, 0x01]);
+    expect(data[12], 33);
+  });
+
+  agg.add('the second layer of a DVD image is found by its volume', () async {
+    final sectors = List.generate(40, (_) => _sector(0));
+    final pvd = Uint8List(2048)
+      ..[0] = 1
+      ..setRange(1, 6, ascii.encode('CD001'));
+    ByteData.sublistView(pvd).setUint32(80, 32, Endian.little);
+    sectors[16].setAll(16, pvd);
+    expect(await dvdLayer0Sectors(FakeCdromDrive(sectors)), 0);
+    sectors[32].setAll(16, pvd);
+    expect(await dvdLayer0Sectors(FakeCdromDrive(sectors)), 32);
   });
 
   agg.add('ReadCdda delivers raw sectors', () {

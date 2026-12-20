@@ -1,4 +1,5 @@
 import '../../state.dart';
+import '../../util/int.dart';
 import 'fault.dart';
 
 /// Functional GPU sync generator on a fixed nominal 200 MHz timebase.
@@ -58,8 +59,8 @@ class DcSpg {
         v[6] & ~0xffffff7f != 0 ||
         v[7] & ~0x03ff03ff != 0 ||
         v[8] > 1023 ||
-        v[9] >= (v[4] & 1023) + 1 ||
-        v[10] >= ((v[4] >> 16) & 1023) + 1 ||
+        v[9] >= (v[4].mask10) + 1 ||
+        v[10] >= ((v[4] >> 16).mask10) + 1 ||
         v[11] >= 400) {
       throw const StateMismatch('SPG timing or register state');
     }
@@ -84,10 +85,10 @@ class DcSpg {
     fastClock = f[4];
   }
 
-  bool get running => control & 0x100 != 0;
-  bool get interlaced => control & 0x10 != 0;
-  int get pixelsPerLine => (load & 1023) + 1;
-  int get linesPerField => ((load >> 16) & 1023) + 1;
+  bool get running => control.bit8;
+  bool get interlaced => control.bit4;
+  int get pixelsPerLine => (load.mask10) + 1;
+  int get linesPerField => ((load >> 16).mask10) + 1;
   int get _denominator => fastClock || interlaced ? 200 : 400;
   int get nominalLineClocks => (pixelsPerLine * _denominator + 26) ~/ 27;
 
@@ -107,8 +108,8 @@ class DcSpg {
   }
 
   /// Physical blank edges are independent of the programmable IRQ comparisons.
-  int? get clocksToVerticalBlankOut => _clocksToLine((vblank >> 16) & 1023);
-  int? get clocksToVerticalBlankIn => _clocksToLine(vblank & 1023);
+  int? get clocksToVerticalBlankOut => _clocksToLine((vblank >> 16).mask10);
+  int? get clocksToVerticalBlankIn => _clocksToLine(vblank.mask10);
 
   /// Next programmable IRQ used by event-driven external DMA initiation.
   int? clocksToInterrupt(int mask) {
@@ -120,11 +121,11 @@ class DcSpg {
       }
     }
 
-    if (mask & 8 != 0) include(_clocksToLine(vblankInterrupt & 1023));
-    if (mask & 16 != 0) include(_clocksToLine((vblankInterrupt >> 16) & 1023));
-    final compare = (hblankInterrupt >> 16) & 1023;
-    if (mask & 32 != 0 && compare < pixelsPerLine) {
-      final mode = (hblankInterrupt >> 12) & 3, line = hblankInterrupt & 1023;
+    if (mask.bit3) include(_clocksToLine(vblankInterrupt.mask10));
+    if (mask.bit4) include(_clocksToLine((vblankInterrupt >> 16).mask10));
+    final compare = (hblankInterrupt >> 16).mask10;
+    if (mask.bit5 && compare < pixelsPerLine) {
+      final mode = (hblankInterrupt >> 12).mask2, line = hblankInterrupt.mask10;
       int? offset;
       if (mode == 2) {
         offset = compare > _h ? 0 : 1;
@@ -164,8 +165,8 @@ class DcSpg {
       : _v |
           (_field2 ? 0x400 : 0) |
           (_hBlank || _vBlank ? 0x800 : 0) |
-          (_h <= (width & 127) ? 0x1000 : 0) |
-          (_v < ((width >> 8) & 15) ? 0x2000 : 0);
+          (_h <= (width.mask7) ? 0x1000 : 0) |
+          (_v < ((width >> 8).mask4) ? 0x2000 : 0);
 
   void reset() {
     hblankInterrupt = 0x031d0000;
@@ -207,11 +208,11 @@ class DcSpg {
       case 0xcc:
         vblankInterrupt = value & 0x03ff03ff;
       case 0xd0:
-        if (value & 8 != 0) {
+        if (value.bit3) {
           throw DcUnsupported('SPG external sync lock is unimplemented');
         }
-        control = value & 0x3ff;
-        if (control & 0x20 != 0) {
+        control = value.mask10;
+        if (control.bit5) {
           _field2 = true;
         } else if (!interlaced) {
           _field2 = false;
@@ -256,14 +257,14 @@ class DcSpg {
     _phase = total % _denominator;
     _sampleLine();
     while (pixels > 0) {
-      final compare = (hblankInterrupt >> 16) & 1023;
+      final compare = (hblankInterrupt >> 16).mask10;
       var advance = pixelsPerLine - _h;
       if (compare > _h && compare < pixelsPerLine && compare - _h < advance) {
         advance = compare - _h;
       }
       // Blank transitions are observable even when no IRQ is scheduled there.
-      advance = _nearerEdge(hblank & 1023, advance);
-      advance = _nearerEdge((hblank >> 16) & 1023, advance);
+      advance = _nearerEdge(hblank.mask10, advance);
+      advance = _nearerEdge((hblank >> 16).mask10, advance);
       advance = _nearerEdge(displayX, advance);
       if (pixels < advance) {
         _h += pixels;
@@ -282,24 +283,24 @@ class DcSpg {
           onFieldEnd?.call(_field2);
           _v = 0;
           completedFields++;
-          _field2 = control & 0x20 != 0 || (interlaced && !_field2);
+          _field2 = control.bit5 || (interlaced && !_field2);
         }
-        if (_v == (vblank & 1023)) {
+        if (_v == (vblank.mask10)) {
           _vBlank = true;
           onVerticalBlankIn?.call();
         }
-        if (_v == ((vblank >> 16) & 1023)) {
+        if (_v == ((vblank >> 16).mask10)) {
           _vBlank = false;
           onVerticalBlankOut?.call();
         }
-        if (_v == (vblankInterrupt & 1023)) sources |= 8;
-        if (_v == ((vblankInterrupt >> 16) & 1023)) sources |= 16;
+        if (_v == (vblankInterrupt.mask10)) sources |= 8;
+        if (_v == ((vblankInterrupt >> 16).mask10)) sources |= 16;
       }
-      if (_h == (hblank & 1023)) _hBlank = true;
-      if (_h == ((hblank >> 16) & 1023)) _hBlank = false;
+      if (_h == (hblank.mask10)) _hBlank = true;
+      if (_h == ((hblank >> 16).mask10)) _hBlank = false;
       if (_h == compare) {
-        final mode = (hblankInterrupt >> 12) & 3;
-        final line = hblankInterrupt & 1023;
+        final mode = (hblankInterrupt >> 12).mask2;
+        final line = hblankInterrupt.mask10;
         if (mode == 2 ||
             (mode == 0 && _v == line) ||
             (mode == 1 && _v % line == 0)) {

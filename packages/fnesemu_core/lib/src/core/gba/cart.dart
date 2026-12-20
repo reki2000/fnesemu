@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../../sram.dart';
 import '../../util/int.dart';
 import 'backup.dart';
+import '../../util/bytedata.dart';
 
 /// Game Pak: ROM + backup memory (SRAM / Flash / EEPROM, auto-detected).
 class Cart {
@@ -39,7 +40,7 @@ class Cart {
   @pragma('vm:prefer-inline')
   int fetch16(int offset) {
     if (offset + 2 <= rom.length) {
-      return _romData.getUint16(offset, Endian.little);
+      return _romData.getUint16LE(offset);
     }
     return readRom8(offset) | readRom8(offset + 1).shl8;
   }
@@ -47,7 +48,7 @@ class Cart {
   @pragma('vm:prefer-inline')
   int fetch32(int offset) {
     if (offset + 4 <= rom.length) {
-      return _romData.getUint32(offset, Endian.little);
+      return _romData.getUint32LE(offset);
     }
     return readRom8(offset) |
         readRom8(offset + 1).shl8 |

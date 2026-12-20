@@ -109,7 +109,7 @@ class Sound {
         _counter[ch] += period;
         if (ch == 3 && ctrl.bit7) {
           final tap = _taps[io[0x8e].mask3];
-          final bit = (1 ^ (_lfsr >> 7) ^ (_lfsr >> tap)) & 1;
+          final bit = (1 ^ (_lfsr >> 7) ^ (_lfsr >> tap)).mask1;
           _lfsr = (_lfsr << 1 | bit).mask15;
           _noiseOut = _lfsr.bit0 ? 15 : 0;
         } else {

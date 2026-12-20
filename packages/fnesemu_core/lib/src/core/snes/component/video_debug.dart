@@ -4,8 +4,8 @@ extension PpuVideoDebug on Ppu {
   int _debugColor(int index) => _rgba(index);
   int _debugPixel(int base, int bpp, int number, int x, int y) =>
       debugPlanarPixel(
-          (a) => vram[a & 0xffff],
-          (base * 2 + number * bpp * 8) & 0xffff,
+          (a) => vram[a.mask16],
+          (base * 2 + number * bpp * 8).mask16,
           x,
           y,
           switch (bpp) {
@@ -126,7 +126,7 @@ extension PpuVideoDebug on Ppu {
           final entry = copy._tilemapEntryRaw(index, x, y);
           final u = entry.bit14 ? cell - 1 - x % cell : x % cell;
           final v = entry.bit15 ? cell - 1 - y % cell : y % cell;
-          final number = (entry & 1023) + u ~/ 8 + v ~/ 8 * 16;
+          final number = (entry.mask10) + u ~/ 8 + v ~/ 8 * 16;
           final palette = entry.shr10.mask3;
           canvas.tile(number, x, y, 8, 8, (px, py) {
             final color = _debugPixel(bg.charBase, bits, number, px, py);
@@ -163,7 +163,7 @@ extension PpuVideoDebug on Ppu {
         final entry = copy._tilemapEntryRaw(index, mx, my);
         final u = entry.bit14 ? cell - 1 - mx % cell : mx % cell;
         final v = entry.bit15 ? cell - 1 - my % cell : my % cell;
-        final number = (entry & 1023) + u ~/ 8 + v ~/ 8 * 16;
+        final number = (entry.mask10) + u ~/ 8 + v ~/ 8 * 16;
         regions.mark(x, y, ((mx % mw) ~/ 8, (my % mh) ~/ 8), number);
         final sample = copy._bgPixel(index, bits, sx, sy);
         if (sample != _BgSample.transparent)
@@ -180,10 +180,10 @@ extension PpuVideoDebug on Ppu {
   (double, double) _debugM7Position(double x, double y) {
     final a = m7a.rel16, b = m7b.rel16, c = m7c.rel16, d = m7d.rel16;
     final px = m7x.rel13, py = m7y.rel13;
-    int clip(int v) => v.bit13 ? v | ~0x3ff : v & 1023;
+    int clip(int v) => v.bit13 ? v | ~0x3ff : v.mask10;
     final h = clip(m7hofs.rel13 - px), v = clip(m7vofs.rel13 - py);
-    final sy = m7sel & 2 != 0 ? 254 - y : y + 1,
-        sx = m7sel & 1 != 0 ? 255 - x : x;
+    final sy = m7sel.bit1 ? 254 - y : y + 1,
+        sx = m7sel.bit0 ? 255 - x : x;
     return (
       (((a * h) & ~63) +
               ((b * v) & ~63) +
@@ -207,19 +207,19 @@ extension PpuVideoDebug on Ppu {
       for (var x = 0; x < canvas.width; x++) {
         var u = x, v = y;
         if (!map) {
-          if (forcedBlank || mainScreenEnable & 1 == 0) continue;
+          if (forcedBlank || !mainScreenEnable.bit0) continue;
           final position = _debugM7Position(x.toDouble(), y.toDouble());
           u = position.$1.floor();
           v = position.$2.floor();
         }
         final outside = u < 0 || u >= 1024 || v < 0 || v >= 1024,
-            over = m7sel >> 6 & 3;
+            over = (m7sel >> 6).mask2;
         if (!map && outside && over == 2) continue;
         final number = !map && outside && over == 3
             ? 0
-            : _m7TilemapByte((u >> 3) & 127, (v >> 3) & 127);
+            : _m7TilemapByte((u >> 3).mask7, (v >> 3).mask7);
         regions.mark(x, y, (u ~/ 8, v ~/ 8), number);
-        final color = _m7CharByte(number, u & 7, v & 7);
+        final color = _m7CharByte(number, u.mask3, v.mask3);
         if (color != 0)
           canvas.pixels[y * canvas.width + x] = _debugColor(color);
       }
@@ -240,7 +240,7 @@ extension PpuVideoDebug on Ppu {
         screenWidth = bgMode == 5 || bgMode == 6 ? 512 : 256;
     final canvas = DebugCanvas(map ? 512 : screenWidth, map ? 256 : Ppu.height);
     if (!map &&
-        (forcedBlank || (mainScreenEnable | subScreenEnable) & 16 == 0)) {
+        (forcedBlank || !(mainScreenEnable | subScreenEnable).bit4)) {
       return canvas.raster();
     }
     if (!map) {
@@ -258,38 +258,38 @@ extension PpuVideoDebug on Ppu {
         }
       }
     }
-    final sizes = PpuRenderer._objSizeTable[objSizeSel & 7];
+    final sizes = PpuRenderer._objSizeTable[objSizeSel.mask3];
     for (var n = 127; n >= 0; n--) {
-      final base = n * 4, high = (oam[512 + (n >> 2)] >> ((n & 3) * 2)) & 3;
-      final rawX = oam[base] | (high & 1) << 8,
+      final base = n * 4, high = (oam[512 + (n >> 2)] >> ((n & 3) * 2)).mask2;
+      final rawX = oam[base] | (high.mask1) << 8,
           x = map
               ? rawX
               : rawX >= 256
                   ? rawX - 512
                   : rawX;
       final y = oam[base + 1], attr = oam[base + 3];
-      final w = sizes[high & 2 != 0 ? 2 : 0], h = sizes[high & 2 != 0 ? 3 : 1];
-      final name = (objBase << 13) + (attr & 1 != 0 ? (objGap + 1) << 12 : 0);
+      final w = sizes[high.bit1 ? 2 : 0], h = sizes[high.bit1 ? 3 : 1];
+      final name = (objBase << 13) + (attr.bit0 ? (objGap + 1) << 12 : 0);
       for (var ty = 0; ty < h ~/ 8; ty++)
         for (var tx = 0; tx < w ~/ 8; tx++) {
           final number =
-              (oam[base + 2] + ty * 16) & 0xf0 | (oam[base + 2] + tx) & 15;
-          final dx = x + (attr & 64 != 0 ? w - 8 - tx * 8 : tx * 8);
-          final dy = (y + (attr & 128 != 0 ? h - 8 - ty * 8 : ty * 8)) & 255;
+              (oam[base + 2] + ty * 16) & 0xf0 | (oam[base + 2] + tx).mask4;
+          final dx = x + (attr.bit6 ? w - 8 - tx * 8 : tx * 8);
+          final dy = (y + (attr & 128 != 0 ? h - 8 - ty * 8 : ty * 8)).mask8;
           if (map) {
             canvas.tile(number, dx, dy, 8, 8, (px, py) {
               final color = _debugPixel(name, 4, number, px, py);
               return color == 0
                   ? 0
-                  : _debugColor(128 + ((attr >> 1) & 7) * 16 + color);
-            }, flipX: attr & 64 != 0, flipY: attr & 128 != 0, wrapY: true);
+                  : _debugColor(128 + ((attr >> 1).mask3) * 16 + color);
+            }, flipX: attr.bit6, flipY: attr.bit7, wrapY: true);
           } else {
             canvas.patterns.add(DebugOutline.rect(
                 dx * (screenWidth == 512 ? 2 : 1),
                 dy,
                 screenWidth == 512 ? 16 : 8,
                 8,
-                label: number.toRadixString(16).toUpperCase()));
+                label: number.hex.toUpperCase()));
           }
         }
     }

@@ -1,5 +1,6 @@
 import '../../pad_button.dart';
 import '../../pad_source.dart';
+import '../../util/int.dart';
 
 /// the two control pads of the sms core
 class Pad {
@@ -33,15 +34,15 @@ class Pad {
   bool get startPressed => source.isPressed(0, start);
 
   /// port 0xdc: the controller 1 and the up/down of the controller 2
-  int portA() => _state(0) | (_state(1) & 3) << 6;
+  int portA() => _state(0) | (_state(1).mask2) << 6;
 
   /// port 0xdd: the rest of the controller 2 and the TH lines, which return
   /// the level written to the port 0x3f when they are outputs. the domestic
   /// console returns the inverted level, which software uses as its region
   int portB(int ioControl, {bool domestic = false}) {
     final invert = domestic ? 1 : 0;
-    final thA = ioControl & 0x02 == 0 ? ioControl >> 5 & 1 ^ invert : 1;
-    final thB = ioControl & 0x08 == 0 ? ioControl >> 7 & 1 ^ invert : 1;
+    final thA = !ioControl.bit1 ? (ioControl >> 5).mask1 ^ invert : 1;
+    final thB = !ioControl.bit3 ? (ioControl >> 7).mask1 ^ invert : 1;
     return _state(1) >> 2 | 0x30 | thA << 6 | thB << 7;
   }
 }

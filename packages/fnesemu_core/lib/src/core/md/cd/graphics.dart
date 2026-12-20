@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import '../../../util/int.dart';
 import '../../../util/state.dart';
+import '../../../util/uint8list.dart';
 
 /// Stamp-map coordinate conversion into the VDP's column-major cell format.
 class CdGraphics {
@@ -9,7 +10,7 @@ class CdGraphics {
   CdGraphics(this.ram, this.registers, this.interrupt);
   int _remainingCycles = 0;
   bool get busy => _remainingCycles > 0;
-  int _reg(int offset) => registers[offset].shl8 | registers[offset + 1];
+  int _reg(int offset) => registers.getUint16BE(offset);
   int _word(int address) =>
       ram[address & 0x3ffff].shl8 | ram[(address + 1) & 0x3ffff];
   void reset() => _remainingCycles = 0;

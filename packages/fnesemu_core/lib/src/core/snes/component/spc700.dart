@@ -141,7 +141,7 @@ class Spc700 {
   void write(int addr, int val) {
     addr &= 0xffff;
     if (addr >= 0xf0 && addr <= 0xff) {
-      _writeIo(addr - 0xf0, val & 0xff);
+      _writeIo(addr - 0xf0, val.mask8);
       return; // I/O writes do not also fall through to backing RAM
     }
     ram[addr] = val;

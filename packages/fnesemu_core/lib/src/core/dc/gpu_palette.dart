@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 
 import '../../state.dart';
+import '../../util/int.dart';
 import 'fault.dart';
+import '../../util/uint32list.dart';
 
 /// On-chip 1024-entry palette, System Architecture §§3.6.1, 3.7.9.3 and 8.4.2.
 /// Raw words are decoded at fetch; format-change/cache synchronization is unverified.
@@ -10,7 +12,7 @@ class DcGpuPalette {
   int _control = 0;
   int get control => _control;
   set control(int value) {
-    _control = value & 3;
+    _control = value.mask2;
     _changeAll();
   }
 
@@ -28,7 +30,7 @@ class DcGpuPalette {
   int versionOf(int first, int count) {
     var result = _allVersion;
     for (var block = first >> 4; block < (first + count + 15) >> 4; block++) {
-      final changed = _blockVersions[block & 63];
+      final changed = _blockVersions[block.mask6];
       if (changed > result) result = changed;
     }
     return result;
@@ -68,7 +70,7 @@ class DcGpuPalette {
 
   int read(int offset, int size) {
     _validate(offset, size);
-    return words[offset ~/ 4];
+    return words.getUint32LE(offset);
   }
 
   void write(int offset, int size, int value) {
@@ -91,7 +93,7 @@ class DcGpuPalette {
 
   /// Decodes a 16-bit texel or palette entry through a per-format table.
   static int decode(int value, int format, {required bool repeat}) {
-    if (format == 3) return value & 0xffffffff;
+    if (format == 3) return value.mask32;
     if (value >> 16 == 0 && format < 3) {
       final slot = format * 2 + (repeat ? 1 : 0);
       final table = _decoded[slot] ??= Uint32List.fromList([
@@ -116,20 +118,17 @@ class DcGpuPalette {
       return (0xff000000 |
               (expand((value >> 11) & 31, 5) << 16) |
               (expand((value >> 5) & 63, 6) << 8) |
-              expand(value & 31, 5)) &
-          0xffffffff;
+              expand(value & 31, 5)).mask32;
     }
     if (format == 2) {
       return ((expand((value >> 12) & 15, 4) << 24) |
               (expand((value >> 8) & 15, 4) << 16) |
               (expand((value >> 4) & 15, 4) << 8) |
-              expand(value & 15, 4)) &
-          0xffffffff;
+              expand(value & 15, 4)).mask32;
     }
     return ((expand((value >> 15) & 1, 1) << 24) |
             (expand((value >> 10) & 31, 5) << 16) |
             (expand((value >> 5) & 31, 5) << 8) |
-            expand(value & 31, 5)) &
-        0xffffffff;
+            expand(value & 31, 5)).mask32;
   }
 }

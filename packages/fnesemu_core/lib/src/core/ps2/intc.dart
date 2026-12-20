@@ -1,3 +1,4 @@
+import '../../util/int.dart';
 import 'state.dart';
 
 /// The EE interrupt controller. Its pending interrupt drives INT0 of the CPU.
@@ -49,7 +50,7 @@ class Intc {
     if (address == statAddress) {
       stat &= ~value;
     } else if (address == maskAddress) {
-      mask = (mask ^ value) & 0x7fff;
+      mask = (mask ^ value).mask15;
     } else {
       return;
     }

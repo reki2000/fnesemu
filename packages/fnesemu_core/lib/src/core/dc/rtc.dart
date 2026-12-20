@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../state.dart';
+import '../../util/int.dart';
 import 'fault.dart';
 
 /// SH7750 RTC register bring-up (hardware manual section 11.2).
@@ -51,10 +52,10 @@ class DcRtc {
     if (index == 14) {
       _registers[index] = (value & 0x18) | (_registers[index] & value & 0x81);
     } else if (index == 15) {
-      if (value & 4 != 0) {
+      if (value.bit2) {
         throw const DcUnsupported('SH7750 RTC 30-second adjustment');
       }
-      if (value & 2 != 0) _registers[0] = 0;
+      if (value.bit1) _registers[0] = 0;
       _registers[index] = value & 0xf9;
     } else {
       _registers[index] = value & _masks[index];

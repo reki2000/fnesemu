@@ -1,8 +1,10 @@
 import 'dart:typed_data';
 
 import '../../state.dart';
+import '../../util/int.dart';
 import 'dmac.dart';
 import 'fault.dart';
+import '../../util/bytedata.dart';
 
 /// Linked TA parameter transfer, System Architecture sections 2.6.5.3 and 8.4.1.1.
 /// Start links are fetched with aligned DDT bursts; table-prefetch timing is pending.
@@ -47,7 +49,7 @@ class DcSortDma {
         v.any((x) => x < 0 || x > 0xffffffff) ||
         v[0] < 0x08000000 ||
         v[0] > 0x10000000 ||
-        v[0] & 1 != 0 ||
+        v[0].bit0 ||
         (v[4] != 0 && v[0] & (v[2] == 0 ? 1 : 3) != 0) ||
         v[1] & ~0x0fffffe0 != 0 ||
         v[1] < 0x08000000 ||
@@ -95,7 +97,7 @@ class DcSortDma {
 
   void write(int offset, int value) {
     if (offset == 0x20) {
-      if (value & 1 == 0) {
+      if (!value.bit0) {
         if (_busy) _stop = true;
       } else if (!_busy) {
         if (_table & (_width == 0 ? 1 : 3) != 0) {
@@ -115,9 +117,9 @@ class DcSortDma {
       case 0x14:
         _base = 0x08000000 | (value & 0x07ffffe0);
       case 0x18:
-        _width = value & 1;
+        _width = value.mask1;
       case 0x1c:
-        _shift = value & 1;
+        _shift = value.mask1;
       default:
         throw const DcUnsupported('Sort-DMA register write');
     }
@@ -177,25 +179,25 @@ class DcSortDma {
     if (bytes.length != 32) throw StateError('Sort-DMA requires 32-byte input');
     final data = ByteData.sublistView(bytes);
     if (_tablePhase) {
-      final offset = _table & 31;
+      final offset = _table.mask5;
       final link = _width == 0
-          ? data.getUint16(offset, Endian.little)
-          : data.getUint32(offset, Endian.little);
+          ? data.getUint16LE(offset)
+          : data.getUint32LE(offset);
       // Validate the link before consuming the table entry on a development stop.
       _linkOffset(link);
       _table += _width == 0 ? 2 : 4;
-      _divisions = (_divisions + 1) & 0xffffffff;
+      _divisions = (_divisions + 1).mask32;
       _pending = false;
       _follow(link);
     } else {
       if (_length == 0) {
-        final type = data.getUint32(0, Endian.little) >> 29;
+        final type = data.getUint32LE(0) >> 29;
         if (type == 4 || type == 5) {
-          final count = data.getUint32(24, Endian.little);
+          final count = data.getUint32LE(24);
           if (count > 255 || (count > 0 && count < 4)) {
             throw const DcUnsupported('Sort-DMA prohibited current data size');
           }
-          final next = data.getUint32(28, Endian.little);
+          final next = data.getUint32LE(28);
           _linkOffset(next);
           _length = (count == 0 ? 256 : count) * 32;
           _next = next;

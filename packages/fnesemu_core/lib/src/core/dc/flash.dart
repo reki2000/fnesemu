@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../../core.dart';
 import '../../sram.dart';
 import '../../state.dart';
+import '../../util/int.dart';
 import 'fault.dart';
 
 /// Upper half of a top-boot MBM29F002TC, with A17 tied high on the VA0 board.
@@ -161,21 +162,22 @@ class DcFlash {
         continue;
       }
       for (var i = 0; i < 4; i++) {
-        _store(block + 2 + i, (seconds >> (i * 8)) & 255);
+        _store(block + 2 + i, (seconds >> (i * 8)).mask8);
       }
       final crc = _blockCrc(block);
-      _store(block + 62, crc & 255);
+      _store(block + 62, crc.mask8);
       _store(block + 63, crc >> 8);
     }
   }
 
   /// CRC-16 with polynomial 0x1021, initial value and final inversion.
+  @pragma('vm:prefer-inline')
   int _blockCrc(int block) {
     var crc = 0xffff;
     for (var i = 0; i < 62; i++) {
       crc ^= _byte(block + i) << 8;
       for (var bit = 0; bit < 8; bit++) {
-        crc = crc & 0x8000 != 0 ? (crc << 1) ^ 0x1021 : crc << 1;
+        crc = crc.bit15 ? (crc << 1) ^ 0x1021 : crc << 1;
       }
       crc &= 0xffff;
     }
@@ -266,7 +268,7 @@ class DcFlash {
       return;
     }
     if (_autoselect || _failed) return;
-    final commandAddress = address & 0x7ff;
+    final commandAddress = address.mask11;
     switch (_sequence) {
       case 0:
         _sequence = commandAddress == 0x555 && value == 0xaa ? 1 : 0;

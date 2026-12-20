@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'bench_disc.dart';
 import 'cdrom_drive.dart';
+import 'util/int.dart';
 import 'util/state.dart';
 
 /// one scene of `bench.json`
@@ -57,7 +58,7 @@ class BenchScene {
     if (same) return names;
     return [
       for (final (i, name) in names.indexed)
-        '${(i + 1).toString().padLeft(2, '0')}-$name'
+        '${(i + 1).d2z}-$name'
     ];
   }
 

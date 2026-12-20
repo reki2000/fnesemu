@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 
 import 'sink.dart';
@@ -54,9 +55,9 @@ class GcTevRegs {
   /// Stores a write to a TEV_REGISTER (BP 0xe0..0xe7).
   void writeRegister(int reg, int value) {
     final n = (reg - 0xe0) >> 1;
-    final list = value & 0x800000 != 0 ? konst : initial;
+    final list = value.bit23 ? konst : initial;
     final lo = _s11(value), hi = _s11(value >> 12);
-    if (reg & 1 == 0) {
+    if (!reg.bit0) {
       list[n * 4] = lo; // R
       list[n * 4 + 3] = hi; // A
     } else {
@@ -65,57 +66,57 @@ class GcTevRegs {
     }
   }
 
-  static int _s11(int v) => (v & 0x7ff) - ((v & 0x400) << 1);
+  static int _s11(int v) => (v.mask11) - ((v & 0x400) << 1);
 
   /// Decodes the 16 stages into [stages] and the swap tables into [swap].
   void decode(Int32List stages, Int32List swap) {
     for (var t = 0; t < 4; t++) {
       final lo = ksel[t * 2], hi = ksel[t * 2 + 1];
-      swap[t * 4] = lo & 3;
-      swap[t * 4 + 1] = lo >> 2 & 3;
-      swap[t * 4 + 2] = hi & 3;
-      swap[t * 4 + 3] = hi >> 2 & 3;
+      swap[t * 4] = lo.mask2;
+      swap[t * 4 + 1] = (lo >> 2).mask2;
+      swap[t * 4 + 2] = hi.mask2;
+      swap[t * 4 + 3] = (hi >> 2).mask2;
     }
     for (var s = 0; s < 16; s++) {
       final c = colorEnv[s], a = alphaEnv[s], o = s * GxStage.fields;
-      stages[o + GxStage.colorA] = c >> 12 & 15;
-      stages[o + GxStage.colorB] = c >> 8 & 15;
-      stages[o + GxStage.colorC] = c >> 4 & 15;
-      stages[o + GxStage.colorD] = c & 15;
-      stages[o + GxStage.colorBias] = c >> 16 & 3;
-      stages[o + GxStage.colorSub] = c >> 18 & 1;
-      stages[o + GxStage.colorClamp] = c >> 19 & 1;
-      stages[o + GxStage.colorShift] = c >> 20 & 3;
-      stages[o + GxStage.colorDest] = c >> 22 & 3;
-      stages[o + GxStage.alphaA] = a >> 13 & 7;
-      stages[o + GxStage.alphaB] = a >> 10 & 7;
-      stages[o + GxStage.alphaC] = a >> 7 & 7;
-      stages[o + GxStage.alphaD] = a >> 4 & 7;
-      stages[o + GxStage.alphaBias] = a >> 16 & 3;
-      stages[o + GxStage.alphaSub] = a >> 18 & 1;
-      stages[o + GxStage.alphaClamp] = a >> 19 & 1;
-      stages[o + GxStage.alphaShift] = a >> 20 & 3;
-      stages[o + GxStage.alphaDest] = a >> 22 & 3;
-      stages[o + GxStage.rasSwap] = a & 3;
-      stages[o + GxStage.texSwap] = a >> 2 & 3;
-      final order = tref[s >> 1] >> (s & 1) * 12;
-      stages[o + GxStage.texMap] = order & 7;
-      stages[o + GxStage.texCoord] = order >> 3 & 7;
-      stages[o + GxStage.texEnable] = order >> 6 & 1;
+      stages[o + GxStage.colorA] = (c >> 12).mask4;
+      stages[o + GxStage.colorB] = (c >> 8).mask4;
+      stages[o + GxStage.colorC] = (c >> 4).mask4;
+      stages[o + GxStage.colorD] = c.mask4;
+      stages[o + GxStage.colorBias] = (c >> 16).mask2;
+      stages[o + GxStage.colorSub] = (c >> 18).mask1;
+      stages[o + GxStage.colorClamp] = (c >> 19).mask1;
+      stages[o + GxStage.colorShift] = (c >> 20).mask2;
+      stages[o + GxStage.colorDest] = (c >> 22).mask2;
+      stages[o + GxStage.alphaA] = (a >> 13).mask3;
+      stages[o + GxStage.alphaB] = (a >> 10).mask3;
+      stages[o + GxStage.alphaC] = (a >> 7).mask3;
+      stages[o + GxStage.alphaD] = (a >> 4).mask3;
+      stages[o + GxStage.alphaBias] = (a >> 16).mask2;
+      stages[o + GxStage.alphaSub] = (a >> 18).mask1;
+      stages[o + GxStage.alphaClamp] = (a >> 19).mask1;
+      stages[o + GxStage.alphaShift] = (a >> 20).mask2;
+      stages[o + GxStage.alphaDest] = (a >> 22).mask2;
+      stages[o + GxStage.rasSwap] = a.mask2;
+      stages[o + GxStage.texSwap] = (a >> 2).mask2;
+      final order = tref[s >> 1] >> (s.mask1) * 12;
+      stages[o + GxStage.texMap] = order.mask3;
+      stages[o + GxStage.texCoord] = (order >> 3).mask3;
+      stages[o + GxStage.texEnable] = (order >> 6).mask1;
       // Assumption: YAGCD lists the channel IDs with SDK names; the
       // hardware takes 0 for channel 0, 1 for channel 1, 5 for the bump
       // alpha, 6 for the normalized bump alpha and 7 for zero. Other even
       // values are taken as channel 0 and other odd values as channel 1.
-      final cc = order >> 7 & 7;
+      final cc = (order >> 7).mask3;
       stages[o + GxStage.channel] = switch (cc) {
         5 => 3,
         6 => 4,
         7 => 2,
-        _ => cc & 1,
+        _ => cc.mask1,
       };
-      final k = ksel[s >> 1] >> (s & 1) * 10;
-      stages[o + GxStage.konstColor] = k >> 4 & 31;
-      stages[o + GxStage.konstAlpha] = k >> 9 & 31;
+      final k = ksel[s >> 1] >> (s.mask1) * 10;
+      stages[o + GxStage.konstColor] = (k >> 4).mask5;
+      stages[o + GxStage.konstAlpha] = (k >> 9).mask5;
     }
   }
 }
@@ -181,7 +182,7 @@ class GxTevUnit {
     _textures = s.textures;
     _stages = s.stageCount;
     _alphaFunc = s.alphaFunc;
-    _zType = s.zEnv1 & 3;
+    _zType = s.zEnv1.mask2;
     _indirect = s.indirect;
     _texCoords = s.texCoords;
   }
@@ -208,15 +209,15 @@ class GxTevUnit {
     final ind = _indirect, n = ind[GxIndirect.stages];
     for (var j = 0; j < 4 && j < n; j++) {
       final ref = ind[GxIndirect.reference] >> j * 6;
-      final map = ref & 7, coord = ref >> 3 & 7;
-      final ss = ind[GxIndirect.scale + (j >> 1)] >> (j & 1) * 8;
+      final map = ref.mask3, coord = (ref >> 3).mask3;
+      final ss = ind[GxIndirect.scale + (j >> 1)] >> (j.mask1) * 8;
       final d = map * GxTex.fields;
       var x = 0, y = 0;
       if (coord < _texCoords) {
         x = GxSampler.coordinate(texS[coord], _textures[d + GxTex.width]) >>
-            (ss & 15);
+            (ss.mask4);
         y = GxSampler.coordinate(texT[coord], _textures[d + GxTex.height]) >>
-            (ss >> 4 & 15);
+            ((ss >> 4).mask4);
       }
       sampler.sample(_textures, d, x, y, GxLodValue.magnify);
       _indS[j] = sampler.a;
@@ -225,7 +226,7 @@ class GxTevUnit {
     }
   }
 
-  static int _s11(int v) => (v & 0x7ff) - ((v & 0x400) << 1);
+  static int _s11(int v) => (v.mask11) - ((v & 0x400) << 1);
 
   /// The texture coordinate of stage [s] in [_x], [_y] and its bump alpha
   /// in [_bump], after IND_CMD.
@@ -250,7 +251,7 @@ class GxTevUnit {
     final ind = _indirect, cmd = ind[GxIndirect.command + s];
     _bump = 0;
     if (cmd != 0) {
-      final bt = cmd & 3, format = cmd >> 2 & 3, bias = cmd >> 4 & 7;
+      final bt = cmd.mask2, format = (cmd >> 2).mask2, bias = (cmd >> 4).mask3;
       var cs = 0, ct = 0, cu = 0;
       if (bt < ind[GxIndirect.stages]) {
         cs = _indS[bt];
@@ -259,7 +260,7 @@ class GxTevUnit {
       }
       final bits = const [8, 5, 4, 3][format];
       final low = (1 << bits) - 1, high = format == 0 ? 0xf8 : 0xff & ~low;
-      switch (cmd >> 7 & 3) {
+      switch ((cmd >> 7).mask2) {
         case 1:
           _bump = cs & high;
         case 2:
@@ -269,15 +270,15 @@ class GxTevUnit {
       }
       final add = format == 0 ? -128 : 1;
       var vs = cs & low, vt = ct & low, vu = cu & low;
-      if (bias & 1 != 0) vs += add;
-      if (bias & 2 != 0) vt += add;
-      if (bias & 4 != 0) vu += add;
-      final m = cmd >> 9 & 15;
+      if (bias.bit0) vs += add;
+      if (bias.bit1) vt += add;
+      if (bias.bit2) vu += add;
+      final m = (cmd >> 9).mask4;
       var ox = 0, oy = 0;
       if (m >= 1 && m <= 3) {
         final at = GxIndirect.matrix + (m - 1) * 3;
         final ma = ind[at], mb = ind[at + 1], mc = ind[at + 2];
-        final scale = (ma >> 22 & 3) | (mb >> 22 & 3) << 2 | (mc >> 22 & 1) << 4;
+        final scale = ((ma >> 22).mask2) | ((mb >> 22).mask2) << 2 | ((mc >> 22).mask1) << 4;
         ox = _s11(ma) * vs + _s11(mb) * vt + _s11(mc) * vu;
         oy = _s11(ma >> 11) * vs + _s11(mb >> 11) * vt + _s11(mc >> 11) * vu;
         // s.10 elements in 1/128 texel: 2^(scale - 17 - 3)
@@ -290,9 +291,9 @@ class GxTevUnit {
           oy >>= -sh;
         }
       }
-      x = _wrapIndirect(x, cmd >> 13 & 7) + ox.toSigned(32);
-      y = _wrapIndirect(y, cmd >> 16 & 7) + oy.toSigned(32);
-      if (cmd & 0x100000 != 0) {
+      x = _wrapIndirect(x, (cmd >> 13).mask3) + ox.toSigned(32);
+      y = _wrapIndirect(y, (cmd >> 16).mask3) + oy.toSigned(32);
+      if (cmd.bit20) {
         x += _prevX;
         y += _prevY;
       }
@@ -324,14 +325,14 @@ class GxTevUnit {
       out[1] = _konstRegs[n + 1];
       out[2] = _konstRegs[n + 2];
     } else {
-      out[0] = out[1] = out[2] = _konstRegs[(sel & 3) * 4 + ((sel - 16) >> 2)];
+      out[0] = out[1] = out[2] = _konstRegs[(sel.mask2) * 4 + ((sel - 16) >> 2)];
     }
   }
 
   int _konstAlpha(int sel) {
     if (sel < 8) return _fraction[sel];
     if (sel < 16) return 0; // reserved
-    return _konstRegs[(sel & 3) * 4 + ((sel - 16) >> 2)];
+    return _konstRegs[(sel.mask2) * 4 + ((sel - 16) >> 2)];
   }
 
   @pragma('vm:prefer-inline')
@@ -425,14 +426,15 @@ class GxTevUnit {
       : (v < -1024 ? -1024 : (v > 1023 ? 1023 : v));
 
   /// The packed value of the compare modes 0..5 of the inputs [v].
+  @pragma('vm:prefer-inline')
   static int _packed(Int32List v, int mode) {
     switch (mode >> 1) {
       case 0:
-        return v[0] & 255;
+        return v[0].mask8;
       case 1:
-        return (v[1] & 255) << 8 | v[0] & 255;
+        return (v[1].mask8) << 8 | v[0].mask8;
       default:
-        return (v[2] & 255) << 16 | (v[1] & 255) << 8 | v[0] & 255;
+        return (v[2].mask8) << 16 | (v[1].mask8) << 8 | v[0].mask8;
     }
   }
 
@@ -507,13 +509,13 @@ class GxTevUnit {
         final mode = shift << 1 | sub;
         if (mode < 6) {
           final pa = _packed(_a, mode), pb = _packed(_b, mode);
-          final pass = mode & 1 == 0 ? pa > pb : pa == pb;
+          final pass = !mode.bit0 ? pa > pb : pa == pb;
           r = _clamp(
-              _colorIn(sd, 0) + (pass ? _colorIn(sc, 0) & 255 : 0), clamp);
+              _colorIn(sd, 0) + (pass ? _colorIn(sc, 0).mask8 : 0), clamp);
           g = _clamp(
-              _colorIn(sd, 1) + (pass ? _colorIn(sc, 1) & 255 : 0), clamp);
+              _colorIn(sd, 1) + (pass ? _colorIn(sc, 1).mask8 : 0), clamp);
           b = _clamp(
-              _colorIn(sd, 2) + (pass ? _colorIn(sc, 2) & 255 : 0), clamp);
+              _colorIn(sd, 2) + (pass ? _colorIn(sc, 2).mask8 : 0), clamp);
         } else {
           r = _compare(
               mode, _a[0], _b[0], _colorIn(sc, 0), _colorIn(sd, 0), clamp);
@@ -537,8 +539,8 @@ class GxTevUnit {
           // Assumption: the packed compares of the alpha combiner compare
           // the color inputs A and B of the color combiner of the stage.
           final pa = _packed(_a, mode), pb = _packed(_b, mode);
-          final pass = mode & 1 == 0 ? pa > pb : pa == pb;
-          a = _clamp(ad + (pass ? ac & 255 : 0), aclamp);
+          final pass = !mode.bit0 ? pa > pb : pa == pb;
+          a = _clamp(ad + (pass ? ac.mask8 : 0), aclamp);
         } else {
           a = _compare(mode, aa, ab, ac, ad, aclamp);
         }
@@ -575,15 +577,15 @@ class GxTevUnit {
     a &= 255;
     b &= 255;
     final pass = mode == 6 ? a > b : a == b;
-    return _clamp(d + (pass ? c & 255 : 0), clamp);
+    return _clamp(d + (pass ? c.mask8 : 0), clamp);
   }
 
   /// The alpha compare (BP 0xf3) of the alpha [a].
   bool alphaTest(int a) {
     final f = _alphaFunc;
-    final p0 = _test(f >> 16 & 7, a, f & 0xff);
-    final p1 = _test(f >> 19 & 7, a, f >> 8 & 0xff);
-    switch (f >> 22 & 3) {
+    final p0 = _test((f >> 16).mask3, a, f.mask8);
+    final p1 = _test((f >> 19).mask3, a, (f >> 8).mask8);
+    switch ((f >> 22).mask2) {
       case 0:
         return p0 && p1;
       case 1:
@@ -598,8 +600,8 @@ class GxTevUnit {
   /// Whether the alpha compare passes every alpha value.
   bool get alphaAlwaysPasses {
     final f = _alphaFunc;
-    final op0 = f >> 16 & 7, op1 = f >> 19 & 7;
-    switch (f >> 22 & 3) {
+    final op0 = (f >> 16).mask3, op1 = (f >> 19).mask3;
+    switch ((f >> 22).mask2) {
       case 0:
         return op0 == 7 && op1 == 7;
       case 1:

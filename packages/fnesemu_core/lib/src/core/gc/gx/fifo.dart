@@ -1,9 +1,11 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 import '../bus.dart';
 import '../io/pi.dart';
 import 'gx.dart';
+import '../../../util/bytedata.dart';
 
 /// The command processor registers at 0x0c000000 (YAGCD 5.1). The 32-bit
 /// FIFO pointers are pairs of halfwords, the low half at the lower
@@ -29,8 +31,8 @@ class GcCp extends GcHalfDevice {
       _regs[(offset >> 1) + 1] << 16 | _regs[offset >> 1];
 
   void setPointer(int offset, int value) {
-    _regs[offset >> 1] = value & 0xffff;
-    _regs[(offset >> 1) + 1] = value >> 16 & 0xffff;
+    _regs[offset >> 1] = value.mask16;
+    _regs[(offset >> 1) + 1] = (value >> 16).mask16;
   }
 
   @override
@@ -42,13 +44,13 @@ class GcCp extends GcHalfDevice {
       case 0x04:
         return 0;
       default:
-        return _regs[(offset & 0x7e) >> 1];
+        return _regs[(offset >> 1).mask6];
     }
   }
 
   @override
   void writeHalf(int offset, int value) {
-    final i = (offset & 0x7e) >> 1;
+    final i = (offset >> 1).mask6;
     _regs[i] = value;
     if (i == (writePointer >> 1) || i == (writePointer >> 1) + 1) {
       // the FIFO is drained at once
@@ -205,10 +207,10 @@ class GcFifo {
           continue;
         }
         if (pos + 3 > end) return pos;
-        final count = data.getUint16(pos + 1);
-        final size = gx.loader.vertexSize(op & 7) * count;
+        final count = data.getUint16BE(pos + 1);
+        final size = gx.loader.vertexSize(op.mask3) * count;
         if (pos + 3 + size > end) return pos;
-        gx.draw(op >> 3 & 7, op & 7, count, data, pos + 3);
+        gx.draw((op >> 3).mask3, op.mask3, count, data, pos + 3);
         pos += 3 + size;
         continue;
       }
@@ -217,15 +219,15 @@ class GcFifo {
           pos++;
         case 0x08:
           if (pos + 6 > end) return pos;
-          gx.loadCp(bytes[pos + 1], data.getUint32(pos + 2));
+          gx.loadCp(bytes[pos + 1], data.getUint32BE(pos + 2));
           pos += 6;
         case 0x10:
           if (pos + 5 > end) return pos;
-          final n = data.getUint16(pos + 1) + 1;
+          final n = data.getUint16BE(pos + 1) + 1;
           if (pos + 5 + n * 4 > end) return pos;
-          final address = data.getUint16(pos + 3);
+          final address = data.getUint16BE(pos + 3);
           for (var i = 0; i < n; i++) {
-            gx.xf.write(address + i, data.getUint32(pos + 5 + i * 4));
+            gx.xf.write(address + i, data.getUint32BE(pos + 5 + i * 4));
           }
           gx.xfWritten();
           pos += 5 + n * 4;
@@ -234,18 +236,18 @@ class GcFifo {
         case 0x30:
         case 0x38:
           if (pos + 5 > end) return pos;
-          gx.loadXfIndexed((op - 0x20) >> 3, data.getUint32(pos + 1));
+          gx.loadXfIndexed((op - 0x20) >> 3, data.getUint32BE(pos + 1));
           pos += 5;
         case 0x40:
           if (pos + 9 > end) return pos;
-          _callList(data.getUint32(pos + 1), data.getUint32(pos + 5));
+          _callList(data.getUint32BE(pos + 1), data.getUint32BE(pos + 5));
           pos += 9;
         case 0x48:
           // invalidate the vertex cache: no cache to invalidate
           pos++;
         case 0x61:
           if (pos + 5 > end) return pos;
-          gx.loadBp(data.getUint32(pos + 1));
+          gx.loadBp(data.getUint32BE(pos + 1));
           pos += 5;
         default:
           _unknown(op);
@@ -256,7 +258,7 @@ class GcFifo {
   }
 
   void _unknown(int op) {
-    final key = 'cmd 0x${op.toRadixString(16)}';
+    final key = 'cmd 0x${op.hex}';
     gx.unimplemented[key] = (gx.unimplemented[key] ?? 0) + 1;
   }
 

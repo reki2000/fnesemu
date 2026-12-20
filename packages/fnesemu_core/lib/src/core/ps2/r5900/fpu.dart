@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import 'r5900.dart';
 
 /// COP1 arithmetic is single precision but differs from IEEE 754. Exponent
@@ -51,11 +52,11 @@ extension R5900Fpu on R5900 {
   /// the value of a single precision register image
   @pragma('vm:prefer-inline')
   static double decode(int bits) {
-    final exp = (bits >>> 23) & 0xff;
+    final exp = (bits >>> 23).mask8;
     if (exp == 0) return 0.0;
     // 0.0 + converts the mantissa inline, where int * double would not
     final v = (0.0 + ((bits & 0x7fffff) | 0x800000)) * _decodeScale[exp];
-    return bits & 0x80000000 != 0 ? -v : v;
+    return bits.bit31 ? -v : v;
   }
 
   /// the cause bits of the last [encodeCause]
@@ -69,7 +70,7 @@ extension R5900Fpu on R5900 {
     _f64[0] = value;
     final raw = _i64[0];
     final sign = raw < 0 ? 0x80000000 : 0;
-    final exp = ((raw >>> 52) & 0x7ff) - 1023 + 127;
+    final exp = ((raw >>> 52).mask11) - 1023 + 127;
     if (exp <= 0) {
       lastCause = flagUnderflow;
       return sign;
@@ -87,7 +88,7 @@ extension R5900Fpu on R5900 {
     _f64[0] = value;
     final raw = _i64[0];
     final sign = raw < 0 ? 0x80000000 : 0;
-    final exp = ((raw >>> 52) & 0x7ff) - 1023 + 127;
+    final exp = ((raw >>> 52).mask11) - 1023 + 127;
     if (exp <= 0) {
       flags[0] |= flagUnderflow;
       return sign;
@@ -125,8 +126,8 @@ extension R5900Fpu on R5900 {
   /// Executes a COP1 instruction other than BC1. Returns false when the
   /// instruction is not implemented.
   bool executeCop1(int ir) {
-    final fmt = (ir >>> 21) & 31, rt = (ir >>> 16) & 31;
-    final fs = (ir >>> 11) & 31, ft = rt, fd = (ir >>> 6) & 31;
+    final fmt = (ir >>> 21).mask5, rt = (ir >>> 16).mask5;
+    final fs = (ir >>> 11).mask5, ft = rt, fd = (ir >>> 6).mask5;
     switch (fmt) {
       case 0: // MFC1
         setReg(rt, fpr[fs].toSigned(32));
@@ -137,7 +138,7 @@ extension R5900Fpu on R5900 {
       case 6: // CTC1
         if (fs == 31) fcr31 = reg(rt) & 0x0183ffff;
       case 16:
-        return _single(ir & 63, fs, ft, fd);
+        return _single(ir.mask6, fs, ft, fd);
       case 20: // W format
         if (ir & 63 != 0x20) return false;
         fpr[fd] = _fp(fpr[fs].toSigned(32).toDouble());
@@ -180,7 +181,7 @@ extension R5900Fpu on R5900 {
         fpr[fd] = _divide(a, b, (fpr[fs] ^ fpr[ft]) & 0x80000000);
       case 0x04: // SQRT
         _begin();
-        if (fpr[ft] & 0x80000000 != 0 && b != 0.0) _raise(_flagI);
+        if (fpr[ft].bit31 && b != 0.0) _raise(_flagI);
         fpr[fd] = _fp(math.sqrt(b.abs()));
       case 0x05:
         _begin();
@@ -192,7 +193,7 @@ extension R5900Fpu on R5900 {
         fpr[fd] = fpr[fs] ^ 0x80000000;
       case 0x16: // RSQRT
         _begin();
-        if (fpr[ft] & 0x80000000 != 0 && b != 0.0) _raise(_flagI);
+        if (fpr[ft].bit31 && b != 0.0) _raise(_flagI);
         final root = math.sqrt(b.abs());
         fpr[fd] = _divide(a, root, fpr[fs] & 0x80000000);
       case 0x18:

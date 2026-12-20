@@ -5,6 +5,7 @@ import '../../components/m68k/bus.dart';
 import '../../components/m68k/cpu.dart';
 import '../../state.dart';
 import '../../util/int.dart';
+import '../../util/bytedata.dart';
 
 /// 68000 bus of the sound subsystem
 class ScspBus implements M68Bus {
@@ -28,7 +29,7 @@ class ScspBus implements M68Bus {
   int read16(int addr) {
     final a = addr.mask24;
     if (a < 0x100000) {
-      return scsp.ramData.getUint16(a & 0x7fffe);
+      return scsp.ramData.getUint16BE(a & 0x7fffe);
     }
     if (a < 0x100f00) {
       return scsp.readReg16(a & 0xffe);
@@ -52,7 +53,7 @@ class ScspBus implements M68Bus {
   void write16(int addr, int data) {
     final a = addr.mask24;
     if (a < 0x100000) {
-      scsp.ramData.setUint16(a & 0x7fffe, data);
+      scsp.ramData.setUint16BE(a & 0x7fffe, data);
       return;
     }
     if (a < 0x100f00) {
@@ -182,13 +183,13 @@ class Scsp {
 
   // ---- main CPU access ----
 
-  int readRam16(int addr) => ramData.getUint16(addr & 0x7fffe);
+  int readRam16(int addr) => ramData.getUint16BE(addr & 0x7fffe);
 
   void writeRam8(int addr, int data) => ram[addr & 0x7ffff] = data;
 
   void writeRam16(int addr, int data, int mask) {
     final a = addr & 0x7fffe;
-    ramData.setUint16(a, ramData.getUint16(a) & ~mask | data & mask);
+    ramData.setUint16BE(a, ramData.getUint16(a) & ~mask | data & mask);
   }
 
   // ---- registers ----
@@ -523,7 +524,7 @@ class Scsp {
           if (pcm8) {
             smp = ram[(sa + idx) & 0x7ffff].rel8.shl8;
           } else {
-            smp = ramData.getUint16((sa + idx * 2) & 0x7fffe).rel16;
+            smp = ramData.getUint16BE((sa + idx * 2) & 0x7fffe).rel16;
           }
         case 1:
           s.lfsr = s.lfsr.shr1 ^ (-s.lfsr.mask1 & 0xb400);

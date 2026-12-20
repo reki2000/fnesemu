@@ -1,3 +1,4 @@
+import '../../util/int.dart';
 import '../../util/state.dart';
 import 'memory.dart';
 
@@ -136,7 +137,7 @@ class PspSas {
   int setNoise(int index, int freq) {
     final voice = _voice(index);
     if (voice == null) return errorVoice;
-    voice.noiseFreq = freq & 0x3f;
+    voice.noiseFreq = freq.mask6;
     return 0;
   }
 
@@ -197,7 +198,7 @@ class PspSas {
     final voice = _voice(index);
     if (voice == null) return errorVoice;
     for (var i = 0; i < 4; i++) {
-      if (flags & (1 << i) != 0) voice.modes[i] = modes[i] & 7;
+      if (flags & (1 << i) != 0) voice.modes[i] = modes[i].mask3;
     }
     return 0;
   }
@@ -215,20 +216,20 @@ class PspSas {
     final voice = _voice(index);
     if (voice == null) return errorVoice;
     voice.modes[0] =
-        env1 & 0x8000 != 0 ? SasCurve.linearBent : SasCurve.linearIncrease;
-    voice.rates[0] = _spuRate((env1 >> 8) & 0x7f, increase: true);
+        env1.bit15 ? SasCurve.linearBent : SasCurve.linearIncrease;
+    voice.rates[0] = _spuRate((env1 >> 8).mask7, increase: true);
     voice.modes[1] = SasCurve.exponentDecrease;
-    voice.rates[1] = _spuRate(((env1 >> 4) & 0xf) * 4, increase: false);
-    voice.sustainLevel = ((env1 & 0xf) + 1) * (envelopeMax >> 4);
-    final sustainDown = env2 & 0x4000 != 0;
-    final sustainExp = env2 & 0x8000 != 0;
+    voice.rates[1] = _spuRate(((env1 >> 4).mask4) * 4, increase: false);
+    voice.sustainLevel = ((env1.mask4) + 1) * (envelopeMax >> 4);
+    final sustainDown = env2.bit14;
+    final sustainExp = env2.bit15;
     voice.modes[2] = sustainDown
         ? (sustainExp ? SasCurve.exponentDecrease : SasCurve.linearDecrease)
         : (sustainExp ? SasCurve.linearBent : SasCurve.linearIncrease);
-    voice.rates[2] = _spuRate((env2 >> 6) & 0x7f, increase: !sustainDown);
+    voice.rates[2] = _spuRate((env2 >> 6).mask7, increase: !sustainDown);
     voice.modes[3] =
-        env2 & 0x20 != 0 ? SasCurve.exponentDecrease : SasCurve.linearDecrease;
-    voice.rates[3] = _spuRate((env2 & 0x1f) * 4, increase: false);
+        env2.bit5 ? SasCurve.exponentDecrease : SasCurve.linearDecrease;
+    voice.rates[3] = _spuRate((env2.mask5) * 4, increase: false);
     return 0;
   }
 
@@ -236,7 +237,7 @@ class PspSas {
   /// from its 15-bit level to the height range: a step of 7 - (rate & 3)
   /// (increase) or 8 - (rate & 3) (decrease) shifted by 11 - rate / 4.
   static int _spuRate(int rate, {required bool increase}) {
-    final step = increase ? 7 - (rate & 3) : 8 - (rate & 3);
+    final step = increase ? 7 - (rate.mask2) : 8 - (rate.mask2);
     final shift = 26 - (rate >> 2);
     return shift >= 0 ? step << shift : step >> -shift;
   }
@@ -295,11 +296,11 @@ class PspSas {
     for (var n = 0; n < grain; n++) {
       var l = left[n], r = right[n];
       if (mixLeft != null) {
-        l += (mem.read16(outAt + n * 4).toSigned(16) * mixLeft) >> 12;
-        r += (mem.read16(outAt + n * 4 + 2).toSigned(16) * mixRight!) >> 12;
+        l += (mem.read16(outAt + n * 4).rel16 * mixLeft) >> 12;
+        r += (mem.read16(outAt + n * 4 + 2).rel16 * mixRight!) >> 12;
       }
-      mem.write16(outAt + n * 4, l.clamp(-0x8000, 0x7fff) & 0xffff);
-      mem.write16(outAt + n * 4 + 2, r.clamp(-0x8000, 0x7fff) & 0xffff);
+      mem.write16(outAt + n * 4, l.clamp(-0x8000, 0x7fff).mask16);
+      mem.write16(outAt + n * 4 + 2, r.clamp(-0x8000, 0x7fff).mask16);
     }
   }
 
@@ -324,10 +325,10 @@ class PspSas {
       final hold = 1 << ((0x3f - voice.noiseFreq) >> 2);
       if (++voice.noiseCount >= hold) {
         voice.noiseCount = 0;
-        final bit = (voice.noise ^ (voice.noise >> 1)) & 1;
+        final bit = (voice.noise ^ (voice.noise >> 1)).mask1;
         voice.noise = (voice.noise >> 1) | (bit << 14);
       }
-      return voice.noise & 1 != 0 ? 0x7fff : -0x8000;
+      return voice.noise.bit0 ? 0x7fff : -0x8000;
     }
     if (voice.blockIndex >= 28) {
       if (voice.lastBlock || !_decodeBlock(voice)) {
@@ -351,12 +352,12 @@ class PspSas {
     final header = mem.read8(at);
     final flags = mem.read8(at + 1);
     if (flags == 7) return false;
-    if (flags & 4 != 0) voice.loopAt = voice.blockAt;
-    final shift = header & 0xf;
-    final filter = _filters[((header >> 4) & 0xf).clamp(0, 4)];
+    if (flags.bit2) voice.loopAt = voice.blockAt;
+    final shift = header.mask4;
+    final filter = _filters[((header >> 4).mask4).clamp(0, 4)];
     for (var i = 0; i < 28; i++) {
       final byte = mem.read8(at + 2 + (i >> 1));
-      final nibble = (i & 1 == 0 ? byte & 0xf : byte >> 4);
+      final nibble = (!i.bit0 ? byte.mask4 : byte >> 4);
       final raw = ((nibble << 28).toSigned(32)) >> (16 + shift);
       final value = raw +
           ((voice.history1 * filter[0] + voice.history2 * filter[1] + 32) >> 6);
@@ -367,10 +368,10 @@ class PspSas {
     }
     voice.blockIndex = 0;
     voice.blockAt += 16;
-    if (flags & 1 != 0) {
+    if (flags.bit0) {
       // The end of the data: repeat from the loop start when the block
       // asks for it or the voice was set to loop.
-      if (flags & 2 != 0 || voice.loopMode != 0) {
+      if (flags.bit1 || voice.loopMode != 0) {
         voice.blockAt = voice.loopAt;
       } else {
         voice.lastBlock = true;

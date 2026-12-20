@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import '../../state.dart';
 import '../../util/int.dart';
+import '../../util/bytedata.dart';
 
 /// COP1 register file and scalar IEEE-754 operations. No host-native code.
 class N64Fpu {
@@ -28,19 +29,19 @@ class N64Fpu {
   }
 
   int offset(int r) => wide ? r * 8 : r * 4;
-  int word(int r) => data.getUint32(offset(r), Endian.little);
-  void setWord(int r, int v) => data.setUint32(offset(r), v, Endian.little);
-  int long(int r) => data.getInt64(offset(r), Endian.little);
-  void setLong(int r, int v) => data.setInt64(offset(r), v, Endian.little);
+  int word(int r) => data.getUint32LE(offset(r));
+  void setWord(int r, int v) => data.setUint32LE(offset(r), v);
+  int long(int r) => data.getInt64LE(offset(r));
+  void setLong(int r, int v) => data.setInt64LE(offset(r), v);
 
   double value(int r, int fmt) => fmt == 16
-      ? data.getFloat32(offset(r), Endian.little)
-      : data.getFloat64(offset(r), Endian.little);
+      ? data.getFloat32LE(offset(r))
+      : data.getFloat64LE(offset(r));
   void setValue(int r, int fmt, double v) {
     if (fmt == 16) {
-      data.setFloat32(offset(r), v, Endian.little);
+      data.setFloat32LE(offset(r), v);
     } else {
-      data.setFloat64(offset(r), v, Endian.little);
+      data.setFloat64LE(offset(r), v);
     }
   }
 

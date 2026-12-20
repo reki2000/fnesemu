@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import '../../../util/int.dart';
 import '../../../util/state.dart';
+import '../../../util/uint8list.dart';
 
 /// Cx4 (manufacturer HG51B169): a cartridge risc cpu which runs 16-bit opcodes
 /// from the cartridge rom, with 3KB of ram, a 1024 x 24-bit data rom of math
@@ -145,18 +146,18 @@ class Cx4 {
       case 0x7f4f:
         final base = _io24(9);
         _programBase = base.shr16.mask7 * 0x8000 + base.mask15;
-        _page = _io[0x0d] | _io[0x0e].shl8;
+        _page = _io.getUint16LE(13);
         _pc = data;
         _run();
     }
   }
 
-  int _io24(int i) => _io[i] | _io[i + 1].shl8 | _io[i + 2].shl16;
+  int _io24(int i) => _io.getUint16LE(i) | _io[i + 2].shl16;
 
   void _dma() {
     var src = _io24(0);
-    final length = _io[3] | _io[4].shl8;
-    var dst = (_io[5] | _io[6].shl8) - 0x6000;
+    final length = _io.getUint16LE(3);
+    var dst = (_io.getUint16LE(5)) - 0x6000;
     for (var i = 0; i < length; i++) {
       final d = busRead(src);
       if (dst >= 0 && dst < ram.length) ram[dst] = d;

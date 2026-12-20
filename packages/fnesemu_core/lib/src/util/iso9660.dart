@@ -1,5 +1,8 @@
 import 'dart:typed_data';
 
+import 'int.dart';
+import 'bytedata.dart';
+
 /// The 2048 bytes of user data in a raw sector (mode 1 or mode 2 form 1).
 Uint8List userData(Uint8List raw) {
   if (raw.length < 2352) return Uint8List(0);
@@ -50,7 +53,7 @@ class Iso9660 {
     if (pvd.length < 190 || String.fromCharCodes(pvd, 1, 6) != 'CD001') {
       return null;
     }
-    _volumeBlocks = ByteData.sublistView(pvd).getUint32(80, Endian.little);
+    _volumeBlocks = ByteData.sublistView(pvd).getUint32LE(80);
     final root = _parseRecord(pvd, 156);
     // a root outside the volume is not this track's file system, such as on
     // a multi-session disc which addresses an earlier session
@@ -84,9 +87,9 @@ class Iso9660 {
     }
     return Iso9660Entry(
       name,
-      view.getUint32(at + 2, Endian.little),
-      view.getUint32(at + 10, Endian.little),
-      sector[at + 25] & 2 != 0,
+      view.getUint32LE(at + 2),
+      view.getUint32LE(at + 10),
+      sector[at + 25].bit1,
       1900 + sector[at + 18],
       sector[at + 19],
       sector[at + 20],

@@ -245,10 +245,10 @@ class Gb extends Core {
       [cpu.af, cpu.bc, cpu.de, cpu.hl, cpu.sp],
       frame: ppu.frames,
       scanline: ppu.ly,
-      flow: traceZ80Flow(bus.read(cpu.pc), cpu.pc, cpu.af & 255,
+      flow: traceZ80Flow(bus.read(cpu.pc), cpu.pc, cpu.af.mask8,
           gb: true,
-          operand: bus.read((cpu.pc + 1) & 0xffff) |
-              bus.read((cpu.pc + 2) & 0xffff) << 8));
+          operand: bus.read((cpu.pc + 1).mask16) |
+              bus.read((cpu.pc + 2).mask16) << 8));
 
   // debug: bank 0 only
   @override

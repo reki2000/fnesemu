@@ -1,16 +1,17 @@
+import '../../../util/int.dart';
 import '../../../video_debug.dart';
 import 'ppu.dart';
 import 'ppu_render.dart';
 
 extension PpuVideoDebug on Ppu {
   int _peek(int addr, {bool sprite = false}) =>
-      bus.peekVram(addr & 0x3fff, sprite: sprite);
+      bus.peekVram(addr.mask14, sprite: sprite);
   int _pixel(int pattern, int x, int y, {bool sprite = false}) =>
       debugPlanarPixel(
           (a) => _peek(a, sprite: sprite), pattern * 16, x, y, const [0, 8],
           rowStride: 1);
   int _color(int bank, int color) =>
-      PpuRenderer.debugColor(palette[((bank * 4 + color) & 0x1f)]);
+      PpuRenderer.debugColor(palette[((bank * 4 + color).mask5)]);
 
   List<DebugPalette> get _palettes => [
         for (var bank = 0; bank < 8; bank++)
@@ -43,7 +44,7 @@ extension PpuVideoDebug on Ppu {
           for (var tx = 0; tx < 32; tx++) {
             final number = _peek(base + ty * 32 + tx) + (bgTable() ? 256 : 0);
             final attribute = _peek(base + 0x3c0 + (ty ~/ 4) * 8 + tx ~/ 4);
-            final bank = (attribute >> ((ty & 2) * 2 + (tx & 2))) & 3;
+            final bank = (attribute >> ((ty & 2) * 2 + (tx & 2))).mask2;
             canvas.tile(number, nx * 256 + tx * 8, ny * 240 + ty * 8, 8, 8,
                 (x, y) {
               final color = _pixel(number, x, y);
@@ -53,7 +54,7 @@ extension PpuVideoDebug on Ppu {
         }
       }
     }
-    final sx = (baseNameAddr() & 1) * 256 + scrollX;
+    final sx = (baseNameAddr().mask1) * 256 + scrollX;
     final sy = (baseNameAddr() >> 1) * 240 + scrollY;
     canvas.viewport(sx, sy, 256, 240);
     if (map) return canvas.raster();
@@ -76,18 +77,18 @@ extension PpuVideoDebug on Ppu {
       final x = objRam[n * 4 + 3], y = objRam[n * 4] + 1;
       final attr = objRam[n * 4 + 2], tile = objRam[n * 4 + 1];
       final number = height == 16
-          ? (tile & 0xfe) + (tile & 1) * 256
+          ? (tile & 0xfe) + (tile.mask1) * 256
           : tile + (objTable() ? 256 : 0);
       if (y >= 240) continue;
       canvas.tile(number, x, y, 8, height, (px, py) {
-        final screenY = y + ((attr & 0x80) != 0 ? height - 1 - py : py);
+        final screenY = y + (attr.bit7 ? height - 1 - py : py);
         if (visibility[n][screenY - y] == 0 ||
-            clipLeftEdgeSprite() && x + (attr & 0x40 != 0 ? 7 - px : px) < 8) {
+            clipLeftEdgeSprite() && x + (attr.bit6 ? 7 - px : px) < 8) {
           return 0;
         }
         final color = _pixel(number + py ~/ 8, px, py % 8, sprite: true);
-        return color == 0 ? 0 : _color(4 + (attr & 3), color);
-      }, flipX: (attr & 0x40) != 0, flipY: (attr & 0x80) != 0);
+        return color == 0 ? 0 : _color(4 + (attr.mask2), color);
+      }, flipX: attr.bit6, flipY: attr.bit7);
     }
     return canvas.raster();
   }

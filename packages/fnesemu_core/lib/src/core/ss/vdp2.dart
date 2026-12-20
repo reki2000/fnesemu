@@ -6,6 +6,7 @@ import '../../types.dart';
 import '../../util/int.dart';
 import '../../video_debug.dart';
 import 'vdp1.dart';
+import '../../util/bytedata.dart';
 
 part 'vdp2_rotation.dart';
 part 'video_debug.dart';
@@ -270,11 +271,11 @@ class Vdp2 {
     }
   }
 
-  int readCram16(int addr) => cramData.getUint16(_cramAddr(addr) & 0xffe);
+  int readCram16(int addr) => cramData.getUint16BE(_cramAddr(addr) & 0xffe);
 
   void writeCram16(int addr, int data) {
     final a = _cramAddr(addr) & 0xffe;
-    cramData.setUint16(a, data);
+    cramData.setUint16BE(a, data);
     _updateColor(a);
   }
 
@@ -296,22 +297,22 @@ class Vdp2 {
   void _updateColor(int a) {
     if (cramMode == 2) {
       final i = a.shr2;
-      final c = cramData.getUint32(i.shl2);
+      final c = cramData.getUint32BE(i.shl2);
       // bits 23-16: B, 15-8: G, 7-0: R
       _colors[i.mask10] = c.mask24;
     } else {
-      _colors[a.shr1.mask11] = _rgb555(cramData.getUint16(a));
+      _colors[a.shr1.mask11] = _rgb555(cramData.getUint16BE(a));
     }
   }
 
   void _rebuildColors() {
     if (cramMode == 2) {
       for (int i = 0; i < 1024; i++) {
-        _colors[i] = cramData.getUint32(i.shl2).mask24;
+        _colors[i] = cramData.getUint32BE(i.shl2).mask24;
       }
     } else {
       for (int i = 0; i < 2048; i++) {
-        _colors[i] = _rgb555(cramData.getUint16(i.shl1));
+        _colors[i] = _rgb555(cramData.getUint16BE(i.shl1));
       }
     }
   }
@@ -351,7 +352,7 @@ class Vdp2 {
     // a double-density picture is scanned as fields of the rows of one
     // parity; the others are one field of all the rows
     final fields = interlaced;
-    final row = fields ? y >> 1 : y, parity = fields ? y & 1 : 0;
+    final row = fields ? y >> 1 : y, parity = fields ? y.mask1 : 0;
     if (!_scanOpen ||
         row != _scanNext ||
         parity != _scanParity ||
@@ -435,7 +436,7 @@ class Vdp2 {
       if (bgon & (1 << n) != 0 && !(n == 0 && bgon.bit5)) {
         final buf = _lines[_layerNbg0 + n];
         if (_renderNbg(n, y, w, buf)) {
-          _applyWindow(reg(0xd0 + (n >> 1) * 2) >> ((n & 1) * 8), y, w, buf);
+          _applyWindow(reg(0xd0 + (n >> 1) * 2) >> ((n.mask1) * 8), y, w, buf);
           _active[_activeCount++] = _layerNbg0 + n;
         }
       }
@@ -505,8 +506,8 @@ class Vdp2 {
       // line window table: a start and an end x for each line
       final a = ((lwta.mask3.shl16 | reg(0xda + n * 4) & 0xfffe).shl1 + y * 4) &
           0x7fffc;
-      _winStart = vramData.getUint16(a).mask10 >> xs;
-      _winEnd = vramData.getUint16(a + 2).mask10 >> xs;
+      _winStart = vramData.getUint16BE(a).mask10 >> xs;
+      _winEnd = vramData.getUint16BE(a + 2).mask10 >> xs;
     } else {
       _winStart = reg(base).mask10 >> xs;
       _winEnd = reg(base + 4).mask10 >> xs;
@@ -608,16 +609,16 @@ class Vdp2 {
             (scrctl.bit3 ? 4 : 0);
         int addr = tableAddr + (y ~/ interval) * entrySize;
         if (scrctl.bit1) {
-          sx += vramData.getUint32(addr & 0x7fffc).shr8 & 0x7ffff;
+          sx += vramData.getUint32BE(addr & 0x7fffc).shr8 & 0x7ffff;
           addr += 4;
         }
         if (scrctl.bit2) {
           sy = reg(base + 4).mask11.shl8 | reg(base + 6).shr8;
-          sy += vramData.getUint32(addr & 0x7fffc).shr8 & 0x7ffff;
+          sy += vramData.getUint32BE(addr & 0x7fffc).shr8 & 0x7ffff;
           addr += 4;
         }
         if (scrctl.bit3) {
-          dx = vramData.getUint32(addr & 0x7fffc).shr8.mask11;
+          dx = vramData.getUint32BE(addr & 0x7fffc).shr8.mask11;
         }
       }
     } else {
@@ -644,7 +645,7 @@ class Vdp2 {
     if (cfg.bitmap) {
       for (int x = 0; x < w; x++) {
         // the scroll position is an 11-bit signed value
-        final bx = ((sx + x * dx).shr8 + 0x400 & 0x7ff) - 0x400;
+        final bx = (((sx + x * dx).shr8 + 0x400).mask11) - 0x400;
         buf[x] = _bitmapDot(cfg, bx, py);
       }
       return true;
@@ -670,7 +671,7 @@ class Vdp2 {
       int x = 0;
       while (x < w) {
         final cx = ux & maskW;
-        final sub = cx & 7;
+        final sub = cx.mask3;
         final rem = w - x;
         final run = 8 - sub < rem ? 8 - sub : rem;
         final key = rowKey | cx.shr3;
@@ -699,7 +700,7 @@ class Vdp2 {
           final step = cellHf ? -1 : 1;
           for (int i = x; i < end; i++) {
             final b = vr[(rowBase + (cdx >> 1)) & 0x7ffff];
-            final d = cdx & 1 != 0 ? b & 15 : b >> 4;
+            final d = cdx.bit0 ? b.mask4 : b >> 4;
             buf[i] = d == 0 && transparent
                 ? 0
                 : priBits | colors[(palBase + d) & cramMask];
@@ -750,7 +751,7 @@ class Vdp2 {
       final cellDx = cellHf ? 7 - cx.mask3 : cx.mask3;
       if (colorMode == 0) {
         final b = vr[(rowBase + (cellDx >> 1)) & 0x7ffff];
-        final d = cellDx & 1 != 0 ? b & 15 : b >> 4;
+        final d = cellDx.bit0 ? b.mask4 : b >> 4;
         buf[x] = d == 0 && transparent
             ? 0
             : priBits | colors[(palBase + d) & cramMask];
@@ -787,15 +788,15 @@ class Vdp2 {
     final pncn = cfg.pncn;
     int charNum;
     if (cfg.pnSize == 4) {
-      final w0 = vramData.getUint16(addr & 0x7fffc);
-      final w1 = vramData.getUint16((addr & 0x7fffc) + 2);
+      final w0 = vramData.getUint16BE(addr & 0x7fffc);
+      final w1 = vramData.getUint16BE((addr & 0x7fffc) + 2);
       charNum = w1.mask15;
       _pnHf = w0.bit14;
       _pnVf = w0.bit15;
       _pnSpr = w0.bit13;
       _pnPalette = cfg.colorMode == 0 ? w0.mask7 : w0 & 0x70;
     } else {
-      final d = vramData.getUint16(addr & 0x7fffe);
+      final d = vramData.getUint16BE(addr & 0x7fffe);
       _pnSpr = pncn.bit9;
       _pnPalette = cfg.colorMode == 0
           ? d.shr12.mask4 | (pncn & 0xe0).shr1
@@ -909,15 +910,15 @@ class Vdp2 {
         color = _color(cfg.craOffset + (palette & 0x70) * 16 + d);
       case 2:
         final d =
-            vramData.getUint16((base + (y * stride + x) * 2) & 0x7fffe).mask11;
+            vramData.getUint16BE((base + (y * stride + x) * 2) & 0x7fffe).mask11;
         if (d == 0 && cfg.transparentEnabled) return 0;
         color = _color(cfg.craOffset + d);
       case 3:
-        final d = vramData.getUint16((base + (y * stride + x) * 2) & 0x7fffe);
+        final d = vramData.getUint16BE((base + (y * stride + x) * 2) & 0x7fffe);
         if (!d.bit15 && cfg.transparentEnabled) return 0;
         color = _rgb555(d);
       default:
-        final d = vramData.getUint32((base + (y * stride + x) * 4) & 0x7fffc);
+        final d = vramData.getUint32BE((base + (y * stride + x) * 4) & 0x7fffc);
         if (!d.bit31 && cfg.transparentEnabled) return 0;
         color = d.mask24;
     }
@@ -1088,7 +1089,7 @@ class Vdp2 {
     if (bktau.bit15) {
       addr += y * 2;
     }
-    return _rgb555(vramData.getUint16(addr & 0x7fffe));
+    return _rgb555(vramData.getUint16BE(addr & 0x7fffe));
   }
 
   static const _layerOffsetBits = [0x40, 0x10, 0x01, 0x02, 0x04, 0x08];
@@ -1170,13 +1171,13 @@ class Vdp2 {
         final p0 = b0[x];
         if (p0 != 0) {
           top = l0;
-          topPri = (p0 >> 24) & 7;
+          topPri = (p0 >> 24).mask3;
           topPixel = p0;
         }
         if (b1 != null) {
           final p1 = b1[x];
           if (p1 != 0) {
-            final pri = (p1 >> 24) & 7;
+            final pri = (p1 >> 24).mask3;
             if (pri > topPri) {
               second = top;
               secondPri = topPri;
@@ -1193,7 +1194,7 @@ class Vdp2 {
           if (b2 != null) {
             final p2 = b2[x];
             if (p2 != 0) {
-              final pri = (p2 >> 24) & 7;
+              final pri = (p2 >> 24).mask3;
               if (pri > topPri) {
                 second = top;
                 secondPri = topPri;
@@ -1210,7 +1211,7 @@ class Vdp2 {
             if (b3 != null) {
               final p3 = b3[x];
               if (p3 != 0) {
-                final pri = (p3 >> 24) & 7;
+                final pri = (p3 >> 24).mask3;
                 if (pri > topPri) {
                   second = top;
                   secondPri = topPri;
@@ -1227,7 +1228,7 @@ class Vdp2 {
               if (b4 != null) {
                 final p4 = b4[x];
                 if (p4 != 0) {
-                  final pri = (p4 >> 24) & 7;
+                  final pri = (p4 >> 24).mask3;
                   if (pri > topPri) {
                     second = top;
                     secondPri = topPri;
@@ -1250,9 +1251,9 @@ class Vdp2 {
         if (top < 0) {
           color = back;
         } else {
-          color = topPixel & 0xffffff;
+          color = topPixel.mask24;
           if (topPixel & _ccBit != 0) {
-            final under = second < 0 ? back : (secondPixel & 0xffffff);
+            final under = second < 0 ? back : (secondPixel.mask24);
             color = additive
                 ? _add(color, under)
                 : _blend(
@@ -1271,7 +1272,7 @@ class Vdp2 {
       for (int i = 0; i < n; i++) {
         final p = bufs[i][x];
         if (p == 0) continue;
-        final pri = (p >> 24) & 7;
+        final pri = (p >> 24).mask3;
         if (pri > topPri) {
           second = top;
           secondPri = topPri;
@@ -1290,14 +1291,14 @@ class Vdp2 {
       if (top < 0) {
         color = back;
       } else {
-        color = hasOff ? _offset(top, topPixel & 0xffffff) : (topPixel & 0xffffff);
+        color = hasOff ? _offset(top, topPixel.mask24) : (topPixel.mask24);
 
         if (topPixel & _ccBit != 0) {
           final under = second < 0
               ? back
               : (hasOff
-                  ? _offset(second, secondPixel & 0xffffff)
-                  : (secondPixel & 0xffffff));
+                  ? _offset(second, secondPixel.mask24)
+                  : (secondPixel.mask24));
           color = additive
               ? _add(color, under)
               : _blend(color, under,

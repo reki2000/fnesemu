@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
+import '../../../util/int.dart';
 import '../../../util/jit_adapter.dart';
 import '../bus.dart';
 import '../cpu/gekko.dart';
@@ -69,11 +70,11 @@ final class GekkoJit extends JitAdapter {
     final before = cpu.externalInterrupt;
     switch (size) {
       case 1:
-        bus.write8(pa, value & 0xff);
+        bus.write8(pa, value.mask8);
       case 2:
-        bus.write16(pa, value & 0xffff);
+        bus.write16(pa, value.mask16);
       default:
-        bus.write32(pa, value & 0xffffffff);
+        bus.write32(pa, value.mask32);
     }
     return !before && cpu.externalInterrupt ? 1 : 0;
   }
@@ -234,7 +235,7 @@ final class GekkoJit extends JitAdapter {
     // so that an mtmsr that sets EE in it finds no exception due unless
     // the context says one is pending.
     final decrementer = cpu.clocksUntilDecrementer;
-    if (cpu.msr & 0x8000 != 0) {
+    if (cpu.msr.bit15) {
       if (cpu.externalInterrupt) return false;
       if (decrementer < budget) budget = decrementer;
     } else if (decrementer > 0 && decrementer < budget) {
@@ -328,7 +329,7 @@ final class GekkoJit extends JitAdapter {
       if (registers[i] != state[i]) return true;
     }
     var skip = until - cpu.clocks;
-    if (cpu.msr & 0x8000 != 0) {
+    if (cpu.msr.bit15) {
       if (cpu.externalInterrupt) return true;
       final decrementer = cpu.clocksUntilDecrementer;
       if (decrementer < skip) skip = decrementer;

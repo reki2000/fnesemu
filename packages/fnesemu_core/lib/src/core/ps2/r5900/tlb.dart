@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../state.dart';
 
 /// An address exception raised while translating or accessing an address.
@@ -18,7 +19,7 @@ class Ps2Fault implements Exception {
   const Ps2Fault(this.code, this.address, {this.refill = false});
 
   @override
-  String toString() => 'Ps2Fault($code, 0x${address.toRadixString(16)})';
+  String toString() => 'Ps2Fault($code, 0x${address.hex})';
 }
 
 class TlbEntry {
@@ -86,7 +87,7 @@ class Tlb {
 
   void setAsid(int value) {
     if (value & 0xff == asid) return;
-    asid = value & 0xff;
+    asid = value.mask8;
     onChange?.call();
   }
 
@@ -106,9 +107,9 @@ class Tlb {
   void write(int index, int mask, int entryHi, int lo0, int lo1) {
     final e = entries[index];
     e.mask = mask & 0x1ffe000;
-    e.vpn2 = entryHi & ~(e.mask | 0x1fff) & 0xffffffff;
-    e.asid = entryHi & 0xff;
-    e.global = lo0 & 1 != 0 && lo1 & 1 != 0;
+    e.vpn2 = (entryHi & ~(e.mask | 0x1fff)).mask32;
+    e.asid = entryHi.mask8;
+    e.global = lo0.bit0 && lo1.bit0;
     e.lo0 = lo0;
     e.lo1 = lo1;
     active = true;
@@ -135,8 +136,8 @@ class Tlb {
       if (e.vpn2 >= 0x30000000) return true;
       final pageSize = (e.mask >> 1) + 0x1000;
       for (final (lo, offset) in [(e.lo0, 0), (e.lo1, pageSize)]) {
-        if (lo & 2 == 0) continue;
-        final phys = ((lo >> 6) << 12) & 0xffffffff;
+        if (!lo.bit1) continue;
+        final phys = ((lo >> 6) << 12).mask32;
         if (phys != (e.vpn2 + offset) & 0x1fffffff) return false;
       }
       return true;
@@ -146,8 +147,8 @@ class Tlb {
       if (e.vpn2 < 0x30000000 || e.vpn2 >= 0x40000000) return true;
       final pageSize = (e.mask >> 1) + 0x1000;
       for (final (lo, offset) in [(e.lo0, 0), (e.lo1, pageSize)]) {
-        if (lo & 2 == 0) continue;
-        final phys = ((lo >> 6) << 12) & 0xffffffff;
+        if (!lo.bit1) continue;
+        final phys = ((lo >> 6) << 12).mask32;
         if (phys != e.vpn2 + offset - 0x30000000) return false;
         ucab = true;
       }
@@ -158,7 +159,7 @@ class Tlb {
   /// the index of the entry that matches [entryHi], or -1
   int probe(int entryHi) {
     final vaddr = entryHi & 0xffffe000;
-    final a = entryHi & 0xff;
+    final a = entryHi.mask8;
     for (var i = 0; i < entryCount; i++) {
       final e = entries[i];
       if ((vaddr & ~(e.mask | 0x1fff)) == e.vpn2 && (e.global || e.asid == a)) {
@@ -178,7 +179,7 @@ class Tlb {
       if (write && _writable[slot] == 0) {
         throw Ps2Fault(Ps2Fault.tlbModified, vaddr);
       }
-      return _phys[slot] | (vaddr & 0xfff);
+      return _phys[slot] | (vaddr.mask12);
     }
     for (var i = 0; i < entryCount; i++) {
       final e = entries[i];
@@ -187,13 +188,13 @@ class Tlb {
       final pageSize = (e.mask >> 1) + 0x1000;
       final odd = vaddr & pageSize != 0;
       final lo = odd ? e.lo1 : e.lo0;
-      if (lo & 2 == 0) {
+      if (!lo.bit1) {
         throw Ps2Fault(write ? Ps2Fault.tlbStore : Ps2Fault.tlbLoad, vaddr);
       }
       final offsetMask = pageSize - 1;
-      final base = ((lo >> 6) << 12) & ~offsetMask & 0xffffffff;
+      final base = (((lo >> 6) << 12) & ~offsetMask).mask32;
       final phys = base | (vaddr & offsetMask);
-      final writable = lo & 4 != 0;
+      final writable = lo.bit2;
       if (write && !writable) throw Ps2Fault(Ps2Fault.tlbModified, vaddr);
       _tag[slot] = tag;
       _phys[slot] = phys & ~0xfff;

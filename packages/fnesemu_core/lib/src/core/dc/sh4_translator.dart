@@ -1,5 +1,7 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
+import '../../util/int.dart';
+
 /// These SH-4 blocks require a coherent cache. Unmapped or unaligned memory
 /// accesses, exceptions and mode changes exit before effects so the CPU can
 /// interpret the instruction.
@@ -46,7 +48,7 @@ final class Sh4Translator {
 
   /// The block tag for the given status and FPU status registers.
   static int tagOf(int status, int floatStatus, {bool mmu = false}) =>
-      ((floatStatus >> 20) & 1) |
+      ((floatStatus >> 20).mask1) |
       ((floatStatus >> 18) & 2) |
       ((status >> 13) & 4) |
       (mmu ? tagMmu : 0);
@@ -66,7 +68,7 @@ final class Sh4Translator {
   static int keyBits(int tag) =>
       0x800 |
       (tag & tagUser != 0 ? 0x400 : 0) |
-      ((tag >>> tagSpaceShift) & 511);
+      ((tag >>> tagSpaceShift).mask9);
 
   /// Whether an address is in the untranslated P1 or P2 area.
   static bool untranslated(int address) =>
@@ -149,8 +151,8 @@ final class Sh4Translator {
           tag: exit.tag, spent: exit.spent, stores: exit.stores);
 
   IrValue c(int x) {
-    final value = b.c32(x & 0xffffffff);
-    _constants[value.index] = x & 0xffffffff;
+    final value = b.c32(x.mask32);
+    _constants[value.index] = x.mask32;
     return value;
   }
 
@@ -184,7 +186,7 @@ final class Sh4Translator {
   int? _codeAddress(int at) {
     if (tag & tagMmu == 0) return at;
     if (_physicalPage >= 0) {
-      return at & 0xfffff000 == _page ? _physicalPage | (at & 0xfff) : null;
+      return at & 0xfffff000 == _page ? _physicalPage | (at.mask12) : null;
     }
     return tag & tagUser == 0 && untranslated(at) ? at : null;
   }
@@ -198,7 +200,7 @@ final class Sh4Translator {
   bool guard(int at) {
     final aligned = at & ~3;
     if (_guarded.contains(aligned)) return true;
-    final lo = fetchAt(aligned), hi = fetchAt((aligned + 2) & 0xffffffff);
+    final lo = fetchAt(aligned), hi = fetchAt((aligned + 2).mask32);
     if (hi == null || lo == null) return false;
     _guarded.add(aligned);
     final physical = _codeAddress(aligned)!;
@@ -235,16 +237,16 @@ final class Sh4Translator {
       final op = fetchAt(at);
       if (op == null) break;
       if (branch(op)) {
-        final kind = op >>> 12, n = (op >>> 8) & 15;
+        final kind = op >>> 12, n = (op >>> 8).mask4;
         final delayed = kind != 8 || n >= 13;
-        final slot = delayed ? fetchAt((at + 2) & 0xffffffff) : null;
+        final slot = delayed ? fetchAt((at + 2).mask32) : null;
         if (delayed &&
             (slot == null ||
                 !supported(slot, tag, slot: true) ||
                 branch(slot))) {
           break;
         }
-        if (!guard(at) || (delayed && !guard((at + 2) & 0xffffffff))) break;
+        if (!guard(at) || (delayed && !guard((at + 2).mask32))) break;
         final before = snapshot(at, spent);
         IrValue? condition;
         var branchOnT = true;
@@ -255,9 +257,9 @@ final class Sh4Translator {
           // BF instead of materializing an inverted boolean.
           branchOnT = n == 9 || n == 13;
           condition = t;
-          target = (at + 4 + (op & 255).toSigned(8) * 2) & 0xffffffff;
+          target = (at + 4 + (op & 255).toSigned(8) * 2).mask32;
         } else if (kind == 10 || kind == 11) {
-          target = (at + 4 + (op & 4095).toSigned(12) * 2) & 0xffffffff;
+          target = (at + 4 + (op & 4095).toSigned(12) * 2).mask32;
         } else if (op == 0x000b) {
           dynamicTarget = get(pr);
         } else {
@@ -267,10 +269,10 @@ final class Sh4Translator {
         final call =
             kind == 11 || op & 0xf0ff == 0x0003 || op & 0xf0ff == 0x400b;
         if (call) put(pr, c(at + 4));
-        if (delayed) emit(slot!, (at + 2) & 0xffffffff, before);
+        if (delayed) emit(slot!, (at + 2).mask32, before);
         spent += delayed ? 2 : 1;
         flush();
-        final next = (at + (delayed ? 4 : 2)) & 0xffffffff;
+        final next = (at + (delayed ? 4 : 2)).mask32;
         // FSCHG in the slot changes the transfer size for both successors.
         final after = delayed && slot == 0xf3fd ? tag ^ tagSize : tag;
         final IrTerm term = dynamicTarget != null
@@ -284,9 +286,9 @@ final class Sh4Translator {
       }
       if (op == 0x002b &&
           tag & tagUser == 0 &&
-          fetchAt((at + 2) & 0xffffffff) == 0x0009 &&
+          fetchAt((at + 2).mask32) == 0x0009 &&
           guard(at) &&
-          guard((at + 2) & 0xffffffff)) {
+          guard((at + 2).mask32)) {
         // SSR and SPC stay with the host, and SR may switch the bank.
         spent += 2;
         flush();
@@ -300,7 +302,7 @@ final class Sh4Translator {
       }
       emit(op, at, snapshot(at, spent));
       spent++;
-      at = (at + 2) & 0xffffffff;
+      at = (at + 2).mask32;
       if (op == 0x0038) {
         // LDTLB drops translation slots; the next block starts after it.
         flush();
@@ -331,7 +333,7 @@ final class Sh4Translator {
 
   static bool branch(int op) =>
       (op >>> 12 == 10 || op >>> 12 == 11) ||
-      (op >>> 12 == 8 && const [9, 11, 13, 15].contains((op >>> 8) & 15)) ||
+      (op >>> 12 == 8 && const [9, 11, 13, 15].contains((op >>> 8).mask4)) ||
       const [0x0003, 0x0023, 0x400b, 0x402b].contains(op & 0xf0ff) ||
       op == 0x000b;
 
@@ -344,7 +346,7 @@ final class Sh4Translator {
   /// FPU arithmetic executed through [fpuHelper].
   static bool helperOp(int op, int tag) {
     if (op >>> 12 != 15 || tag & tagFpuDisabled != 0) return false;
-    final low = op & 15;
+    final low = op.mask4;
     if (low <= 5 || low == 14) return true;
     if (low != 13) return false;
     return const [0xf02d, 0xf03d, 0xf06d, 0xf07d, 0xf0ad, 0xf0bd, 0xf0ed]
@@ -356,7 +358,7 @@ final class Sh4Translator {
   /// Whether [op] translates. A delay [slot] excludes PC-relative operands
   /// and helper calls, whose exits could not restore the branch state.
   static bool supported(int op, int tag, {bool slot = false}) {
-    final top = op >>> 12, low = op & 15, n = (op >>> 8) & 15;
+    final top = op >>> 12, low = op.mask4, n = (op >>> 8).mask4;
     if (const [1, 5, 6, 7, 14].contains(top)) return true;
     if (top == 9 || top == 13) return !slot;
     if (top == 2) return low != 3;
@@ -405,7 +407,7 @@ final class Sh4Translator {
           .contains(op);
     }
     if (top == 4) {
-      final kind = op & 255;
+      final kind = op.mask8;
       if (low == 12 || low == 13) return true;
       // LDC Rm,SR is privileged.
       if (kind == 0x0e) return !slot && tag & tagUser == 0;
@@ -424,9 +426,9 @@ final class Sh4Translator {
 
   void emit(int op, int at, IrExit exit) {
     final top = op >>> 12,
-        n = (op >>> 8) & 15,
-        m = (op >>> 4) & 15,
-        low = op & 15;
+        n = (op >>> 8).mask4,
+        m = (op >>> 4).mask4,
+        low = op.mask4;
 
     IrValue add(IrValue value, int amount) {
       final known = _constants[value.index];
@@ -444,7 +446,7 @@ final class Sh4Translator {
         }
         // The entry check covers reads within the block's own page.
         if (!write && _physicalPage >= 0 && known & 0xfffff000 == _page) {
-          return c(_physicalPage | (known & 0xfff));
+          return c(_physicalPage | (known.mask12));
         }
       }
       // P3 and P4 are never ordinary RAM; unaligned accesses raise errors.
@@ -470,7 +472,7 @@ final class Sh4Translator {
       final known = _constants[value.index];
       if (known != null) {
         final queue = known - 0xe0000000 < 0x04000000 && known >= 0xe0000000;
-        return address(queue ? c(queueAlias | (known & 63)) : value, size,
+        return address(queue ? c(queueAlias | (known.mask6)) : value, size,
             write: true, bound: queue && user ? c(0) : null);
       }
       final queue = b.ltU(b.sub(value, c(0xe0000000)), c(0x04000000));
@@ -488,7 +490,7 @@ final class Sh4Translator {
       if (helper < 0 || _written.contains(regs + n)) return null;
       final value = entryValue(regs + n);
       if (value == null) return null;
-      final address = (value + offset) & 0xffffffff;
+      final address = (value + offset).mask32;
       if (!plainRegister(address, write: write)) return null;
       b.exitIf(b.ne(r(n), c(value)), exit);
       return address;
@@ -510,17 +512,17 @@ final class Sh4Translator {
     }
 
     if (top == 14) {
-      setR(n, c((op & 255).toSigned(8)));
+      setR(n, c(op.rel8));
       return;
     }
     if (top == 7) {
-      setR(n, add(r(n), (op & 255).toSigned(8)));
+      setR(n, add(r(n), op.rel8));
       return;
     }
     if (top == 9 || top == 13) {
       final size = top == 9 ? 2 : 4;
       final literal =
-          (((at + 4) & ~(size - 1)) + (op & 255) * size) & 0xffffffff;
+          (((at + 4) & ~(size - 1)) + (op & 255) * size).mask32;
       setR(n, read(c(literal), size));
       return;
     }
@@ -545,7 +547,7 @@ final class Sh4Translator {
     if (top == 6) {
       final v = r(m);
       if (low <= 2 || (low >= 4 && low <= 6)) {
-        final size = 1 << (low & 3);
+        final size = 1 << (low.mask2);
         setR(n, read(v, size));
         if (low >= 4 && n != m) setR(m, add(v, size));
         return;
@@ -579,7 +581,7 @@ final class Sh4Translator {
     if (top == 2) {
       final old = r(n), v = r(m);
       if (low <= 2 || (low >= 4 && low <= 6)) {
-        final size = 1 << (low & 3), a = low >= 4 ? add(old, -size) : old;
+        final size = 1 << (low.mask2), a = low >= 4 ? add(old, -size) : old;
         write(a, v, size);
         if (low >= 4) setR(n, a);
         return;
@@ -679,10 +681,10 @@ final class Sh4Translator {
     }
     if (top == 8) {
       if (n == 8) {
-        setT(b.eq(r(0), c((op & 255).toSigned(8))));
+        setT(b.eq(r(0), c(op.rel8)));
         return;
       }
-      final size = (n & 1) == 0 ? 1 : 2;
+      final size = !n.bit0 ? 1 : 2;
       if (n < 4) {
         write(add(r(m), low * size), r(0), size);
       } else {
@@ -691,7 +693,7 @@ final class Sh4Translator {
       return;
     }
     if (top == 12) {
-      final imm = op & 255;
+      final imm = op.mask8;
       if (n < 3) {
         final size = 1 << n;
         write(add(get(gbr), imm * size), r(0), size);
@@ -795,7 +797,7 @@ final class Sh4Translator {
       return;
     }
     if (top == 4) {
-      final kind = op & 255;
+      final kind = op.mask8;
       if (kind == 0x0e) {
         final old = get(sr), next = b.and(r(n), c(0x700083f3));
         // MD and FD select the tag, and RB the register bank.
@@ -807,7 +809,7 @@ final class Sh4Translator {
         final unblocked = b.or(
             b.eq(b.and(next, c(0x10000000)), c(0)), b.eq(level, c(16)));
         b.exitIf(b.and(unmasked, unblocked),
-            snapshot((at + 2) & 0xffffffff, spent + 1));
+            snapshot((at + 2).mask32, spent + 1));
         return;
       }
       if (low == 12 || low == 13) {
@@ -1079,7 +1081,7 @@ final class Sh4Translator {
           b.or(b.and(status, c(~0x3f000)), b.select(inexact, c(0x1004), c(0))));
       return true;
     }
-    final destination = (op >> 10 & 3) * 4;
+    final destination = ((op >> 10).mask2) * 4;
     final vector = [for (var i = 0; i < 4; i++) get(fr + destination + i)];
     for (final x in vector) {
       bad = b.or(bad, _special(x));
@@ -1115,7 +1117,7 @@ final class Sh4Translator {
           product([for (var i = 0; i < 4; i++) get(xf + row + 4 * i)])
       ];
     } else {
-      final source = (op >> 8 & 3) * 4;
+      final source = ((op >> 8).mask2) * 4;
       results = [
         product([for (var i = 0; i < 4; i++) get(fr + source + i)])
       ];

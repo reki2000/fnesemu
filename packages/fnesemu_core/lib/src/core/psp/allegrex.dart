@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import '../../util/state.dart';
 import 'memory.dart';
 import 'vfpu.dart';
+import '../../util/bytedata.dart';
 
 /// A saved processor state, swapped in and out by the thread scheduler.
 class AllegrexState {
@@ -127,7 +129,7 @@ class Allegrex extends AllegrexState {
 
   Allegrex(this.mem, {super.regs, super.fpr, super.vfpr});
 
-  static int _u(int v) => v & 0xffffffff;
+  static int _u(int v) => v.mask32;
   static int _s(int v) => v.toSigned(32);
 
   void _set(int reg, int value) {
@@ -170,18 +172,18 @@ class Allegrex extends AllegrexState {
 
   bool _exec(int w) {
     final op = w >>> 26;
-    final rs = (w >>> 21) & 31, rt = (w >>> 16) & 31, rd = (w >>> 11) & 31;
-    final sa = (w >>> 6) & 31, fn = w & 63;
-    final imm = (w & 0xffff).toSigned(16);
-    final uimm = w & 0xffff;
+    final rs = (w >>> 21).mask5, rt = (w >>> 16).mask5, rd = (w >>> 11).mask5;
+    final sa = (w >>> 6).mask5, fn = w.mask6;
+    final imm = w.rel16;
+    final uimm = w.mask16;
     switch (op) {
       case 0x00: // SPECIAL
         return _special(rs, rt, rd, sa, fn);
       case 0x01: // REGIMM
         if (rt == 0x1f) return true; // SYNCI is a nop without caches
         final link = rt >= 0x10;
-        final likely = rt & 0x02 != 0;
-        final taken = switch (rt & 0xf) {
+        final likely = rt.bit1;
+        final taken = switch (rt.mask4) {
           0x00 => r[rs] < 0, // BLTZ / BLTZAL
           0x01 => r[rs] >= 0, // BGEZ / BGEZAL
           0x02 => r[rs] < 0, // BLTZL / BLTZALL
@@ -197,11 +199,11 @@ class Allegrex extends AllegrexState {
         }
         return true;
       case 0x02: // J
-        nextPc = (pc & 0xf0000000) | ((w & 0x3ffffff) << 2);
+        nextPc = (pc & 0xf0000000) | ((w.mask26) << 2);
         return true;
       case 0x03: // JAL
         _set(31, pc + 4);
-        nextPc = (pc & 0xf0000000) | ((w & 0x3ffffff) << 2);
+        nextPc = (pc & 0xf0000000) | ((w.mask26) << 2);
         return true;
       case 0x04: // BEQ
         if (r[rs] == r[rt]) nextPc = pc + (imm << 2);
@@ -274,14 +276,14 @@ class Allegrex extends AllegrexState {
       case 0x1f: // SPECIAL3
         return _special3(rs, rt, rd, sa, fn);
       case 0x20: // LB
-        _set(rt, mem.read8(r[rs] + imm).toSigned(8));
+        _set(rt, mem.read8(r[rs] + imm).rel8);
         return true;
       case 0x21: // LH
-        _set(rt, mem.read16(r[rs] + imm).toSigned(16));
+        _set(rt, mem.read16(r[rs] + imm).rel16);
         return true;
       case 0x22: // LWL
         final addr = r[rs] + imm;
-        _set(rt, _mergeLoad(r[rt], mem.read32(addr & ~3), addr & 3, true));
+        _set(rt, _mergeLoad(r[rt], mem.read32(addr & ~3), addr.mask2, true));
         return true;
       case 0x23: // LW
         _set(rt, mem.read32(r[rs] + imm));
@@ -294,7 +296,7 @@ class Allegrex extends AllegrexState {
         return true;
       case 0x26: // LWR
         final addr = r[rs] + imm;
-        _set(rt, _mergeLoad(r[rt], mem.read32(addr & ~3), addr & 3, false));
+        _set(rt, _mergeLoad(r[rt], mem.read32(addr & ~3), addr.mask2, false));
         return true;
       case 0x28: // SB
         mem.write8(r[rs] + imm, r[rt]);
@@ -369,12 +371,12 @@ class Allegrex extends AllegrexState {
     // LWR places the bytes from the addressed byte through the top of
     // the word into the bottom of the register and keeps the high bytes.
     final shift = lane * 8;
-    final keep = shift == 0 ? 0 : (0xffffffff << (32 - shift)) & 0xffffffff;
+    final keep = shift == 0 ? 0 : (0xffffffff << (32 - shift)).mask32;
     return _s((aligned >>> shift) | (old & keep));
   }
 
   void _mergeStore(int addr, int value, bool left) {
-    final base = addr & ~3, lane = addr & 3;
+    final base = addr & ~3, lane = addr.mask2;
     if (left) {
       // SWL stores the top bytes of the register from the base through
       // the addressed byte.
@@ -407,18 +409,18 @@ class Allegrex extends AllegrexState {
         _set(rd, r[rt] >> sa);
         return true;
       case 0x04: // SLLV
-        _set(rd, r[rt] << (r[rs] & 31));
+        _set(rd, r[rt] << (r[rs].mask5));
         return true;
       case 0x06: // SRLV, or ROTRV when the low bit of the sa field is set
-        final v = _u(r[rt]), by = r[rs] & 31;
-        if (sa & 1 != 0) {
+        final v = _u(r[rt]), by = r[rs].mask5;
+        if (sa.bit0) {
           _set(rd, by == 0 ? v : (v >>> by) | _u(v << (32 - by)));
         } else {
           _set(rd, v >>> by);
         }
         return true;
       case 0x07: // SRAV
-        _set(rd, r[rt] >> (r[rs] & 31));
+        _set(rd, r[rt] >> (r[rs].mask5));
         return true;
       case 0x16: // CLZ counts the leading zero bits of rs into rd
         _set(rd, _u(r[rs]) == 0 ? 32 : _leadingZeros(_u(r[rs])));
@@ -556,14 +558,15 @@ class Allegrex extends AllegrexState {
   /// The exact 64-bit product of two unsigned 32-bit values as a (hi, lo)
   /// pair of unsigned 32-bit words, computed in 16-bit parts so the result
   /// is exact on every host number model.
+  @pragma('vm:prefer-inline')
   static (int, int) _mulU32(int a, int b) {
-    final al = a & 0xffff, ah = a >>> 16;
-    final bl = b & 0xffff, bh = b >>> 16;
+    final al = a.mask16, ah = a >>> 16;
+    final bl = b.mask16, bh = b >>> 16;
     final p0 = al * bl, p1 = al * bh, p2 = ah * bl;
-    final mid = (p0 >>> 16) + (p1 & 0xffff) + (p2 & 0xffff);
-    final lo = (p0 & 0xffff) | ((mid & 0xffff) << 16);
+    final mid = (p0 >>> 16) + (p1.mask16) + (p2.mask16);
+    final lo = (p0.mask16) | ((mid.mask16) << 16);
     final hi = ah * bh + (p1 >>> 16) + (p2 >>> 16) + (mid >>> 16);
-    return (hi & 0xffffffff, lo & 0xffffffff);
+    return (hi.mask32, lo.mask32);
   }
 
   /// The signed product as a (hi, lo) pair of signed 32-bit words.
@@ -636,7 +639,7 @@ class Allegrex extends AllegrexState {
       case 0x04: // INS: the rd field holds position plus size minus one
         final size = rd - sa + 1;
         final field =
-            ((size == 32 ? 0xffffffff : (1 << size) - 1) << sa) & 0xffffffff;
+            ((size == 32 ? 0xffffffff : (1 << size) - 1) << sa).mask32;
         _set(rt, (r[rt] & ~field) | ((r[rs] << sa) & field));
         return true;
       case 0x20: // BSHFL
@@ -648,7 +651,7 @@ class Allegrex extends AllegrexState {
           case 0x03: // WSBW reverses the bytes of the word
             _set(
                 rd,
-                ((v >>> 24) & 0xff) |
+                ((v >>> 24).mask8) |
                     ((v >>> 8) & 0xff00) |
                     ((v << 8) & 0xff0000) |
                     ((v << 24) & 0xff000000));
@@ -656,16 +659,16 @@ class Allegrex extends AllegrexState {
           case 0x14: // BITREV reverses the bit order
             var rev = 0, x = v;
             for (var i = 0; i < 32; i++) {
-              rev = (rev << 1) | (x & 1);
+              rev = (rev << 1) | (x.mask1);
               x >>>= 1;
             }
             _set(rd, rev);
             return true;
           case 0x10: // SEB
-            _set(rd, (v & 0xff).toSigned(8));
+            _set(rd, v.rel8);
             return true;
           case 0x18: // SEH
-            _set(rd, (v & 0xffff).toSigned(16));
+            _set(rd, v.rel16);
             return true;
           default:
             return false;
@@ -684,7 +687,7 @@ class Allegrex extends AllegrexState {
         cop0[rd] = r[rt];
         return true;
       case 0x0b: // EI / DI toggle the interrupt enable in Status
-        cop0[12] = (w & 0x20) != 0 ? cop0[12] | 1 : cop0[12] & ~1;
+        cop0[12] = w.bit5 ? cop0[12] | 1 : cop0[12] & ~1;
         return true;
       case 0x10: // ERET
         if (fn == 0x18) {
@@ -703,16 +706,16 @@ class Allegrex extends AllegrexState {
 
   int _fBits(int i) => fprBits[i];
   void _setF(int i, int bits) => fprBits[i] = bits;
-  double _d(int i) => _fd.getFloat64((i & ~1) * 4, Endian.little);
-  void _setD(int i, double v) => _fd.setFloat64((i & ~1) * 4, v, Endian.little);
+  double _d(int i) => _fd.getFloat64LE((i & ~1) * 4);
+  void _setD(int i, double v) => _fd.setFloat64LE((i & ~1) * 4, v);
 
   int _fcrWithFcc() =>
       (fcr31 & ~0xfe000000 & ~(1 << 23)) |
-      ((fcc & 1) << 23) |
+      ((fcc.mask1) << 23) |
       ((fcc >> 1) << 25);
 
   bool _cop1(int w, int rs, int rt, int rd, int fn) {
-    final fs = rd, fd = (w >>> 6) & 31;
+    final fs = rd, fd = (w >>> 6).mask5;
     switch (rs) {
       case 0x00: // MFC1
         _set(rt, _fBits(fs));
@@ -732,15 +735,15 @@ class Allegrex extends AllegrexState {
       case 0x06: // CTC1
         if (rd == 31) {
           fcr31 = r[rt] & 0x0183ffff;
-          fcc = ((fcr31 >> 23) & 1) | (((fcr31 >> 25) & 0x7f) << 1);
+          fcc = ((fcr31 >> 23).mask1) | (((fcr31 >> 25).mask7) << 1);
         }
         return true;
       case 0x08: // BC1 branches on FCC[cc]
-        final cc = (w >>> 18) & 7;
-        final set = (fcc >> cc) & 1 != 0;
-        if ((rt & 1) == 0 ? !set : set) {
-          nextPc = pc + (((w & 0xffff).toSigned(16)) << 2);
-        } else if (rt & 0x02 != 0) {
+        final cc = (w >>> 18).mask3;
+        final set = (fcc >> cc).bit0;
+        if (!rt.bit0 ? !set : set) {
+          nextPc = pc + ((w.rel16) << 2);
+        } else if (rt.bit1) {
           _annul(); // the likely forms annul a missed delay slot
         }
         return true;
@@ -819,11 +822,11 @@ class Allegrex extends AllegrexState {
         if (!single) f[fd] = a;
         return !single;
       case 0x24: // CVT.W converts by the FCSR rounding mode
-        _setF(fd, _roundToInt(a, fcr31 & 3));
+        _setF(fd, _roundToInt(a, fcr31.mask2));
         return true;
       default:
         if (fn >= 0x30) {
-          _compare(fn & 0xf, a, b, (fd >> 2) & 7);
+          _compare(fn.mask4, a, b, (fd >> 2).mask3);
           return true;
         }
         return false;
@@ -836,7 +839,7 @@ class Allegrex extends AllegrexState {
     final equal = !unordered && a == b;
     // Conditions 8-15 are the signaling forms of 0-7 with the same truth
     // values; without exception delivery they compare identically.
-    final result = switch (cond & 7) {
+    final result = switch (cond.mask3) {
       0 => false,
       1 => unordered,
       2 => equal,

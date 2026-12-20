@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import 'dmac.dart';
 import 'gif.dart';
 import 'gs/gs.dart';
@@ -182,9 +183,9 @@ class Vif extends DmaEndpoint {
         return;
       }
     }
-    _word(low & 0xffffffff);
+    _word(low.mask32);
     _word(low >>> 32);
-    _word(high & 0xffffffff);
+    _word(high.mask32);
     _word(high >>> 32);
   }
 
@@ -197,7 +198,7 @@ class Vif extends DmaEndpoint {
     final end = wordOffset + quads * 4;
     while (pos < end) {
       if (_waiting || _stalled || _held.isNotEmpty) {
-        final rem = (4 - ((pos - wordOffset) & 3)) & 3;
+        final rem = (4 - ((pos - wordOffset) & 3)).mask2;
         for (var i = 0; i < rem; i++) {
           _held.add(words[pos++]);
         }
@@ -287,7 +288,7 @@ class Vif extends DmaEndpoint {
   /// holds two VIF codes
   @override
   void putTag(int low, int high) {
-    _word(high & 0xffffffff);
+    _word(high.mask32);
     _word(high >>> 32);
   }
 
@@ -362,7 +363,7 @@ class Vif extends DmaEndpoint {
       _stop = false;
       stat |= _vss;
     }
-    if (code >>> 31 == 0 || err & 1 != 0) return;
+    if (code >>> 31 == 0 || err.bit0) return;
     stat |= _int;
     onInterrupt?.call();
   }
@@ -375,19 +376,19 @@ class Vif extends DmaEndpoint {
 
   void _decode(int w) {
     code = w;
-    _imm = w & 0xffff;
-    _num = (w >> 16) & 0xff;
-    _cmd = (w >> 24) & 0x7f;
+    _imm = w.mask16;
+    _num = (w >> 16).mask8;
+    _cmd = (w >> 24).mask7;
     switch (_cmd) {
       case 0x00 || 0x10:
         break;
       case 0x01:
-        cl = _imm & 0xff;
-        wl = (_imm >> 8) & 0xff;
+        cl = _imm.mask8;
+        wl = (_imm >> 8).mask8;
       case 0x04:
-        itops = _imm & 0x3ff;
+        itops = _imm.mask10;
       case 0x05:
-        mode = _imm & 3;
+        mode = _imm.mask2;
       case 0x07:
         mark = _imm;
         stat |= _mrk;
@@ -396,13 +397,13 @@ class Vif extends DmaEndpoint {
       case 0x17:
         _startProgram(vu.pc);
       case 0x02 when index == 1:
-        ofst = _imm & 0x3ff;
+        ofst = _imm.mask10;
         _dbf = false;
         tops = base;
       case 0x03 when index == 1:
-        base = _imm & 0x3ff;
+        base = _imm.mask10;
       case 0x06 when index == 1:
-        onMaskPath3?.call((_imm >> 15) & 1 != 0);
+        onMaskPath3?.call(_imm.bit15);
       case 0x11 when index == 1:
         break;
       case 0x13 when index == 1: // FLUSHA
@@ -424,7 +425,7 @@ class Vif extends DmaEndpoint {
             _cmd & 0xf != 7 &&
             _cmd & 0xf != 11) {
           _beginUnpack();
-        } else if (err & 4 == 0 && !(index == 0 && _vif1Only(_cmd))) {
+        } else if (!err.bit2 && !(index == 0 && _vif1Only(_cmd))) {
           stat |= _er1;
         }
     }
@@ -460,9 +461,9 @@ class Vif extends DmaEndpoint {
   int _bitsPerVector = 0;
 
   void _beginUnpack() {
-    final fmt = _cmd & 0xf;
-    final comps = ((fmt >> 2) & 3) + 1;
-    final size = fmt & 3;
+    final fmt = _cmd.mask4;
+    final comps = ((fmt >> 2).mask2) + 1;
+    final size = fmt.mask2;
     _bitsPerVector = size == 3 ? 16 : comps * (32 >> size);
     _expect((_dataVectors() * _bitsPerVector + 31) >> 5);
   }
@@ -489,20 +490,20 @@ class Vif extends DmaEndpoint {
   int _element(Uint32List src, int wordOff, int vector, int j, int bits) {
     final pos = vector * _bitsPerVector + j * bits;
     final word = src[wordOff + (pos >> 5)];
-    final shift = pos & 31;
+    final shift = pos.mask5;
     if (bits == 32) return word;
     return (word >> shift) & ((1 << bits) - 1);
   }
 
   void _unpack([Uint32List? srcWords, int wordOff = 0]) {
     final src = srcWords ?? _buf;
-    final fmt = _cmd & 0xf;
-    final comps = ((fmt >> 2) & 3) + 1;
-    final size = fmt & 3;
-    final unsigned = (_imm >> 14) & 1 != 0;
-    var addr = _imm & 0x3ff;
-    if ((_imm >> 15) & 1 != 0 && index == 1) addr += tops;
-    final maskEnabled = _cmd & 0x10 != 0;
+    final fmt = _cmd.mask4;
+    final comps = ((fmt >> 2).mask2) + 1;
+    final size = fmt.mask2;
+    final unsigned = _imm.bit14;
+    var addr = _imm.mask10;
+    if (_imm.bit15 && index == 1) addr += tops;
+    final maskEnabled = _cmd.bit4;
     final vectors = _num == 0 ? 256 : _num;
     final writeCycle = wl == 0 ? 1 : wl;
     final cycle = cl < writeCycle ? writeCycle : cl;
@@ -516,9 +517,9 @@ class Vif extends DmaEndpoint {
     if (!filling &&
         mode == 0 &&
         size != 3 &&
-        (writeCycle == 1 || (mask & 0xff) * 0x01010101 == mask)) {
-      final m0 = mask & 3, m1 = (mask >> 2) & 3;
-      final m2 = (mask >> 4) & 3, m3 = (mask >> 6) & 3;
+        (writeCycle == 1 || (mask.mask8) * 0x01010101 == mask)) {
+      final m0 = mask.mask2, m1 = (mask >> 2).mask2;
+      final m2 = (mask >> 4).mask2, m3 = (mask >> 6).mask2;
       if (writeCycle == 1 || (m0 != 2 && m1 != 2 && m2 != 2 && m3 != 2)) {
         _unpackUniformMasked(src, wordOff, addr, vectors, writeCycle, cycle,
             comps, elementBits, unsigned, m0, m1, m2, m3);
@@ -533,7 +534,7 @@ class Vif extends DmaEndpoint {
       final j = slot > 3 ? 3 : slot;
       if (filling && slot >= cl) {
         for (var c = 0; c < 4; c++) {
-          final field = maskEnabled ? (mask >> (2 * (j * 4 + c))) & 3 : 0;
+          final field = maskEnabled ? (mask >> (2 * (j * 4 + c))).mask2 : 0;
           final v = switch (field) { 1 => row[c], 2 => col[j], _ => null };
           if (v != null) vu.data[((dest & (vu.dataQuads - 1)) * 4) + c] = v;
         }
@@ -542,16 +543,16 @@ class Vif extends DmaEndpoint {
       final n = k++;
       if (size == 3) {
         final raw = _element(src, wordOff, n, 0, elementBits);
-        final v = unsigned ? raw : raw.toSigned(elementBits) & 0xffffffff;
-        x[0] = (v & 31) << 3;
-        x[1] = ((v >> 5) & 31) << 3;
-        x[2] = ((v >> 10) & 31) << 3;
-        x[3] = ((v >> 15) & 1) << 7;
+        final v = unsigned ? raw : raw.toSigned(elementBits).mask32;
+        x[0] = (v.mask5) << 3;
+        x[1] = ((v >> 5).mask5) << 3;
+        x[2] = ((v >> 10).mask5) << 3;
+        x[3] = ((v >> 15).mask1) << 7;
       } else if (comps == 1) {
         final raw = _element(src, wordOff, n, 0, elementBits);
         final v = size == 0 || unsigned
             ? raw
-            : raw.toSigned(elementBits) & 0xffffffff;
+            : raw.toSigned(elementBits).mask32;
         x[0] = x[1] = x[2] = x[3] = v;
       } else {
         for (var c = 0; c < 4; c++) {
@@ -559,20 +560,20 @@ class Vif extends DmaEndpoint {
             final raw = _element(src, wordOff, n, c, elementBits);
             x[c] = size == 0 || unsigned
                 ? raw
-                : raw.toSigned(elementBits) & 0xffffffff;
+                : raw.toSigned(elementBits).mask32;
           } else {
             x[c] = 0;
           }
         }
       }
       for (var c = 0; c < 4; c++) {
-        final field = maskEnabled ? (mask >> (2 * (j * 4 + c))) & 3 : 0;
+        final field = maskEnabled ? (mask >> (2 * (j * 4 + c))).mask2 : 0;
         int v;
         switch (field) {
           case 0:
             v = x[c];
             if (mode != 0) {
-              v = (v + row[c]) & 0xffffffff;
+              v = (v + row[c]).mask32;
               if (mode == 2) row[c] = v;
             }
           case 1:
@@ -714,27 +715,27 @@ class Vif extends DmaEndpoint {
         slot = 0;
         line += cycle;
       }
-      final r0 = (src[wordOff + (pos >> 5)] >>> (pos & 31)) & elementMask;
+      final r0 = (src[wordOff + (pos >> 5)] >>> (pos.mask5)) & elementMask;
       pos += bits;
-      final x0 = ((r0 ^ sign) - sign) & 0xffffffff;
+      final x0 = ((r0 ^ sign) - sign).mask32;
       int x1, x2, x3;
       if (comps == 1) {
         x1 = x2 = x3 = x0;
       } else {
-        final r1 = (src[wordOff + (pos >> 5)] >>> (pos & 31)) & elementMask;
+        final r1 = (src[wordOff + (pos >> 5)] >>> (pos.mask5)) & elementMask;
         pos += bits;
-        x1 = ((r1 ^ sign) - sign) & 0xffffffff;
+        x1 = ((r1 ^ sign) - sign).mask32;
         if (comps > 2) {
-          final r2 = (src[wordOff + (pos >> 5)] >>> (pos & 31)) & elementMask;
+          final r2 = (src[wordOff + (pos >> 5)] >>> (pos.mask5)) & elementMask;
           pos += bits;
-          x2 = ((r2 ^ sign) - sign) & 0xffffffff;
+          x2 = ((r2 ^ sign) - sign).mask32;
         } else {
           x2 = 0;
         }
         if (comps > 3) {
-          final r3 = (src[wordOff + (pos >> 5)] >>> (pos & 31)) & elementMask;
+          final r3 = (src[wordOff + (pos >> 5)] >>> (pos.mask5)) & elementMask;
           pos += bits;
-          x3 = ((r3 ^ sign) - sign) & 0xffffffff;
+          x3 = ((r3 ^ sign) - sign).mask32;
         } else {
           x3 = 0;
         }
@@ -866,27 +867,27 @@ class Vif extends DmaEndpoint {
         slot = 0;
         line += cycle;
       }
-      final r0 = (buf[wordOff + (pos >> 5)] >>> (pos & 31)) & elementMask;
+      final r0 = (buf[wordOff + (pos >> 5)] >>> (pos.mask5)) & elementMask;
       pos += bits;
-      final x0 = ((r0 ^ sign) - sign) & 0xffffffff;
+      final x0 = ((r0 ^ sign) - sign).mask32;
       int x1, x2, x3;
       if (comps == 1) {
         x1 = x2 = x3 = x0;
       } else {
-        final r1 = (buf[wordOff + (pos >> 5)] >>> (pos & 31)) & elementMask;
+        final r1 = (buf[wordOff + (pos >> 5)] >>> (pos.mask5)) & elementMask;
         pos += bits;
-        x1 = ((r1 ^ sign) - sign) & 0xffffffff;
+        x1 = ((r1 ^ sign) - sign).mask32;
         if (comps > 2) {
-          final r2 = (buf[wordOff + (pos >> 5)] >>> (pos & 31)) & elementMask;
+          final r2 = (buf[wordOff + (pos >> 5)] >>> (pos.mask5)) & elementMask;
           pos += bits;
-          x2 = ((r2 ^ sign) - sign) & 0xffffffff;
+          x2 = ((r2 ^ sign) - sign).mask32;
         } else {
           x2 = 0;
         }
         if (comps > 3) {
-          final r3 = (buf[wordOff + (pos >> 5)] >>> (pos & 31)) & elementMask;
+          final r3 = (buf[wordOff + (pos >> 5)] >>> (pos.mask5)) & elementMask;
           pos += bits;
-          x3 = ((r3 ^ sign) - sign) & 0xffffffff;
+          x3 = ((r3 ^ sign) - sign).mask32;
         } else {
           x3 = 0;
         }
@@ -898,8 +899,8 @@ class Vif extends DmaEndpoint {
         data[o + 3] = x3;
         continue;
       }
-      final v0 = (x0 + r[0]) & 0xffffffff, v1 = (x1 + r[1]) & 0xffffffff;
-      final v2 = (x2 + r[2]) & 0xffffffff, v3 = (x3 + r[3]) & 0xffffffff;
+      final v0 = (x0 + r[0]).mask32, v1 = (x1 + r[1]).mask32;
+      final v2 = (x2 + r[2]).mask32, v3 = (x3 + r[3]).mask32;
       data[o] = v0;
       data[o + 1] = v1;
       data[o + 2] = v2;
@@ -1173,11 +1174,12 @@ class Vif extends DmaEndpoint {
 
   /// the NUM register: the vectors or doublewords that UNPACK or MPG has not
   /// received yet
+  @pragma('vm:prefer-inline')
   int get _numLeft {
     if (_wordsLeft == 0) return 0;
-    if (_cmd == _mpg) return ((_wordsLeft + 1) >> 1) & 0xff;
+    if (_cmd == _mpg) return ((_wordsLeft + 1) >> 1).mask8;
     if (_cmd & 0x60 != 0x60 || _bitsPerVector == 0) return 0;
-    return ((_wordsLeft * 32 + _bitsPerVector - 1) ~/ _bitsPerVector) & 0xff;
+    return ((_wordsLeft * 32 + _bitsPerVector - 1) ~/ _bitsPerVector).mask8;
   }
 
   int read(int offset) {
@@ -1220,9 +1222,9 @@ class Vif extends DmaEndpoint {
       case 0x0e0:
         return top;
       case 0x100 || 0x110 || 0x120 || 0x130:
-        return row[(offset >> 4) & 3];
+        return row[(offset >> 4).mask2];
       case 0x200 || 0x210 || 0x220 || 0x230:
-        return col[(offset >> 4) & 3];
+        return col[(offset >> 4).mask2];
     }
     return 0;
   }
@@ -1230,19 +1232,19 @@ class Vif extends DmaEndpoint {
   void write(int offset, int value) {
     switch (offset & 0xff0) {
       case 0x000:
-        fdr = (value >> 23) & 1 != 0;
+        fdr = value.bit23;
       case 0x010:
-        if (value & 1 != 0) reset();
+        if (value.bit0) reset();
         fbrst = value;
-        if (value & 2 != 0) stat |= _vfs;
-        if (value & 4 != 0) {
+        if (value.bit1) stat |= _vfs;
+        if (value.bit2) {
           if (_wordsLeft == 0) {
             stat |= _vss;
           } else {
             _stop = true;
           }
         }
-        if (value & 8 != 0) {
+        if (value.bit3) {
           // STC clears VSS, VFS, VIS, INT, ER0 and ER1
           stat &= ~0x3f00;
           _stop = false;
@@ -1250,14 +1252,14 @@ class Vif extends DmaEndpoint {
           onResume?.call();
         }
       case 0x020:
-        err = value & 7;
+        err = value.mask3;
       case 0x030:
-        mark = value & 0xffff;
+        mark = value.mask16;
         stat &= ~_mrk;
       case 0x100 || 0x110 || 0x120 || 0x130:
-        row[(offset >> 4) & 3] = value;
+        row[(offset >> 4).mask2] = value;
       case 0x200 || 0x210 || 0x220 || 0x230:
-        col[(offset >> 4) & 3] = value;
+        col[(offset >> 4).mask2] = value;
     }
   }
 }

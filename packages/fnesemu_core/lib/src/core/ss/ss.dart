@@ -630,7 +630,7 @@ class Ss extends Core {
           _lastClocks,
           disasm(3, dsp.pc).$1.padRight(60),
           'rx:${dsp.rx.mask32.x8} ry:${dsp.ry.mask32.x8} '
-              'a:${dsp.a.toRadixString(16)} p:${dsp.p.toRadixString(16)} '
+              'a:${dsp.a.hex} p:${dsp.p.hex} '
               'ct:${dsp.ct.map((c) => c.x2).join(",")} '
               'lop:${dsp.lop.x4} top:${dsp.top.x2}',
           [dsp.pc, ...dsp.ct, dsp.rx, dsp.ry]);
@@ -677,8 +677,7 @@ class Ss extends Core {
         2 => scsp.bus.read8(addr),
         // the four 64-word data RAMs of the SCU DSP as 1KB, big endian
         3 => (scu.dsp.data[(addr >> 8) & 3][(addr >> 2) & 63] >>
-                (24 - (addr & 3) * 8)) &
-            0xff,
+                (24 - (addr & 3) * 8)).mask8,
         _ => bus.read8(addr),
       };
 

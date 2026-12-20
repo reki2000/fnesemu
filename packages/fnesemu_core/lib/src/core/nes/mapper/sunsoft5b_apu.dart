@@ -2,6 +2,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import '../../../util/int.dart';
 import '../../../util/state.dart';
+import '../../../util/uint8list.dart';
 
 /// Sunsoft 5B audio: three square tone channels, a noise generator and an
 /// envelope, as on a general purpose sound generator, clocked by the cpu.
@@ -109,7 +110,7 @@ class Sunsoft5bApu {
 
     final mixer = _reg[7];
     final noisePeriod = max(_reg[6].mask5, 1);
-    final envPeriod = max(_reg[11] | _reg[12].shl8, 1);
+    final envPeriod = max(_reg.getUint16LE(11), 1);
 
     for (var i = 0; i < samples; i++) {
       // the generators count in units of 16 cpu cycles: 8 samples
@@ -151,5 +152,5 @@ class Sunsoft5bApu {
     return buffer;
   }
 
-  String dump() => "5b: ${_reg.map((v) => v.toRadixString(16)).join(' ')}";
+  String dump() => "5b: ${_reg.map((v) => v.hex).join(' ')}";
 }

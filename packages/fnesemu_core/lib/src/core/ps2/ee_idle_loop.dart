@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import 'r5900/r5900.dart';
 
 /// A watched loop starts with a side-effect-free device load and branches
@@ -68,7 +69,7 @@ final class EeIdleLoop {
   bool skipSpin(int limit) {
     final pc = cpu.pc;
     if (pc != _spinPc) {
-      final slot = (pc >> 2) & 2047;
+      final slot = (pc >> 2).mask11;
       if (_spinRejected[slot] == pc.toSigned(32)) return false;
       if (!_watchSpin(pc)) {
         _spinRejected[slot] = pc.toSigned(32);
@@ -106,7 +107,7 @@ final class EeIdleLoop {
       final w = ram[word + i];
       if (w == 0) continue;
       // BEQ with the same register twice always branches
-      final op = w >>> 26, rs = (w >>> 21) & 31, rt = (w >>> 16) & 31;
+      final op = w >>> 26, rs = (w >>> 21).mask5, rt = (w >>> 16).mask5;
       if (op != 4 || rs != rt || _branchTarget(w, a) != at) return false;
       if (ram[word + i + 1] != 0) return false;
       _spinPc = at;
@@ -131,7 +132,7 @@ final class EeIdleLoop {
   /// Called after the interpreter has run the instruction at [at].
   void observe(int at) {
     if (at != _pc) {
-      final slot = (at >> 2) & 2047;
+      final slot = (at >> 2).mask11;
       if (_rejected[slot] == at.toSigned(32)) return;
       if (!_watch(at)) {
         _rejected[slot] = at;
@@ -222,9 +223,9 @@ final class EeIdleLoop {
       _ => (0, false),
     };
     if (size == 0) return false;
-    final base = (word >>> 21) & 31, rt = (word >>> 16) & 31;
+    final base = (word >>> 21).mask5, rt = (word >>> 16).mask5;
     if (rt == 0 || base == rt) return false;
-    final address = (cpu.reg(base) + (word & 0xffff).toSigned(16)) & 0xffffffff;
+    final address = (cpu.reg(base) + (word & 0xffff).toSigned(16)).mask32;
     if (address & (size - 1) != 0) return false;
     final device = bus.deviceAddress(address);
     if (device < 0 || !_pure(device)) return false;
@@ -264,23 +265,24 @@ final class EeIdleLoop {
       device == 0x12001000; // GS CSR
 
   /// the target of a conditional branch, or null for another instruction
+  @pragma('vm:prefer-inline')
   static int? _branchTarget(int word, int at) {
     final op = word >>> 26;
     final isBranch = switch (op) {
-      1 => ((word >>> 16) & 31) <= 3, // BLTZ, BGEZ and their likely forms
+      1 => ((word >>> 16).mask5) <= 3, // BLTZ, BGEZ and their likely forms
       4 || 5 || 6 || 7 => true, // BEQ, BNE, BLEZ, BGTZ
       20 || 21 || 22 || 23 => true, // the likely forms
       _ => false,
     };
     if (!isBranch) return null;
-    return (at + 4 + ((word & 0xffff).toSigned(16) << 2)) & 0xffffffff;
+    return (at + 4 + ((word & 0xffff).toSigned(16) << 2)).mask32;
   }
 
   /// Whether [word] only computes in general registers, without traps.
   static bool _computes(int word) {
     final op = word >>> 26;
     if (op == 0) {
-      return switch (word & 0x3f) {
+      return switch (word.mask6) {
         // SLL, SRL, SRA, ADDU, SUBU, AND, OR, XOR, NOR, SLT, SLTU
         0 || 2 || 3 || 0x21 || 0x23 || 0x24 || 0x25 || 0x26 || 0x27 => true,
         0x2a || 0x2b => true,

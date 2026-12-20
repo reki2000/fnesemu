@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import 'dmac.dart';
 import 'state.dart';
 
@@ -128,9 +129,9 @@ class _Sif1 extends DmaEndpoint {
   @override
   void put(int low, int high) {
     sif.sif1Fifo
-      ..add(low & 0xffffffff)
+      ..add(low.mask32)
       ..add(low >>> 32)
-      ..add(high & 0xffffffff)
+      ..add(high.mask32)
       ..add(high >>> 32);
   }
 }

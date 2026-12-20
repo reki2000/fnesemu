@@ -9,6 +9,7 @@
 import 'dart:typed_data';
 
 import '../../../compute_sink.dart';
+import '../../../util/int.dart';
 import 'gs.dart';
 import 'gs_compute_shader.dart';
 import 'gs_memory.dart';
@@ -66,7 +67,7 @@ class _Pages {
 
   void add(int page) {
     page &= 511;
-    bits[page >> 5] |= 1 << (page & 31);
+    bits[page >> 5] |= 1 << (page.mask5);
     any = true;
   }
 
@@ -78,7 +79,7 @@ class _Pages {
     any = true;
   }
 
-  bool has(int page) => bits[page >> 5] & (1 << (page & 31)) != 0;
+  bool has(int page) => bits[page >> 5] & (1 << (page.mask5)) != 0;
 
   /// the first and the last page of the set in [o], or null when they
   /// share none
@@ -98,9 +99,9 @@ class _Pages {
   void setRange(int first, int last, bool value) {
     for (var p = first; p <= last; p++) {
       if (value) {
-        bits[p >> 5] |= 1 << (p & 31);
+        bits[p >> 5] |= 1 << (p.mask5);
       } else {
-        bits[p >> 5] &= ~(1 << (p & 31));
+        bits[p >> 5] &= ~(1 << (p.mask5));
       }
     }
     any = false;
@@ -119,7 +120,7 @@ class _Pages {
 
   Iterable<int> get pages sync* {
     for (var p = 0; p < 512; p++) {
-      if (bits[p >> 5] & (1 << (p & 31)) != 0) yield p;
+      if (bits[p >> 5] & (1 << (p.mask5)) != 0) yield p;
     }
   }
 }
@@ -140,7 +141,7 @@ class _Blocks {
 
   void add(int block) {
     block &= 16383;
-    bits[block >> 5] |= 1 << (block & 31);
+    bits[block >> 5] |= 1 << (block.mask5);
     any = true;
   }
 
@@ -613,8 +614,8 @@ class GsCompute implements GsResidentSink {
         set.add(page);
         if (spill) set.add(page + 1);
         if (stamp) {
-          _pageWrite[page & 511] = _memoryWrites;
-          if (spill) _pageWrite[(page + 1) & 511] = _memoryWrites;
+          _pageWrite[page.mask9] = _memoryWrites;
+          if (spill) _pageWrite[(page + 1).mask9] = _memoryWrites;
         }
       }
     }
@@ -657,8 +658,8 @@ class GsCompute implements GsResidentSink {
     final base = bp >> 5, spill = bp & 31 != 0;
     for (var py = y0 >> yb; py <= y1 >> yb; py++) {
       for (var px = x0 >> xb; px <= x1 >> xb; px++) {
-        final page = (base + py * pages + px) & 511;
-        if (!set.has(page) || spill && !set.has((page + 1) & 511)) {
+        final page = (base + py * pages + px).mask9;
+        if (!set.has(page) || spill && !set.has((page + 1).mask9)) {
           return false;
         }
       }
@@ -730,7 +731,7 @@ class GsCompute implements GsResidentSink {
         // a load that meets the open batch closes it at its entry
         final index = table.index;
         for (var i = 0; i < count; i++) {
-          loadClut((start + i) & 511, psm, index[i]);
+          loadClut((start + i).mask9, psm, index[i]);
         }
         return;
       }
@@ -741,7 +742,7 @@ class GsCompute implements GsResidentSink {
     final mark = _pendingMark, stamp = _clutStamp;
     final generation = _pendingGeneration, group = _group;
     for (var i = 0; i < count; i++) {
-      final entry = (start + i) & 511;
+      final entry = (start + i).mask9;
       final descriptor = base | index[i];
       source[entry] = descriptor;
       current[entry] = descriptor;
@@ -757,7 +758,7 @@ class GsCompute implements GsResidentSink {
     for (var k = 0; k < pageCount; k++) {
       _pendingReads.add(pages[k]);
     }
-    _lastClutPage = (index[count - 1] >> _clutShift) & 511;
+    _lastClutPage = (index[count - 1] >> _clutShift).mask9;
     _lastClutDraws = draws;
     _lastClutEpoch = _batchEpoch;
     _skipTable = table;
@@ -787,7 +788,7 @@ class GsCompute implements GsResidentSink {
       _clutPsm = psm;
       _clutShift = gs.mem.layout(psm).unitShift + 11;
     }
-    final page = (index >> _clutShift) & 511;
+    final page = (index >> _clutShift).mask9;
     // a load of the page that the last load of the burst took changes no
     // set: no primitive came between, and the batch is the same
     if (page == _lastClutPage &&
@@ -884,9 +885,9 @@ class GsCompute implements GsResidentSink {
           reads: _batchSnap);
     }
     final frame = _batchFrame, zbuf = _batchZ;
-    final fbp = (frame & 0x1ff) * 32, fbw = frame >> 16 & 0x3f;
-    final fpsm = frame >> 24 & 0x3f;
-    final zbp = (zbuf & 0x1ff) * 32, zpsm = 0x30 | (zbuf >> 24 & 0xf);
+    final fbp = (frame.mask9) * 32, fbw = (frame >> 16).mask6;
+    final fpsm = (frame >> 24).mask6;
+    final zbp = (zbuf.mask9) * 32, zpsm = 0x30 | ((zbuf >> 24).mask4);
     final x0 = _bx0 & ~7, y0 = _by0 & ~7;
     final tilesX = ((_bx1 - x0) >> 3) + 1, tilesY = ((_by1 - y0) >> 3) + 1;
     // The bins list the primitives of each tile; a batch too large for them
@@ -961,7 +962,7 @@ class GsCompute implements GsResidentSink {
 
   int _state(int attrs) {
     final gs = this.gs, last = _lastRegs;
-    final ci = attrs >> 9 & 1;
+    final ci = (attrs >> 9).mask1;
     if (_stateAt >= 0 &&
         _stateAt + stateWords <= _dataLength &&
         gs.stateGeneration == _lastGeneration &&
@@ -1020,41 +1021,41 @@ class GsCompute implements GsResidentSink {
     s.fillRange(at, at + stateWords, 0);
     final mem = gs.mem;
     final frame = c.frame, zbuf = c.zbuf;
-    final fbw = frame >> 16 & 0x3f, fpsm = frame >> 24 & 0x3f;
-    final zpsm = 0x30 | (zbuf >> 24 & 0xf);
-    s[at + 0] = (frame & 0x1ff) * 32;
+    final fbw = (frame >> 16).mask6, fpsm = (frame >> 24).mask6;
+    final zpsm = 0x30 | ((zbuf >> 24).mask4);
+    s[at + 0] = (frame.mask9) * 32;
     s[at + 1] = mem.layout(fpsm).pagesInRow(fbw);
     s[at + 2] = fpsm;
     s[at + 3] = GsPsm.colorFormat(fpsm);
-    s[at + 4] = frame >> 32 & 0xffffffff;
-    s[at + 5] = c.fba & 1;
-    s[at + 6] = (zbuf & 0x1ff) * 32;
+    s[at + 4] = (frame >> 32).mask32;
+    s[at + 5] = c.fba.mask1;
+    s[at + 6] = (zbuf.mask9) * 32;
     s[at + 7] = mem.layout(zpsm).pagesInRow(fbw);
     s[at + 8] = zpsm;
     // a draw with ZTE=0 writes no depth, as in the software raster
-    s[at + 9] = zbuf >> 32 & 1 | (c.test >> 16 & 1 ^ 1);
+    s[at + 9] = (zbuf >> 32).mask1 | ((c.test >> 16).mask1 ^ 1);
     s[at + 10] = switch (zpsm) {
       GsPsm.z24 => 0xffffff,
       GsPsm.z16 || GsPsm.z16s => 0xffff,
       _ => 0xffffffff,
     };
-    s[at + 11] = c.xyoffset & 0xffff;
-    s[at + 12] = c.xyoffset >> 32 & 0xffff;
+    s[at + 11] = c.xyoffset.mask16;
+    s[at + 12] = (c.xyoffset >> 32).mask16;
     final sc = c.scissor;
-    s[at + 13] = sc & 0x7ff;
-    s[at + 14] = sc >> 16 & 0x7ff;
-    s[at + 15] = sc >> 32 & 0x7ff;
-    s[at + 16] = sc >> 48 & 0x7ff;
-    s[at + 17] = c.test & 0xffffffff;
-    s[at + 18] = c.alpha & 0xff;
-    s[at + 19] = c.alpha >> 32 & 0xff;
-    s[at + 20] = gs.pabe & 1;
-    s[at + 21] = gs.colclamp & 1;
+    s[at + 13] = sc.mask11;
+    s[at + 14] = (sc >> 16).mask11;
+    s[at + 15] = (sc >> 32).mask11;
+    s[at + 16] = (sc >> 48).mask11;
+    s[at + 17] = c.test.mask32;
+    s[at + 18] = c.alpha.mask8;
+    s[at + 19] = (c.alpha >> 32).mask8;
+    s[at + 20] = gs.pabe.mask1;
+    s[at + 21] = gs.colclamp.mask1;
     s[at + 22] = gs.dthe;
-    s[at + 23] = gs.dimx & 0xffffffff;
-    s[at + 24] = gs.dimx >> 32 & 0xffffffff;
-    s[at + 25] = gs.fogcol & 0xffffff;
-    if (attrs & 0x10 != 0) _textureState(s, at, c);
+    s[at + 23] = gs.dimx.mask32;
+    s[at + 24] = (gs.dimx >> 32).mask32;
+    s[at + 25] = gs.fogcol.mask24;
+    if (attrs.bit4) _textureState(s, at, c);
     _stateAt = at;
     return at;
   }
@@ -1062,55 +1063,55 @@ class GsCompute implements GsResidentSink {
   void _textureState(Uint32List s, int at, GsContext c) {
     final mem = gs.mem;
     final t0 = c.tex0, t1 = c.tex1;
-    final tbp = t0 & 0x3fff, tbw = t0 >> 14 & 0x3f, tpsm = t0 >> 20 & 0x3f;
-    final tw = (t0 >> 26 & 15) < 10 ? t0 >> 26 & 15 : 10;
-    final th = (t0 >> 30 & 15) < 10 ? t0 >> 30 & 15 : 10;
-    final cpsm = switch (t0 >> 51 & 15) {
+    final tbp = t0.mask14, tbw = (t0 >> 14).mask6, tpsm = (t0 >> 20).mask6;
+    final tw = ((t0 >> 26).mask4) < 10 ? (t0 >> 26).mask4 : 10;
+    final th = ((t0 >> 30).mask4) < 10 ? (t0 >> 30).mask4 : 10;
+    final cpsm = switch ((t0 >> 51).mask4) {
       0 => GsPsm.ct32,
       1 => GsPsm.ct24,
       0xa => GsPsm.ct16s,
       _ => GsPsm.ct16,
     };
-    final csa = t0 >> 56 & 31;
+    final csa = (t0 >> 56).mask5;
     s[at + 27] = tpsm;
     s[at + 28] = GsPsm.colorFormat(tpsm);
-    s[at + 29] = t0 >> 34 & 1;
-    s[at + 30] = t0 >> 35 & 3;
+    s[at + 29] = (t0 >> 34).mask1;
+    s[at + 30] = (t0 >> 35).mask2;
     s[at + 31] = cpsm;
     s[at + 32] = GsPsm.bits(cpsm) == 16
         ? csa * 16
         : GsPsm.pixelBits(tpsm) == 4
-            ? (csa & 15) * 16
+            ? (csa.mask4) * 16
             : 0;
     final cl = c.clamp;
-    s[at + 33] = cl & 3;
-    s[at + 34] = cl >> 2 & 3;
-    s[at + 35] = cl >> 4 & 0x3ff;
-    s[at + 36] = cl >> 14 & 0x3ff;
-    s[at + 37] = cl >> 24 & 0x3ff;
-    s[at + 38] = cl >> 34 & 0x3ff;
-    final linear = t1 >> 5 & 1 != 0;
+    s[at + 33] = cl.mask2;
+    s[at + 34] = (cl >> 2).mask2;
+    s[at + 35] = (cl >> 4).mask10;
+    s[at + 36] = (cl >> 14).mask10;
+    s[at + 37] = (cl >> 24).mask10;
+    s[at + 38] = (cl >> 34).mask10;
+    final linear = t1.bit5;
     s[at + 39] = linear ? 1 : 0;
-    s[at + 40] = gs.texa & 0xff;
-    s[at + 41] = gs.texa >> 32 & 0xff;
-    s[at + 42] = gs.texa >> 15 & 1;
-    final mxl = (t1 >> 2 & 7) < 6 ? t1 >> 2 & 7 : 6;
-    final mmin = t1 >> 6 & 7;
+    s[at + 40] = gs.texa.mask8;
+    s[at + 41] = (gs.texa >> 32).mask8;
+    s[at + 42] = (gs.texa >> 15).mask1;
+    final mxl = ((t1 >> 2).mask3) < 6 ? (t1 >> 2).mask3 : 6;
+    final mmin = (t1 >> 6).mask3;
     final minLinear = mmin == 1 || mmin >= 4;
     final mipmap = minLinear != linear || mxl > 0 && mmin >= 2;
-    s[at + 43] = t1 & 1;
+    s[at + 43] = t1.mask1;
     s[at + 44] = mipmap ? 1 : 0;
     s[at + 45] = mxl;
     s[at + 46] = mmin;
-    s[at + 47] = t1 >> 19 & 3;
-    _dataFloats[at + 48] = (t1 >> 32 & 0xfff).toSigned(12) / 16;
+    s[at + 47] = (t1 >> 19).mask2;
+    _dataFloats[at + 48] = (t1 >> 32).rel12 / 16;
     final layout = mem.layout(tpsm);
     final tbps = [tbp],
         pages = [layout.pagesInRow(tbw)],
         tws = [tw],
         ths = [th];
     if (mipmap && mxl > 0) {
-      final auto = t1 >> 9 & 1 != 0;
+      final auto = t1.bit9;
       var w = tbw;
       for (var n = 1; n <= mxl; n++) {
         tws.add(tws[n - 1] - 1 > 0 ? tws[n - 1] - 1 : 0);
@@ -1118,13 +1119,13 @@ class GsCompute implements GsResidentSink {
         if (auto && n <= 3) {
           final words =
               ((1 << tws[n - 1]) * (1 << ths[n - 1]) * GsPsm.bits(tpsm)) >> 5;
-          tbps.add((tbps[n - 1] + (words >> 6)) & 0x3fff);
+          tbps.add((tbps[n - 1] + (words >> 6)).mask14);
           w = w >> 1 > 1 ? w >> 1 : 1;
         } else {
           final reg = n <= 3 ? c.miptbp1 : c.miptbp2;
           final f = reg >> (((n - 1) % 3) * 20);
-          tbps.add(f & 0x3fff);
-          w = f >> 14 & 0x3f;
+          tbps.add(f.mask14);
+          w = (f >> 14).mask6;
         }
         pages.add(layout.pagesInRow(w));
       }
@@ -1151,11 +1152,11 @@ class GsCompute implements GsResidentSink {
       _ => 4,
     };
     _materialize();
-    final c = gs.contexts[attrs >> 9 & 1];
-    final ofx = c.xyoffset & 0xffff, ofy = c.xyoffset >> 32 & 0xffff;
+    final c = gs.contexts[(attrs >> 9).mask1];
+    final ofx = c.xyoffset.mask16, ofy = (c.xyoffset >> 32).mask16;
     final sc = c.scissor;
-    final sx0 = sc & 0x7ff, sx1 = sc >> 16 & 0x7ff;
-    final sy0 = sc >> 32 & 0x7ff, sy1 = sc >> 48 & 0x7ff;
+    final sx0 = sc.mask11, sx1 = (sc >> 16).mask11;
+    final sy0 = (sc >> 32).mask11, sy1 = (sc >> 48).mask11;
     int x0, y0, x1, y1;
     if (kind == 4) {
       final ax = v[0].x - ofx, bx = v[1].x - ofx;
@@ -1239,10 +1240,10 @@ class GsCompute implements GsResidentSink {
     _curY1 = y1;
     final frame = c.frame & 0x3f3f01ff, zbuf = c.zbuf & 0x0f0001ff;
     final test = c.test;
-    final zread = test >> 16 & 1 != 0 && test >> 17 & 3 >= 2;
-    final zwrite = c.zbuf >> 32 & 1 == 0 && test >> 16 & 1 != 0;
+    final zread = test.bit16 && (test >> 17).mask2 >= 2;
+    final zwrite = !(c.zbuf >> 32).bit0 && test.bit16;
     final usesZ = zread || zwrite;
-    final fbw = frame >> 16 & 0x3f, fpsm = frame >> 24 & 0x3f;
+    final fbw = (frame >> 16).mask6, fpsm = (frame >> 24).mask6;
 
     // the inputs of the page sets
     final key = _key;
@@ -1250,7 +1251,7 @@ class GsCompute implements GsResidentSink {
     key[1] = usesZ ? zbuf : -1;
     key[2] = x0 | y0 << 16 | x1 << 32 | y1 << 48;
     var keyLength = 3;
-    if (attrs & 0x10 != 0) {
+    if (attrs.bit4) {
       key[3] = c.tex0 & 0x3ffffffff;
       key[4] = c.tex1;
       key[5] = c.clamp;
@@ -1289,11 +1290,11 @@ class GsCompute implements GsResidentSink {
         frame == _batchFrame &&
         !(usesZ && _batchUsesZ && zbuf != _batchZ) &&
         _rectCovered(
-            _batchWrites, fpsm, (frame & 0x1ff) * 32, fbw, x0, y0, x1, y1) &&
+            _batchWrites, fpsm, (frame.mask9) * 32, fbw, x0, y0, x1, y1) &&
         (!usesZ ||
-            _rectCovered(_batchWrites, 0x30 | (zbuf >> 24 & 0xf),
-                (zbuf & 0x1ff) * 32, fbw, x0, y0, x1, y1)) &&
-        (attrs & 0x10 == 0 ||
+            _rectCovered(_batchWrites, 0x30 | ((zbuf >> 24).mask4),
+                (zbuf.mask9) * 32, fbw, x0, y0, x1, y1)) &&
+        (!attrs.bit4 ||
             _texCovered(key) ||
             _textureFootprint(c, check: true) && _noteTexCovered(key))) {
       if (x0 < _bx0) _bx0 = x0;
@@ -1307,7 +1308,7 @@ class GsCompute implements GsResidentSink {
       _batchCount++;
       _colValid = false;
       _fastEpoch = _batchEpoch;
-      if (attrs & 0x10 == 0 || _wholeUsed) {
+      if (!attrs.bit4 || _wholeUsed) {
         _noteFastCov(attrs, fpsm, usesZ, zbuf, x0, y0, x1, y1);
       }
       _lastKeyLength = keyLength;
@@ -1319,15 +1320,15 @@ class GsCompute implements GsResidentSink {
     }
     _target.clear();
     _nextWrite();
-    _markRect(_target, fpsm, (frame & 0x1ff) * 32, fbw, x0, y0, x1, y1,
+    _markRect(_target, fpsm, (frame.mask9) * 32, fbw, x0, y0, x1, y1,
         stamp: true);
     if (usesZ) {
-      _markRect(_target, 0x30 | (zbuf >> 24 & 0xf), (zbuf & 0x1ff) * 32, fbw,
+      _markRect(_target, 0x30 | ((zbuf >> 24).mask4), (zbuf.mask9) * 32, fbw,
           x0, y0, x1, y1,
           stamp: true);
     }
     _tex.clear();
-    if (attrs & 0x10 != 0) {
+    if (attrs.bit4) {
       _textureFootprint(c);
       if (_wholeUsed && _tex.meets(_target)) {
         // the whole texture meets the target where the texels read may not
@@ -1381,14 +1382,14 @@ class GsCompute implements GsResidentSink {
     if (_colValid) {
       _noteColumns(fpsm, frame, fbw, x0, y0, x1, y1, usesZ, zbuf);
     }
-    if (attrs & 0x10 != 0) _noteTexCovered(key);
+    if (attrs.bit4) _noteTexCovered(key);
     _batchCount++;
     if (snap || _colRelaxed) {
       _fastEpoch = -1;
       _covFastEpoch = -1;
     } else {
       _fastEpoch = _batchEpoch;
-      if (attrs & 0x10 == 0 || _wholeUsed) {
+      if (!attrs.bit4 || _wholeUsed) {
         _noteFastCov(attrs, fpsm, usesZ, zbuf, x0, y0, x1, y1);
       } else {
         _covFastEpoch = -1;
@@ -1411,14 +1412,14 @@ class GsCompute implements GsResidentSink {
     p[o + 2] = _version;
     for (var k = 0; k < v.length; k++) {
       final q = o + 3 + k * 8, w = v[k];
-      p[q] = (w.x & 0xffff) | (w.y & 0xffff) << 16;
-      p[q + 1] = w.z & 0xffffffff;
-      p[q + 2] = (w.r & 0xff) |
-          (w.g & 0xff) << 8 |
-          (w.b & 0xff) << 16 |
-          (w.a & 0xff) << 24;
-      p[q + 3] = w.f & 0xff;
-      p[q + 4] = (w.u & 0xffff) | (w.v & 0xffff) << 16;
+      p[q] = (w.x.mask16) | (w.y.mask16) << 16;
+      p[q + 1] = w.z.mask32;
+      p[q + 2] = (w.r.mask8) |
+          (w.g.mask8) << 8 |
+          (w.b.mask8) << 16 |
+          (w.a.mask8) << 24;
+      p[q + 3] = w.f.mask8;
+      p[q + 4] = (w.u.mask16) | (w.v.mask16) << 16;
       p[q + 5] = w.sBits;
       p[q + 6] = w.tBits;
       p[q + 7] = w.qBits;
@@ -1549,7 +1550,7 @@ class GsCompute implements GsResidentSink {
     _covCpy1 = y1 >> _covCyb;
     _covFastUsesZ = usesZ;
     if (usesZ) {
-      final zLayout = gs.mem.layout(0x30 | (zbuf >> 24 & 0xf));
+      final zLayout = gs.mem.layout(0x30 | ((zbuf >> 24).mask4));
       _covZxb = zLayout.xBits;
       _covZyb = zLayout.yBits;
       _covZpx0 = x0 >> _covZxb;
@@ -1591,16 +1592,16 @@ class GsCompute implements GsResidentSink {
       {bool exact = false}) {
     _fn = 0;
     final t0 = c.tex0, t1 = c.tex1;
-    final tw = (t0 >> 26 & 15) < 10 ? t0 >> 26 & 15 : 10;
-    final th = (t0 >> 30 & 15) < 10 ? t0 >> 30 & 15 : 10;
+    final tw = ((t0 >> 26).mask4) < 10 ? (t0 >> 26).mask4 : 10;
+    final th = ((t0 >> 30).mask4) < 10 ? (t0 >> 30).mask4 : 10;
     final cl = c.clamp;
-    final wms = cl & 3, wmt = cl >> 2 & 3;
-    final minu = cl >> 4 & 0x3ff, maxu = cl >> 14 & 0x3ff;
-    final minv = cl >> 24 & 0x3ff, maxv = cl >> 34 & 0x3ff;
-    final mxl = (t1 >> 2 & 7) < 6 ? t1 >> 2 & 7 : 6;
-    final mmin = t1 >> 6 & 7;
+    final wms = cl.mask2, wmt = (cl >> 2).mask2;
+    final minu = (cl >> 4).mask10, maxu = (cl >> 14).mask10;
+    final minv = (cl >> 24).mask10, maxv = (cl >> 34).mask10;
+    final mxl = ((t1 >> 2).mask3) < 6 ? (t1 >> 2).mask3 : 6;
+    final mmin = (t1 >> 6).mask3;
     final mipmap =
-        (mmin == 1 || mmin >= 4) != (t1 >> 5 & 1 != 0) || mxl > 0 && mmin >= 2;
+        (mmin == 1 || mmin >= 4) != (t1.bit5) || mxl > 0 && mmin >= 2;
     if (!exact) {
       // A small texture that the open batch has not written is taken whole:
       // its pages are the same for every primitive, skipping per-vertex
@@ -1620,14 +1621,14 @@ class GsCompute implements GsResidentSink {
     _wholeUsed = false;
     if (!mipmap &&
         _curKind == 2 &&
-        attrs & 0x100 != 0 &&
-        _spriteRanges(v, t1 >> 5 & 1 != 0, wms, wmt, tw, th, minu, maxu, minv,
+        attrs.bit8 &&
+        _spriteRanges(v, t1.bit5, wms, wmt, tw, th, minu, maxu, minv,
             maxv)) {
       return;
     }
     var ulo = -1, uhi = 1 << 20, vlo = -1, vhi = 1 << 20;
     if (!mipmap) {
-      if (attrs & 0x100 != 0) {
+      if (attrs.bit8) {
         ulo = uhi = v[0].u;
         vlo = vhi = v[0].v;
         for (var k = 1; k < v.length; k++) {
@@ -1687,13 +1688,13 @@ class GsCompute implements GsResidentSink {
   /// with [check] only tells whether [_batchReads] holds all of them.
   bool _textureFootprint(GsContext c, {bool check = false}) {
     final t0 = c.tex0, t1 = c.tex1;
-    final tbp = t0 & 0x3fff, tbw = t0 >> 14 & 0x3f, tpsm = t0 >> 20 & 0x3f;
-    final tw = (t0 >> 26 & 15) < 10 ? t0 >> 26 & 15 : 10;
-    final th = (t0 >> 30 & 15) < 10 ? t0 >> 30 & 15 : 10;
-    final mxl = (t1 >> 2 & 7) < 6 ? t1 >> 2 & 7 : 6;
-    final mmin = t1 >> 6 & 7;
+    final tbp = t0.mask14, tbw = (t0 >> 14).mask6, tpsm = (t0 >> 20).mask6;
+    final tw = ((t0 >> 26).mask4) < 10 ? (t0 >> 26).mask4 : 10;
+    final th = ((t0 >> 30).mask4) < 10 ? (t0 >> 30).mask4 : 10;
+    final mxl = ((t1 >> 2).mask3) < 6 ? (t1 >> 2).mask3 : 6;
+    final mmin = (t1 >> 6).mask3;
     final mipmap =
-        (mmin == 1 || mmin >= 4) != (t1 >> 5 & 1 != 0) || mxl > 0 && mmin >= 2;
+        (mmin == 1 || mmin >= 4) != (t1.bit5) || mxl > 0 && mmin >= 2;
     // the texel ranges of level 0 from [_textureRanges]
     if (_fn == 0) {
       if (check) {
@@ -1719,20 +1720,19 @@ class GsCompute implements GsResidentSink {
       }
     }
     if (!mipmap || mxl == 0) return true;
-    final auto = t1 >> 9 & 1 != 0;
+    final auto = t1.bit9;
     var bp = tbp, w = tbw, lw = tw, lh = th;
     for (var n = 1; n <= mxl; n++) {
       final pw = lw, ph = lh;
       lw = lw > 0 ? lw - 1 : 0;
       lh = lh > 0 ? lh - 1 : 0;
       if (auto && n <= 3) {
-        bp = (bp + ((((1 << pw) * (1 << ph) * GsPsm.bits(tpsm)) >> 5) >> 6)) &
-            0x3fff;
+        bp = (bp + ((((1 << pw) * (1 << ph) * GsPsm.bits(tpsm)) >> 5) >> 6)).mask14;
         w = w >> 1 > 1 ? w >> 1 : 1;
       } else {
         final f = (n <= 3 ? c.miptbp1 : c.miptbp2) >> (((n - 1) % 3) * 20);
-        bp = f & 0x3fff;
-        w = f >> 14 & 0x3f;
+        bp = f.mask14;
+        w = (f >> 14).mask6;
       }
       if (check) {
         if (!_rectCovered(
@@ -1768,10 +1768,10 @@ class GsCompute implements GsResidentSink {
     final top = ay < by ? ay : by, bottom = ay < by ? by : ay;
     final nx = _curX1 - _curX0 + 1, ny = _curY1 - _curY0 + 1;
     if (nx > 64 || ny > 64 || right <= left || bottom <= top) return false;
-    final nu = _axisRuns(_runsU, a.u & 0xffff, b.u & 0xffff, left,
+    final nu = _axisRuns(_runsU, a.u.mask16, b.u.mask16, left,
         right - left, _curX0, nx, linear, wms, tw, minu, maxu);
     if (nu == 0) return false;
-    final nv = _axisRuns(_runsV, a.v & 0xffff, b.v & 0xffff, top,
+    final nv = _axisRuns(_runsV, a.v.mask16, b.v.mask16, top,
         bottom - top, _curY0, ny, linear, wmt, th, minv, maxv);
     if (nv == 0) return false;
     var u0 = _runsU[0], u1 = _runsU[2 * nu - 1];
@@ -2019,8 +2019,8 @@ class GsCompute implements GsResidentSink {
       for (var i = i0; i <= i1; i++) {
         final x = i << cw;
         final column = (table[row | (x & xm)] >> shift) >> 4;
-        final page = (base + py * perRow + (x >> xb)) & 511;
-        words[page * 4 + (column >> 5)] |= 1 << (column & 31);
+        final page = (base + py * perRow + (x >> xb)).mask9;
+        words[page * 4 + (column >> 5)] |= 1 << (column.mask5);
         pages.add(page);
       }
     }
@@ -2030,11 +2030,11 @@ class GsCompute implements GsResidentSink {
   /// Notes the columns that the primitive writes.
   void _noteColumns(int fpsm, int frame, int fbw, int x0, int y0, int x1,
       int y1, bool usesZ, int zbuf) {
-    var ok = _markCols(_colWrites, _colPages, fpsm, (frame & 0x1ff) * 32, fbw,
+    var ok = _markCols(_colWrites, _colPages, fpsm, (frame.mask9) * 32, fbw,
         x0, y0, x1, y1);
     if (ok && usesZ) {
-      ok = _markCols(_colWrites, _colPages, 0x30 | (zbuf >> 24 & 0xf),
-          (zbuf & 0x1ff) * 32, fbw, x0, y0, x1, y1);
+      ok = _markCols(_colWrites, _colPages, 0x30 | ((zbuf >> 24).mask4),
+          (zbuf.mask9) * 32, fbw, x0, y0, x1, y1);
     }
     if (!ok) _colCoarse.addAll(_target);
   }
@@ -2042,15 +2042,15 @@ class GsCompute implements GsResidentSink {
   /// Whether the texture of the primitive, whose pages meet the writes of the
   /// batch, reads none of the columns that the batch wrote.
   bool _columnsFree(GsContext c, int attrs) {
-    if (!_colValid || attrs & 0x10 == 0) return false;
+    if (!_colValid || !attrs.bit4) return false;
     final t0 = c.tex0, t1 = c.tex1;
-    final mxl = (t1 >> 2 & 7) < 6 ? t1 >> 2 & 7 : 6;
-    final mmin = t1 >> 6 & 7;
-    final linear = t1 >> 5 & 1 != 0;
+    final mxl = ((t1 >> 2).mask3) < 6 ? (t1 >> 2).mask3 : 6;
+    final mmin = (t1 >> 6).mask3;
+    final linear = t1.bit5;
     if ((mmin == 1 || mmin >= 4) != linear || mxl > 0 && mmin >= 2) {
       return false;
     }
-    final tbp = t0 & 0x3fff, tbw = t0 >> 14 & 0x3f, tpsm = t0 >> 20 & 0x3f;
+    final tbp = t0.mask14, tbw = (t0 >> 14).mask6, tpsm = (t0 >> 20).mask6;
     var ok = true;
     if (_fn == 0) {
       ok = _markCols(_colRead, _colReadPages, tpsm, tbp, tbw, _fu0, _fw0,
@@ -2239,13 +2239,13 @@ class GsCompute implements GsResidentSink {
   @override
   void copyLocal(int bitbltbuf, int trxpos, int trxreg) {
     _flushUpload();
-    final sbp = bitbltbuf & 0x3fff, sbw = bitbltbuf >> 16 & 0x3f;
-    final spsm = bitbltbuf >> 24 & 0x3f;
-    final dbp = bitbltbuf >> 32 & 0x3fff, dbw = bitbltbuf >> 48 & 0x3f;
-    final dpsm = bitbltbuf >> 56 & 0x3f;
-    final sx = trxpos & 0x7ff, sy = trxpos >> 16 & 0x7ff;
-    final dx = trxpos >> 32 & 0x7ff, dy = trxpos >> 48 & 0x7ff;
-    final w = trxreg & 0xfff, h = trxreg >> 32 & 0xfff;
+    final sbp = bitbltbuf.mask14, sbw = (bitbltbuf >> 16).mask6;
+    final spsm = (bitbltbuf >> 24).mask6;
+    final dbp = (bitbltbuf >> 32).mask14, dbw = (bitbltbuf >> 48).mask6;
+    final dpsm = (bitbltbuf >> 56).mask6;
+    final sx = trxpos.mask11, sy = (trxpos >> 16).mask11;
+    final dx = (trxpos >> 32).mask11, dy = (trxpos >> 48).mask11;
+    final w = trxreg.mask12, h = (trxreg >> 32).mask12;
     if (w == 0 || h == 0) return;
     final reads = _Pages(), writes = _Pages();
     _markWrapped(reads, spsm, sbp, sbw, sx, sy, w, h);

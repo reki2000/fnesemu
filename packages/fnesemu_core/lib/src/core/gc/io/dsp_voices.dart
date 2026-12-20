@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../bus.dart';
 import 'dsp.dart';
+import '../../../util/uint8list.dart';
 
 /// The work of the commands of a [GcDspCommandTaskProgram].
 abstract class GcDspCommandWork {
@@ -82,11 +84,11 @@ class GcDspVoiceEngine implements GcDspCommandWork {
     if (words.isEmpty) return;
     switch (words[0] >>> 24) {
       case 0x81 when words.length >= 5:
-        _voices = (words[0] & 0xffff).clamp(0, 64);
+        _voices = (words[0].mask16).clamp(0, 64);
         _voiceBase = words[1];
         _coefs = words[3];
       case 0x82 when words.length >= 3:
-        _volume = words[0] & 0xffff;
+        _volume = words[0].mask16;
         _out0 = words[1];
         _out1 = words[2];
     }
@@ -98,21 +100,21 @@ class GcDspVoiceEngine implements GcDspCommandWork {
     final bus = host.bus;
     for (var n = 0; n < _voices; n++) {
       final mask = n < 32 ? a : b;
-      if (mask >>> (31 - (n & 31)) & 1 != 0) _voice(bus, host.aram, n);
+      if ((mask >>> (31 - (n & 31))).bit0) _voice(bus, host.aram, n);
     }
     _output(bus);
   }
 
   int _read16(GcBus bus, int a) {
     final pa = a & 0x01fffffe;
-    return pa < GcBus.ramSize - 1 ? bus.ram[pa] << 8 | bus.ram[pa + 1] : 0;
+    return pa < GcBus.ramSize - 1 ? bus.ram.getUint16BE(pa) : 0;
   }
 
   void _write16(GcBus bus, int a, int v) {
     final pa = a & 0x01fffffe;
     if (pa >= GcBus.ramSize - 1) return;
-    bus.ram[pa] = v >> 8 & 0xff;
-    bus.ram[pa + 1] = v & 0xff;
+    bus.ram[pa] = (v >> 8).mask8;
+    bus.ram[pa + 1] = v.mask8;
   }
 
   static int _clamp(int v) => v < -0x8000
@@ -142,26 +144,26 @@ class GcDspVoiceEngine implements GcDspCommandWork {
   void _resample(GcBus bus, Uint8List aram) {
     final v = _v;
     final pitch = v[2];
-    var p = v[0x30] & 0xfff;
+    var p = v[0x30].mask12;
     final needed = (p + pitch * samples) >> 12;
     final input = _in;
     for (var i = 0; i < 4; i++) {
-      input[i] = v[0x3c + i].toSigned(16);
+      input[i] = v[0x3c + i].rel16;
     }
     for (var i = 0; i < needed && i < input.length - 4; i++) {
       input[4 + i] = _sample(bus, aram);
     }
     for (var k = 0; k < samples; k++) {
-      final i = p >> 12, f = p & 0xfff;
+      final i = p >> 12, f = p.mask12;
       final a = input[i + 1], b = input[i + 2];
       _src[k] = a + ((b - a) * f >> 12);
       p += pitch;
     }
     final end = p >> 12;
     for (var i = 0; i < 4; i++) {
-      v[0x3c + i] = input[end + i] & 0xffff;
+      v[0x3c + i] = input[end + i].mask16;
     }
-    v[0x30] = p & 0xfff;
+    v[0x30] = p.mask12;
   }
 
   /// The next ADPCM sample of the voice.
@@ -180,28 +182,28 @@ class GcDspVoiceEngine implements GcDspCommandWork {
     }
     final frameBytes = v[0x80];
     final frame = (v[0x8c] << 16 | v[0x8d]) + (pos >> 4) * frameBytes;
-    final header = aram[frame & 0xffffff];
-    final i = pos & 15;
+    final header = aram[frame.mask24];
+    final i = pos.mask4;
     int nibble;
     var shift = header >> 4;
     if (frameBytes == 9) {
-      final byte = aram[frame + 1 + (i >> 1) & 0xffffff];
-      nibble = (i & 1 == 0 ? byte >> 4 : byte & 15).toSigned(4);
+      final byte = aram[(frame + 1 + (i >> 1)).mask24];
+      nibble = (i & 1 == 0 ? byte >> 4 : byte & 15).rel4;
     } else {
-      final byte = aram[frame + 1 + (i >> 2) & 0xffffff];
-      nibble = (byte >> (6 - (i & 3) * 2) & 3).toSigned(2);
+      final byte = aram[(frame + 1 + (i >> 2)).mask24];
+      nibble = ((byte >> (6 - (i & 3) * 2)).mask2).toSigned(2);
       shift += 2;
     }
-    final c = _coefs + (header & 15) * 4;
-    final c1 = _read16(bus, c).toSigned(16),
-        c2 = _read16(bus, c + 2).toSigned(16);
-    final yn1 = v[0x67].toSigned(16), yn2 = v[0x66].toSigned(16);
+    final c = _coefs + (header.mask4) * 4;
+    final c1 = _read16(bus, c).rel16,
+        c2 = _read16(bus, c + 2).rel16;
+    final yn1 = v[0x67].rel16, yn2 = v[0x66].rel16;
     final s = _clamp((nibble << shift) + ((c1 * yn1 + c2 * yn2) >> 11));
     v[0x66] = v[0x67];
-    v[0x67] = s & 0xffff;
+    v[0x67] = s.mask16;
     pos++;
-    v[0x34] = pos >> 16 & 0xffff;
-    v[0x35] = pos & 0xffff;
+    v[0x34] = (pos >> 16).mask16;
+    v[0x35] = pos.mask16;
     return s;
   }
 
@@ -211,7 +213,7 @@ class GcDspVoiceEngine implements GcDspCommandWork {
     for (var e = 0; e < 6; e++) {
       final o = 0x08 + e * 4;
       final dest = v[o];
-      final from = v[o + 1].toSigned(16), to = v[o + 2].toSigned(16);
+      final from = v[o + 1].rel16, to = v[o + 2].rel16;
       if (to != 0) anyTarget = true;
       v[o + 1] = v[o + 2];
       if (dest == 0 || dest + samples > _dram.length) continue;
@@ -235,8 +237,8 @@ class GcDspVoiceEngine implements GcDspCommandWork {
         b += s * 0x7fff >> 15;
       }
       b -= d[0x0fa0 + i];
-      _write16(bus, _out0 + i * 2, _clamp(a * _volume >> 12) & 0xffff);
-      _write16(bus, _out1 + i * 2, _clamp(b * _volume >> 12) & 0xffff);
+      _write16(bus, _out0 + i * 2, _clamp(a * _volume >> 12).mask16);
+      _write16(bus, _out1 + i * 2, _clamp(b * _volume >> 12).mask16);
     }
     _out0 += samples * 2;
     _out1 += samples * 2;

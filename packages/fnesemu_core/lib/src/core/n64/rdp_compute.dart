@@ -4,8 +4,10 @@ import 'dart:typed_data';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../compute_sink.dart';
+import '../../util/int.dart';
 import 'bus.dart';
 import 'rdp_compute_shader.dart';
+import '../../util/bytedata.dart';
 
 class N64RdpRect {
   const N64RdpRect(this.address, this.stride, this.x, this.y, this.width,
@@ -32,9 +34,9 @@ class N64RdpRect {
       for (var col = 0; col < width; col++, at += pixelBytes) {
         if (at + pixelBytes > limit) break;
         if (pixelBytes == 4) {
-          ram.setUint32(at & 0x7fffff, color);
+          ram.setUint32BE(at & 0x7fffff, color);
         } else {
-          ram.setUint16(at & 0x7fffff, (x + col).isEven ? color >>> 16 : color);
+          ram.setUint16BE(at & 0x7fffff, (x + col).isEven ? color >>> 16 : color);
         }
       }
     }
@@ -277,7 +279,7 @@ class N64RdpCompute {
     _params[p] = rowWords;
     _params[p + 1] = rect.height;
     _params[p + 2] = rect.pixelBytes;
-    _params[p + 3] = mode == 0 ? rect.x & 1 : _writeCombiner(combiner);
+    _params[p + 3] = mode == 0 ? rect.x.mask1 : _writeCombiner(combiner);
     _params[p + 8] = _outputUsed;
     _params[p + 11] = mode;
     _params[p + 12] = rect.x;
@@ -621,11 +623,11 @@ class N64RdpCompute {
   }
 
   void setTextureS(int index, int offset, bool odd) {
-    _input[index] = (offset & 4095) | (odd ? 4096 : 0);
+    _input[index] = (offset.mask12) | (odd ? 4096 : 0);
   }
 
   void setTextureT(int index, int offset) {
-    _input[index] = offset & 4095;
+    _input[index] = offset.mask12;
   }
 
   // Draws on the same pixel grid resolve into one color per pixel.
@@ -670,7 +672,7 @@ class N64RdpCompute {
             _tiles[slot + 1] = y * _tileSide;
             _tiles.fillRange(slot + 2, slot + _tileWords, 0);
           }
-          _tiles[slot + 2 + (group >> 5)] |= 1 << (group & 31);
+          _tiles[slot + 2 + (group >> 5)] |= 1 << (group.mask5);
           _tiles[slot + 4 + group] |= flag;
         }
       }
@@ -762,7 +764,7 @@ class N64RdpCompute {
         if (_deferredDepthOutput) {
           var first = _depth!.length, last = 0;
           for (var i = 0; i < count; i++) {
-            if ((_params[i * _paramWords + 15] & 2) == 0) continue;
+            if (!_params[i * _paramWords + 15].bit1) continue;
             final r = _rects[i];
             final start = r.y * r.stride + r.x;
             first = math.min(first, start);
@@ -1028,7 +1030,7 @@ class N64RdpCompute {
         for (var dx = 0; dx < _tileSide; dx++, dst += seedWords, at += size) {
           if (x + dx >= stride) continue;
           if (loadColor && at + size <= limit) {
-            seeds[dst] = size == 4 ? ram.getUint32(at) : ram.getUint16(at);
+            seeds[dst] = size == 4 ? ram.getUint32BE(at) : ram.getUint16BE(at);
           }
           final index = pixel + dx;
           if (depthWords != null && index < depth!.length) {
@@ -1062,7 +1064,7 @@ class N64RdpCompute {
         for (var dx = 0; dx < _tileSide; dx++, src += pixelWords, at += size) {
           final mask = size == 2 ? pixels[src] >>> 16 : pixels[src + 1];
           final index = (y + dy) * stride + x + dx;
-          if (outputDepth != 0 && (mask & 2) != 0) {
+          if (outputDepth != 0 && mask.bit1) {
             if (compact != null) {
               depth![index] = compact[src + colorWords];
             } else {
@@ -1070,11 +1072,11 @@ class N64RdpCompute {
               depthWords[index * 2 + 1] = pixels[src + colorWords + 1];
             }
           }
-          if ((mask & 1) == 0 || at + size > limit) continue;
+          if (!mask.bit0 || at + size > limit) continue;
           if (size == 4) {
-            ram.setUint32(at, pixels[src]);
+            ram.setUint32BE(at, pixels[src]);
           } else {
-            ram.setUint16(at, pixels[src]);
+            ram.setUint16BE(at, pixels[src]);
           }
         }
       }
@@ -1108,9 +1110,9 @@ class N64RdpCompute {
         final pixel = pixels[src++];
         if (at + size > limit || pixel == 0) continue;
         if (size == 4) {
-          ram.setUint32(at, pixel);
+          ram.setUint32BE(at, pixel);
         } else {
-          ram.setUint16(at, pixel);
+          ram.setUint16BE(at, pixel);
         }
       }
     }
@@ -1136,9 +1138,9 @@ void _bytesToWords(Uint32List words, int to, ByteData src, int at, int length) {
   var w = to >> 2;
   final end = at + (length & ~3);
   for (; at < end; at += 4) {
-    words[w++] = src.getUint32(at, Endian.little);
+    words[w++] = src.getUint32LE(at);
   }
-  final rest = length & 3;
+  final rest = length.mask2;
   if (rest == 0) return;
   var word = words[w];
   for (var i = 0; i < rest; i++) {
@@ -1154,10 +1156,10 @@ void _wordsToBytes(ByteData dst, int to, Uint32List words, int from, int length)
   var w = from >> 2;
   final end = to + (length & ~3);
   for (; to < end; to += 4) {
-    dst.setUint32(to, words[w++], Endian.little);
+    dst.setUint32LE(to, words[w++]);
   }
-  final rest = length & 3;
+  final rest = length.mask2;
   for (var i = 0; i < rest; i++) {
-    dst.setUint8(to + i, words[w] >> i * 8 & 0xff);
+    dst.setUint8(to + i, (words[w] >> i * 8).mask8);
   }
 }

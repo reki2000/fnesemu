@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../../../components/spu/adpcm.dart';
 import '../../../components/spu/noise.dart';
 import '../../../components/spu/reverb_fir.dart';
+import '../../../util/int.dart';
 import '../state.dart';
 
 /// SPU2 has two cores of 24 voices sharing 2 MiB of sound RAM. Voices use
@@ -80,7 +81,7 @@ class Spu2 {
   /// a write to the common area of [c] at offset [r] other than MVOLL and
   /// MVOLR
   void _writeCommon(Spu2Core c, int r, int value) {
-    final v = value.toSigned(16);
+    final v = value.rel16;
     switch (r) {
       case 4:
         c.evolL = v;
@@ -114,10 +115,10 @@ class Spu2 {
 
   void write(int address, int size, int value) {
     if (size == 4) {
-      write16(address, value & 0xffff);
-      write16(address + 2, (value >> 16) & 0xffff);
+      write16(address, value.mask16);
+      write16(address + 2, (value >> 16).mask16);
     } else {
-      write16(address & ~1, value & 0xffff);
+      write16(address & ~1, value.mask16);
     }
   }
 
@@ -128,14 +129,14 @@ class Spu2 {
       if (o < 0x7b0) {
         final c = cores[(o - 0x760) ~/ 0x28];
         final r = (o - 0x760) % 0x28;
-        if (r == 0x10) return c.mvolL.level & 0xffff;
-        if (r == 0x12) return c.mvolR.level & 0xffff;
+        if (r == 0x10) return c.mvolL.level.mask16;
+        if (r == 0x12) return c.mvolR.level.mask16;
       }
       return _common[(o - 0x760) >> 1];
     }
     final core = cores[o >> 10];
-    final r = o & 0x3ff;
-    if (r < 0x180) return core.voices[r >> 4].read((r >> 1) & 7);
+    final r = o.mask10;
+    if (r < 0x180) return core.voices[r >> 4].read((r >> 1).mask3);
     if (r >= 0x1c0 && r < 0x2e0) {
       final v = core.voices[(r - 0x1c0) ~/ 12];
       final addr = switch (((r - 0x1c0) % 12) >> 2) {
@@ -143,7 +144,7 @@ class Spu2 {
         1 => v.lsa,
         _ => v.nax,
       };
-      return r & 2 == 0 ? addr >> 16 : addr & 0xffff;
+      return !r.bit1 ? addr >> 16 : addr.mask16;
     }
     switch (r) {
       case 0x19a:
@@ -151,11 +152,11 @@ class Spu2 {
       case 0x19c:
         return core.irqa >> 16;
       case 0x19e:
-        return core.irqa & 0xffff;
+        return core.irqa.mask16;
       case 0x1a8:
         return core.tsa >> 16;
       case 0x1aa:
-        return core.tsa & 0xffff;
+        return core.tsa.mask16;
       case 0x1ac:
         final v = _readRam(core.tsa);
         core.tsa = (core.tsa + 1) & 0xfffff;
@@ -163,7 +164,7 @@ class Spu2 {
       case 0x1b0:
         return core.admaCtrl;
       case 0x340:
-        return core.endx & 0xffff;
+        return core.endx.mask16;
       case 0x342:
         return core.endx >> 16;
       case 0x344:
@@ -188,16 +189,16 @@ class Spu2 {
       return;
     }
     final core = cores[o >> 10];
-    final r = o & 0x3ff;
+    final r = o.mask10;
     core.regs[r >> 1] = value;
     if (r < 0x180) {
-      core.voices[r >> 4].write((r >> 1) & 7, value);
+      core.voices[r >> 4].write((r >> 1).mask3, value);
       return;
     }
     if (r >= 0x1c0 && r < 0x2e0) {
       final v = core.voices[(r - 0x1c0) ~/ 12];
-      int set(int old) => r & 2 == 0
-          ? (value & 0xf) << 16 | (old & 0xffff)
+      int set(int old) => !r.bit1
+          ? (value.mask4) << 16 | (old.mask16)
           : (old & 0xf0000) | value;
       switch (((r - 0x1c0) % 12) >> 2) {
         case 0:
@@ -214,47 +215,47 @@ class Spu2 {
       case 0x180:
         core.pmon = (core.pmon & 0xff0000) | value;
       case 0x182:
-        core.pmon = (core.pmon & 0xffff) | (value & 0xff) << 16;
+        core.pmon = (core.pmon.mask16) | (value.mask8) << 16;
       case 0x184:
         core.non = (core.non & 0xff0000) | value;
       case 0x186:
-        core.non = (core.non & 0xffff) | (value & 0xff) << 16;
+        core.non = (core.non.mask16) | (value.mask8) << 16;
       case 0x188:
         core.vmixl = (core.vmixl & 0xff0000) | value;
       case 0x18a:
-        core.vmixl = (core.vmixl & 0xffff) | (value & 0xff) << 16;
+        core.vmixl = (core.vmixl.mask16) | (value.mask8) << 16;
       case 0x18c:
         core.vmixel = (core.vmixel & 0xff0000) | value;
       case 0x18e:
-        core.vmixel = (core.vmixel & 0xffff) | (value & 0xff) << 16;
+        core.vmixel = (core.vmixel.mask16) | (value.mask8) << 16;
       case 0x190:
         core.vmixr = (core.vmixr & 0xff0000) | value;
       case 0x192:
-        core.vmixr = (core.vmixr & 0xffff) | (value & 0xff) << 16;
+        core.vmixr = (core.vmixr.mask16) | (value.mask8) << 16;
       case 0x194:
         core.vmixer = (core.vmixer & 0xff0000) | value;
       case 0x196:
-        core.vmixer = (core.vmixer & 0xffff) | (value & 0xff) << 16;
+        core.vmixer = (core.vmixer.mask16) | (value.mask8) << 16;
       case 0x198:
         core.mmix = value;
       case 0x19a:
         core.attr = value;
         // clearing the interrupt enable acknowledges the interrupt
-        if (value & 0x40 == 0) irqInfo &= ~(4 << core.index);
+        if (!value.bit6) irqInfo &= ~(4 << core.index);
       case 0x19c:
-        core.irqa = (value & 0xf) << 16 | (core.irqa & 0xffff);
+        core.irqa = (value.mask4) << 16 | (core.irqa.mask16);
       case 0x19e:
         core.irqa = (core.irqa & 0xf0000) | value;
       case 0x1a0:
         _keyOn(core, value);
       case 0x1a2:
-        _keyOn(core, (value & 0xff) << 16);
+        _keyOn(core, (value.mask8) << 16);
       case 0x1a4:
         core.keyOff(value);
       case 0x1a6:
-        core.keyOff((value & 0xff) << 16);
+        core.keyOff((value.mask8) << 16);
       case 0x1a8:
-        core.tsa = (value & 0xf) << 16 | (core.tsa & 0xffff);
+        core.tsa = (value.mask4) << 16 | (core.tsa.mask16);
       case 0x1aa:
         core.tsa = (core.tsa & 0xf0000) | value;
       case 0x1ac:
@@ -292,7 +293,7 @@ class Spu2 {
   /// IOP clocks until the next AutoDMA block request or sample with an
   /// enabled SPU2 interrupt.
   int get nextEventClocks {
-    final anyIrq = (cores[0].attr & 0x40 != 0) || (cores[1].attr & 0x40 != 0);
+    final anyIrq = (cores[0].attr.bit6) || (cores[1].attr.bit6);
     final anyActive = !cores[0].voicesIdle ||
         cores[0].admaActive ||
         !cores[1].voicesIdle ||
@@ -348,18 +349,18 @@ class Spu2 {
   /// [address] + [length]
   void _checkIrq(int address, int length) {
     final c0 = cores[0], c1 = cores[1];
-    if ((c0.attr | c1.attr) & 0x40 == 0) return;
-    if (c0.attr & 0x40 != 0 &&
+    if (!(c0.attr | c1.attr).bit6) return;
+    if (c0.attr.bit6 &&
         c0.irqa >= address &&
         c0.irqa < address + length &&
-        irqInfo & 4 == 0) {
+        !irqInfo.bit2) {
       irqInfo |= 4;
       onInterrupt?.call();
     }
-    if (c1.attr & 0x40 != 0 &&
+    if (c1.attr.bit6 &&
         c1.irqa >= address &&
         c1.irqa < address + length &&
-        irqInfo & 8 == 0) {
+        !irqInfo.bit3) {
       irqInfo |= 8;
       onInterrupt?.call();
     }
@@ -389,7 +390,7 @@ class Spu2 {
       final mvolL = c.mvolL, mvolR = c.mvolR;
       if (mvolL.sweeping) mvolL.clock();
       if (mvolR.sweeping) mvolR.clock();
-      final effect = c.attr & 0x80 != 0;
+      final effect = c.attr.bit7;
       if (c.voicesIdle && !c.admaActive && !effect) {
         left = l * mvolL.level >> 15;
         right = r * mvolR.level >> 15;
@@ -411,8 +412,8 @@ class Spu2 {
         // not audible otherwise
         final noise = c.noise;
         final attr = c.attr;
-        noise.clock((attr >> 10) & 0xf, (attr >> 8) & 3);
-        final noiseLevel = noise.level.toSigned(16);
+        noise.clock((attr >> 10).mask4, (attr >> 8).mask2);
+        final noiseLevel = noise.level.rel16;
         final vmixl = mmix & Spu2Core.msndL != 0 ? c.vmixl : 0;
         final vmixr = mmix & Spu2Core.msndR != 0 ? c.vmixr : 0;
         final vmixel = effect && mmix & Spu2Core.msndEL != 0 ? c.vmixel : 0;
@@ -446,8 +447,8 @@ class Spu2 {
       }
       if (c.admaActive) {
         final at = 0x2000 + c.index * 0x400 + c.admaPlayHalf * 0x100;
-        final al = ram[at + c.admaPos].toSigned(16);
-        final ar = ram[at + 0x200 + c.admaPos].toSigned(16);
+        final al = ram[at + c.admaPos].rel16;
+        final ar = ram[at + 0x200 + c.admaPos].rel16;
         if (mmix & Spu2Core.minL != 0) l += al;
         if (mmix & Spu2Core.minR != 0) r += ar;
         if (effect) {
@@ -580,10 +581,10 @@ class Spu2Core {
     activeMask = mask;
     voicesIdle = mask == 0;
     // the masks and the reverb registers follow the register mirror
-    non = regs[0x184 >> 1] | (regs[0x186 >> 1] & 0xff) << 16;
+    non = regs[0x184 >> 1] | (regs[0x186 >> 1].mask8) << 16;
     mmix = regs[0x198 >> 1];
-    vmixel = regs[0x18c >> 1] | (regs[0x18e >> 1] & 0xff) << 16;
-    vmixer = regs[0x194 >> 1] | (regs[0x196 >> 1] & 0xff) << 16;
+    vmixel = regs[0x18c >> 1] | (regs[0x18e >> 1].mask8) << 16;
+    vmixer = regs[0x194 >> 1] | (regs[0x196 >> 1].mask8) << 16;
     for (var r = 0x2e0; r < 0x340; r += 2) {
       reverb.writeRegister(r, regs);
     }
@@ -720,6 +721,7 @@ class Spu2Voice {
     _samples.fillRange(0, 32, 0);
   }
 
+  @pragma('vm:prefer-inline')
   int read(int reg) => switch (reg) {
         0 => left.reg,
         1 => right.reg,
@@ -727,8 +729,8 @@ class Spu2Voice {
         3 => adsr1,
         4 => adsr2,
         5 => envx,
-        6 => left.level & 0xffff,
-        _ => right.level & 0xffff,
+        6 => left.level.mask16,
+        _ => right.level.mask16,
       };
 
   void write(int reg, int value) {
@@ -744,11 +746,11 @@ class Spu2Voice {
       case 4:
         adsr2 = value;
       case 5:
-        envx = value & 0x7fff;
+        envx = value.mask15;
       case 6:
-        left.level = value.toSigned(16);
+        left.level = value.rel16;
       case 7:
-        right.level = value.toSigned(16);
+        right.level = value.rel16;
     }
   }
 
@@ -780,7 +782,7 @@ class Spu2Voice {
     }
     var step = pitch;
     if (modulated) {
-      step = (step.toSigned(16) * (previous + 0x8000)) >> 15 & 0xffff;
+      step = ((step.toSigned(16) * (previous + 0x8000)) >> 15).mask16;
     }
     if (step > 0x3fff) step = 0x3fff;
     _counter += step;
@@ -796,7 +798,7 @@ class Spu2Voice {
       s = noiseLevel;
     } else {
       final i = _index + 4;
-      final g = _counter >> 4 & 0xff;
+      final g = (_counter >> 4).mask8;
       s = spuGaussian(
           _samples[i], _samples[i - 1], _samples[i - 2], _samples[i - 3], g);
     }
@@ -809,10 +811,10 @@ class Spu2Voice {
     spu._checkIrq(nax, 8);
     final header = ram[nax];
     final flags = header >> 8;
-    if (flags & 4 != 0 && !lsaSet) lsa = nax;
-    var shift = header & 0xf;
+    if (flags.bit2 && !lsaSet) lsa = nax;
+    var shift = header.mask4;
     if (shift > 12) shift = 9;
-    final f = (header >> 4) & 7;
+    final f = (header >> 4).mask3;
     final c1 = spuAdpcmFilter1[f > 4 ? 4 : f], c2 = spuAdpcmFilter2[f > 4 ? 4 : f];
     final samples = _samples;
     for (var i = 0; i < 4; i++) {
@@ -825,7 +827,7 @@ class Spu2Voice {
       addr = (addr + 1) & 0xfffff;
       var word = ram[addr];
       for (var k = 0; k < 4; k++) {
-        final nibble = (word & 0xf).toSigned(4);
+        final nibble = word.rel4;
         word >>= 4;
         var v = (nibble << 12 >> shift) + ((c1 * h1 + c2 * h2 + 32) >> 6);
         v = v < -0x8000 ? -0x8000 : (v > 0x7fff ? 0x7fff : v);
@@ -846,10 +848,10 @@ class Spu2Voice {
   /// The end flag of a block takes effect after its samples: the voice goes
   /// on at the loop address, and without the repeat flag it goes silent.
   void _endBlock() {
-    if (_flags & 1 == 0) return;
+    if (!_flags.bit0) return;
     endReached = true;
     nax = lsa;
-    if (_flags & 2 == 0) {
+    if (!_flags.bit1) {
       phase = release;
       envx = 0;
     }
@@ -858,19 +860,19 @@ class Spu2Voice {
   void _envelope() {
     switch (phase) {
       case attack:
-        _step((adsr1 >> 8) & 0x7f, false, adsr1 & 0x8000 != 0);
+        _step((adsr1 >> 8).mask7, false, adsr1.bit15);
         if (envx >= 0x7fff) {
           envx = 0x7fff;
           phase = decay;
         }
       case decay:
-        _step(((adsr1 >> 4) & 0xf) << 2, true, true);
-        final level = ((adsr1 & 0xf) + 1) << 11;
+        _step(((adsr1 >> 4).mask4) << 2, true, true);
+        final level = ((adsr1.mask4) + 1) << 11;
         if (envx <= level) phase = sustain;
       case sustain:
-        _step((adsr2 >> 6) & 0x7f, adsr2 & 0x4000 != 0, adsr2 & 0x8000 != 0);
+        _step((adsr2 >> 6).mask7, adsr2.bit14, adsr2.bit15);
       case release:
-        _step((adsr2 & 0x1f) << 2, true, adsr2 & 0x20 != 0);
+        _step((adsr2.mask5) << 2, true, adsr2.bit5);
         if (envx == 0) phase = off;
     }
   }
@@ -882,7 +884,7 @@ class Spu2Voice {
     if (exponential && !decrease && envx > 0x6000) cycles <<= 2;
     if (++_envCycles < cycles) return;
     _envCycles = 0;
-    var step = decrease ? -8 + (rate & 3) : 7 - (rate & 3);
+    var step = decrease ? -8 + (rate.mask2) : 7 - (rate.mask2);
     if (shift < 11) step <<= 11 - shift;
     if (exponential && decrease) step = step * envx >> 15;
     var v = envx + step;
@@ -936,8 +938,8 @@ class Spu2Volume {
   void write(int value) {
     reg = value;
     _cycles = 0;
-    if (value & 0x8000 == 0) {
-      level = ((value << 1) & 0xffff).toSigned(16);
+    if (!value.bit15) {
+      level = (value << 1).rel16;
       sweeping = false;
     } else {
       sweeping = true;
@@ -947,10 +949,10 @@ class Spu2Volume {
   /// one sweep step for a sample
   void clock() {
     final v = reg;
-    final rate = v & 0x7f;
-    final exponential = v & 0x4000 != 0;
-    final decrease = v & 0x2000 != 0;
-    final negative = v & 0x1000 != 0;
+    final rate = v.mask7;
+    final exponential = v.bit14;
+    final decrease = v.bit13;
+    final negative = v.bit12;
     final shift = rate >> 2;
     var cycles = shift > 11 ? 1 << (shift - 11) : 1;
     var l = level;
@@ -962,11 +964,11 @@ class Spu2Volume {
     int step;
     if (exponential && decrease) {
       // the phase does not matter: the level decays toward 0
-      step = (-8 + (rate & 3)) << (shift < 11 ? 11 - shift : 0);
+      step = (-8 + (rate.mask2)) << (shift < 11 ? 11 - shift : 0);
       step = step * l >> 15;
       if (step == 0) step = l > 0 ? -1 : (l < 0 ? 1 : 0);
     } else {
-      step = 7 - (rate & 3);
+      step = 7 - (rate.mask2);
       if (decrease != negative) step = ~step;
       if (shift < 11) step <<= 11 - shift;
     }
@@ -1052,7 +1054,7 @@ class Spu2Reverb {
   /// takes the value of the core register at [r] (0x2e0..0x33e) from
   /// [regs]
   void writeRegister(int r, Uint16List regs) {
-    final pair = (regs[r >> 1 & ~1] & 0xf) << 16 | regs[r >> 1 | 1];
+    final pair = (regs[r >> 1 & ~1].mask4) << 16 | regs[r >> 1 | 1];
     if (r < 0x2e4) {
       // a write to ESA also sets the buffer address, as on the PS1 SPU
       esa = work = pair;
@@ -1060,7 +1062,7 @@ class Spu2Reverb {
       addr[(r - 0x2e4) >> 2] = pair;
     } else if (r == 0x33c) {
       // EEA holds the upper 4 bits of the last halfword of the work area
-      eea = (regs[r >> 1] & 0xf) << 16 | 0xffff;
+      eea = (regs[r >> 1].mask4) << 16 | 0xffff;
     }
   }
 
@@ -1069,10 +1071,10 @@ class Spu2Reverb {
     return esa + (work + offset - esa) % size;
   }
 
-  int _read(Uint16List ram, int offset) => ram[_wrap(offset)].toSigned(16);
+  int _read(Uint16List ram, int offset) => ram[_wrap(offset)].rel16;
 
   void _write(Uint16List ram, int offset, int value) => ram[_wrap(offset)] =
-      (value < -0x8000 ? -0x8000 : (value > 0x7fff ? 0x7fff : value)) & 0xffff;
+      (value < -0x8000 ? -0x8000 : (value > 0x7fff ? 0x7fff : value)).mask16;
 
   /// Renders a sample into [outLeft] and [outRight] from the inputs
   /// [inL] and [inR].

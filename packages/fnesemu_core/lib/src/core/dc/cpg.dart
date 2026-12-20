@@ -1,5 +1,6 @@
 import '../../state.dart';
 
+import '../../util/int.dart';
 import 'fault.dart';
 
 /// SH7750 mode-5 clocks, watchdog and clock-stabilization state.
@@ -31,11 +32,11 @@ class DcCpg {
   bool? _resetRequest;
   bool deepSleeping = false;
 
-  int get _sourcePeriod => _frequency & 0x400 != 0 ? 1 : 6;
-  int get cpuPeriod => _sourcePeriod * _divisors[(_frequency >> 6) & 7];
-  int get busPeriod => _sourcePeriod * _divisors[(_frequency >> 3) & 7];
-  int get peripheralPeriod => _sourcePeriod * _divisors[(_frequency & 7) + 1];
-  int get watchdogPeriod => _sourcePeriod * (32 << (_watchdog & 7));
+  int get _sourcePeriod => _frequency.bit10 ? 1 : 6;
+  int get cpuPeriod => _sourcePeriod * _divisors[(_frequency >> 6).mask3];
+  int get busPeriod => _sourcePeriod * _divisors[(_frequency >> 3).mask3];
+  int get peripheralPeriod => _sourcePeriod * _divisors[(_frequency.mask3) + 1];
+  int get watchdogPeriod => _sourcePeriod * (32 << (_watchdog.mask3));
   bool get stabilizing => _stabilizations != 0;
   bool get interruptPending => _watchdog & 0x48 == 8;
   int get clocksToBusEdge =>
@@ -86,19 +87,19 @@ class DcCpg {
     if (values.length != 11 ||
         values.take(10).any((value) => value < 0) ||
         values[0] > 0xfff ||
-        !_settings.contains(values[0] & 0x1ff) ||
+        !_settings.contains(values[0].mask9) ||
         [1, 2, 3, 9].any((index) => values[index] > 255) ||
         values[4] & ~0x80 != 0 ||
         values[8] > 2 ||
         values[10] < -1 ||
         values[10] > 1 ||
-        (deepSleep && (values[3] & 0x80 != 0 || values[4] & 0x80 == 0))) {
+        (deepSleep && (values[3].bit7 || !values[4].bit7))) {
       throw const StateMismatch('SH4 clock state');
     }
-    final source = values[0] & 0x400 != 0 ? 1 : 6;
-    final bus = source * _divisors[(values[0] >> 3) & 7];
-    final peripheral = source * _divisors[(values[0] & 7) + 1];
-    final watchdog = source * (32 << (values[2] & 7));
+    final source = values[0].bit10 ? 1 : 6;
+    final bus = source * _divisors[(values[0] >> 3).mask3];
+    final peripheral = source * _divisors[(values[0].mask3) + 1];
+    final watchdog = source * (32 << (values[2].mask3));
     if (values[5] >= bus || values[6] >= peripheral || values[7] >= watchdog) {
       throw const StateMismatch('SH4 clock phase');
     }
@@ -146,20 +147,20 @@ class DcCpg {
   void write(int offset, int size, int value) {
     if (offset == 0 && size == 2) {
       value &= 0xfff;
-      if (!_settings.contains(value & 0x1ff)) {
+      if (!_settings.contains(value.mask9)) {
         throw DcUnsupported('prohibited FRQCR division ratios');
       }
       final changed = value ^ _frequency;
-      final pll1Changed = changed & 0x400 != 0;
+      final pll1Changed = changed.bit10;
       var waits = 0;
       if (pll1Changed) {
-        if (value & 0x400 != 0) waits++;
-        if (value & 0x200 != 0) waits++;
-      } else if ((changed & 0x200 != 0 || changed & 0x38 != 0) &&
-          value & 0x200 != 0) {
+        if (value.bit10) waits++;
+        if (value.bit9) waits++;
+      } else if ((changed.bit9 || changed & 0x38 != 0) &&
+          value.bit9) {
         waits = 1;
       }
-      if (waits != 0 && _watchdog & 0x80 != 0) {
+      if (waits != 0 && _watchdog.bit7) {
         throw DcUnsupported('clock stabilization requires a stopped watchdog');
       }
       _frequency = value;
@@ -174,7 +175,7 @@ class DcCpg {
       return;
     }
     if (size == 1 && offset == 4) {
-      standby = value & 255;
+      standby = value.mask8;
       return;
     }
     if (size == 1 && offset == 16) {
@@ -183,14 +184,14 @@ class DcCpg {
     }
     if (size == 2 && offset == 8) {
       if ((value >> 8) & 255 == 0x5a) {
-        _counter = value & 255;
+        _counter = value.mask8;
         _watchdogPhase = 0;
       }
       return;
     }
     if (size == 2 && offset == 12) {
       if ((value >> 8) & 255 == 0xa5) {
-        _watchdog = value & 255;
+        _watchdog = value.mask8;
         _watchdogPhase %= watchdogPeriod;
       }
       return;
@@ -238,13 +239,13 @@ class DcCpg {
       ticks = watchdogTotal ~/ watchdogLength;
       _watchdogPhase = watchdogTotal % watchdogLength;
     }
-    if (_watchdog & 0x80 != 0) {
+    if (_watchdog.bit7) {
       final next = _counter + ticks;
-      _counter = next & 255;
+      _counter = next.mask8;
       if (next >= 256) {
-        if (_watchdog & 0x40 != 0) {
+        if (_watchdog.bit6) {
           _watchdog |= 0x10;
-          _resetRequest ??= _watchdog & 0x20 != 0;
+          _resetRequest ??= _watchdog.bit5;
         } else {
           _watchdog |= 8;
         }

@@ -298,5 +298,5 @@ class FdsMapper extends Mapper {
       _io.bit1 ? audio.synth(cycles) : Float32List(0);
   @override
   String dump() =>
-      'fds: side:${selectedSide == null ? "ejected" : selectedSide! + 1} head:$_head irq:${_timerIrq || _diskIrq} control:${_control.toRadixString(16)} crc:${_crc.toRadixString(16)} crcBytes:$_crcBytes bad:$_badCrc\n';
+      'fds: side:${selectedSide == null ? "ejected" : selectedSide! + 1} head:$_head irq:${_timerIrq || _diskIrq} control:${_control.hex} crc:${_crc.hex} crcBytes:$_crcBytes bad:$_badCrc\n';
 }

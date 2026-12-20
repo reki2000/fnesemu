@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../../benchmark_metrics.dart';
 import '../../state.dart';
+import '../../util/int.dart';
 import '../../util/uint32list.dart';
 import 'dc_compute.dart';
 import 'fault.dart';
@@ -12,6 +13,7 @@ import 'gpu_modifier.dart';
 import 'gpu_palette.dart';
 import 'gpu_texture.dart';
 import 'vram_pages.dart';
+import '../../util/bytedata.dart';
 
 part 'gpu_render_record.dart';
 
@@ -296,18 +298,18 @@ class DcGpuRender {
             v[11] > v[10] ||
             v[12] < 0 ||
             v[12] > 7 ||
-            (v[12] & 4 != 0 &&
+            (v[12].bit2 &&
                 (v[12] & 3 != 3 ||
                     v[4] == 0 ||
                     tileCount != 0 ||
                     v.length >= 14)) ||
-            (v[12] & 1 != 0 && (v[4] == 0 || v[12] & 2 == 0)) ||
+            (v[12].bit0 && (v[4] == 0 || !v[12].bit1)) ||
             (v.length == 14 &&
                 (v[13] < 0 ||
                     v[13] > 63 ||
                     tileCount == 0 ||
                     v[4] == 0 ||
-                    v[12] & 2 == 0)))) {
+                    !v[12].bit1)))) {
       throw const StateMismatch('GPU strip scheduling state');
     }
     if (v.length == 15 &&
@@ -315,7 +317,7 @@ class DcGpuRender {
             v[13] > 63 ||
             (v[14] != 0 && v[14] != 2 && v[14] != 3) ||
             v[4] == 0 ||
-            v[12] & 2 == 0 ||
+            !v[12].bit1 ||
             (v[14] != 0 && tileCount == 0))) {
       throw const StateMismatch('GPU streaming scaler state');
     }
@@ -354,7 +356,7 @@ class DcGpuRender {
     if (tileCount != 0 &&
         (scale & 0xffff == 0 ||
             scale & 0xffff == 1024 ||
-            (scale & 0x20000 != 0 && scale & 0xffff != 2048))) {
+            (scale.bit17 && scale & 0xffff != 2048))) {
       throw const StateMismatch('GPU pending vertical scale configuration');
     }
     final colors = reader.ints(), secondary = reader.ints();
@@ -413,12 +415,12 @@ class DcGpuRender {
     _stripLines = v.length >= 13 ? v[9] : 0;
     _stripProduced = v.length >= 13 ? v[10] : -1;
     _stripConsumed = v.length >= 13 ? v[11] : -1;
-    _stripWaiting = v.length >= 13 && v[12] & 1 != 0;
-    _stripWatching = v.length >= 13 && v[12] & 2 != 0;
-    _stripQueued = v.length >= 13 && v[12] & 4 != 0;
+    _stripWaiting = v.length >= 13 && v[12].bit0;
+    _stripWatching = v.length >= 13 && v[12].bit1;
+    _stripQueued = v.length >= 13 && v[12].bit2;
     _stripScaleRow = v.length >= 14 ? v[13] : -1;
-    _scaleSourceEnded = v.length == 14 || (v.length == 15 && v[14] & 1 != 0);
-    _stripDrainPending = v.length == 14 || (v.length == 15 && v[14] & 2 != 0);
+    _scaleSourceEnded = v.length == 14 || (v.length == 15 && v[14].bit0);
+    _stripDrainPending = v.length == 14 || (v.length == 15 && v[14].bit1);
     _sortMode = v[5];
     _primitiveOrder = v[6];
     _materialArea = v[7];
@@ -479,7 +481,7 @@ class DcGpuRender {
   int read(int offset) {
     if (DcGpuFog.handles(offset)) return fog.read(offset);
     if (offset == 0x14) throw const DcUnsupported('STARTRENDER is write-only');
-    if (offset < 0x800 && offset & 3 == 0) return _registerWords[offset >> 2];
+    if (offset < 0x800 && offset & 3 == 0) return _registerWords.getUint32LE(offset);
     return _registers[offset] ?? 0;
   }
 
@@ -488,9 +490,9 @@ class DcGpuRender {
   void _mirrorRegisters() {
     _registerWords.fillRange(0, _registerWords.length, 0);
     for (final MapEntry(:key, :value) in _registers.entries) {
-      if (key < 0x800 && key & 3 == 0) _registerWords[key >> 2] = value;
+      if (key < 0x800 && key & 3 == 0) _registerWords.setUint32LE(key, value);
     }
-    _cullThreshold = _value(_registerWords[0x78 >> 2]);
+    _cullThreshold = _value(_registerWords.getUint32LE(0x78));
   }
 
   void write(int offset, int value) {
@@ -500,11 +502,11 @@ class DcGpuRender {
       }
       // The next render may read the output of the last as a texture.
       settleTiles();
-      final scale = read(0xf4), factor = scale & 0xffff;
+      final scale = read(0xf4), factor = scale.mask16;
       if (factor == 0) {
         throw const DcUnsupported('CORE zero vertical scale factor');
       }
-      if (scale & 0x20000 != 0 && factor != 2048) {
+      if (scale.bit17 && factor != 2048) {
         throw const DcUnsupported('CORE type-B interlace requires 1/2 scaling');
       }
       if (read(0x84) != 0) {
@@ -512,14 +514,14 @@ class DcGpuRender {
       }
       final display = displayReadControl?.call() ?? 0;
       final stripLines =
-          display & 0x400000 != 0 ? ((display >> 17) & 31) * 32 : 0;
-      if (display & 0x400000 != 0 && stripLines == 0) {
+          display.bit22 ? ((display >> 17).mask5) * 32 : 0;
+      if (display.bit22 && stripLines == 0) {
         throw const DcUnsupported('CORE zero strip-buffer size');
       }
       if (stripLines != 0 && read(0x68) & 2047 != 0) {
         throw const DcUnsupported('CORE X-clipped strip output is pending');
       }
-      if (read(0x48) & 7 > 6) {
+      if (read(0x48).mask3 > 6) {
         throw const DcUnsupported('CORE prohibited framebuffer pack mode');
       }
       if (_stripWatching) {
@@ -551,7 +553,7 @@ class DcGpuRender {
     }
     if (DcGpuFog.handles(offset)) return fog.write(offset, value);
     final masked = _registers[offset] = value & _registerMask(offset);
-    if (offset < 0x800 && offset & 3 == 0) _registerWords[offset >> 2] = masked;
+    if (offset < 0x800 && offset & 3 == 0) _registerWords.setUint32LE(offset, masked);
     if (offset == 0x78) _cullThreshold = _value(masked);
   }
 
@@ -584,7 +586,7 @@ class DcGpuRender {
     if (address < 0 || address + 4 > memory.length || address & 3 != 0) {
       throw const DcUnsupported('CORE display-list read outside retail VRAM');
     }
-    return _vramU32[address >> 2];
+    return _vramU32.getUint32LE(address);
   }
 
   @pragma('vm:prefer-inline')
@@ -660,9 +662,9 @@ class DcGpuRender {
   /// no volume. It is returned with the empty-list bit set, so the tile skips
   /// the modifier passes, which would not change a pixel.
   int _nonEmptyModifier(int pointer) {
-    if (pointer & 0x80000000 != 0) return pointer;
+    if (pointer.bit31) return pointer;
     final first = _word(pointer & 0xfffffc);
-    return first >> 29 == 7 && first & 0x10000000 != 0
+    return first >> 29 == 7 && first.bit28
         ? pointer | 0x80000000
         : pointer;
   }
@@ -670,14 +672,14 @@ class DcGpuRender {
   bool _tile() {
     _primitiveOrder = 0;
     final control = _word(_region);
-    final x = (control >> 2) & 63, y = (control >> 8) & 63;
+    final x = (control >> 2).mask6, y = (control >> 8).mask6;
     if (_stripLines != 0) {
       final strip = y * 32 ~/ _stripLines;
       if (read(0xf4) & 0xffff == 1024 && strip > _stripConsumed + 2) {
         _stripWaiting = true;
         return false;
       }
-      final xStep = read(0xf4) & 0x10000 != 0 ? 2 : 1;
+      final xStep = read(0xf4).bit16 ? 2 : 1;
       final lastX = (((read(0x68) >> 16) + 1) * xStep - 1) ~/ 32;
       final ordered = _x < 0
           ? x == 0 && y == 0
@@ -689,8 +691,8 @@ class DcGpuRender {
             'CORE strip regions must cover consecutive horizontal rows');
       }
     }
-    final type2 = read(0x7c) & 0x200000 != 0;
-    final drawsBackground = control & 0x40000000 == 0;
+    final type2 = read(0x7c).bit21;
+    final drawsBackground = !control.bit30;
     if (!drawsBackground && (x != _x || y != _y)) {
       throw const DcUnsupported('CORE retained tile is not the preceding tile');
     }
@@ -705,7 +707,7 @@ class DcGpuRender {
     if (_x < 0) {
       RenderMetrics.active?.count(computing == null ? 'softwareRenders' : 'computeRenders');
     }
-    var writes = control & 0x10000000 == 0;
+    var writes = !control.bit28;
     if (computing != null) {
       if (_computeIndex < 0) {
         final metrics = RenderMetrics.active;
@@ -735,34 +737,34 @@ class DcGpuRender {
     _region += type2 ? 24 : 20;
     if (_stripLines != 0 &&
         read(0xf4) & 0xffff != 1024 &&
-        control & 0x80000000 == 0 &&
-        ((_word(_region) >> 8) & 63) > y) {
+        !control.bit31 &&
+        ((_word(_region) >> 8).mask6) > y) {
       _stripDrainPending = true;
       if (_flushVerticalScale(finalSource: false)) _stripDrainPending = false;
     }
     if (_stripLines != 0 &&
         read(0xf4) & 0xffff == 1024 &&
-        (control & 0x80000000 != 0 ||
-            ((_word(_region) >> 8) & 63) * 32 ~/ _stripLines >
+        (control.bit31 ||
+            ((_word(_region) >> 8).mask6) * 32 ~/ _stripLines >
                 y * 32 ~/ _stripLines)) {
       _stripProduced = y * 32 ~/ _stripLines;
     }
-    return control & 0x80000000 != 0;
+    return control.bit31;
   }
 
   /// Shades the tile of the region entry with [control] into the tile
   /// buffers.
   void _shadeTile(int control, int x, int y, bool type2) {
     final backgroundShadow =
-        control & 0x40000000 == 0 && read(0x8c) & 0x08000000 != 0;
+        !control.bit30 && read(0x8c).bit27;
     _shadowMask.setRange(0, 1024, _zeroBytes);
-    final drawsBackground = control & 0x40000000 == 0;
+    final drawsBackground = !control.bit30;
     final opaque = _word(_region + 4);
     final opaqueModifier = _nonEmptyModifier(_word(_region + 8));
     final translucent = _word(_region + 12),
         translucentModifier = _nonEmptyModifier(_word(_region + 16));
     final punch = type2 ? _word(_region + 20) : 0x80000000;
-    if (opaqueModifier & 0x80000000 == 0) {
+    if (!opaqueModifier.bit31) {
       if (drawsBackground) _background(x * 32, y * 32);
       // Resolve visible surface depths first, then shade the same tile with its area mask.
       // This replay is a functional implementation, not the hardware ISP/TSP scheduling.
@@ -775,7 +777,7 @@ class DcGpuRender {
       try {
         _opaqueLists(opaque, punch, x * 32, y * 32, depthOnly: true);
         mask = modifier.evaluate(opaqueModifier & 0xfffffc, read(0x20), x * 32,
-            y * 32, _depth, read(0x80) & 1 != 0 ? 0.5 : 0.0);
+            y * 32, _depth, read(0x80).bit0 ? 0.5 : 0.0);
         if (backgroundShadow) {
           // Background color can remain visible through a blended foreground surface.
           backgroundMask = modifier.evaluate(
@@ -784,7 +786,7 @@ class DcGpuRender {
               x * 32,
               y * 32,
               depths,
-              read(0x80) & 1 != 0 ? 0.5 : 0.0);
+              read(0x80).bit0 ? 0.5 : 0.0);
         }
       } finally {
         _colors.setAll(0, colors);
@@ -802,10 +804,10 @@ class DcGpuRender {
       _opaqueLists(opaque, punch, x * 32, y * 32, background: drawsBackground);
     }
     _shadowMask.setRange(0, 1024, _zeroBytes);
-    if (translucent & 0x80000000 == 0) {
-      final presort = type2 ? control & 0x20000000 != 0 : read(0x98) & 1 != 0;
+    if (!translucent.bit31) {
+      final presort = type2 ? control.bit29 : read(0x98).bit0;
       if (presort) {
-        if (translucentModifier & 0x80000000 == 0) {
+        if (!translucentModifier.bit31) {
           throw const DcUnsupported(
               'CORE translucent modifiers require auto-sort');
         }
@@ -813,7 +815,7 @@ class DcGpuRender {
       } else {
         _sortedObjects(translucent & 0xfffffc, x * 32, y * 32,
             punch: false,
-            modifierList: translucentModifier & 0x80000000 == 0
+            modifierList: !translucentModifier.bit31
                 ? translucentModifier & 0xfffffc
                 : null);
       }
@@ -828,7 +830,7 @@ class DcGpuRender {
     final prepass = depthOnly ||
         _tileCount++ & 15 == 0 ||
         _hiddenFragments * 8 > _shownFragments;
-    if (opaque & 0x80000000 == 0 && prepass) {
+    if (!opaque.bit31 && prepass) {
       final order = _primitiveOrder;
       try {
         _visibility = 1;
@@ -855,9 +857,9 @@ class DcGpuRender {
       }
     } else {
       if (background) _background(x, y);
-      if (opaque & 0x80000000 == 0) _objects(opaque & 0xfffffc, x, y);
+      if (!opaque.bit31) _objects(opaque & 0xfffffc, x, y);
     }
-    if (punch & 0x80000000 == 0) {
+    if (!punch.bit31) {
       _sortedObjects(punch & 0xfffffc, x, y, punch: true);
     }
   }
@@ -923,7 +925,7 @@ class DcGpuRender {
       if (_fragmentNext[first] < 0) {
         final control = _fragmentControl[first];
         _composite(i, _fragmentColor[first], control);
-        if (control & 1 != 0) _depth[i] = depth[first];
+        if (control.bit0) _depth[i] = depth[first];
         continue;
       }
       var count = 0;
@@ -942,7 +944,7 @@ class DcGpuRender {
         final f = sorted[k];
         final control = _fragmentControl[f];
         _composite(i, _fragmentColor[f], control);
-        if (control & 1 != 0) _depth[i] = depth[f];
+        if (control.bit0) _depth[i] = depth[f];
       }
     }
   }
@@ -984,7 +986,7 @@ class DcGpuRender {
       end[i] = next;
     }
     final surfaces = _layerDepth, active = _layerActive;
-    final sampleOffset = read(0x80) & 1 != 0 ? 0.5 : 0.0;
+    final sampleOffset = read(0x80).bit0 ? 0.5 : 0.0;
     for (;;) {
       var any = false;
       for (var i = 0; i < 1024; i++) {
@@ -1010,14 +1012,14 @@ class DcGpuRender {
         for (; k < end[i]; k++) {
           final f = sorted[k];
           if (depth[f] != z || order[f] != o) break;
-          final area = (_fragmentControl[f] >> 1) & 3;
+          final area = (_fragmentControl[f] >> 1).mask2;
           if (chosen < 0 && (area == 0 || area == mask[i] + 1)) chosen = f;
         }
         start[i] = k;
         if (chosen < 0) continue;
         final control = _fragmentControl[chosen];
         _composite(i, _fragmentColor[chosen], control);
-        if (control & 1 != 0) _depth[i] = z;
+        if (control.bit0) _depth[i] = z;
       }
     }
   }
@@ -1071,7 +1073,7 @@ class DcGpuRender {
       _viewsPalette = palette.version;
       _viewsControl = control;
     }
-    final key = (tcw & 0xffffffff) | ((tsp & 0xffffffff) << 32);
+    final key = (tcw.mask32) | ((tsp.mask32) << 32);
     return _textureViews[key] ??= _newTextureView(tcw, tsp, control);
   }
 
@@ -1091,7 +1093,7 @@ class DcGpuRender {
     }
     if (size > 1 << 20) return texture;
     final key =
-        (tcw & 0xffffffff) | ((tsp & 0x3f) << 32) | ((control & 31) << 38);
+        (tcw.mask32) | ((tsp.mask6) << 32) | ((control.mask5) << 38);
     var cache = _textureCaches[key];
     if (cache == null) {
       // At most 128 caches and 8M texels, or 64 MiB of texels and stamps.
@@ -1151,19 +1153,19 @@ class DcGpuRender {
     for (;; address += 4) {
       final pointer = _word(address);
       if (pointer >> 29 == 7) {
-        if (pointer & 0x10000000 != 0) return;
+        if (pointer.bit28) return;
         if (!(links ??= <int>{}).add(address)) {
           throw const DcUnsupported('CORE cyclic object list');
         }
         address = (pointer & 0xfffffc) - 4;
         continue;
       }
-      final kind = pointer & 0x80000000 == 0 ? 0 : pointer >> 29;
+      final kind = !pointer.bit31 ? 0 : pointer >> 29;
       if (kind != 0 && kind != 4 && kind != 5) {
         throw const DcUnsupported('CORE prohibited object pointer');
       }
       var parameter = read(0x20) + ((pointer & 0x1fffff) * 4);
-      final count = kind == 0 ? 1 : ((pointer >> 25) & 15) + 1;
+      final count = kind == 0 ? 1 : ((pointer >> 25).mask4) + 1;
       for (var i = 0; i < count; i++) {
         parameter = _drawObject(parameter, pointer, x, y, kind);
       }
@@ -1172,16 +1174,16 @@ class DcGpuRender {
 
   int _drawObject(int parameter, int pointer, int x, int y, int kind) {
     final isp = _word(parameter);
-    _shadowObject = pointer & 0x01000000 != 0;
-    final twoVolumes = _shadowObject && read(0x74) & 0x100 == 0;
-    final textured = isp & 0x02000000 != 0;
-    final hasOffset = textured && isp & 0x01000000 != 0;
+    _shadowObject = pointer.bit24;
+    final twoVolumes = _shadowObject && !read(0x74).bit8;
+    final textured = isp.bit25;
+    final hasOffset = textured && isp.bit24;
     final attributes = 1 +
-        (textured ? (isp & 0x00400000 != 0 ? 1 : 2) + (hasOffset ? 1 : 0) : 0);
-    if (((pointer >> 21) & 7) != attributes) {
+        (textured ? (isp.bit22 ? 1 : 2) + (hasOffset ? 1 : 0) : 0);
+    if (((pointer >> 21).mask3) != attributes) {
       throw DcUnsupported('CORE object skip does not match its parameters '
-          '(pointer=${pointer.toRadixString(16)}, ISP=${isp.toRadixString(16)}, '
-          'parameter=${parameter.toRadixString(16)})');
+          '(pointer=${pointer.hex}, ISP=${isp.hex}, '
+          'parameter=${parameter.hex})');
     }
     final stride = 3 + attributes * (twoVolumes ? 2 : 1);
     final header = twoVolumes ? 5 : 3;
@@ -1231,14 +1233,14 @@ class DcGpuRender {
 
   void _drawMaterial(int parameter, int pointer, int x, int y, int kind,
       int isp, int attributes, int stride, int header, int slot) {
-    final textured = isp & 0x02000000 != 0;
-    final hasOffset = textured && isp & 0x01000000 != 0;
+    final textured = isp.bit25;
+    final hasOffset = textured && isp.bit24;
     final tsp = _word(parameter + 4 + slot * 8);
-    final sourceSecondary = tsp & 0x02000000 != 0;
+    final sourceSecondary = tsp.bit25;
     final texture = textured && !sourceSecondary
         ? _cachedTexture(_word(parameter + 8 + slot * 8), tsp)
         : null;
-    if (texture?.format == 4 && (!hasOffset || isp & 0x00800000 != 0)) {
+    if (texture?.format == 4 && (!hasOffset || isp.bit23)) {
       throw const DcUnsupported(
           'CORE bump mapping requires offset parameters and flat shading');
     }
@@ -1283,7 +1285,7 @@ class DcGpuRender {
     }
     // Each vertex of the strip is read once, when a triangle first needs it.
     var loaded = 0;
-    final mask = (pointer >> 25) & 63;
+    final mask = (pointer >> 25).mask6;
     final corners = _stripCorners;
     for (var triangle = 0; triangle < 6; triangle++) {
       if (mask & (1 << (5 - triangle)) == 0) continue;
@@ -1321,12 +1323,12 @@ class DcGpuRender {
     }
     var cursor = address + 12 + attributeOffset;
     var u = 0.0, v = 0.0;
-    final textured = isp & 0x02000000 != 0;
+    final textured = isp.bit25;
     if (textured) {
-      if (isp & 0x00400000 != 0) {
+      if (isp.bit22) {
         final uv = _word(cursor);
         u = _value(uv & 0xffff0000);
-        v = _value((uv & 0xffff) << 16);
+        v = _value((uv.mask16) << 16);
         cursor += 4;
       } else {
         u = _number(cursor);
@@ -1337,7 +1339,7 @@ class DcGpuRender {
     dst.u = u;
     dst.v = v;
     dst.color = _word(cursor);
-    dst.offsetColor = textured && isp & 0x01000000 != 0 ? _word(cursor + 4) : 0;
+    dst.offsetColor = textured && isp.bit24 ? _word(cursor + 4) : 0;
   }
 
   _Vertex _vertex(int address, int isp,
@@ -1354,7 +1356,7 @@ class DcGpuRender {
   bool _topLeft(_Vertex a, _Vertex b) => b.y < a.y || (b.y == a.y && b.x > a.x);
 
   bool _culled(double area, int isp) {
-    final cull = (isp >> 27) & 3;
+    final cull = (isp >> 27).mask2;
     return area == 0 ||
         (cull != 0 && area.abs() < _cullThreshold) ||
         (cull == 2 && area < 0) ||
@@ -1368,8 +1370,8 @@ class DcGpuRender {
     if (_culled(area, isp)) return;
     for (var i = 1; i < 4; i++) {
       final e = vertices[i],
-          f = vertices[(i + 1) & 3],
-          g = vertices[(i + 2) & 3];
+          f = vertices[(i + 1).mask2],
+          g = vertices[(i + 2).mask2];
       if (_edge(e, f, g.x, g.y) * area.sign < 0) {
         throw const DcUnsupported(
             'CORE concave or crossed quad needs hardware validation');
@@ -1381,15 +1383,15 @@ class DcGpuRender {
   }
 
   void _background(int x, int y) {
-    final tag = read(0x8c), skip = (tag >> 24) & 7;
-    final shadow = tag & 0x08000000 != 0;
-    final twoVolumes = shadow && read(0x74) & 0x100 == 0;
+    final tag = read(0x8c), skip = (tag >> 24).mask3;
+    final shadow = tag.bit27;
+    final twoVolumes = shadow && !read(0x74).bit8;
     final parameter = read(0x20) + (((tag >> 3) & 0x1fffff) * 4);
     final isp = _word(parameter);
-    final textured = isp & 0x02000000 != 0, gouraud = isp & 0x00800000 != 0;
+    final textured = isp.bit25, gouraud = isp.bit23;
     final expected = 1 +
-        (textured ? (isp & 0x00400000 != 0 ? 1 : 2) : 0) +
-        (textured && isp & 0x01000000 != 0 ? 1 : 0);
+        (textured ? (isp.bit22 ? 1 : 2) : 0) +
+        (textured && isp.bit24 ? 1 : 0);
     if (skip != expected) {
       throw const DcUnsupported(
           'CORE background vertex stride does not match its format');
@@ -1414,16 +1416,16 @@ class DcGpuRender {
 
     void material(int slot) {
       final tsp = _word(parameter + 4 + slot * 8);
-      if (tsp & 0x02000000 != 0) {
+      if (tsp.bit25) {
         throw const DcUnsupported(
             'CORE background secondary source is uninitialized');
       }
       if (!textured && !gouraud) {
-        final vertex = (tag & 7) + 2;
+        final vertex = (tag.mask3) + 2;
         var color =
             _word(parameter + (header + vertex * stride + 3 + slot * skip) * 4);
         var shaded = shadow && !twoVolumes ? _shadowColor(color) : color;
-        if (tsp & 0x100000 == 0) {
+        if (!tsp.bit20) {
           color |= 0xff000000;
           shaded |= 0xff000000;
         }
@@ -1436,7 +1438,7 @@ class DcGpuRender {
               area: twoVolumes ? slot : -1, shadow: shadow);
           return;
         }
-        if (!shadow && tsp & 0x01000000 == 0) {
+        if (!shadow && !tsp.bit24) {
           for (var i = 0; i < 1024; i++) {
             _colors[i] = color;
           }
@@ -1453,7 +1455,7 @@ class DcGpuRender {
       }
       final vertices = [
         for (var i = 0; i < 3; i++)
-          _vertex(parameter + (header + ((tag & 7) + i) * stride) * 4, isp,
+          _vertex(parameter + (header + ((tag.mask3) + i) * stride) * 4, isp,
               attributeOffset: slot * skip * 4)
       ];
       final area =
@@ -1465,7 +1467,7 @@ class DcGpuRender {
       final texture = textured
           ? _cachedTexture(_word(parameter + 8 + slot * 8), tsp)
           : null;
-      if (texture?.format == 4 && (isp & 0x01000000 == 0 || gouraud)) {
+      if (texture?.format == 4 && (!isp.bit24 || gouraud)) {
         throw const DcUnsupported(
             'CORE background bump requires offset and flat shading');
       }
@@ -1548,7 +1550,7 @@ class DcGpuRender {
       final ua = sa.u, ub = sb.u, uc = sc.u;
       final va = sa.v, vb = sb.v, vc = sc.v;
       final reference = plane?[0] ?? vertices[0];
-      final precise = isp & 0x100000 != 0;
+      final precise = isp.bit20;
       final rz = precise ? reference.z : _dot(o0, o1, o2, za, zb, zc);
       final ru = precise
           ? reference.u * reference.z
@@ -1573,13 +1575,13 @@ class DcGpuRender {
       return;
     }
     final control = read(0x80);
-    final offset = control & 1 != 0 ? 0.5 : 0.0;
-    final pixelOffset = control & 2 != 0 ? 0.5 : 0.0;
-    final texOffset = control & 4 != 0 ? 0.5 : 0.0;
+    final offset = control.bit0 ? 0.5 : 0.0;
+    final pixelOffset = control.bit1 ? 0.5 : 0.0;
+    final texOffset = control.bit2 ? 0.5 : 0.0;
     final samePosition = offset == pixelOffset;
-    final shadowIntensity = read(0x74) & 0x100 != 0;
+    final shadowIntensity = read(0x74).bit8;
     final alphaReference = _sortMode == 2 ? read(0x11c) : 0;
-    final gouraud = isp & 0x00800000 != 0;
+    final gouraud = isp.bit23;
     final tl0 = _topLeft(b, c), tl1 = _topLeft(c, a), tl2 = _topLeft(a, b);
     final minX = (a.x < b.x ? a.x : b.x) < c.x ? (a.x < b.x ? a.x : b.x) : c.x;
     final maxX = (a.x > b.x ? a.x : b.x) > c.x ? (a.x > b.x ? a.x : b.x) : c.x;
@@ -1611,11 +1613,11 @@ class DcGpuRender {
     final e2x = b.x - a.x, e2y = b.y - a.y;
     // Untextured fragments with equal vertex colors, no shadow and
     // depth-independent fog all share one color.
-    final fogMode = (tsp >> 22) & 3;
+    final fogMode = (tsp >> 22).mask2;
     final flat = texture == null &&
         !(_shadowObject && shadowIntensity) &&
         (fogMode == 1 || fogMode == 2) &&
-        (tsp & 0x02000000 != 0 ||
+        (tsp.bit25 ||
             !gouraud ||
             (sa.color == sb.color &&
                 sb.color == sc.color &&
@@ -1630,24 +1632,24 @@ class DcGpuRender {
         samePosition &&
         sameTexture &&
         _sortMode == 0 &&
-        tsp & 0x02000000 == 0 &&
+        !tsp.bit25 &&
         !(_shadowObject && shadowIntensity);
-    final quickFog = (tsp >> 22) & 3 != 2 || tsp & 0x200000 != 0;
+    final quickFog = (tsp >> 22) & 3 != 2 || tsp.bit21;
     final replace = tsp & 0xff000000 == 0x20000000;
     final sameColors =
         !gouraud || (sa.color == sb.color && sb.color == sc.color);
     final sameOffsets = !gouraud ||
         (sa.offsetColor == sb.offsetColor && sb.offsetColor == sc.offsetColor);
-    final opaqueAlpha = tsp & 0x100000 == 0 ? 0xff000000 : 0;
-    if (flat && tsp & 0x02000000 == 0) {
+    final opaqueAlpha = !tsp.bit20 ? 0xff000000 : 0;
+    if (flat && !tsp.bit25) {
       flatColor = sc.color;
-      if (tsp & 0x100000 == 0) flatColor |= 0xff000000;
+      if (!tsp.bit20) flatColor |= 0xff000000;
       flatColor =
           fog.apply(flatColor, 0, sc.offsetColor, tsp, hasOffset: false);
     }
     if (background && flat && _visibility == 0 && _materialArea < 0) {
       // The background coverage triangle contains the whole tile.
-      if (tsp & 0x01000000 != 0) {
+      if (tsp.bit24) {
         _secondary.fill(0, 1024, flatColor);
         _secondaryValid.fillRange(0, 1024, 1);
       } else {
@@ -1670,7 +1672,7 @@ class DcGpuRender {
         samePosition &&
         sameTexture &&
         _sortMode >= 3 &&
-        tsp & 0x02000000 == 0 &&
+        !tsp.bit25 &&
         !(_shadowObject && shadowIntensity) &&
         _materialArea < 0 &&
         _visibility == 0 &&
@@ -1685,22 +1687,22 @@ class DcGpuRender {
         samePosition &&
         sameTexture &&
         _sortMode == 0 &&
-        tsp & 0x02000000 == 0 &&
+        !tsp.bit25 &&
         !(_shadowObject && shadowIntensity) &&
         _materialArea < 0 &&
         (_visibility == 0 || _visibility == 2);
-    final compare = isp >> 29, writeDepth = isp & 0x04000000 == 0;
+    final compare = isp >> 29, writeDepth = !isp.bit26;
     final quickColor = sc.color | opaqueAlpha, quickOffset = sc.offsetColor;
-    final shadeMode = (tsp >> 6) & 3, quickGray = quickColor & 255;
+    final shadeMode = (tsp >> 6).mask2, quickGray = quickColor.mask8;
     // Gouraud colors of the quick rows are interpolated per fragment.
     final varying = !(sameColors && sameOffsets);
     final gray = !varying &&
         (shadeMode == 1 || shadeMode == 3 && quickColor >>> 24 == 255) &&
             quickColor & 0xffffff == quickGray * 0x10101;
-    final ignoredAlpha = tsp & 0x80000 != 0 ? 0xff000000 : 0;
+    final ignoredAlpha = tsp.bit19 ? 0xff000000 : 0;
     final grayRows = gray && replace && !quickFog;
-    final offsetLanes = DcGpuTexture.toLanes(quickOffset & 0xffffff);
-    final fogOffset = isp & 0x01000000 != 0;
+    final offsetLanes = DcGpuTexture.toLanes(quickOffset.mask24);
+    final fogOffset = isp.bit24;
     final vbx = b.x, vcx = c.x, vax = a.x;
     final depthBuffer = _depth, colorBuffer = _colors;
     if (quickRows) texture.decodeAll();
@@ -1727,8 +1729,8 @@ class DcGpuRender {
         _sortMode == 0 &&
         _materialArea < 0 &&
         _visibility == 0 &&
-        tsp & 0x02000000 == 0;
-    final flatReplace = replace && tsp & 0x01000000 == 0;
+        !tsp.bit25;
+    final flatReplace = replace && !tsp.bit24;
     // The first visibility pass only records depths and the replacing
     // fragments that hide earlier ones; every fragment counts as hidden.
     final visibilityRows = plane == null &&
@@ -2197,7 +2199,7 @@ class DcGpuRender {
           final hidden = _visibility == 1 ||
               (background
                   // A replacing opaque fragment hides the primary background.
-                  ? _firstShaded[index] >= 0 && tsp & 0x01000000 == 0
+                  ? _firstShaded[index] >= 0 && !tsp.bit24
                   : order < _firstShaded[index]);
           if (!hidden) {
             _shownFragments++;
@@ -2208,7 +2210,7 @@ class DcGpuRender {
             if (_visibility == 2 && texture != null) _hiddenFragments++;
             // ONE/ZERO blending into the primary buffer hides earlier fragments.
             if (tsp & 0xff000000 == 0x20000000) _firstShaded[index] = order;
-            if (isp & 0x04000000 == 0) _depth[index] = z;
+            if (!isp.bit26) _depth[index] = z;
             continue;
           }
         }
@@ -2233,14 +2235,14 @@ class DcGpuRender {
             var shaded = DcGpuTexture.shade(color, texel, off, tsp);
             if (quickFog) {
               shaded = fog.apply(shaded, ispDepth, off, tsp,
-                  hasOffset: isp & 0x01000000 != 0);
+                  hasOffset: isp.bit24);
             }
             if (replace) {
               _colors[index] = shaded;
             } else {
               _composite(index, shaded, tsp);
             }
-            if (isp & 0x04000000 == 0) _depth[index] = z;
+            if (!isp.bit26) _depth[index] = z;
             continue;
           }
           // HALF_OFFSET independently selects ISP coverage/depth and TSP shading.
@@ -2254,7 +2256,7 @@ class DcGpuRender {
             throw const DcUnsupported('CORE nonfinite shading depth');
           }
           color = 0;
-          if (tsp & 0x02000000 == 0) {
+          if (!tsp.bit25) {
             int off;
             if (gouraud) {
               if (shadeDepth == 0) {
@@ -2289,7 +2291,7 @@ class DcGpuRender {
               color = _shadowColor(color);
               off = _shadowColor(off);
             }
-            if (tsp & 0x100000 == 0) color |= 0xff000000;
+            if (!tsp.bit20) color |= 0xff000000;
             var footprint = 1.0;
             if (texture != null) {
               final tx = originX + x + texOffset, ty = originY + y + texOffset;
@@ -2350,7 +2352,7 @@ class DcGpuRender {
             }
             color = fog.apply(
                 color, background ? backgroundZ : shadeDepth, off, tsp,
-                hasOffset: texture != null && isp & 0x01000000 != 0);
+                hasOffset: texture != null && isp.bit24);
             if (texture?.trilinear == true) {
               color = texture!.applyPassWeight(color, footprint);
             }
@@ -2365,15 +2367,15 @@ class DcGpuRender {
           continue;
         }
         if (_sortMode >= 3) {
-          _addFragment(index, z, color, tsp, isp & 0x04000000 == 0, order,
+          _addFragment(index, z, color, tsp, !isp.bit26, order,
               _materialArea >= 0 ? _materialArea : _shadowArea);
         } else if (_sortMode != 0) {
           _candidates[index] =
-              _Fragment(z, color, tsp, isp & 0x04000000 == 0, order);
+              _Fragment(z, color, tsp, !isp.bit26, order);
           _candidatesSet = true;
         } else {
           _composite(index, color, tsp);
-          if (isp & 0x04000000 == 0) _depth[index] = z;
+          if (!isp.bit26) _depth[index] = z;
         }
       }
     }
@@ -2400,9 +2402,9 @@ class DcGpuRender {
     }
     var result = 0;
     for (var shift = 0; shift < 32; shift += 8) {
-      final v = (((ca >> shift) & 255) * pa +
-              ((cb >> shift) & 255) * pb +
-              ((cc >> shift) & 255) * pc +
+      final v = (((ca >> shift).mask8) * pa +
+              ((cb >> shift).mask8) * pb +
+              ((cc >> shift).mask8) * pc +
               0.5)
           .floor();
       result |= (v < 0 ? 0 : (v > 255 ? 255 : v)) << shift;
@@ -2432,33 +2434,33 @@ class DcGpuRender {
                 half) >>>
             16) &
         lanes;
-    return (even & 0xff) |
-        ((odd & 0xff) << 8) |
+    return (even.mask8) |
+        ((odd.mask8) << 8) |
         ((even >>> 16) & 0xff0000) |
         ((odd >>> 8) & 0xff000000);
   }
 
   @pragma('vm:prefer-inline')
-  static int _evenLanes(int c) => (c & 0xff) | ((c & 0xff0000) << 16);
+  static int _evenLanes(int c) => (c.mask8) | ((c & 0xff0000) << 16);
 
   @pragma('vm:prefer-inline')
-  static int _oddLanes(int c) => ((c >> 8) & 0xff) | ((c & 0xff000000) << 8);
+  static int _oddLanes(int c) => ((c >> 8).mask8) | ((c & 0xff000000) << 8);
 
   /// Scales the RGB channels by FPU_SHAD_SCALE. The documents describe the
   /// scale of the color but not its alpha; the alpha is kept, so a shadow
   /// does not change blending or the punch-through test. This needs hardware
   /// validation.
   int _shadowColor(int color) {
-    final scale = read(0x74) & 255;
+    final scale = read(0x74).mask8;
     var result = color & 0xff000000;
     for (var shift = 0; shift < 24; shift += 8) {
-      result |= ((((color >> shift) & 255) * scale) >> 8) << shift;
+      result |= ((((color >> shift).mask8) * scale) >> 8) << shift;
     }
-    return result & 0xffffffff;
+    return result.mask32;
   }
 
   int _sourceColor(int index, int color, int tsp) {
-    if (tsp & 0x02000000 != 0) {
+    if (tsp.bit25) {
       if (_secondaryValid[index] == 0) {
         throw const DcUnsupported(
             'CORE secondary source pixel is uninitialized');
@@ -2590,7 +2592,7 @@ class DcGpuRender {
       bool fogOffset) {
     final wraps = texture.wrapsFixed;
     final uScale = 65536.0 * texture.width, vScale = 65536.0 * texture.height;
-    final offsetLanes = DcGpuTexture.toLanes(quickOffset & 0xffffff);
+    final offsetLanes = DcGpuTexture.toLanes(quickOffset.mask24);
     final shadeArea = varying ? inverseArea : 0.0;
     final kind = !wraps
         ? 0
@@ -3168,7 +3170,7 @@ class DcGpuRender {
     var su = 0, sv = 0, dsu = 0, dsv = 0, wb = 0, wc = 0, dwb = 0, dwc = 0;
     // Table fog without a color clamp steps its weight the same way.
     final tableFog =
-        spans && quickFog && tsp & 0x200000 == 0 && (tsp >> 22) & 3 == 0;
+        spans && quickFog && !tsp.bit21 && (tsp >> 22) & 3 == 0;
     var fw = 0, dfw = 0;
     for (final end = index + count;
         index < end;
@@ -3318,13 +3320,13 @@ class DcGpuRender {
 
   void _composite(int index, int color, int tsp) {
     color = _sourceColor(index, color, tsp);
-    final destinationSecondary = tsp & 0x01000000 != 0;
+    final destinationSecondary = tsp.bit24;
     var destination = _colors[index];
     if (destinationSecondary) {
-      final sourceFactor = (tsp >> 29) & 7;
-      final destinationFactor = (tsp >> 26) & 7;
+      final sourceFactor = (tsp >> 29).mask3;
+      final destinationFactor = (tsp >> 26).mask3;
       final needsDestination =
-          destinationFactor != 0 || (0xcc >> sourceFactor) & 1 != 0;
+          destinationFactor != 0 || (0xcc >> sourceFactor).bit0;
       if (needsDestination && _secondaryValid[index] == 0) {
         throw const DcUnsupported(
             'CORE secondary destination pixel is uninitialized');
@@ -3336,7 +3338,7 @@ class DcGpuRender {
   }
 
   void _storeColor(int index, int color, int tsp) {
-    if (tsp & 0x01000000 != 0) {
+    if (tsp.bit24) {
       _secondary[index] = color;
       _secondaryValid[index] = 1;
     } else {
@@ -3372,20 +3374,20 @@ class DcGpuRender {
   @pragma('vm:prefer-inline')
   static int _scaleChannel(
       int source, int destination, int sf, int df, int shift) {
-    final sum = div255(((source >> shift) & 255) * sf +
-        ((destination >> shift) & 255) * df +
+    final sum = div255(((source >> shift).mask8) * sf +
+        ((destination >> shift).mask8) * df +
         127);
     return (sum > 255 ? 255 : sum) << shift;
   }
 
   static int _blend(int source, int destination, int tsp) {
-    final sourceInstruction = (tsp >> 29) & 7;
-    final destinationInstruction = (tsp >> 26) & 7;
+    final sourceInstruction = (tsp >> 29).mask3;
+    final destinationInstruction = (tsp >> 26).mask3;
     // ONE/ZERO: (s * 255 + 127) ~/ 255 is s for every channel.
     if (sourceInstruction == 1 && destinationInstruction == 0) {
-      return source & 0xffffffff;
+      return source.mask32;
     }
-    final sa = (source >> 24) & 255, da = (destination >> 24) & 255;
+    final sa = (source >> 24).mask8, da = (destination >> 24).mask8;
     if (sourceInstruction & 6 != 2 && destinationInstruction & 6 != 2) {
       // Alpha and constant factors are the same for every channel; with a
       // factor sum up to 255 no channel saturates and 16-bit lanes suffice.
@@ -3406,12 +3408,12 @@ class DcGpuRender {
           _scaleChannel(source, destination, sf, df, 16) |
           _scaleChannel(source, destination, sf, df, 24);
     }
-    return _blendChannel(source & 255, destination & 255, sourceInstruction,
+    return _blendChannel(source.mask8, destination.mask8, sourceInstruction,
             destinationInstruction, sa, da) |
-        (_blendChannel((source >> 8) & 255, (destination >> 8) & 255,
+        (_blendChannel((source >> 8).mask8, (destination >> 8).mask8,
                 sourceInstruction, destinationInstruction, sa, da) <<
             8) |
-        (_blendChannel((source >> 16) & 255, (destination >> 16) & 255,
+        (_blendChannel((source >> 16).mask8, (destination >> 16).mask8,
                 sourceInstruction, destinationInstruction, sa, da) <<
             16) |
         (_blendChannel(
@@ -3422,21 +3424,21 @@ class DcGpuRender {
   bool _flushVerticalScale({bool finalSource = true}) {
     // Framebuffer output stages the scene; strip output retains only required source rows.
     // Hardware line-buffer latency and channel rounding remain unmeasured.
-    final factor = read(0xf4) & 0xffff;
+    final factor = read(0xf4).mask16;
     // Type B stores alternating filtered source lines in a half-height frame.
     // Field Select has no effect when type-B interlacing is disabled.
     final fieldOffset = read(0xf4) & 0x60000 == 0x60000 ? 1024 : 0;
     var minX = 2048, minY = 2048, maxX = -1, maxY = -1;
     for (final key in _scalerTiles.keys) {
-      final x = (key & 63) * 32, y = (key >> 6) * 32;
+      final x = (key.mask6) * 32, y = (key >> 6) * 32;
       if (x < minX) minX = x;
       if (y < minY) minY = y;
       if (x + 31 > maxX) maxX = x + 31;
       if (y + 31 > maxY) maxY = y + 31;
     }
     final xClip = read(0x68), yClip = read(0x6c);
-    final xStep = read(0xf4) & 0x10000 != 0 ? 2 : 1;
-    final sourceMinX = (xClip & 2047) * xStep;
+    final xStep = read(0xf4).bit16 ? 2 : 1;
+    final sourceMinX = (xClip.mask11) * xStep;
     final sourceMaxX = ((xClip >> 16) + 1) * xStep - 1;
     if (minX < sourceMinX) minX = sourceMinX;
     if (maxX > sourceMaxX) maxX = sourceMaxX;
@@ -3447,7 +3449,7 @@ class DcGpuRender {
     }
     var first = (minY * 1024 + factor - 1) ~/ factor;
     var end = (maxY + 1) * 1024 ~/ factor;
-    if (first < (yClip & 1023)) first = yClip & 1023;
+    if (first < (yClip.mask10)) first = yClip.mask10;
     if (end > (yClip >> 16) + 1) end = (yClip >> 16) + 1;
     int source(int x, int y) {
       y = y.clamp(minY, maxY);
@@ -3456,19 +3458,19 @@ class DcGpuRender {
         throw const DcUnsupported(
             'CORE vertical scaler source has missing tiles');
       }
-      return tile[(y & 31) * 32 + (x & 31)];
+      return tile[(y.mask5) * 32 + (x.mask5)];
     }
 
-    final outer = read(0x118) & 255, center = (read(0x118) >> 8) & 255;
+    final outer = read(0x118).mask8, center = (read(0x118) >> 8).mask8;
     int filtered(int x, int y) {
       final b = source(x, y);
       if (factor <= 1024) return b;
       final a = source(x, y - 1), c = source(x, y + 1);
       var result = 0;
       for (var shift = 0; shift < 32; shift += 8) {
-        final value = ((((a >> shift) & 255) * outer +
-                    ((b >> shift) & 255) * center +
-                    ((c >> shift) & 255) * outer) ~/
+        final value = ((((a >> shift).mask8) * outer +
+                    ((b >> shift).mask8) * center +
+                    ((c >> shift).mask8) * outer) ~/
                 256)
             .clamp(0, 255);
         result |= value << shift;
@@ -3501,7 +3503,7 @@ class DcGpuRender {
             final py = ty * 32 + y;
             if (py < first || py >= end) continue;
             final position = py * factor + fieldOffset;
-            final row = position ~/ 1024, fraction = position & 1023;
+            final row = position ~/ 1024, fraction = position.mask10;
             for (var x = 0; x < 32; x++) {
               final px = tx * 32 + x;
               if (px < minX || px > maxX) continue;
@@ -3513,8 +3515,8 @@ class DcGpuRender {
               final b = filtered(px, row + 1);
               var color = 0;
               for (var shift = 0; shift < 32; shift += 8) {
-                color |= (((((a >> shift) & 255) * (1024 - fraction) +
-                            ((b >> shift) & 255) * fraction) ~/
+                color |= (((((a >> shift).mask8) * (1024 - fraction) +
+                            ((b >> shift).mask8) * fraction) ~/
                         1024)) <<
                     shift;
               }
@@ -3572,7 +3574,7 @@ class DcGpuRender {
     // Up to 2048 pixels of 4 bytes after the start of the last row.
     final end = first + (_deferredRegisters[5] >> 16) * stride + 2048 * 4;
     _pages.onWatched = flushTiles;
-    if (start & 0x1000000 == 0) {
+    if (!start.bit24) {
       _pages.watch(first, end, 0, 0);
     } else {
       final low = (first >> 1) & 0x3ffffc, high = (end >> 1) + 4;
@@ -3616,8 +3618,8 @@ class DcGpuRender {
     try {
       final out = compute.output;
       for (final tile in _deferred) {
-        final slot = compute.entrySlot(tile & 0xffff);
-        _writeTile(((tile >> 16) & 63) * 32, (tile >> 24) * 32,
+        final slot = compute.entrySlot(tile.mask16);
+        _writeTile(((tile >> 16).mask6) * 32, (tile >> 24) * 32,
             pixels: slot >= 0 ? out : _colors,
             pixelBase: slot >= 0 ? slot * 1024 : 0);
       }
@@ -3707,16 +3709,16 @@ class DcGpuRender {
         ? _tileRegister(0x6c)
         : scaledFirst | ((scaledEnd! - 1) << 16);
     final pack = _tileRegister(0x48);
-    final mode = pack & 7, kval = (pack >> 8) & 255;
-    final threshold = (pack >> 16) & 255;
-    final dither = mode <= 3 && pack & 8 != 0;
+    final mode = pack.mask3, kval = (pack >> 8).mask8;
+    final threshold = (pack >> 16).mask8;
+    final dither = mode <= 3 && pack.bit3;
     final bytes = mode <= 3
         ? 2
         : mode == 4
             ? 3
             : 4;
     final stride = _tileRegister(0x4c) * 8;
-    final halfWidth = _tileRegister(0xf4) & 0x10000 != 0;
+    final halfWidth = _tileRegister(0xf4).bit16;
     if (stride == 0) throw const DcUnsupported('CORE zero framebuffer stride');
     final ranks = dither
         ? const [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
@@ -3725,29 +3727,29 @@ class DcGpuRender {
     final step = halfWidth ? 2 : 1;
     for (var y = 0; y < 32; y++) {
       final py = originY + y;
-      if (py < (yClip & 1023) || py > (yClip >> 16)) continue;
+      if (py < (yClip.mask10) || py > (yClip >> 16)) continue;
       final start = _tileRegister(
           _stripLines != 0 && (py ~/ _stripLines).isOdd ? 0x64 : 0x60);
       final memoryRow = _stripLines == 0 ? py : py % _stripLines;
       final rowAddress = (start & 0x7fffff) + memoryRow * stride;
-      final interleaved = start & 0x1000000 != 0;
+      final interleaved = start.bit24;
       final first = rowAddress + originX * 2;
       if (bytes == 2 &&
           !halfWidth &&
           !interleaved &&
-          originX >= (xClip & 2047) &&
+          originX >= (xClip.mask11) &&
           originX + 31 <= (xClip >> 16) &&
           first >= 0 &&
           first + 64 <= memory.length) {
         _writeRow16(src, pixelBase + y * 32, first, mode, kval, threshold,
-            ranks == null ? null : (py & 3) * 4, rgbShift, greenShift);
+            ranks == null ? null : (py.mask2) * 4, rgbShift, greenShift);
         continue;
       }
       // One stamp per run of bytes on the same page keeps the newest stamp.
       var markedPage = -1;
       for (var x = 0; x < 32; x += step) {
         final px = halfWidth ? (originX + x) ~/ 2 : originX + x;
-        if (px < (xClip & 2047) || px > (xClip >> 16)) continue;
+        if (px < (xClip.mask11) || px > (xClip >> 16)) continue;
         var color = src[pixelBase + y * 32 + x];
         if (halfWidth) {
           // System Architecture 3.4.11.1: average adjacent accumulation pixels.
@@ -3756,16 +3758,16 @@ class DcGpuRender {
           var average = 0;
           for (var shift = 0; shift < 32; shift += 8) {
             average |=
-                ((((color >> shift) & 255) + ((other >> shift) & 255)) ~/ 2) <<
+                ((((color >> shift).mask8) + ((other >> shift).mask8)) ~/ 2) <<
                     shift;
           }
-          color = average & 0xffffffff;
+          color = average.mask32;
         }
         final a = color >> 24;
-        var r = (color >> 16) & 255, g = (color >> 8) & 255, b = color & 255;
+        var r = (color >> 16).mask8, g = (color >> 8).mask8, b = color.mask8;
         if (ranks != null) {
           // Provisional ordered pattern; the manual specifies enable/formats, not the matrix.
-          final rank = ranks[(py & 3) * 4 + (px & 3)];
+          final rank = ranks[(py.mask2) * 4 + (px.mask2)];
           r = (r + ((rank << rgbShift) >> 4)).clamp(0, 255);
           b = (b + ((rank << rgbShift) >> 4)).clamp(0, 255);
           g = (g + ((rank << greenShift) >> 4)).clamp(0, 255);
@@ -3779,7 +3781,7 @@ class DcGpuRender {
               ((r >> 3) << 10) |
               ((g >> 3) << 5) |
               (b >> 3),
-          5 => (kval << 24) | (color & 0xffffff),
+          5 => (kval << 24) | (color.mask24),
           _ => color,
         };
         final address = rowAddress + px * bytes;
@@ -3787,10 +3789,10 @@ class DcGpuRender {
           throw const DcUnsupported(
               'CORE framebuffer write outside retail VRAM');
         }
-        if ((address & 3) + bytes <= 4) {
+        if ((address.mask2) + bytes <= 4) {
           // Within one 4-byte group the bytes stay consecutive and on one page.
           final offset = interleaved
-              ? (address & 3) |
+              ? (address.mask2) |
                   ((address >> 1) & 0x3ffffc) |
                   ((address & 4) << 20)
               : address;
@@ -3798,26 +3800,26 @@ class DcGpuRender {
             markedPage = offset >> 12;
             _pages.mark(offset);
           }
-          memory[offset] = value & 255;
-          memory[offset + 1] = (value >> 8) & 255;
+          memory[offset] = value.mask8;
+          memory[offset + 1] = (value >> 8).mask8;
           if (bytes == 4) {
-            memory[offset + 2] = (value >> 16) & 255;
-            memory[offset + 3] = (value >> 24) & 255;
+            memory[offset + 2] = (value >> 16).mask8;
+            memory[offset + 3] = (value >> 24).mask8;
           } else if (bytes == 3) {
-            memory[offset + 2] = (value >> 16) & 255;
+            memory[offset + 2] = (value >> 16).mask8;
           }
           continue;
         }
         for (var i = 0; i < bytes; i++) {
           final byte = address + i;
           final offset = interleaved
-              ? (byte & 3) | ((byte >> 1) & 0x3ffffc) | ((byte & 4) << 20)
+              ? (byte.mask2) | ((byte >> 1) & 0x3ffffc) | ((byte & 4) << 20)
               : byte;
           if (offset >> 12 != markedPage) {
             markedPage = offset >> 12;
             _pages.mark(offset);
           }
-          memory[offset] = (value >> (8 * i)) & 255;
+          memory[offset] = (value >> (8 * i)).mask8;
         }
       }
     }
@@ -3830,13 +3832,13 @@ extension on DcGpuRender {
   @pragma('vm:prefer-inline')
   static int _pack565(int color, int add) {
     var lanes =
-        (((color & 0xff0000) << 4) | ((color & 0xff00) << 2) | (color & 0xff)) +
+        (((color & 0xff0000) << 4) | ((color & 0xff00) << 2) | (color.mask8)) +
             add;
     final sat = (lanes >> 8) & 0x100401;
     lanes |= (sat << 8) - sat;
     return ((lanes >> 12) & 0xf800) |
         ((lanes >> 7) & 0x7e0) |
-        ((lanes >> 3) & 0x1f);
+        ((lanes >> 3).mask5);
   }
 
   static const _native64 = !identical(0, 0.0);
@@ -3844,17 +3846,17 @@ extension on DcGpuRender {
   @pragma('vm:prefer-inline')
   static int _pack565Pair(int c0, int c1, int addPair) {
     var lanes =
-        ((((c0 & 0xff0000) << 4) | ((c0 & 0xff00) << 2) | (c0 & 0xff)) |
-                ((((c1 & 0xff0000) << 4) | ((c1 & 0xff00) << 2) | (c1 & 0xff)) <<
+        ((((c0 & 0xff0000) << 4) | ((c0 & 0xff00) << 2) | (c0.mask8)) |
+                ((((c1 & 0xff0000) << 4) | ((c1 & 0xff00) << 2) | (c1.mask8)) <<
                     30)) +
             addPair;
     final sat = (lanes >> 8) & 0x4010040100401;
     lanes |= (sat << 8) - sat;
     final p0 = ((lanes >> 12) & 0xf800) |
         ((lanes >> 7) & 0x7e0) |
-        ((lanes >> 3) & 0x1f);
+        ((lanes >> 3).mask5);
     final hi = lanes >>> 30;
-    final p1 = ((hi >> 12) & 0xf800) | ((hi >> 7) & 0x7e0) | ((hi >> 3) & 0x1f);
+    final p1 = ((hi >> 12) & 0xf800) | ((hi >> 7) & 0x7e0) | ((hi >> 3).mask5);
     return p0 | (p1 << 16);
   }
 
@@ -3871,7 +3873,7 @@ extension on DcGpuRender {
 
   @pragma('vm:prefer-inline')
   static int _pack565Plain(int c) =>
-      ((c >> 8) & 0xf800) | ((c >> 5) & 0x7e0) | ((c >> 3) & 0x1f);
+      ((c >> 8) & 0xf800) | ((c >> 5) & 0x7e0) | ((c >> 3).mask5);
 
   @pragma('vm:unsafe:no-bounds-checks')
   void _writeRow16(Uint32List colors, int row, int first, int mode, int kval,
@@ -3879,7 +3881,7 @@ extension on DcGpuRender {
     final words = _vramWords;
     _pages.mark(first);
     _pages.mark(first + 63);
-    if (mode == 1 && first & 1 == 0) {
+    if (mode == 1 && !first.bit0) {
       if (rankRow == null) {
         if (first & 3 == 0) {
           final u32 = _vramU32;
@@ -3951,11 +3953,11 @@ extension on DcGpuRender {
           final p0 = kBit |
               ((c0 >> 9) & 0x7c00) |
               ((c0 >> 6) & 0x3e0) |
-              ((c0 >> 3) & 0x1f);
+              ((c0 >> 3).mask5);
           final p1 = kBit |
               ((c1 >> 9) & 0x7c00) |
               ((c1 >> 6) & 0x3e0) |
-              ((c1 >> 3) & 0x1f);
+              ((c1 >> 3).mask5);
           u32[at + x] = p0 | (p1 << 16);
         }
         return;
@@ -3967,11 +3969,11 @@ extension on DcGpuRender {
           final p0 = ((c0 >> 16) & 0xf000) |
               ((c0 >> 12) & 0x0f00) |
               ((c0 >> 8) & 0x00f0) |
-              ((c0 >> 4) & 0x000f);
+              ((c0 >> 4).mask4);
           final p1 = ((c1 >> 16) & 0xf000) |
               ((c1 >> 12) & 0x0f00) |
               ((c1 >> 8) & 0x00f0) |
-              ((c1 >> 4) & 0x000f);
+              ((c1 >> 4).mask4);
           u32[at + x] = p0 | (p1 << 16);
         }
         return;
@@ -3980,9 +3982,9 @@ extension on DcGpuRender {
     final ranks = _ranks;
     for (var x = 0; x < 32; x++) {
       final color = colors[row + x];
-      var r = (color >> 16) & 255, g = (color >> 8) & 255, b = color & 255;
+      var r = (color >> 16).mask8, g = (color >> 8).mask8, b = color.mask8;
       if (rankRow != null) {
-        final rank = ranks[rankRow + (x & 3)];
+        final rank = ranks[rankRow + (x.mask2)];
         final rgb = (rank << rgbShift) >> 4, green = (rank << greenShift) >> 4;
         r += rgb;
         b += rgb;
@@ -4002,7 +4004,7 @@ extension on DcGpuRender {
             ((g >> 3) << 5) |
             (b >> 3),
       };
-      words.setUint16(first + x * 2, value, Endian.little);
+      words.setUint16LE(first + x * 2, value);
     }
   }
 }

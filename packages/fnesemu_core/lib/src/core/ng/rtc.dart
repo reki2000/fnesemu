@@ -1,3 +1,4 @@
+import '../../util/int.dart';
 import '../../util/state.dart';
 
 /// uPD4990A real-time clock for arcade mode.
@@ -44,7 +45,7 @@ class Upd4990a {
     _clock = 0;
     _stb = 0;
     _command = 0;
-    _outputBit = _time[_bcdSecond] & 1;
+    _outputBit = _time[_bcdSecond].mask1;
     _timePulse = 0;
     _clocks = 0;
   }
@@ -62,29 +63,29 @@ class Upd4990a {
   ///
   /// Bit 0 = DATA_IN, Bit 1 = CLK, Bit 2 = STB.
   void writeControl(int value) {
-    final newData = value & 1;
-    final newClk = (value >> 1) & 1;
-    final newStb = (value >> 2) & 1;
+    final newData = value.mask1;
+    final newClk = (value >> 1).mask1;
+    final newStb = (value >> 2).mask1;
 
     // Rising edge of STB latches the 4-bit command register.
     if (_stb == 0 && newStb != 0) {
-      _command = _cmdShift & 0x0f;
+      _command = _cmdShift.mask4;
       _executeCommand(_command);
     }
 
     // Rising edge of CLK shifts serial data in/out depending on command mode.
     if (_clock == 0 && newClk != 0) {
-      _cmdShift = ((_cmdShift >> 1) | (newData << 3)) & 0x0f;
+      _cmdShift = ((_cmdShift >> 1) | (newData << 3)).mask4;
       switch (_command) {
         case 0x01: // Shift register
           _shift = ((_shift >> 1) & 0x7fffffffffff) | (newData << 47);
-          _outputBit = _shift & 1;
+          _outputBit = _shift.mask1;
         case 0x03: // Time read (shifts out BCD time LSB-first)
           _shift = (_shift >> 1) & 0x7fffffffffff;
-          _outputBit = _shift & 1;
+          _outputBit = _shift.mask1;
         default:
           _shift = ((_shift >> 1) & 0x7fffffffffff) | (newData << 47);
-          _outputBit = _shift & 1;
+          _outputBit = _shift.mask1;
       }
     }
 
@@ -102,10 +103,10 @@ class Upd4990a {
             (_time[_bcdDay] << 24) |
             (_time[_bcdWeekdayMonth] << 32) |
             (_time[_bcdYear] << 40);
-        _outputBit = _shift & 1;
+        _outputBit = _shift.mask1;
       case 0x02: // Set time from shift register
         for (var i = 0; i < 6; i++) {
-          _time[i] = (_shift >> (i * 8)) & 0xff;
+          _time[i] = (_shift >> (i * 8)).mask8;
         }
       case 0x00: // Register hold
       default:

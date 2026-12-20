@@ -34,18 +34,17 @@ extension GpuDebugger on Gpu {
       }
       final sourceY = (startDisplayY +
               relative * (height == 480 ? 2 : 1) +
-              (height == 480 ? y % 2 : 0)) &
-          511;
+              (height == 480 ? y % 2 : 0)).mask9;
       for (var x = 0; x < width; x++) {
         if (isRgb24) {
           final address = startDisplayX * 2 + x * 3;
           canvas.pixels[y * width + x] = 0xff000000 |
-              frameBuffer[sourceY * 2048 + (address & 2047)] |
-              frameBuffer[sourceY * 2048 + ((address + 1) & 2047)] << 8 |
-              frameBuffer[sourceY * 2048 + ((address + 2) & 2047)] << 16;
+              frameBuffer[sourceY * 2048 + (address.mask11)] |
+              frameBuffer[sourceY * 2048 + ((address + 1).mask11)] << 8 |
+              frameBuffer[sourceY * 2048 + ((address + 2).mask11)] << 16;
         } else {
           canvas.pixels[y * width + x] = GpuRenderer.c15ToAbgr32[
-              frameBuffer16[sourceY * 1024 + ((startDisplayX + x) & 1023)]
+              frameBuffer16[sourceY * 1024 + ((startDisplayX + x).mask10)]
                   .mask15];
         }
       }

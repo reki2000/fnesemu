@@ -248,7 +248,7 @@ class Mdec {
   /// The 15-bit color of the 24-bit color [c24]: the top five bits of each
   /// component.
   static int _c15(int c24) =>
-      c24 >> 9 & 0x7c00 | c24 >> 6 & 0x3e0 | c24 >> 3 & 0x1f;
+      c24 >> 9 & 0x7c00 | c24 >> 6 & 0x3e0 | (c24 >> 3).mask5;
 
   void setQuant() {
     for (var qt in [decoder.qtY, decoder.qtC]) {

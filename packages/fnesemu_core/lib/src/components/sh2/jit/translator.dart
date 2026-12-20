@@ -1,5 +1,7 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
+import '../../../util/int.dart';
+
 /// SH-2 integer blocks. Exceptions and unhandled device/privileged operations
 /// leave before effects so the owning CPU can use its existing interpreter.
 final class Sh2Translator {
@@ -57,8 +59,8 @@ final class Sh2Translator {
   Map<int, int> _memoryBases = const {};
   final _constants = <int, int>{};
   IrValue c(int x) {
-    final value = b.c32(x & 0xffffffff);
-    _constants[value.index] = x & 0xffffffff;
+    final value = b.c32(x.mask32);
+    _constants[value.index] = x.mask32;
     return value;
   }
 
@@ -105,7 +107,7 @@ final class Sh2Translator {
   bool guard(int at) {
     final aligned = at & ~3;
     if (_guarded.contains(aligned)) return true;
-    final hi = fetch(aligned), lo = fetch((aligned + 2) & 0xffffffff);
+    final hi = fetch(aligned), lo = fetch((aligned + 2).mask32);
     if (hi == null || lo == null) return false;
     _guarded.add(aligned);
     b.guard(aligned, (hi << 16) | lo, endian: IrEndian.big);
@@ -131,13 +133,13 @@ final class Sh2Translator {
       if (op == null) break;
       if (_branch(op)) {
         if (maxInstructions == 1) break;
-        final kind = op >>> 12, n = (op >>> 8) & 15;
+        final kind = op >>> 12, n = (op >>> 8).mask4;
         final delayed = kind != 8 || n >= 13;
-        final slot = delayed ? fetch((at + 2) & 0xffffffff) : null;
+        final slot = delayed ? fetch((at + 2).mask32) : null;
         if (delayed && (slot == null || !supports(slot) || _branch(slot))) {
           break;
         }
-        if (!guard(at) || (delayed && !guard((at + 2) & 0xffffffff))) break;
+        if (!guard(at) || (delayed && !guard((at + 2).mask32))) break;
         final before = snapshot(at, spent);
         IrValue? condition;
         var branchOnT = true;
@@ -146,9 +148,9 @@ final class Sh2Translator {
         if (kind == 8) {
           branchOnT = n == 9 || n == 13;
           condition = t;
-          target = (at + 4 + (op & 255).toSigned(8) * 2) & 0xffffffff;
+          target = (at + 4 + (op & 255).toSigned(8) * 2).mask32;
         } else if (kind == 10 || kind == 11) {
-          target = (at + 4 + (op & 4095).toSigned(12) * 2) & 0xffffffff;
+          target = (at + 4 + (op & 4095).toSigned(12) * 2).mask32;
         } else if (op == 0x000b) {
           dynamicTarget = get(pr);
         } else {
@@ -158,7 +160,7 @@ final class Sh2Translator {
         final call =
             kind == 11 || op & 0xf0ff == 0x0003 || op & 0xf0ff == 0x400b;
         if (call) put(pr, c(at + 4));
-        if (delayed) emit(slot!, (at + 2) & 0xffffffff, before);
+        if (delayed) emit(slot!, (at + 2).mask32, before);
         // A taken branch costs one more clock; a delayed branch executes its slot.
         spent += delayed ? 3 : 2;
         if (condition != null) {
@@ -170,7 +172,7 @@ final class Sh2Translator {
                       c(branchOnT ? 1 : 0))));
         }
         last = delayed ? slot! : op;
-        final next = (at + (delayed ? 4 : 2)) & 0xffffffff;
+        final next = (at + (delayed ? 4 : 2)).mask32;
         final destination = dynamicTarget ??
             (condition == null
                 ? c(target!)
@@ -193,7 +195,7 @@ final class Sh2Translator {
       spent++;
       last = op;
       final stored = _stored && endsAfterStore?.call(at) == true;
-      at = (at + 2) & 0xffffffff;
+      at = (at + 2).mask32;
       if (stored) {
         endedByStore = true;
         break;
@@ -211,7 +213,7 @@ final class Sh2Translator {
 
   static bool _branch(int op) =>
       (op >>> 12 == 10 || op >>> 12 == 11) ||
-      (op >>> 12 == 8 && const [9, 11, 13, 15].contains((op >>> 8) & 15)) ||
+      (op >>> 12 == 8 && const [9, 11, 13, 15].contains((op >>> 8).mask4)) ||
       const [0x0003, 0x0023, 0x400b, 0x402b].contains(op & 0xf0ff) ||
       op == 0x000b;
 
@@ -220,7 +222,7 @@ final class Sh2Translator {
   static bool supported(int op, {bool macLong = false, bool macWord = false}) {
     if (macLong && op & 0xf00f == 0x000f) return true;
     if (macWord && op & 0xf00f == 0x400f) return true;
-    final top = op >>> 12, low = op & 15;
+    final top = op >>> 12, low = op.mask4;
     if (const [1, 5, 7, 9, 13, 14].contains(top)) return true;
     if (top == 6) return true;
     if (top == 2) {
@@ -230,8 +232,8 @@ final class Sh2Translator {
     if (top == 3) {
       return const [0, 2, 3, 4, 6, 7, 8, 10, 11, 12, 14, 15].contains(low);
     }
-    if (top == 8) return const [0, 1, 4, 5, 8].contains((op >>> 8) & 15);
-    if (top == 12) return ((op >>> 8) & 15) != 3 && ((op >>> 8) & 15) < 12;
+    if (top == 8) return const [0, 1, 4, 5, 8].contains((op >>> 8).mask4);
+    if (top == 12) return ((op >>> 8).mask4) != 3 && ((op >>> 8).mask4) < 12;
     if (top == 0) {
       return const [4, 5, 6, 7, 12, 13, 14].contains(low) ||
           const [0x0002, 0x0012, 0x0022, 0x000a, 0x001a, 0x002a, 0x0029]
@@ -268,16 +270,16 @@ final class Sh2Translator {
         0x06,
         0x16,
         0x26
-      ].contains(op & 255);
+      ].contains(op.mask8);
     }
     return false;
   }
 
   void emit(int op, int at, IrExit exit) {
     final top = op >>> 12,
-        n = (op >>> 8) & 15,
-        m = (op >>> 4) & 15,
-        low = op & 15;
+        n = (op >>> 8).mask4,
+        m = (op >>> 4).mask4,
+        low = op.mask4;
     IrValue base(int n) {
       final expected = _memoryBases[n];
       if (expected != null && !values.containsKey(regs + n)) {
@@ -349,27 +351,27 @@ final class Sh2Translator {
     }
 
     if (top == 14) {
-      setR(n, c((op & 255).toSigned(8)));
+      setR(n, c(op.rel8));
       return;
     }
     if (top == 7) {
-      setR(n, add(r(n), (op & 255).toSigned(8)));
+      setR(n, add(r(n), op.rel8));
       return;
     }
     if (top == 9 || top == 13) {
       final size = top == 9 ? 2 : 4;
       final literal =
-          (((at + 4) & ~(size - 1)) + (op & 255) * size) & 0xffffffff;
+          (((at + 4) & ~(size - 1)) + (op & 255) * size).mask32;
       final hi = foldLiterals ? fetch(literal) : null;
       final lo = size == 4 && hi != null ? fetch(literal + 2) : null;
       final value = hi == null || (size == 4 && lo == null)
           ? null
           : size == 2
-              ? hi.toSigned(16)
+              ? hi.rel16
               : (hi << 16) | lo!;
       if (value != null &&
-          (readHelperFor?.call(value & 0xffffffff, 1) != null ||
-              readContextFor?.call(value & 0xffffffff, 1) != null) &&
+          (readHelperFor?.call(value.mask32, 1) != null ||
+              readContextFor?.call(value.mask32, 1) != null) &&
           guard(literal)) {
         // Fold only pointers into adapter-approved helper regions. Entry guards
         // and page protection cover the literal bytes as well as instructions.
@@ -390,7 +392,7 @@ final class Sh2Translator {
     if (top == 6) {
       final v = (low <= 2 || (low >= 4 && low <= 6)) ? base(m) : r(m);
       if (low <= 2 || (low >= 4 && low <= 6)) {
-        final size = 1 << (low & 3);
+        final size = 1 << (low.mask2);
         setR(n, read(v, size));
         if (low >= 4 && n != m) setR(m, add(v, size));
         return;
@@ -425,7 +427,7 @@ final class Sh2Translator {
       final old = (low <= 2 || (low >= 4 && low <= 6)) ? base(n) : r(n);
       final v = r(m);
       if (low <= 2 || (low >= 4 && low <= 6)) {
-        final size = 1 << (low & 3), a = low >= 4 ? add(old, -size) : old;
+        final size = 1 << (low.mask2), a = low >= 4 ? add(old, -size) : old;
         write(a, v, size);
         if (low >= 4) setR(n, a);
         return;
@@ -512,10 +514,10 @@ final class Sh2Translator {
     }
     if (top == 8) {
       if (n == 8) {
-        setT(b.eq(r(0), c((op & 255).toSigned(8))));
+        setT(b.eq(r(0), c(op.rel8)));
         return;
       }
-      final size = (n & 1) == 0 ? 1 : 2;
+      final size = !n.bit0 ? 1 : 2;
       if (n < 4) {
         write(add(base(m), low * size), r(0), size);
       } else {
@@ -524,7 +526,7 @@ final class Sh2Translator {
       return;
     }
     if (top == 12) {
-      final imm = op & 255;
+      final imm = op.mask8;
       if (n < 3) {
         final size = 1 << n;
         write(add(base(gbr - regs), imm * size), r(0), size);
@@ -644,12 +646,12 @@ final class Sh2Translator {
         put(macl, b.select(saturated, b.trunc32(clipped), b.trunc32(wide)));
         return;
       }
-      final kind = op & 255;
+      final kind = op.mask8;
       if (const [0x02, 0x12, 0x22, 0x06, 0x16, 0x26].contains(kind)) {
         final special =
             switch (kind & 0x30) { 0 => mach, 0x10 => macl, _ => pr };
         final pointer = base(n);
-        if (kind & 4 == 0) {
+        if (!kind.bit2) {
           final destination = add(pointer, -4);
           write(destination, get(special), 4);
           setR(n, destination);

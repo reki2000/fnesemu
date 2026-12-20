@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import '../../util/state.dart';
 
 /// YM2610 (OPNB) sound chip.
@@ -187,10 +188,11 @@ class Ym2610 {
   }
 
   /// Reads YM2610 port `0..3`.
+  @pragma('vm:prefer-inline')
   int read(int port) {
-    switch (port & 0x03) {
+    switch (port.mask2) {
       case 0:
-        return _status & 0x03;
+        return _status.mask2;
       case 1:
         // Port A data read (SSG registers $00-$0F).
         if (_addrA < 0x10) {
@@ -198,7 +200,7 @@ class Ym2610 {
         }
         return 0xff;
       case 2:
-        return _adpcmStatus & (~_adpcmFlagMask & 0xff);
+        return _adpcmStatus & ((~_adpcmFlagMask).mask8);
       case 3:
       default:
         return 0xff;
@@ -207,8 +209,8 @@ class Ym2610 {
 
   /// Writes YM2610 port `0..3`.
   void write(int port, int value) {
-    final v = value & 0xff;
-    switch (port & 0x03) {
+    final v = value.mask8;
+    switch (port.mask2) {
       case 0:
         _addrA = v;
       case 1:
@@ -255,23 +257,23 @@ class Ym2610 {
       case 0x03:
       case 0x05:
         final ch = reg >> 1;
-        _ssgPeriod[ch] = (_ssgPeriod[ch] & 0x0ff) | ((value & 0x0f) << 8);
+        _ssgPeriod[ch] = (_ssgPeriod[ch].mask8) | ((value.mask4) << 8);
       case 0x06:
-        _ssgNoisePeriod = (value & 0x1f).clamp(1, 31);
+        _ssgNoisePeriod = (value.mask5).clamp(1, 31);
       case 0x07:
         _ssgMixer = value;
       case 0x08:
       case 0x09:
       case 0x0a:
-        _ssgVol[reg - 0x08] = value & 0x1f;
+        _ssgVol[reg - 0x08] = value.mask5;
       case 0x0b:
         _ssgEnvPeriod = (_ssgEnvPeriod & 0xff00) | value;
       case 0x0c:
-        _ssgEnvPeriod = (_ssgEnvPeriod & 0x00ff) | (value << 8);
+        _ssgEnvPeriod = (_ssgEnvPeriod.mask8) | (value << 8);
       case 0x0d:
-        _ssgEnvShape = value & 0x0f;
+        _ssgEnvShape = value.mask4;
         _ssgEnvCounter = 0;
-        _ssgEnvStep = (_ssgEnvShape & 0x04) != 0 ? 0 : 15;
+        _ssgEnvStep = _ssgEnvShape.bit2 ? 0 : 15;
         _ssgEnvHolding = false;
     }
   }
@@ -281,39 +283,39 @@ class Ym2610 {
   void _writeFmGlobal(int reg, int value) {
     switch (reg) {
       case 0x22:
-        _fmLfoEnable = (value >> 3) & 1;
-        _fmLfoFreq = value & 0x07;
+        _fmLfoEnable = (value >> 3).mask1;
+        _fmLfoFreq = value.mask3;
       case 0x24:
-        _timerAVal = (_timerAVal & 0x03) | (value << 2);
+        _timerAVal = (_timerAVal.mask2) | (value << 2);
       case 0x25:
-        _timerAVal = (_timerAVal & 0x3fc) | (value & 0x03);
+        _timerAVal = (_timerAVal & 0x3fc) | (value.mask2);
       case 0x26:
         _timerBVal = value;
       case 0x27:
-        final prevLoadA = (_timerCtrl & 0x01) != 0;
-        final prevLoadB = (_timerCtrl & 0x02) != 0;
+        final prevLoadA = _timerCtrl.bit0;
+        final prevLoadB = _timerCtrl.bit1;
         _timerCtrl = value;
-        if ((value & 0x10) != 0) _status &= ~0x01;
-        if ((value & 0x20) != 0) _status &= ~0x02;
-        if (!prevLoadA && (value & 0x01) != 0) {
+        if (value.bit4) _status &= ~0x01;
+        if (value.bit5) _status &= ~0x02;
+        if (!prevLoadA && value.bit0) {
           _timerACounter = 1024 - _timerAVal;
         }
-        if (!prevLoadB && (value & 0x02) != 0) {
+        if (!prevLoadB && value.bit1) {
           _timerBCounter = 256 - _timerBVal;
           _timerBSub = 0;
         }
         _updateIrq();
       case 0x28:
-        final ch = _keyOnChannelMap[value & 0x07];
+        final ch = _keyOnChannelMap[value.mask3];
         if (ch != null) {
-          final mask = (value >> 4) & 0x0f;
+          final mask = (value >> 4).mask4;
           _fm[ch].keyOn(mask);
         }
     }
   }
 
   void _writeFmChannel(int baseCh, int reg, int value) {
-    final slotOff = reg & 0x03;
+    final slotOff = reg.mask2;
     if (slotOff == 3) return;
     // Only offsets 1 and 2 correspond to YM2610 channels (0 and 3 skipped on OPNB).
     final chIdx = slotOff == 1 ? baseCh : (slotOff == 2 ? baseCh + 1 : -1);
@@ -321,27 +323,27 @@ class Ym2610 {
     final ch = _fm[chIdx];
 
     if (reg >= 0x30 && reg < 0xa0) {
-      final op = _slotOrder[(reg >> 2) & 0x03];
+      final op = _slotOrder[(reg >> 2).mask2];
       final o = ch.ops[op];
       switch (reg & 0xf0) {
         case 0x30:
-          o.detune = (value >> 4) & 0x07;
-          o.multiple = value & 0x0f;
+          o.detune = (value >> 4).mask3;
+          o.multiple = value.mask4;
         case 0x40:
-          o.totalLevel = value & 0x7f;
+          o.totalLevel = value.mask7;
         case 0x50:
-          o.keyScale = (value >> 6) & 0x03;
-          o.attackRate = value & 0x1f;
+          o.keyScale = (value >> 6).mask2;
+          o.attackRate = value.mask5;
         case 0x60:
-          o.amOn = (value & 0x80) != 0;
-          o.decay1Rate = value & 0x1f;
+          o.amOn = value.bit7;
+          o.decay1Rate = value.mask5;
         case 0x70:
-          o.decay2Rate = value & 0x1f;
+          o.decay2Rate = value.mask5;
         case 0x80:
-          o.sustainLevel = (value >> 4) & 0x0f;
-          o.releaseRate = value & 0x0f;
+          o.sustainLevel = (value >> 4).mask4;
+          o.releaseRate = value.mask4;
         case 0x90:
-          o.ssgEg = value & 0x0f;
+          o.ssgEg = value.mask4;
       }
       return;
     }
@@ -351,17 +353,17 @@ class Ym2610 {
         ch.fNum = (ch.fNum & 0x700) | value;
         ch.updatePhaseInc();
       case 0xa4:
-        ch.block = (value >> 3) & 0x07;
-        ch.fNum = (ch.fNum & 0x0ff) | ((value & 0x07) << 8);
+        ch.block = (value >> 3).mask3;
+        ch.fNum = (ch.fNum.mask8) | ((value.mask3) << 8);
         ch.updatePhaseInc();
       case 0xb0:
-        ch.feedback = (value >> 3) & 0x07;
-        ch.algorithm = value & 0x07;
+        ch.feedback = (value >> 3).mask3;
+        ch.algorithm = value.mask3;
       case 0xb4:
-        ch.panL = (value & 0x80) != 0;
-        ch.panR = (value & 0x40) != 0;
-        ch.ams = (value >> 4) & 0x03;
-        ch.pms = value & 0x07;
+        ch.panL = value.bit7;
+        ch.panR = value.bit6;
+        ch.ams = (value >> 4).mask2;
+        ch.pms = value.mask3;
     }
   }
 
@@ -369,9 +371,9 @@ class Ym2610 {
 
   void _writeAdpcmA(int reg, int value) {
     if (reg == 0x00) {
-      final dump = (value & 0x80) != 0;
+      final dump = value.bit7;
       for (var i = 0; i < 6; i++) {
-        if ((value & (1 << i)) != 0) {
+        if (value.bit(i)) {
           if (dump) {
             _adpcmA[i].playing = false;
           } else {
@@ -383,16 +385,16 @@ class Ym2610 {
       return;
     }
     if (reg == 0x01) {
-      _adpcmAMasterVol = value & 0x3f;
+      _adpcmAMasterVol = value.mask6;
       return;
     }
-    final ch = reg & 0x07;
+    final ch = reg.mask3;
     if (ch >= 6) return;
     switch (reg & 0xf8) {
       case 0x08:
-        _adpcmA[ch].panL = (value & 0x80) != 0;
-        _adpcmA[ch].panR = (value & 0x40) != 0;
-        _adpcmA[ch].volume = value & 0x1f;
+        _adpcmA[ch].panL = value.bit7;
+        _adpcmA[ch].panR = value.bit6;
+        _adpcmA[ch].volume = value.mask5;
       case 0x10:
         _adpcmA[ch].startAddr =
             (_adpcmA[ch].startAddr & 0xff0000) | (value << 8);
@@ -404,7 +406,7 @@ class Ym2610 {
             (_adpcmA[ch].endAddr & 0xff00ff) | (value << 8) | 0xff;
       case 0x28:
         _adpcmA[ch].endAddr =
-            (_adpcmA[ch].endAddr & 0x00ffff) | (value << 16) | 0xff;
+            (_adpcmA[ch].endAddr.mask16) | (value << 16) | 0xff;
     }
   }
 
@@ -414,19 +416,19 @@ class Ym2610 {
     final b = _adpcmB;
     switch (reg) {
       case 0x10:
-        b.repeat = (value & 0x10) != 0;
-        if ((value & 0x01) != 0) {
+        b.repeat = value.bit4;
+        if (value.bit0) {
           b.playing = false;
           b.acc = 0;
           b.step = 127;
         }
-        if ((value & 0x80) != 0) {
+        if (value.bit7) {
           b.trigger();
           _adpcmStatus &= ~0x80;
         }
       case 0x11:
-        b.panL = (value & 0x80) != 0;
-        b.panR = (value & 0x40) != 0;
+        b.panL = value.bit7;
+        b.panR = value.bit6;
       case 0x12:
         b.startAddr = (b.startAddr & 0xff0000) | (value << 8);
       case 0x13:
@@ -434,22 +436,22 @@ class Ym2610 {
       case 0x14:
         b.endAddr = (b.endAddr & 0xff00ff) | (value << 8) | 0xff;
       case 0x15:
-        b.endAddr = (b.endAddr & 0x00ffff) | (value << 16) | 0xff;
+        b.endAddr = (b.endAddr.mask16) | (value << 16) | 0xff;
       case 0x19:
         b.deltaN = (b.deltaN & 0xff00) | value;
       case 0x1a:
-        b.deltaN = (b.deltaN & 0x00ff) | (value << 8);
+        b.deltaN = (b.deltaN.mask8) | (value << 8);
       case 0x1b:
         b.volume = value;
       case 0x1c:
         _adpcmFlagMask = value;
-        if ((value & 0x80) != 0) _adpcmStatus = 0;
+        if (value.bit7) _adpcmStatus = 0;
     }
   }
 
   void _updateIrq() {
-    final asserted = ((_status & 0x01) != 0 && (_timerCtrl & 0x04) != 0) ||
-        ((_status & 0x02) != 0 && (_timerCtrl & 0x08) != 0);
+    final asserted = (_status.bit0 && _timerCtrl.bit2) ||
+        (_status.bit1 && _timerCtrl.bit3);
     onIrq?.call(asserted);
   }
 
@@ -474,24 +476,24 @@ class Ym2610 {
   }
 
   void _tickTimers() {
-    if ((_timerCtrl & 0x01) != 0) {
+    if (_timerCtrl.bit0) {
       _timerACounter--;
       if (_timerACounter <= 0) {
         _timerACounter = 1024 - _timerAVal;
-        if ((_timerCtrl & 0x04) != 0) {
+        if (_timerCtrl.bit2) {
           _status |= 0x01;
           _updateIrq();
         }
       }
     }
-    if ((_timerCtrl & 0x02) != 0) {
+    if (_timerCtrl.bit1) {
       _timerBSub++;
       if (_timerBSub >= 16) {
         _timerBSub = 0;
         _timerBCounter--;
         if (_timerBCounter <= 0) {
           _timerBCounter = 256 - _timerBVal;
-          if ((_timerCtrl & 0x08) != 0) {
+          if (_timerCtrl.bit3) {
             _status |= 0x02;
             _updateIrq();
           }
@@ -505,7 +507,7 @@ class Ym2610 {
 
     // Advance LFO phase
     if (_fmLfoEnable != 0) {
-      _fmLfoPhase = (_fmLfoPhase + (_fmLfoFreq + 1)) & 0xfff;
+      _fmLfoPhase = (_fmLfoPhase + (_fmLfoFreq + 1)).mask12;
     }
 
     // Mix FM (4 channels)
@@ -590,7 +592,7 @@ class Ym2610 {
       _ssgNoiseCounter++;
       if (_ssgNoiseCounter >= _ssgNoisePeriod) {
         _ssgNoiseCounter = 0;
-        final bit = ((_ssgLfsr & 1) ^ ((_ssgLfsr >> 3) & 1)) & 1;
+        final bit = ((_ssgLfsr.mask1) ^ ((_ssgLfsr >> 3).mask1)).mask1;
         _ssgLfsr = (_ssgLfsr >> 1) | (bit << 16);
       }
 
@@ -599,10 +601,10 @@ class Ym2610 {
         _ssgEnvCounter++;
         if (_ssgEnvCounter >= ep) {
           _ssgEnvCounter = 0;
-          final cont = (_ssgEnvShape & 0x08) != 0;
-          final att = (_ssgEnvShape & 0x04) != 0;
-          final alt = (_ssgEnvShape & 0x02) != 0;
-          final hold = (_ssgEnvShape & 0x01) != 0;
+          final cont = _ssgEnvShape.bit3;
+          final att = _ssgEnvShape.bit2;
+          final alt = _ssgEnvShape.bit1;
+          final hold = _ssgEnvShape.bit0;
           _ssgEnvStep = att ? (_ssgEnvStep + 1) : (_ssgEnvStep - 1);
           if (_ssgEnvStep < 0 || _ssgEnvStep > 15) {
             if (!cont) {
@@ -615,7 +617,7 @@ class Ym2610 {
               if (alt) {
                 _ssgEnvShape ^= 0x04;
               }
-              _ssgEnvStep = (_ssgEnvShape & 0x04) != 0 ? 0 : 15;
+              _ssgEnvStep = _ssgEnvShape.bit2 ? 0 : 15;
             }
           }
         }
@@ -623,15 +625,15 @@ class Ym2610 {
     }
 
     var sum = 0.0;
-    final noiseBit = _ssgLfsr & 1;
+    final noiseBit = _ssgLfsr.mask1;
     for (var ch = 0; ch < 3; ch++) {
-      final toneDisabled = (_ssgMixer & (1 << ch)) != 0;
+      final toneDisabled = _ssgMixer.bit(ch);
       final noiseDisabled = (_ssgMixer & (8 << ch)) != 0;
       final gate = (toneDisabled || _ssgOut[ch] != 0) &&
           (noiseDisabled || noiseBit != 0);
       if (!gate) continue;
       final rawVol = _ssgVol[ch];
-      final level = (rawVol & 0x10) != 0 ? _ssgEnvStep : (rawVol & 0x0f);
+      final level = rawVol.bit4 ? _ssgEnvStep : (rawVol.mask4);
       sum += _ssgVolTable[level];
     }
     return sum / 3.0;
@@ -829,7 +831,7 @@ class _FmOperator {
 
     final tlGain = pow(10.0, -totalLevel * 0.75 / 20.0);
     final envGain = (1.0 - envLevel) * tlGain;
-    final idx = ((phase + modulation * 128.0).floor()) & 1023;
+    final idx = ((phase + modulation * 128.0).floor()).mask10;
     final out = sinTable[idx] * envGain;
     lastOut = out;
     return out;
@@ -903,7 +905,7 @@ class _FmChannel {
 
   void keyOn(int mask) {
     for (var i = 0; i < 4; i++) {
-      if ((mask & (1 << i)) != 0) {
+      if (mask.bit(i)) {
         ops[i].keyOn();
       } else {
         ops[i].keyOff();
@@ -912,11 +914,11 @@ class _FmChannel {
   }
 
   void updatePhaseInc() {
-    final keyCode = (block << 2) | ((fNum >> 9) & 0x03);
+    final keyCode = (block << 2) | ((fNum >> 9).mask2);
     final baseFreq = (fNum << block) / 2048.0; // scaled to 1024-entry table
     for (final op in ops) {
-      final dtMag = Ym2610._detuneTable[op.detune & 3][keyCode & 31];
-      final dt = (op.detune & 4) != 0 ? -dtMag : dtMag;
+      final dtMag = Ym2610._detuneTable[op.detune.mask2][keyCode.mask5];
+      final dt = op.detune.bit2 ? -dtMag : dtMag;
       final mul = op.multiple == 0 ? 0.5 : op.multiple.toDouble();
       final inc = (baseFreq + dt * 0.02) * mul * 2.0;
       op.phaseInc = inc < 0 ? 0 : inc;
@@ -1044,19 +1046,19 @@ class _AdpcmAChannel {
       return true;
     }
     final byte = rom[curAddr];
-    final nibble = highNibble ? (byte >> 4) : (byte & 0x0f);
+    final nibble = highNibble ? (byte >> 4) : (byte.mask4);
     highNibble = !highNibble;
     if (highNibble) curAddr++;
 
     final step = Ym2610._adpcmASteps[stepIdx];
     var delta = step >> 3;
-    if ((nibble & 1) != 0) delta += step >> 2;
-    if ((nibble & 2) != 0) delta += step >> 1;
-    if ((nibble & 4) != 0) delta += step;
-    if ((nibble & 8) != 0) delta = -delta;
+    if (nibble.bit0) delta += step >> 2;
+    if (nibble.bit1) delta += step >> 1;
+    if (nibble.bit2) delta += step;
+    if (nibble.bit3) delta = -delta;
 
     acc = (acc + delta).clamp(-2048, 2047);
-    stepIdx = (stepIdx + Ym2610._adpcmAStepDelta[nibble & 7]).clamp(0, 48);
+    stepIdx = (stepIdx + Ym2610._adpcmAStepDelta[nibble.mask3]).clamp(0, 48);
     return false;
   }
 
@@ -1148,14 +1150,14 @@ class _AdpcmBChannel {
         return true;
       }
       final byte = rom[curAddr];
-      final nibble = highNibble ? (byte >> 4) : (byte & 0x0f);
+      final nibble = highNibble ? (byte >> 4) : (byte.mask4);
       highNibble = !highNibble;
       if (highNibble) curAddr++;
 
-      var delta = ((nibble & 7) * 2 + 1) * step ~/ 8;
-      if ((nibble & 8) != 0) delta = -delta;
+      var delta = ((nibble.mask3) * 2 + 1) * step ~/ 8;
+      if (nibble.bit3) delta = -delta;
       acc = (acc + delta).clamp(-32768, 32767);
-      step = (step * Ym2610._adpcmBStepMul[nibble & 7] ~/ 64).clamp(127, 24576);
+      step = (step * Ym2610._adpcmBStepMul[nibble.mask3] ~/ 64).clamp(127, 24576);
     }
     return false;
   }

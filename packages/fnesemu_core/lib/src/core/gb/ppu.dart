@@ -226,9 +226,9 @@ class Ppu {
         0xff4b => wx,
         0xff4f => _gbc ? 0xfe | vramBank : 0xff,
         0xff68 => _gbc ? _bcps | 0x40 : 0xff,
-        0xff69 => _gbc ? _bgPalette[_bcps & 0x3f] : 0xff,
+        0xff69 => _gbc ? _bgPalette[_bcps.mask6] : 0xff,
         0xff6a => _gbc ? _ocps | 0x40 : 0xff,
-        0xff6b => _gbc ? _objPalette[_ocps & 0x3f] : 0xff,
+        0xff6b => _gbc ? _objPalette[_ocps.mask6] : 0xff,
         0xff6c => _gbc ? 0xfe | _opri : 0xff,
         _ => 0xff,
       };
@@ -237,7 +237,7 @@ class Ppu {
     switch (addr) {
       case 0xff4f:
         if (_gbc) {
-          vramBank = data & 1;
+          vramBank = data.mask1;
         }
       case 0xff68:
         if (_gbc) {
@@ -245,7 +245,7 @@ class Ppu {
         }
       case 0xff69:
         if (_gbc) {
-          _writePalette(_bgPalette, _bgColors, _bcps & 0x3f, data);
+          _writePalette(_bgPalette, _bgColors, _bcps.mask6, data);
           _bcps = _nextPaletteIndex(_bcps);
         }
       case 0xff6a:
@@ -254,12 +254,12 @@ class Ppu {
         }
       case 0xff6b:
         if (_gbc) {
-          _writePalette(_objPalette, _objColors, _ocps & 0x3f, data);
+          _writePalette(_objPalette, _objColors, _ocps.mask6, data);
           _ocps = _nextPaletteIndex(_ocps);
         }
       case 0xff6c:
         if (_gbc) {
-          _opri = data & 1;
+          _opri = data.mask1;
         }
       case 0xff40:
         final wasOn = lcdOn;
@@ -307,7 +307,7 @@ class Ppu {
 
   // GBC palette RAM: BCPS/OCPS bit 7 increments the index after each data write
   static int _nextPaletteIndex(int spec) =>
-      spec.bit7 ? 0x80 | ((spec + 1) & 0x3f) : spec;
+      spec.bit7 ? 0x80 | ((spec + 1).mask6) : spec;
 
   void _writePalette(Uint8List ram, Uint32List colors, int index, int data) {
     ram[index] = data;
@@ -325,7 +325,7 @@ class Ppu {
   static int _rgba(int lo, int hi) {
     final v = lo | hi << 8;
     int channel(int shift) {
-      final c = (v >> shift) & 31;
+      final c = (v >> shift).mask5;
       return c << 3 | c >> 2;
     }
 
@@ -382,7 +382,7 @@ class Ppu {
 
       for (int x = 0; x < width; x++) {
         _back[base + x] = _gbc
-            ? _bgColors[(_bgAttr[x] & 7) * 4 + _bgIndex[x]]
+            ? _bgColors[(_bgAttr[x].mask3) * 4 + _bgIndex[x]]
             : colors[(bgp >> (_bgIndex[x] * 2)).mask2];
       }
     } else {
@@ -460,7 +460,7 @@ class Ppu {
       }
 
       // GBC: palette index from bits 0-2 and tile bank from bit 3
-      final palette = _gbc ? attr & 7 : (attr.bit4 ? obp1 : obp0);
+      final palette = _gbc ? attr.mask3 : (attr.bit4 ? obp1 : obp0);
       final bank = _gbc && attr.bit3 ? vramBankSize : 0;
       final behindBg = attr.bit7;
       final xFlip = attr.bit5;

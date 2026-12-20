@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../../benchmark_metrics.dart';
 import '../../components/arm7/jit/translator.dart';
 import '../../state.dart';
+import '../../util/int.dart';
 import '../../util/uint8list.dart';
 import 'aica_dsp.dart';
 import 'aica_midi.dart';
@@ -82,8 +83,7 @@ class DcAica {
   int get _rtcCounter =>
       ((_hostWallMilliseconds() - _rtcPhase) ~/ 1000 +
               _unixToAicaSeconds +
-              _rtc) &
-      0xffffffff;
+              _rtc).mask32;
 
   /// The RTC counter: local wall time in seconds since 1950.
   int get rtcSeconds => _rtcCounter;
@@ -94,18 +94,18 @@ class DcAica {
     if (resetFraction) _rtcPhase = milliseconds % 1000;
     _rtc = (seconds -
             (milliseconds - _rtcPhase) ~/ 1000 -
-            _unixToAicaSeconds) &
-        0xffffffff;
+            _unixToAicaSeconds).mask32;
   }
 
-  bool get armReset => _resetControl & 1 != 0;
+  bool get armReset => _resetControl.bit0;
   int get soundPending => _scPending;
   int get systemPending => _mcPending;
-  int timerCounter(int index) => _timers[index] & 255;
+  int timerCounter(int index) => _timers[index].mask8;
   bool get systemInterrupt => _mcEnable & _mcPending != 0;
   int get armInterruptLevel => _armInterruptLevel;
-  int get memoryInhibit => _memoryControl & 15;
+  int get memoryInhibit => _memoryControl.mask4;
 
+  @pragma('vm:prefer-inline')
   void _captureArmInterrupt() {
     if (_armInterruptLevel != 0 || _armRearm) return;
     final pending = _scEnable & _scPending;
@@ -114,9 +114,9 @@ class DcAica {
     for (var source = 0; source < 11; source++) {
       if (pending & (1 << source) == 0) continue;
       final group = source < 7 ? source : 7;
-      final level = ((_levels[0] >> group) & 1) |
-          (((_levels[1] >> group) & 1) << 1) |
-          (((_levels[2] >> group) & 1) << 2);
+      final level = ((_levels[0] >> group).mask1) |
+          (((_levels[1] >> group).mask1) << 1) |
+          (((_levels[2] >> group).mask1) << 2);
       if (level > selected) selected = level;
     }
     _armInterruptLevel = selected;
@@ -156,7 +156,7 @@ class DcAica {
 
   /// The current model stops on inhibited system cycles instead of modeling bus lockup.
   void validateSystemMemory({required bool write}) {
-    if (memoryInhibit & 8 != 0 || (!write && _readProtected)) {
+    if (memoryInhibit.bit3 || (!write && _readProtected)) {
       throw const DcUnsupported('AICA system wave-memory access is inhibited');
     }
   }
@@ -395,7 +395,7 @@ class DcAica {
     final seconds = _rtcCounter;
     return switch (offset) {
       0 => seconds >> 16,
-      4 => seconds & 0xffff,
+      4 => seconds.mask16,
       _ => throw const DcUnsupported('AICA RTC write-enable is write-only'),
     };
   }
@@ -405,14 +405,14 @@ class DcAica {
     value &= 0xffff;
     switch (offset) {
       case 8:
-        _rtcWritable = value & 1 != 0;
+        _rtcWritable = value.bit0;
       case 4:
         if (!_rtcWritable) return;
         _setRtcCounter((_rtcCounter & 0xffff0000) | value,
             resetFraction: true);
       case 0:
         if (!_rtcWritable) return;
-        _setRtcCounter((value << 16) | (_rtcCounter & 0xffff));
+        _setRtcCounter((value << 16) | (_rtcCounter.mask16));
         _rtcWritable = false;
       default:
         throw const DcUnsupported('unimplemented AICA RTC register');
@@ -422,14 +422,14 @@ class DcAica {
   int read(int offset, int size,
       {bool sideEffects = true, bool fromArm = false}) {
     if (fromArm && size == 1) {
-      final lane = offset & 3, aligned = offset & ~3;
+      final lane = offset.mask2, aligned = offset & ~3;
       if (lane >= 2) return 0;
       final value = read(aligned, 4,
           fromArm: true,
           sideEffects: sideEffects &&
               (aligned != 0x2810 || lane == 1) &&
               (aligned != 0x2808 || lane == 0));
-      return (value >> (lane * 8)) & 255;
+      return (value >> (lane * 8)).mask8;
     }
     _validateRegister(offset, size);
     if (offset == 0x2c00 && fromArm) {
@@ -468,7 +468,7 @@ class DcAica {
 
   void write(int offset, int size, int value, {bool fromArm = false}) {
     if (fromArm && size == 1) {
-      final lane = offset & 3, aligned = offset & ~3;
+      final lane = offset.mask2, aligned = offset & ~3;
       if (lane >= 2) return;
       if (aligned == 0x280c) {
         if (lane == 0) {
@@ -481,7 +481,7 @@ class DcAica {
       }
       final shadow = _writeShadow(aligned);
       final payload =
-          (shadow & ~(255 << (lane * 8))) | ((value & 255) << (lane * 8));
+          (shadow & ~(255 << (lane * 8))) | ((value.mask8) << (lane * 8));
       if (DcAicaDsp.handles(aligned)) {
         dsp.write(aligned, payload, mask: 255 << (lane * 8));
         return;
@@ -504,7 +504,7 @@ class DcAica {
     if (DcAicaSound.channelRegister(offset)) return sound.write(offset, value);
     if (offset >= 0x2890 && offset <= 0x2898) {
       final index = (offset - 0x2890) ~/ 4;
-      _timers[index] = value & 0x7ff;
+      _timers[index] = value.mask11;
       // Prescaler phase following a timer write needs hardware confirmation.
       _timerPhase[index] = 0;
       return;
@@ -532,7 +532,7 @@ class DcAica {
           break;
         }
         _dmaControl = value & 0xfffc;
-        if (value & 1 != 0) _startDma();
+        if (value.bit0) _startDma();
       case 0x2d04:
         if (!fromArm) {
           throw const DcUnsupported(
@@ -541,13 +541,13 @@ class DcAica {
         if (value & 0xfe != 0) {
           throw const DcUnsupported('AICA reserved interrupt-end bits');
         }
-        _readProtected = value & 0x100 != 0;
-        if (value & 1 != 0) {
+        _readProtected = value.bit8;
+        if (value.bit0) {
           _armInterruptLevel = 0;
           _armRearm = true;
         }
       case 0x2800:
-        if (value & 0x200 != 0) {
+        if (value.bit9) {
           throw const DcUnsupported('AICA development 8 MiB memory mode');
         }
         sound.control = value & 0x810f;
@@ -555,21 +555,21 @@ class DcAica {
         _writeMidi(value);
         sound.monitor = value & 0x7f00;
       case 0x289c:
-        _scEnable = value & 0x7ff;
+        _scEnable = value.mask11;
       case 0x28a0:
         _scPending |= value & 0x20;
       case 0x28a4:
-        _scPending &= ~(value & 0x7ff);
+        _scPending &= ~(value.mask11);
       case 0x28a8:
       case 0x28ac:
       case 0x28b0:
-        _levels[(offset - 0x28a8) ~/ 4] = value & 255;
+        _levels[(offset - 0x28a8) ~/ 4] = value.mask8;
       case 0x28b4:
-        _mcEnable = value & 0x7ff;
+        _mcEnable = value.mask11;
       case 0x28b8:
         _mcPending |= value & 0x20;
       case 0x28bc:
-        _mcPending &= ~(value & 0x7ff);
+        _mcPending &= ~(value.mask11);
       case 0x2c00:
         if (fromArm) {
           throw const DcUnsupported('AICA reset control is SH4-only');
@@ -583,7 +583,7 @@ class DcAica {
         }
       default:
         throw DcUnsupported('unimplemented AICA write: '
-            '${offset.toRadixString(16)}=${value.toRadixString(16)} '
+            '${offset.hex}=${value.hex} '
             '(fromArm=$fromArm)');
     }
     _signal();
@@ -619,7 +619,7 @@ class DcAica {
   /// or the next ARM instruction.
   int? get clocksToEvent {
     final deviceEvent = clocksToDeviceEvent;
-    if (armReset || memoryInhibit & 4 != 0) return deviceEvent;
+    if (armReset || memoryInhibit.bit2) return deviceEvent;
     final armEvent =
         (_armRemaining * masterHz - _armPhase + armHz - 1) ~/ armHz;
     return deviceEvent == null || armEvent < deviceEvent
@@ -631,12 +631,12 @@ class DcAica {
   /// interleaves with the other AICA events by itself.
   int? get clocksToDeviceEvent {
     final needed = (_scEnable & ~_scPending) | (_mcEnable & ~_mcPending);
-    int? samples = needed & 0x400 != 0 ? 1 : null;
+    int? samples = needed.bit10 ? 1 : null;
     if (needsSampleClock) samples = 1;
     for (var i = 0; i < 3; i++) {
       if (needed & (0x40 << i) == 0) continue;
       final remaining =
-          ((256 - (_timers[i] & 255)) << (_timers[i] >> 8)) - _timerPhase[i];
+          ((256 - (_timers[i].mask8)) << (_timers[i] >> 8)) - _timerPhase[i];
       if (samples == null || remaining < samples) samples = remaining;
     }
     final timerEvent = samples == null
@@ -662,7 +662,7 @@ class DcAica {
           : event < 1
               ? 1
               : event;
-      if (armReset || memoryInhibit & 4 != 0) {
+      if (armReset || memoryInhibit.bit2) {
         _advance(span);
         clocks -= span;
       } else {
@@ -760,7 +760,7 @@ class DcAica {
       _armPhase = armClocks % masterHz;
       _armRemaining -= armClocks ~/ masterHz;
     }
-    if (memoryInhibit & 4 != 0) {
+    if (memoryInhibit.bit2) {
       if (_armRemaining < 1) _armRemaining = 1;
       return;
     }
@@ -792,12 +792,12 @@ class DcAica {
     }
     if (samples != 0) {
       _deviceChanged = true;
-      if (memoryInhibit & 2 != 0 && sound.readsWaveMemory) {
+      if (memoryInhibit.bit1 && sound.readsWaveMemory) {
         throw const DcUnsupported(
             'AICA sound-source memory reads are inhibited');
       }
       sound.advance(samples,
-          dspMemoryInhibited: memoryInhibit & 1 != 0,
+          dspMemoryInhibited: memoryInhibit.bit0,
           beforeSample: externalSample != null &&
                   ((externalActive?.call() ?? false) || _externalLatched)
               ? _sampleExternal
@@ -806,10 +806,10 @@ class DcAica {
       for (var i = 0; i < 3; i++) {
         final divisor = 1 << (_timers[i] >> 8);
         final elapsed = _timerPhase[i] + samples;
-        final count = (_timers[i] & 255) + elapsed ~/ divisor;
+        final count = (_timers[i].mask8) + elapsed ~/ divisor;
         _timerPhase[i] = elapsed % divisor;
         if (count >= 256) requests |= 0x40 << i;
-        _timers[i] = (_timers[i] & 0x700) | (count & 255);
+        _timers[i] = (_timers[i] & 0x700) | (count.mask8);
       }
       _scPending |= requests;
       _mcPending |= requests;
@@ -856,8 +856,8 @@ class DcAica {
     _dmaPhase = elapsed % masterHz;
     while (words-- > 0 && internalDmaBusy) {
       try {
-        final toMemory = _dmaControl & 0x8000 != 0;
-        final clear = _dmaRegister & 0x8000 != 0;
+        final toMemory = _dmaControl.bit15;
+        final clear = _dmaRegister.bit15;
         if (toMemory) {
           final value = clear ? 0 : read(_dmaRegisterCursor, 4);
           memory.setUint32LE(_dmaMemoryCursor, value);
@@ -883,7 +883,7 @@ class DcAica {
 
   int _armRead(int address, int size) {
     if (address >= 0 && address + size <= memorySize) {
-      if (memoryInhibit & 4 != 0) {
+      if (memoryInhibit.bit2) {
         throw const DcUnsupported('AICA ARM memory access is inhibited');
       }
       return size == 1 ? memory[address] : memory.getUint32LE(address);
@@ -906,15 +906,14 @@ class DcAica {
     if (address >= 0x800000 && address < 0x808000 && address & ~3 != 0x802c00) {
       return (read((address - 0x800000) & ~3, 4,
                   sideEffects: false, fromArm: true) >>
-              ((address & 3) * 8)) &
-          255;
+              ((address & 3) * 8)).mask8;
     }
-    return (_armRead(address & 0xfffffffc, 4) >> ((address & 3) * 8)) & 255;
+    return (_armRead(address & 0xfffffffc, 4) >> ((address & 3) * 8)).mask8;
   }
 
   void _armWrite(int address, int size, int value) {
     if (address >= 0 && address + size <= memorySize) {
-      if (memoryInhibit & 4 != 0) {
+      if (memoryInhibit.bit2) {
         throw const DcUnsupported('AICA ARM memory access is inhibited');
       }
       if (size == 1) {

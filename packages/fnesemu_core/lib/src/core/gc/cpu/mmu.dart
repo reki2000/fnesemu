@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../bus.dart';
 
 /// The block address translation of the Gekko: four instruction and four
@@ -44,9 +45,9 @@ class GekkoMmu {
 
   /// Rebuilds the tables for the translation bits of [msr].
   void update(int msr) {
-    _ir = msr & 0x20 != 0;
-    _dr = msr & 0x10 != 0;
-    final user = msr & 0x4000 != 0;
+    _ir = msr.bit5;
+    _dr = msr.bit4;
+    final user = msr.bit14;
     var same = _user == user;
     for (var i = 0; same && i < 16; i++) {
       same = bats[i] == _built[i];
@@ -75,10 +76,10 @@ class GekkoMmu {
     // A lower-numbered BAT wins where two overlap, so fill from the last.
     for (var n = first + 6; n >= first; n -= 2) {
       final upper = bats[n], lower = bats[n + 1];
-      if ((user ? upper & 1 : upper & 2) == 0) continue;
-      final length = (upper >> 2) & 0x7ff; // mask of the block size in 128 KiB
-      final effective = upper >> 17 & ~length & 0x7fff;
-      final physical = lower >> 17 & ~length & 0x7fff;
+      if ((user ? upper.mask1 : upper & 2) == 0) continue;
+      final length = (upper >> 2).mask11; // mask of the block size in 128 KiB
+      final effective = (upper >> 17 & ~length).mask15;
+      final physical = (lower >> 17 & ~length).mask15;
       for (var i = 0; i <= length; i++) {
         if (i & ~length != 0) continue;
         table[effective | i] = physical | i;

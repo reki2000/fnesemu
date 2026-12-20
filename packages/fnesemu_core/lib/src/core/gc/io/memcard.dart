@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../sram.dart';
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 
 /// GC memory card attached to EXI channel 0 device 0 (Slot A).
@@ -117,22 +118,23 @@ class GcMemCard {
     s.bytesInto(_addrBytes);
   }
 
+  @pragma('vm:prefer-inline')
   int _decodeAddress4() =>
-      (((_addrBytes[0] & 0x7f) << 17) |
+      (((_addrBytes[0].mask7) << 17) |
           (_addrBytes[1] << 9) |
-          ((_addrBytes[2] & 0x03) << 7) |
-          (_addrBytes[3] & 0x7f)) %
+          ((_addrBytes[2].mask2) << 7) |
+          (_addrBytes[3].mask7)) %
       cardSize;
 
   int _decodeSectorAddress2() =>
-      ((((_addrBytes[0] & 0x7f) << 17) | (_addrBytes[1] << 9)) &
+      ((((_addrBytes[0].mask7) << 17) | (_addrBytes[1] << 9)) &
           ~(sectorSize - 1)) %
       cardSize;
 
   void writeByte(int value) {
     final sram = _sram;
     if (sram == null) return;
-    final b = value & 0xff;
+    final b = value.mask8;
     final pos = _writePos++;
 
     if (pos == 0) {
@@ -160,7 +162,7 @@ class GcMemCard {
         return;
       case 0x81: // Interrupt enable: 0x81, <enable>
         if (pos == 1) {
-          _interruptEnabled = (b & 1) != 0;
+          _interruptEnabled = b.bit0;
         }
         return;
       case 0x52: // Read array: 0x52, 4 address bytes, dummy bytes, then read
@@ -209,7 +211,7 @@ class GcMemCard {
     switch (_cmd) {
       case 0x00: // 4-byte big-endian card ID (0x00000004)
         if (pos < 4) {
-          return (cardId >> (24 - pos * 8)) & 0xff;
+          return (cardId >> (24 - pos * 8)).mask8;
         }
         return 0;
       case 0x83: // 1-byte card status

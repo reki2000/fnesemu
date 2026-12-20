@@ -1,3 +1,4 @@
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 import '../bus.dart';
 
@@ -79,7 +80,7 @@ class GcPi extends GcWordDevice {
         // writing a one clears the reset switch interrupt
         if (value & 1 << GcIrq.resetSwitch != 0) set(GcIrq.resetSwitch, false);
       case 0x04:
-        _mask = value & 0x3fff;
+        _mask = value.mask14;
         onInterrupt(_cause & _mask != 0);
       case 0x0c:
         fifoBase = value & 0x03ffffe0;

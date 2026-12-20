@@ -26,7 +26,7 @@ extension Take3<T> on List<T> {
 }
 
 extension PpuRenderer on Ppu {
-  static int debugColor(int index) => _colorRGBA[index & 63];
+  static int debugColor(int index) => _colorRGBA[index.mask6];
 
   // base vram address for palette
   static const paletteBase = 0x3f00;

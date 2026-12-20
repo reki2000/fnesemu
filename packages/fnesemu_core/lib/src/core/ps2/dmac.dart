@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import 'bus.dart';
 import 'gif.dart';
 import 'state.dart';
@@ -164,7 +165,7 @@ class Dmac {
       (stat & (stat >>> 16) & (0x3ff | _stall | _mfifoEmpty)) != 0;
 
   /// the stall source channel, or -1 if it is off
-  int get _stallSource => switch ((ctrl >> 4) & 3) {
+  int get _stallSource => switch ((ctrl >> 4).mask2) {
         1 => sif0,
         2 => fromSpr,
         3 => fromIpu,
@@ -173,7 +174,7 @@ class Dmac {
 
   /// the stall drain channel, or -1 if it is off
   int get _stallDrain =>
-      switch ((ctrl >> 6) & 3) { 1 => vif1, 2 => gif, 3 => sif1, _ => -1 };
+      switch ((ctrl >> 6).mask2) { 1 => vif1, 2 => gif, 3 => sif1, _ => -1 };
 
   /// true when [c] of channel [ch] is in a REFS packet (the last tag in
   /// CHCR) that may not read at D_STADR yet
@@ -193,7 +194,7 @@ class Dmac {
   }
 
   /// the drain channel of the MFIFO, or -1 if it is off
-  int get _drain => switch ((ctrl >> 2) & 3) { 2 => vif1, 3 => gif, _ => -1 };
+  int get _drain => switch ((ctrl >> 2).mask2) { 2 => vif1, 3 => gif, _ => -1 };
 
   /// [address] wrapped into the MFIFO ring
   int _ring(int address) => rbor | (address & rbsr);
@@ -209,7 +210,7 @@ class Dmac {
   int read(int address) {
     if (address == 0x1000f520) return enabler;
     if (address >= 0x1000e000) {
-      return switch (address & 0xff) {
+      return switch (address.mask8) {
         0x00 => ctrl,
         0x10 => stat,
         0x20 => pcr,
@@ -242,13 +243,13 @@ class Dmac {
       return;
     }
     if (address >= 0x1000e000) {
-      switch (address & 0xff) {
+      switch (address.mask8) {
         case 0x00:
           ctrl = value;
         case 0x10:
           // low half: write 1 to clear; high half: write 1 to toggle
-          final status = stat & 0xffff & ~value;
-          final mask = ((stat >>> 16) ^ (value >>> 16)) & 0xffff;
+          final status = stat.mask16 & ~value;
+          final mask = ((stat >>> 16) ^ (value >>> 16)).mask16;
           stat = status | (mask << 16);
           dirty = true;
         case 0x20:
@@ -284,7 +285,7 @@ class Dmac {
       case 0x10:
         c.madr = value;
       case 0x20:
-        c.qwc = value & 0xffff;
+        c.qwc = value.mask16;
       case 0x30:
         c.tadr = value;
       case 0x40:
@@ -306,16 +307,16 @@ class Dmac {
       c.inPacket = false;
       return;
     }
-    final id = (chcr >>> 28) & 7;
+    final id = (chcr >>> 28).mask3;
     c
       ..inPacket = true
       ..packetEnds =
-          id == 0 || id == 7 || (chcr & (1 << 31) != 0 && chcr & _tie != 0);
+          id == 0 || id == 7 || (chcr.bit31 && chcr & _tie != 0);
   }
 
   /// reads a quadword; bit 31 of [address] selects the scratchpad
   void _read(int address) {
-    final a = address & 0x80000000 != 0
+    final a = address.bit31
         ? Ps2Bus.scratchBase + (address & 0x3ff0)
         : address & 0x7ffffff0;
     _quad[0] = bus.readPhysical64(a);
@@ -323,7 +324,7 @@ class Dmac {
   }
 
   void _write(int address, int low, int high) {
-    final a = address & 0x80000000 != 0
+    final a = address.bit31
         ? Ps2Bus.scratchBase + (address & 0x3ff0)
         : address & 0x7ffffff0;
     bus.writePhysical64(a, low);
@@ -386,7 +387,7 @@ class Dmac {
     final c = channels[ch];
     if (ch == gif) _moved = 0;
     if (ch == fromSpr && _drain >= 0) c.madr = _ring(c.madr);
-    switch ((c.chcr >> 2) & 3) {
+    switch ((c.chcr >> 2).mask2) {
       case 0:
         if (!_normal(ch, c)) return;
       case 1:
@@ -420,7 +421,7 @@ class Dmac {
 
   /// true when the channel reads memory (VIF1 can also read from the GS)
   bool _fromMemory(int ch) {
-    if (ch == vif1) return channels[ch].chcr & 1 != 0;
+    if (ch == vif1) return channels[ch].chcr.bit0;
     return ch == vif0 || ch == gif || ch == toIpu || ch == sif1;
   }
 
@@ -462,7 +463,7 @@ class Dmac {
   /// quadwords moved, 0 when the next quadword goes through [_move].
   int _moveImage(DmaChannel c) {
     final e = endpoints[gif];
-    if (e is! GifPath || c.madr & 0x80000000 != 0 || _inRing(gif)) return 0;
+    if (e is! GifPath || c.madr.bit31 || _inRing(gif)) return 0;
     if (gif == _stallDrain) return 0;
     final a = c.madr & 0x7ffffff0;
     final k = c.qwc;
@@ -476,7 +477,7 @@ class Dmac {
     final e = endpoints[ch];
     if (e is! Vif ||
         !_fromMemory(ch) ||
-        c.madr & 0x80000000 != 0 ||
+        c.madr.bit31 ||
         _inRing(ch) ||
         ch == _stallDrain) {
       return 0;
@@ -535,12 +536,12 @@ class Dmac {
         if (!e.hasData) return false;
         e.get(_quad);
         final tag = _quad[0];
-        c.chcr = (c.chcr & 0xffff) | (tag & 0xffff0000);
-        c.qwc = tag & 0xffff;
+        c.chcr = (c.chcr.mask16) | (tag & 0xffff0000);
+        c.qwc = tag.mask16;
         c.madr = (tag >>> 32) & 0x7ffffff0;
-        final id = (tag >>> 28) & 7;
+        final id = (tag >>> 28).mask3;
         _sif0End = id == 7;
-        _sif0Irq = (tag >>> 31) & 1 != 0;
+        _sif0Irq = (tag >>> 31).bit0;
       }
       if (!_normal(ch, c)) return false;
       if (_sif0End || (_sif0Irq && c.chcr & _tie != 0)) {
@@ -552,7 +553,7 @@ class Dmac {
   }
 
   void _interleave(int ch, DmaChannel c) {
-    final skip = sqwc & 0xff, size = (sqwc >>> 16) & 0xff;
+    final skip = sqwc.mask8, size = (sqwc >>> 16).mask8;
     if (size == 0) return;
     while (c.qwc > 0) {
       final n = c.qwc < size ? c.qwc : size;
@@ -592,11 +593,11 @@ class Dmac {
       } else if (c.chcr & _tte != 0 && ch != fromSpr) {
         endpoints[ch]?.putTag(_quad[0], _quad[1]);
       }
-      final qwc = tag & 0xffff;
-      final id = (tag >>> 28) & 7;
-      final irq = (tag >>> 31) & 1 != 0;
+      final qwc = tag.mask16;
+      final id = (tag >>> 28).mask3;
+      final irq = (tag >>> 31).bit0;
       final target = ((tag >>> 32) & 0x7fffffff) | ((tag >>> 63) << 31);
-      c.chcr = (c.chcr & 0xffff) | ((tag & 0xffff0000));
+      c.chcr = (c.chcr.mask16) | ((tag & 0xffff0000));
       c.qwc = qwc;
       var next = c.tadr + 16;
       var end = false;
@@ -614,7 +615,7 @@ class Dmac {
           c.madr = target;
         case 5: // call
           c.madr = c.tadr + 16;
-          final asp = (c.chcr >> 4) & 3;
+          final asp = (c.chcr >> 4).mask2;
           if (asp >= 2) return true;
           final back = c.madr + qwc * 16;
           if (asp == 0) {
@@ -626,7 +627,7 @@ class Dmac {
           next = target;
         case 6: // ret
           c.madr = c.tadr + 16;
-          final asp = (c.chcr >> 4) & 3;
+          final asp = (c.chcr >> 4).mask2;
           if (asp == 0) {
             end = true;
           } else {

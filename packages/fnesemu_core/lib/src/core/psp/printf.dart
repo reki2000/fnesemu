@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import 'allegrex.dart';
+import '../../util/bytedata.dart';
 
 final _conversion = RegExp(
     r"%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d*))?(hh|ll|[hljztL])?([diuoxXcspfeEgG%])");
@@ -15,7 +17,7 @@ String formatKernelPrintf(Allegrex cpu) {
   int nextWord() {
     final index = slot++;
     return index < 8
-        ? cpu.r[4 + index] & 0xffffffff
+        ? cpu.r[4 + index].mask32
         : mem.read32(cpu.r[29] + (index - 8) * 4);
   }
 
@@ -52,7 +54,7 @@ String formatKernelPrintf(Allegrex cpu) {
           : text);
     }
     if (conversion == 'c') {
-      return pad(String.fromCharCode(nextWord() & 0xff));
+      return pad(String.fromCharCode(nextWord().mask8));
     }
 
     final length = match[4];
@@ -68,7 +70,7 @@ String formatKernelPrintf(Allegrex cpu) {
     String text;
     final signed = floating || conversion == 'd' || conversion == 'i';
     if (floating) {
-      final value = (ByteData(8)..setInt64(0, raw)).getFloat64(0);
+      final value = (ByteData(8)..setInt64(0, raw)).getFloat64BE(0);
       final places = (precision < 0 ? 6 : precision).clamp(0, 20);
       prefix = value.isNegative ? '-' : '';
       final magnitude = value.abs();

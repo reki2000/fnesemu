@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../../types.dart';
 import '../../util/int.dart';
 import '../../util/state.dart';
+import '../../util/uint8list.dart';
 
 /// the LCD controller of the mono and color consoles: two tile
 /// layers and sprites, rendered one line at a time
@@ -98,7 +99,7 @@ class Display {
   int _color(int palette, int index) {
     if (colorMode) {
       final addr = 0xfe00 + palette * 32 + index * 2;
-      final v = ram[addr] | ram[addr + 1].shl8;
+      final v = ram.getUint16LE(addr);
       return _rgba(v.shr8.mask4 * 17, v.shr4.mask4 * 17, v.mask4 * 17);
     }
     final entry = io[0x20 + palette * 2 + index.shr1];
@@ -123,18 +124,18 @@ class Display {
         return x.bit0 ? b.mask4 : b.shr4;
       }
       final shift = 7 - x;
-      return ram[addr] >> shift & 1 |
-          (ram[addr + 1] >> shift & 1) << 1 |
-          (ram[addr + 2] >> shift & 1) << 2 |
-          (ram[addr + 3] >> shift & 1) << 3;
+      return (ram[addr] >> shift).mask1 |
+          ((ram[addr + 1] >> shift).mask1) << 1 |
+          ((ram[addr + 2] >> shift).mask1) << 2 |
+          ((ram[addr + 3] >> shift).mask1) << 3;
     }
     final addr = (bank != 0 ? 0x4000 : 0x2000) + tile * 16 + y * 2;
     if (packed) {
       final b = ram[addr + x.shr2];
-      return b >> (6 - x.mask2 * 2) & 3;
+      return (b >> (6 - x.mask2 * 2)).mask2;
     }
     final shift = 7 - x;
-    return ram[addr] >> shift & 1 | (ram[addr + 1] >> shift & 1) << 1;
+    return (ram[addr] >> shift).mask1 | ((ram[addr + 1] >> shift).mask1) << 1;
   }
 
   void _renderScreen(
@@ -143,7 +144,7 @@ class Display {
     for (var x = 0; x < width; x++) {
       final sx = (x + scrollX).mask8;
       final addr = mapBase + (y.shr3 * 32 + sx.shr3) * 2;
-      final entry = ram[addr] | ram[addr + 1].shl8;
+      final entry = ram.getUint16LE(addr);
       final tile = entry.mask9;
       final palette = entry.shr9.mask4;
       final bank = colorMode ? entry.shr13.mask1 : 0;
@@ -209,7 +210,7 @@ class Display {
   void _renderSprites(int line, bool window) {
     var count = 0;
     for (var i = 0; i < _spriteCount && count < 32; i++) {
-      final attr = _sprites[i * 4] | _sprites[i * 4 + 1].shl8;
+      final attr = _sprites.getUint16LE(i * 4);
       final sy = _sprites[i * 4 + 2];
       final sx = _sprites[i * 4 + 3];
       final row = (line - sy).mask8;

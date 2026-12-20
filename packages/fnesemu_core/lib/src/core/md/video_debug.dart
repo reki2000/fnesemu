@@ -2,10 +2,10 @@ part of 'vdp_renderer.dart';
 
 extension VdpVideoDebug on Vdp {
   int _debugWord(int address) =>
-      vram[address & 0xffff] << 8 | vram[(address + 1) & 0xffff];
-  int get _debugBackground => rgba[cram[reg[7] & 63]];
+      vram[address.mask16] << 8 | vram[(address + 1).mask16];
+  int get _debugBackground => rgba[cram[reg[7].mask6]];
   int _debugPixel(int number, int x, int y) => debugPackedPixel(
-      (a) => vram[a & 0xffff], number * (isInterlaced ? 64 : 32), x, y,
+      (a) => vram[a.mask16], number * (isInterlaced ? 64 : 32), x, y,
       highFirst: true);
   List<DebugPatternTable> get debugPatternTables => [
         DebugPatternTable('BG / Sprites (shared)',
@@ -32,8 +32,8 @@ extension VdpVideoDebug on Vdp {
             originalBackground: _debugBackground),
       ];
   DebugRaster _debugMap(int n) {
-    final columns = n == 2 ? (h32 ? 32 : 64) : 1 << [5, 6, 7, 7][reg[16] & 3];
-    final rows = n == 2 ? 32 : 1 << [5, 6, 7, 7][(reg[16] >> 4) & 3];
+    final columns = n == 2 ? (h32 ? 32 : 64) : 1 << [5, 6, 7, 7][reg[16].mask2];
+    final rows = n == 2 ? 32 : 1 << [5, 6, 7, 7][(reg[16] >> 4).mask2];
     final tileHeight = isInterlaced ? 16 : 8;
     final canvas = DebugCanvas(columns * 8, rows * tileHeight);
     final base = n == 0
@@ -44,25 +44,25 @@ extension VdpVideoDebug on Vdp {
     for (var y = 0; y < rows; y++) {
       for (var x = 0; x < columns; x++) {
         final entry = _debugWord(base + (y * columns + x) * 2);
-        final number = entry & 0x7ff, palette = (entry >> 13) & 3;
+        final number = entry.mask11, palette = (entry >> 13).mask2;
         canvas.tile(number, x * 8, y * tileHeight, 8, tileHeight, (px, py) {
           final index = _debugPixel(number, px, py);
           return index == 0 ? 0 : rgba[cram[palette * 16 + index]];
-        }, flipX: entry & 0x800 != 0, flipY: entry & 0x1000 != 0);
+        }, flipX: entry.bit11, flipY: entry.bit12);
       }
     }
     if (n == 2) {
       canvas.viewport(0, 0, width, Vdp.height);
     } else {
-      final mode = reg[11] & 3, baseH = (reg[13] << 10) & 0xfc00;
-      if (mode & 2 == 0 && !vScr2Cell) {
+      final mode = reg[11].mask2, baseH = (reg[13] << 10) & 0xfc00;
+      if (!mode.bit1 && !vScr2Cell) {
         canvas.viewport(-_debugWord(baseH + n * 2), vsram[n], width,
             Vdp.height * (isInterlaced ? 2 : 1));
       } else {
         for (var y = 0; y < Vdp.height; y++) {
-          final line = mode & 2 == 0
+          final line = !mode.bit1
               ? 0
-              : mode & 1 != 0
+              : mode.bit0
                   ? y
                   : y & ~7;
           final sx = -_debugWord(baseH + line * 4 + n * 2);
@@ -70,7 +70,7 @@ extension VdpVideoDebug on Vdp {
             canvas.viewport(sx, vsram[n] + y, width, 1);
           } else {
             for (var x = 0; x < width; x += 16) {
-              canvas.viewport(sx + x, vsram[(x ~/ 16 * 2 + n) & 63] + y, 16, 1);
+              canvas.viewport(sx + x, vsram[(x ~/ 16 * 2 + n).mask6] + y, 16, 1);
             }
           }
         }
@@ -105,27 +105,27 @@ extension VdpVideoDebug on Vdp {
         copy._fillSpriteBuffer();
         copy._renderSprites(width);
       }
-      final mode = reg[11] & 3;
-      final line = mode & 2 == 0
+      final mode = reg[11].mask2;
+      final line = !mode.bit1
           ? 0
-          : mode & 1 != 0
+          : mode.bit0
               ? y
               : y & ~7;
       final hbase = ((reg[13] << 10) & 0xfc00) + line * 4;
-      state.a.init((reg[2] << 10) & 0xe000, _debugWord(hbase) & 1023, 0, 0);
-      state.b.init((reg[4] << 13) & 0xe000, _debugWord(hbase + 2) & 1023, 0, 0);
+      state.a.init((reg[2] << 10) & 0xe000, _debugWord(hbase).mask10, 0, 0);
+      state.b.init((reg[4] << 13) & 0xe000, _debugWord(hbase + 2).mask10, 0, 0);
       state.window.init((reg[3] << 10) & (h32 ? 0xfc00 : 0xf800), 0,
           state.yy & state.maskTileYOffset, state.yy >> state.bitsTileV);
       copy._setVScroll(state.a, vsram[0]);
       copy._setVScroll(state.b, vsram[1]);
-      final wh0 = reg[17] & 0x80 != 0 ? 0 : (reg[17] & 31) * 16;
-      final wh1 = reg[17] & 0x80 != 0 ? (reg[17] & 31) * 16 : width;
-      final wv0 = reg[18] & 0x80 != 0 ? 0 : (reg[18] & 31) * 8;
-      final wv1 = reg[18] & 0x80 != 0 ? (reg[18] & 31) * 8 : Vdp.height;
+      final wh0 = reg[17].bit7 ? 0 : (reg[17].mask5) * 16;
+      final wh1 = reg[17].bit7 ? (reg[17].mask5) * 16 : width;
+      final wv0 = reg[18].bit7 ? 0 : (reg[18].mask5) * 8;
+      final wv1 = reg[18].bit7 ? (reg[18].mask5) * 8 : Vdp.height;
       for (var x = 0; x < width; x++) {
         if (vScr2Cell && x % 16 == 0) {
-          copy._setVScroll(state.a, vsram[(x ~/ 16 * 2) & 63]);
-          copy._setVScroll(state.b, vsram[(x ~/ 16 * 2 + 1) & 63]);
+          copy._setVScroll(state.a, vsram[(x ~/ 16 * 2).mask6]);
+          copy._setVScroll(state.b, vsram[(x ~/ 16 * 2 + 1).mask6]);
         }
         final aRegion = x >= wh0 && x < wh1 && y >= wv0 && y < wv1;
         final pixel = switch (n) {
@@ -144,14 +144,14 @@ extension VdpVideoDebug on Vdp {
           final ty = ctx.tileY, tx = sx >> 3;
           final address = n == 2
               ? ctx.nameAddrBase |
-                  ((h32 ? tx & 31 : tx & 63) << 1) |
+                  ((h32 ? tx.mask5 : tx.mask6) << 1) |
                   ((state.y >> 3) << (h32 ? 6 : 7))
               : ctx.nameAddrBase |
                   ((tx & state.maskBgWidth | ty << state.bitsBgWidth) << 1);
-          regions.mark(x, y, (tx, ty), _debugWord(address) & 0x7ff);
+          regions.mark(x, y, (tx, ty), _debugWord(address).mask11);
         }
         if (pixel & 15 != 0) {
-          canvas.pixels[y * width + x] = rgba[cram[pixel & 63]];
+          canvas.pixels[y * width + x] = rgba[cram[pixel.mask6]];
         }
       }
     }

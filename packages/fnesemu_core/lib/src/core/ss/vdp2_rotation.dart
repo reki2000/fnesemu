@@ -34,8 +34,8 @@ extension Vdp2Rotation on Vdp2 {
   }
 
   void _readRotParam(_RotParam r, int addr) {
-    int l(int off) => vramData.getUint32((addr + off) & 0x7fffc);
-    int w(int off) => vramData.getUint16((addr + off) & 0x7fffe);
+    int l(int off) => vramData.getUint32BE((addr + off) & 0x7fffc);
+    int w(int off) => vramData.getUint16BE((addr + off) & 0x7fffe);
 
     r.xst = _fx(l(0x00) & ~0x3f, 29);
     r.yst = _fx(l(0x04) & ~0x3f, 29);
@@ -136,11 +136,11 @@ extension Vdp2Rotation on Vdp2 {
   int _readCoef(_RotParam r, double ka) {
     final index = r.coefOffset + ka.floor();
     if (r.coefWord) {
-      final d = vramData.getUint16((index * 2) & 0x7fffe);
+      final d = vramData.getUint16BE((index * 2) & 0x7fffe);
       if (d.bit15) return _transparentCoef;
       return d.rel15.shl6; // 4.10 -> 16.16
     }
-    final d = vramData.getUint32((index * 4) & 0x7fffc);
+    final d = vramData.getUint32BE((index * 4) & 0x7fffc);
     if (d.bit31) return _transparentCoef;
     return d.rel24; // 8.16
   }
@@ -294,10 +294,10 @@ extension Vdp2Rotation on Vdp2 {
               buf[x] = 0;
               continue;
             }
-            final cellDx = cellHf ? 7 - (cx & 7) : (cx & 7);
-            final cellDy = cellVf ? 7 - (cy & 7) : (cy & 7);
+            final cellDx = cellHf ? 7 - (cx.mask3) : (cx.mask3);
+            final cellDy = cellVf ? 7 - (cy.mask3) : (cy.mask3);
             final b = vr[(cellAddr + ((cellDy << 3) + cellDx >> 1)) & 0x7ffff];
-            final d = cellDx & 1 != 0 ? b & 15 : b >> 4;
+            final d = cellDx.bit0 ? b.mask4 : b >> 4;
             buf[x] = d == 0 && transparent
                 ? 0
                 : priBits | colors[(palBase + d) & cramMask];
@@ -327,8 +327,8 @@ extension Vdp2Rotation on Vdp2 {
               buf[x] = 0;
               continue;
             }
-            final cellDx = cellHf ? 7 - (cx & 7) : (cx & 7);
-            final cellDy = cellVf ? 7 - (cy & 7) : (cy & 7);
+            final cellDx = cellHf ? 7 - (cx.mask3) : (cx.mask3);
+            final cellDy = cellVf ? 7 - (cy.mask3) : (cy.mask3);
             final d = vr[(cellAddr + (cellDy << 3) + cellDx) & 0x7ffff];
             buf[x] = d == 0 && transparent
                 ? 0
@@ -366,11 +366,11 @@ extension Vdp2Rotation on Vdp2 {
             buf[x] = 0;
             continue;
           }
-          final cellDx = cellHf ? 7 - (cx & 7) : (cx & 7);
-          final cellDy = cellVf ? 7 - (cy & 7) : (cy & 7);
+          final cellDx = cellHf ? 7 - (cx.mask3) : (cx.mask3);
+          final cellDy = cellVf ? 7 - (cy.mask3) : (cy.mask3);
           if (colorMode == 0) {
             final b = vr[(cellAddr + ((cellDy << 3) + cellDx >> 1)) & 0x7ffff];
-            final d = cellDx & 1 != 0 ? b & 15 : b >> 4;
+            final d = cellDx.bit0 ? b.mask4 : b >> 4;
             buf[x] = d == 0 && transparent
                 ? 0
                 : priBits | colors[(palBase + d) & cramMask];
@@ -449,11 +449,11 @@ extension Vdp2Rotation on Vdp2 {
             buf[x] = 0;
             continue;
           }
-          final cellDx = cellHf ? 7 - (cx & 7) : (cx & 7);
-          final cellDy = cellVf ? 7 - (cy & 7) : (cy & 7);
+          final cellDx = cellHf ? 7 - (cx.mask3) : (cx.mask3);
+          final cellDy = cellVf ? 7 - (cy.mask3) : (cy.mask3);
           if (colorMode == 0) {
             final b = vr[(cellAddr + ((cellDy << 3) + cellDx >> 1)) & 0x7ffff];
-            final d = cellDx & 1 != 0 ? b & 15 : b >> 4;
+            final d = cellDx.bit0 ? b.mask4 : b >> 4;
             buf[x] = d == 0 && transparent
                 ? 0
                 : priBits | colors[(palBase + d) & cramMask];

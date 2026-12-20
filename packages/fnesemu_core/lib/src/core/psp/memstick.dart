@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../../core.dart';
 import '../../sram.dart';
+import '../../util/int.dart';
 
 /// One file or directory on the memory stick. Names are matched case
 /// insensitively, as on the formatted stick, and keep the spelling
@@ -189,15 +190,15 @@ class PspMemStick {
     final out = BytesBuilder();
     out.add([0x4d, 0x53, 0x46, 0x53, 1]); // 'MSFS', version 1
     void u32(int value) => out.add([
-          value & 0xff,
-          (value >> 8) & 0xff,
-          (value >> 16) & 0xff,
-          (value >> 24) & 0xff
+          value.mask8,
+          (value >> 8).mask8,
+          (value >> 16).mask8,
+          (value >> 24).mask8
         ]);
     u32(nodes.length);
     for (final node in nodes) {
       final path = utf8.encode(node.path);
-      out.add([path.length & 0xff, (path.length >> 8) & 0xff]);
+      out.add([path.length.mask8, (path.length >> 8).mask8]);
       out.add(path);
       out.addByte(node.isDirectory ? 0 : 1);
       u32(node.modified);

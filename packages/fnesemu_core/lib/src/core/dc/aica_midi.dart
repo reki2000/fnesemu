@@ -1,6 +1,7 @@
 import 'dart:collection';
 
 import '../../state.dart';
+import '../../util/int.dart';
 
 /// Functional byte endpoint for System Architecture §8.4.5 MIDI registers.
 /// RX capacity is specified as four bytes; TX capacity is a model policy.
@@ -49,7 +50,7 @@ class DcAicaMidi {
       _overflow = true;
       return false;
     }
-    _input.add(value & 255);
+    _input.add(value.mask8);
     return true;
   }
 
@@ -71,7 +72,7 @@ class DcAicaMidi {
   /// Full TX FIFO writes are dropped; software should check MOFUL first.
   bool write(int value) {
     if (_output.length == 4) return false;
-    _output.add(value & 255);
+    _output.add(value.mask8);
     return true;
   }
 

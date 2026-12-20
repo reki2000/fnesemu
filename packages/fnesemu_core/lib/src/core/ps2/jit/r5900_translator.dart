@@ -1,5 +1,6 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
+import '../../../util/int.dart';
 import '../bus.dart';
 import '../vu.dart';
 import 'vu0_macro.dart';
@@ -210,10 +211,10 @@ final class R5900Translator {
   static bool _branch(int op) {
     final code = op >>> 26;
     if (code == 1) {
-      return const [0, 1, 2, 3, 16, 17, 18, 19].contains((op >>> 16) & 31);
+      return const [0, 1, 2, 3, 16, 17, 18, 19].contains((op >>> 16).mask5);
     }
     return code >= 2 && code <= 7 ||
-        code == 0 && const [8, 9].contains(op & 63) ||
+        code == 0 && const [8, 9].contains(op.mask6) ||
         code >= 20 && code <= 23;
   }
 
@@ -250,7 +251,7 @@ final class R5900Translator {
 
   bool _supported(int op) {
     final code = op >>> 26;
-    if (code == 0) return _special.contains(op & 63);
+    if (code == 0) return _special.contains(op.mask6);
     if (code == 16) return _cop0Usable && _cop0Supported(op);
     if (code == 17) {
       // CVT.S.W converts with the VU0 ITOF operation
@@ -272,18 +273,18 @@ final class R5900Translator {
   /// TagLo (28), which have no side effects and do not depend on clocks.
   static bool _cop0Supported(int op) {
     if ((op >>> 21) & 31 != 0) return false;
-    final rd = (op >>> 11) & 31;
+    final rd = (op >>> 11).mask5;
     return rd == 12 || rd == 14 || rd == 28;
   }
 
   static bool _mmiSupported(int op) {
-    final fn = op & 63;
+    final fn = op.mask6;
     if (const [
       0x00, 0x01, 0x10, 0x11, 0x12, 0x13, 0x18, 0x19, 0x1a, 0x1b, 0x20, 0x21,
     ].contains(fn)) {
       return true;
     }
-    final sa = (op >>> 6) & 31;
+    final sa = (op >>> 6).mask5;
     if (fn == 0x08) return sa == 0x12 || sa == 0x13;
     if (fn == 0x28) return sa == 0x12;
     if (fn == 0x09 || fn == 0x29) {
@@ -297,7 +298,7 @@ final class R5900Translator {
   /// of [Vu0Macro.supports]. BC2 and VCALLMS start or wait for a micro
   /// program and end the block.
   static bool _cop2Supported(int op) {
-    final rs = (op >>> 21) & 31, rd = (op >>> 11) & 31;
+    final rs = (op >>> 21).mask5, rd = (op >>> 11).mask5;
     return switch (rs) {
       1 || 5 => true,
       2 => Vu0Macro.control(rd, write: false),
@@ -312,18 +313,18 @@ final class R5900Translator {
   /// CVT.S.W is checked in [_supported]. BC1 (format 8..11) ends the
   /// block.
   static bool _cop1Supported(int op) {
-    final fmt = (op >>> 21) & 31;
+    final fmt = (op >>> 21).mask5;
     if (fmt == 0 || fmt == 2 || fmt == 4 || fmt == 6) return true;
     if (fmt != 16) return false;
     return const [
       0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x16, //
       0x18, 0x19, 0x1a, 0x1c, 0x1d, 0x1e, 0x1f, 0x24, 0x28, 0x29, //
       0x30, 0x32, 0x34, 0x36,
-    ].contains(op & 63);
+    ].contains(op.mask6);
   }
 
   static bool _trapping(int op) =>
-      op >>> 26 == 8 || (op >>> 26 == 0 && const [32, 34].contains(op & 63));
+      op >>> 26 == 8 || (op >>> 26 == 0 && const [32, 34].contains(op.mask6));
 
   static bool _mayExit(int op) => _memory(op) || _trapping(op);
 
@@ -339,10 +340,10 @@ final class R5900Translator {
   IrBlock? translate(int pc, {int tag = 0}) {
     // Changes to coprocessor availability or the TLB return to the CPU,
     // so every compiled continuation can use the same tag.
-    _cop1Usable = tag & 1 != 0;
-    _cop2Usable = tag & 2 != 0 && vectors;
-    _ucab = tag & 4 != 0;
-    _cop0Usable = tag & 8 != 0;
+    _cop1Usable = tag.bit0;
+    _cop2Usable = tag.bit1 && vectors;
+    _ucab = tag.bit2;
+    _cop0Usable = tag.bit3;
     b = IrBuilder(pc, tag: tag);
     _vu0.reset(b);
     _wideRegs.fillRange(0, 32, null);
@@ -381,7 +382,7 @@ final class R5900Translator {
       final op = fetch(at);
       if (op == null) return end();
       if (_branch(op) || _bc1(op)) {
-        final slotAt = (at + 4) & 0xffffffff;
+        final slotAt = (at + 4).mask32;
         if (hasStore && (endsAfterStore?.call(slotAt) ?? false)) {
           _flush();
           return b.finish(IrJump(at, tag: tag), cost: spent);
@@ -404,11 +405,11 @@ final class R5900Translator {
         final term = _branchTerm(op, at);
         final code = op >>> 26;
         final likely = code >= 20 && code <= 23 ||
-            (code == 1 || code == 17) && ((op >>> 16) & 2) != 0;
+            (code == 1 || code == 17) && (op >>> 16).bit1;
         if (likely) {
           b.exitIf(
               b.eq((term as IrBranch).cond, _c(0)),
-              _snapshot((at + 8) & 0xffffffff, spent + 1,
+              _snapshot((at + 8).mask32, spent + 1,
                   reason: JitReason.miss, link: true));
         }
         _execute(slot, beforeBranch, beforeBranchStore);
@@ -425,7 +426,7 @@ final class R5900Translator {
           store ? _snapshot(at, spent, reason: storeExit) : null);
       if (store) hasStore = true;
       spent++;
-      at = (at + 4) & 0xffffffff;
+      at = (at + 4).mask32;
     }
     _flush();
     return b.finish(IrJump(at, tag: tag), cost: spent);
@@ -434,17 +435,17 @@ final class R5900Translator {
   IrTerm _branchTerm(int op, int at) {
     var code = op >>> 26;
     final tag = b.tag;
-    final s = (op >>> 21) & 31, t = (op >>> 16) & 31, d = (op >>> 11) & 31;
-    final next = (at + 8) & 0xffffffff;
-    final target = (at + 4 + (op & 0xffff).toSigned(16) * 4) & 0xffffffff;
+    final s = (op >>> 21).mask5, t = (op >>> 16).mask5, d = (op >>> 11).mask5;
+    final next = (at + 8).mask32;
+    final target = (at + 4 + (op & 0xffff).toSigned(16) * 4).mask32;
     if (code == 0) {
       final destination = _low(s);
-      if ((op & 63) == 9) _word(d, _c(next));
+      if ((op.mask6) == 9) _word(d, _c(next));
       return IrJumpDyn(destination, tag: tag);
     }
     if (code == 2 || code == 3) {
       if (code == 3) _word(31, _c(next));
-      return IrJump((at & 0xf0000000) | ((op & 0x3ffffff) << 2), tag: tag);
+      return IrJump((at & 0xf0000000) | ((op.mask26) << 2), tag: tag);
     }
     if (code == 17) {
       // the condition bit of FCR31, set for BC1T and BC1TL
@@ -487,11 +488,11 @@ final class R5900Translator {
   static bool _isStore(int op) => _allStores.contains(op >>> 26);
 
   void _execute(int op, IrExit? sideExit, [IrExit? storeSideExit]) {
-    final code = op >>> 26, s = (op >>> 21) & 31;
-    final t = (op >>> 16) & 31, d = (op >>> 11) & 31;
-    final n = (op >>> 6) & 31, imm = (op & 0xffff).toSigned(16);
+    final code = op >>> 26, s = (op >>> 21).mask5;
+    final t = (op >>> 16).mask5, d = (op >>> 11).mask5;
+    final n = (op >>> 6).mask5, imm = op.rel16;
     if (code == 0) {
-      final fn = op & 63;
+      final fn = op.mask6;
       if (fn == 15 || op == 0) return;
       switch (fn) {
         case 0:
@@ -588,7 +589,7 @@ final class R5900Translator {
       case 9:
         final known = _const32[s];
         if (known != null) {
-          final val = (known + imm) & 0xffffffff;
+          final val = (known + imm).mask32;
           _word(t, _c(val));
           if (t != 0) _const32[t] = val;
         } else {
@@ -617,9 +618,9 @@ final class R5900Translator {
                 ? b.ltU(_low(s), _c(imm))
                 : b.ltU(_get64(s), _c64(imm)));
       case 12:
-        _put64(t, b.and(_get64(s), _c64(op & 0xffff)));
+        _put64(t, b.and(_get64(s), _c64(op.mask16)));
       case 13:
-        final immU = op & 0xffff;
+        final immU = op.mask16;
         final known = _const32[s];
         if (s == 0) {
           _put64(t, _c64(immU));
@@ -631,15 +632,15 @@ final class R5900Translator {
         } else {
           _put64(t, b.or(_get64(s), _c64(immU)));
           if (known != null && t != 0) {
-            final val = (known | immU) & 0xffffffff;
+            final val = (known | immU).mask32;
             _const32[t] = val;
             _lowRegs[t] = _c(val);
           }
         }
       case 14:
-        _put64(t, b.xor(_get64(s), _c64(op & 0xffff)));
+        _put64(t, b.xor(_get64(s), _c64(op.mask16)));
       case 15:
-        final val = ((op & 0xffff) << 16) & 0xffffffff;
+        final val = ((op & 0xffff) << 16).mask32;
         _word(t, _c(val));
         if (t != 0) _const32[t] = val;
       case 25:
@@ -666,7 +667,7 @@ final class R5900Translator {
   }
 
   void _mmi(int op, int s, int t, int d, int sa) {
-    final fn = op & 63;
+    final fn = op.mask6;
     switch (fn) {
       case 0x10:
         _put64(d, _specialReg(ctxHi1));
@@ -799,7 +800,7 @@ final class R5900Translator {
       {bool aligned16 = false}) {
     final known = _const32[s];
     if (known != null) {
-      var addr = (known + imm) & 0xffffffff;
+      var addr = (known + imm).mask32;
       if (aligned16) addr &= ~15;
       if (addr & (~(Ps2Bus.scratchSize - 1) | (size - 1)) ==
           Ps2Bus.scratchBase) {
@@ -968,7 +969,7 @@ final class R5900Translator {
 
   /// the COP2 instructions of [_cop2Supported]
   void _cop2(int op) {
-    final rs = (op >>> 21) & 31, t = (op >>> 16) & 31, d = (op >>> 11) & 31;
+    final rs = (op >>> 21).mask5, t = (op >>> 16).mask5, d = (op >>> 11).mask5;
     switch (rs) {
       case 1: // QMFC2: the four words of VF d to the 128 bits of t
         if (t == 0) return;
@@ -1161,8 +1162,8 @@ final class R5900Translator {
   }
 
   void _cop1(int op) {
-    final fmt = (op >>> 21) & 31, rt = (op >>> 16) & 31;
-    final fs = (op >>> 11) & 31, fd = (op >>> 6) & 31;
+    final fmt = (op >>> 21).mask5, rt = (op >>> 16).mask5;
+    final fs = (op >>> 11).mask5, fd = (op >>> 6).mask5;
     switch (fmt) {
       case 0: // MFC1
         _word(rt, _fget(fs));
@@ -1182,7 +1183,7 @@ final class R5900Translator {
           _fcrDirty = true;
         }
       default:
-        _cop1Single(op & 63, fs, rt, fd);
+        _cop1Single(op.mask6, fs, rt, fd);
     }
   }
 

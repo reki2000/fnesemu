@@ -526,7 +526,7 @@ final class _Block {
     final held = regs?.read(reg) ?? -1;
     return held >= 0
         ? b.ctxLoad(regs!.ctx + held)
-        : b.call(helper, b.c32(reg & 31));
+        : b.call(helper, b.c32(reg.mask5));
   }
 
   /// writes [value] to COP2 register [reg] (0-63), [helper] given the register in its bank
@@ -540,7 +540,7 @@ final class _Block {
       case 2:
         b.ctxStore(regs!.ctx + reg, b.zext16(value));
       default:
-        b.call(helper, b.c32(reg & 31), value);
+        b.call(helper, b.c32(reg.mask5), value);
     }
   }
 

@@ -4,6 +4,8 @@ import '../../cdrom.dart';
 import '../../state.dart';
 import '../../util/debug.dart';
 import '../../util/int.dart';
+import '../../util/bytedata.dart';
+import '../../util/uint8list.dart';
 
 final _log = DebugLog('ss.cdblock');
 
@@ -405,7 +407,7 @@ class CdBlock {
       }
       return 0;
     }
-    final d = _xfer[_xferPos].shl8 | _xfer[_xferPos + 1];
+    final d = _xfer.getUint16BE(_xferPos);
     _xferPos += 2;
     return d;
   }
@@ -564,7 +566,7 @@ class CdBlock {
     for (int i = 0; i < 588 * 2; i++) {
       final next = (cddaWrite + 1) % cdda.length;
       if (next == cddaRead) return; // overflow
-      cdda[cddaWrite] = data.getInt16(i * 2, Endian.little);
+      cdda[cddaWrite] = data.getInt16LE(i * 2);
       cddaWrite = next;
     }
   }
@@ -923,7 +925,7 @@ class CdBlock {
     final toc = Uint8List(102 * 4);
     final d = ByteData.sublistView(toc);
     for (int i = 0; i < 102; i++) {
-      d.setUint32(i * 4, 0xffffffff);
+      d.setUint32BE(i * 4, 0xffffffff);
     }
     if (disc.isEmpty) {
       return toc;
@@ -931,11 +933,11 @@ class CdBlock {
 
     final n = disc.trackCount;
     for (int t = 1; t <= n && t <= 99; t++) {
-      d.setUint32((t - 1) * 4, _ctrlAdr(t).shl24 | disc.startLba(t) + 150);
+      d.setUint32BE((t - 1) * 4, _ctrlAdr(t).shl24 | disc.startLba(t) + 150);
     }
-    d.setUint32(99 * 4, _ctrlAdr(1).shl24 | 1 << 16);
-    d.setUint32(100 * 4, _ctrlAdr(n).shl24 | n.shl16);
-    d.setUint32(101 * 4, _ctrlAdr(n).shl24 | disc.totalSectors + 150);
+    d.setUint32BE(99 * 4, _ctrlAdr(1).shl24 | 1 << 16);
+    d.setUint32BE(100 * 4, _ctrlAdr(n).shl24 | n.shl16);
+    d.setUint32BE(101 * 4, _ctrlAdr(n).shl24 | disc.totalSectors + 150);
     return toc;
   }
 
@@ -961,8 +963,8 @@ class CdBlock {
         return;
       }
       final root = ByteData.sublistView(pvd, 156, 156 + 34);
-      _rootFad = root.getUint32(6) + 150; // big-endian copy
-      _rootSize = root.getUint32(14);
+      _rootFad = root.getUint32BE(6) + 150; // big-endian copy
+      _rootSize = root.getUint32BE(14);
       _loadDir(_rootFad, _rootSize);
     } on _SectorPending {
       _rootPending = true; // retried by exec() when the drive has read it
@@ -985,8 +987,8 @@ class CdBlock {
         final name =
             String.fromCharCodes(data.sublist(i + 33, i + 33 + nameLen));
         entries.add(_FileEntry(
-          r.getUint32(6) + 150,
-          r.getUint32(14),
+          r.getUint32BE(6) + 150,
+          r.getUint32BE(14),
           data[i + 26],
           data[i + 27],
           0,
@@ -1028,8 +1030,8 @@ class CdBlock {
     final d = ByteData.sublistView(data);
     for (int i = 0; i < entries.length; i++) {
       final e = entries[i];
-      d.setUint32(i * 12, e.fad);
-      d.setUint32(i * 12 + 4, e.size);
+      d.setUint32BE(i * 12, e.fad);
+      d.setUint32BE(i * 12 + 4, e.size);
       data[i * 12 + 8] = e.unitSize;
       data[i * 12 + 9] = e.gapSize;
       data[i * 12 + 10] = e.fileNo;

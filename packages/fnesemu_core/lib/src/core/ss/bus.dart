@@ -9,6 +9,7 @@ import 'scu.dart';
 import 'smpc.dart';
 import 'vdp1.dart';
 import 'vdp2.dart';
+import '../../util/bytedata.dart';
 
 final _log = DebugLog('ss.bus');
 
@@ -96,11 +97,11 @@ class Bus implements SsCpuBus {
     addr &= 0x7fffffe;
 
     if (addr >= 0x6000000) {
-      return wramHData.getUint16(addr & 0xffffe);
+      return wramHData.getUint16BE(addr & 0xffffe);
     }
 
     if (addr < 0x100000) {
-      return biosData.getUint16(addr & 0x7fffe);
+      return biosData.getUint16BE(addr & 0x7fffe);
     }
 
     if (addr < 0x180000) {
@@ -112,7 +113,7 @@ class Bus implements SsCpuBus {
     }
 
     if (addr < 0x300000) {
-      return wramLData.getUint16(addr & 0xffffe);
+      return wramLData.getUint16BE(addr & 0xffffe);
     }
 
     if (addr < 0x1000000) {
@@ -145,7 +146,7 @@ class Bus implements SsCpuBus {
     }
 
     if (addr < 0x5c80000) {
-      return vdp1.vramData.getUint16(addr & 0x7fffe);
+      return vdp1.vramData.getUint16BE(addr & 0x7fffe);
     }
 
     if (addr < 0x5d00000) {
@@ -157,7 +158,7 @@ class Bus implements SsCpuBus {
     }
 
     if (addr < 0x5f00000) {
-      return vdp2.vramData.getUint16(addr & 0x7fffe);
+      return vdp2.vramData.getUint16BE(addr & 0x7fffe);
     }
 
     if (addr < 0x5f80000) {
@@ -181,15 +182,15 @@ class Bus implements SsCpuBus {
     addr &= 0x7fffffc;
 
     if (addr >= 0x6000000) {
-      return wramHData.getUint32(addr & 0xffffc);
+      return wramHData.getUint32BE(addr & 0xffffc);
     }
 
     if (addr < 0x100000) {
-      return biosData.getUint32(addr & 0x7fffc);
+      return biosData.getUint32BE(addr & 0x7fffc);
     }
 
     if (addr >= 0x200000 && addr < 0x300000) {
-      return wramLData.getUint32(addr & 0xffffc);
+      return wramLData.getUint32BE(addr & 0xffffc);
     }
 
     if (addr >= 0x5fe0000 && addr < 0x5ff0000) {
@@ -197,11 +198,11 @@ class Bus implements SsCpuBus {
     }
 
     if (addr >= 0x5c00000 && addr < 0x5c80000) {
-      return vdp1.vramData.getUint32(addr & 0x7fffc);
+      return vdp1.vramData.getUint32BE(addr & 0x7fffc);
     }
 
     if (addr >= 0x5e00000 && addr < 0x5f00000) {
-      return vdp2.vramData.getUint32(addr & 0x7fffc);
+      return vdp2.vramData.getUint32BE(addr & 0x7fffc);
     }
 
     return read16(addr).shl16 | read16(addr + 2);
@@ -288,7 +289,7 @@ class Bus implements SsCpuBus {
     data &= 0xffff;
 
     if (addr >= 0x6000000) {
-      wramHData.setUint16(addr & 0xffffe, data);
+      wramHData.setUint16BE(addr & 0xffffe, data);
       return;
     }
 
@@ -307,7 +308,7 @@ class Bus implements SsCpuBus {
     }
 
     if (addr < 0x300000) {
-      wramLData.setUint16(addr & 0xffffe, data);
+      wramLData.setUint16BE(addr & 0xffffe, data);
       return;
     }
 
@@ -351,8 +352,8 @@ class Bus implements SsCpuBus {
 
     if (addr < 0x5c80000) {
       final a = addr & 0x7fffe;
-      final old = vdp1.vramData.getUint16(a);
-      vdp1.vramData.setUint16(a, old & ~mask | data & mask);
+      final old = vdp1.vramData.getUint16BE(a);
+      vdp1.vramData.setUint16BE(a, old & ~mask | data & mask);
       return;
     }
 
@@ -368,8 +369,8 @@ class Bus implements SsCpuBus {
 
     if (addr < 0x5f00000) {
       final a = addr & 0x7fffe;
-      final old = vdp2.vramData.getUint16(a);
-      vdp2.vramData.setUint16(a, old & ~mask | data & mask);
+      final old = vdp2.vramData.getUint16BE(a);
+      vdp2.vramData.setUint16BE(a, old & ~mask | data & mask);
       return;
     }
 
@@ -394,12 +395,12 @@ class Bus implements SsCpuBus {
     data &= 0xffffffff;
 
     if (addr >= 0x6000000) {
-      wramHData.setUint32(addr & 0xffffc, data);
+      wramHData.setUint32BE(addr & 0xffffc, data);
       return;
     }
 
     if (addr >= 0x200000 && addr < 0x300000) {
-      wramLData.setUint32(addr & 0xffffc, data);
+      wramLData.setUint32BE(addr & 0xffffc, data);
       return;
     }
 
@@ -409,12 +410,12 @@ class Bus implements SsCpuBus {
     }
 
     if (addr >= 0x5c00000 && addr < 0x5c80000) {
-      vdp1.vramData.setUint32(addr & 0x7fffc, data);
+      vdp1.vramData.setUint32BE(addr & 0x7fffc, data);
       return;
     }
 
     if (addr >= 0x5e00000 && addr < 0x5f00000) {
-      vdp2.vramData.setUint32(addr & 0x7fffc, data);
+      vdp2.vramData.setUint32BE(addr & 0x7fffc, data);
       return;
     }
 

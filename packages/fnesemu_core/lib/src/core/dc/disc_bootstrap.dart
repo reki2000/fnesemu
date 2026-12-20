@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../cdrom.dart';
+import '../../util/int.dart';
 import 'disc.dart';
 
 /// Explicit diagnostic loading for an unscrambled program, not BIOS disc boot.
@@ -63,7 +64,7 @@ Future<DcBootstrap> loadDcBootstrap(CdromDrive drive,
       }
     }
     if (sector[15] == 1) return Uint8List.sublistView(sector, 16, 2064);
-    if (sector[15] == 2 && sector[18] & 0x20 == 0) {
+    if (sector[15] == 2 && !sector[18].bit5) {
       for (var i = 16; i < 20; i++) {
         if (sector[i] != sector[i + 4]) {
           throw const FormatException('Mismatched Mode 2 subheaders');

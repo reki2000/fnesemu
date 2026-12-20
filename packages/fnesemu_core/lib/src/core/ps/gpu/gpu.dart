@@ -335,7 +335,7 @@ class Gpu {
 
       case 1:
         final clutWord = frameBuffer16[(base + (baseX + uu.shr1).mask10) & 0x7ffff];
-        final clutIndex = (clutWord >> uu.mask1.shl3) & 0xff;
+        final clutIndex = (clutWord >> uu.mask1.shl3).mask8;
         addr = clutBase + clutIndex;
 
       default:

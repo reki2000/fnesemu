@@ -1,3 +1,4 @@
+import '../../../util/int.dart';
 import '../sif.dart';
 import '../state.dart';
 import 'cdvd.dart';
@@ -191,14 +192,14 @@ class IopIo implements IopPort {
   @override
   int read(int address, int size) {
     if (address & 3 != 0 && size < 4 && _isWordRegister(address)) {
-      return _readRegister(address & ~3, 4) >>> ((address & 3) * 8);
+      return _readRegister(address & ~3, 4) >>> ((address.mask2) * 8);
     }
     return _readRegister(address, size);
   }
 
   int _readRegister(int address, int size) {
     if (address >= 0x1d000000 && address < 0x1d000100) {
-      return sif.iopRead(address & 0xff);
+      return sif.iopRead(address.mask8);
     }
     if (Cdvd.handles(address)) return cdvd.read(address);
     if (Sio2.handles(address)) return sio2.read(address, size);
@@ -230,7 +231,7 @@ class IopIo implements IopPort {
     final ch = _channelOf(address);
     if (ch >= 0) {
       final c = channels[ch];
-      return switch (address & 0xf) {
+      return switch (address.mask4) {
         0x0 => c.madr,
         0x4 => c.bcr,
         0x8 => c.chcr,
@@ -239,7 +240,7 @@ class IopIo implements IopPort {
       };
     }
     final t = _timerOf(address);
-    if (t >= 0) return _timerRead(t, address & 0xf);
+    if (t >= 0) return _timerRead(t, address.mask4);
     var v = 0;
     for (var i = size - 1; i >= 0; i--) {
       v = (v << 8) | (_backing[address + i] ?? 0);
@@ -251,14 +252,14 @@ class IopIo implements IopPort {
   void write(int address, int size, int value) {
     if (size < 4 && _isWordRegister(address)) {
       final aligned = address & ~3;
-      final shift = (address & 3) * 8;
+      final shift = (address.mask2) * 8;
       final mask = (size == 1 ? 0xff : 0xffff) << shift;
       // the bytes not written keep their value: ones for the acknowledge of
       // I_STAT and zeros for the flags of DICR, which a written 1 clears
       final old = switch (aligned) {
         0x1f801070 => 0xffffffff,
-        0x1f8010f4 => dicr & 0x00ffffff,
-        0x1f801574 => dicr2 & 0x00ffffff,
+        0x1f8010f4 => dicr.mask24,
+        0x1f801574 => dicr2.mask24,
         _ => _readRegister(aligned, 4),
       };
       _writeRegister(aligned, 4, (old & ~mask) | ((value << shift) & mask));
@@ -269,7 +270,7 @@ class IopIo implements IopPort {
 
   void _writeRegister(int address, int size, int value) {
     if (address >= 0x1d000000 && address < 0x1d000100) {
-      sif.iopWrite(address & 0xff, value);
+      sif.iopWrite(address.mask8, value);
       return;
     }
     if (Cdvd.handles(address)) {
@@ -298,7 +299,7 @@ class IopIo implements IopPort {
         dirty = true;
         return;
       case 0x1f801078:
-        ctrl = value & 1;
+        ctrl = value.mask1;
         dirty = true;
         return;
       case 0x1f8010f0:
@@ -320,21 +321,21 @@ class IopIo implements IopPort {
         _masterRose(was);
         return;
       case 0x1f801578:
-        dmacen = value & 1;
+        dmacen = value.mask1;
         service();
         return;
       case 0x1f80157c:
         final was = _dmaMaster;
-        dmacinten = value & 3;
+        dmacinten = value.mask2;
         _masterRose(was);
         return;
     }
     final ch = _channelOf(address);
     if (ch >= 0) {
       final c = channels[ch];
-      switch (address & 0xf) {
+      switch (address.mask4) {
         case 0x0:
-          c.madr = value & 0xffffff;
+          c.madr = value.mask24;
         case 0x4:
           c.bcr = value;
         case 0x8:
@@ -343,17 +344,17 @@ class IopIo implements IopPort {
           if (ch == 3 && value & _start != 0) _cdvdLeft = -1;
           if (value & _start != 0) _runChannel(ch);
         case 0xc:
-          c.tadr = value & 0xffffff;
+          c.tadr = value.mask24;
       }
       return;
     }
     final t = _timerOf(address);
     if (t >= 0) {
-      _timerWrite(t, address & 0xf, value);
+      _timerWrite(t, address.mask4, value);
       return;
     }
     for (var i = 0; i < size; i++) {
-      _backing[address + i] = (value >> (8 * i)) & 0xff;
+      _backing[address + i] = (value >> (8 * i)).mask8;
     }
   }
 
@@ -370,23 +371,24 @@ class IopIo implements IopPort {
   }
 
   bool _enabled(int ch) =>
-      dmacen & 1 != 0 &&
+      dmacen.bit0 &&
       (ch < 7
-          ? (dpcr >> (ch * 4 + 3)) & 1 != 0
-          : (dpcr2 >> ((ch - 7) * 4 + 3)) & 1 != 0);
+          ? (dpcr >> (ch * 4 + 3)).bit0
+          : (dpcr2 >> ((ch - 7) * 4 + 3)).bit0);
 
   /// DICR.31: the bus error flag, or the master enable with any channel
   /// flag of DICR or DICR2; DMACINTEN bit 0 leaves only the bus error
+  @pragma('vm:prefer-inline')
   bool get _dmaMaster {
-    if (dicr & 0x8000 != 0) return true;
-    if (dmacinten & 1 == 0 || dicr & (1 << 23) == 0) return false;
+    if (dicr.bit15) return true;
+    if (!dmacinten.bit0 || !dicr.bit23) return false;
     return (dicr >> 24) & 0x7f != 0 || (dicr2 >> 24) & 0x3f != 0;
   }
 
   /// writes DICR or DICR2: a 1 clears a flag of [flagMask]
   int _dicrWrite(int old, int v, int flagMask) {
     final flags = (old >> 24) & flagMask & ~((v >> 24) & flagMask);
-    final next = (v & 0x00ffffff) | (flags << 24);
+    final next = (v.mask24) | (flags << 24);
     dirty = true;
     return next;
   }
@@ -394,7 +396,7 @@ class IopIo implements IopPort {
   /// raises IRQ 3 when a register write set the master flag of DICR, so
   /// that a flag that rose while the interrupt was disabled is delivered
   void _masterRose(bool was) {
-    if (!was && _dmaMaster && dmacinten & 2 == 0) raise(IopIrq.dma);
+    if (!was && _dmaMaster && !dmacinten.bit1) raise(IopIrq.dma);
   }
 
   /// sets the DICR or DICR2 flag of channel [ch] and raises IRQ 3 when the
@@ -405,20 +407,20 @@ class IopIo implements IopPort {
     } else {
       dicr2 |= 1 << (24 + ch - 7);
     }
-    if (_dmaMaster && dmacinten & 2 == 0) raise(IopIrq.dma);
+    if (_dmaMaster && !dmacinten.bit1) raise(IopIrq.dma);
   }
 
   /// an IRQ tag of channel [ch] finished; DICR2 bits 0-12 enable it
   void _tagIrq(int ch) {
-    if ((dicr2 >> ch) & 1 != 0) _flag(ch);
+    if ((dicr2 >> ch).bit0) _flag(ch);
   }
 
   void _complete(int ch) {
     final c = channels[ch];
     c.chcr &= ~_start;
     final enabled = ch < 7
-        ? (dicr >> (16 + ch)) & 1 != 0
-        : (dicr2 >> (16 + ch - 7)) & 1 != 0;
+        ? (dicr >> (16 + ch)).bit0
+        : (dicr2 >> (16 + ch - 7)).bit0;
     if (enabled) _flag(ch);
   }
 
@@ -480,7 +482,7 @@ class IopIo implements IopPort {
 
   /// words of a non-chain transfer
   static int _words(IopDmaChannel c) {
-    final size = c.bcr & 0xffff, count = (c.bcr >>> 16) & 0xffff;
+    final size = c.bcr.mask16, count = (c.bcr >>> 16).mask16;
     return c.chcr & 0x600 == 0x200 ? size * (count == 0 ? 1 : count) : size;
   }
 
@@ -500,7 +502,7 @@ class IopIo implements IopPort {
         c.madr += 4;
         left--;
       }
-      c.bcr = (c.bcr & ~0xffff) | (left & 0xffff);
+      c.bcr = (c.bcr & ~0xffff) | (left.mask16);
       return left == 0;
     }
     while (true) {
@@ -509,11 +511,11 @@ class IopIo implements IopPort {
         final w0 = f.removeFirst(), w1 = f.removeFirst();
         f.removeFirst();
         f.removeFirst();
-        _sif1Address = w0 & 0xffffff;
-        _sif1End = (w0 >>> 31) & 1 != 0;
-        _sif1Irq = (w0 >>> 30) & 1 != 0;
+        _sif1Address = w0.mask24;
+        _sif1End = (w0 >>> 31).bit0;
+        _sif1Irq = (w0 >>> 30).bit0;
         _sif1Left = w1;
-        _sif1Pad = (4 - (w1 & 3)) & 3;
+        _sif1Pad = (4 - (w1 & 3)).mask2;
       }
       while (_sif1Left > 0) {
         // data is padded to quadwords
@@ -546,7 +548,7 @@ class IopIo implements IopPort {
       for (var i = 0; i < count; i++) {
         f.add(memory.read32(address + i * 4));
       }
-      for (var i = 0; i < ((4 - (count & 3)) & 3); i++) {
+      for (var i = 0; i < ((4 - (count & 3)).mask2); i++) {
         f.add(0);
       }
     }
@@ -562,10 +564,10 @@ class IopIo implements IopPort {
         ..add(memory.read32(c.tadr + 12))
         ..add(0)
         ..add(0);
-      pushWords(w0 & 0xffffff, w1);
+      pushWords(w0.mask24, w1);
       c.tadr += 16;
-      if ((w0 >>> 30) & 1 != 0) _tagIrq(9);
-      if ((w0 >>> 31) & 1 != 0) break;
+      if ((w0 >>> 30).bit0) _tagIrq(9);
+      if ((w0 >>> 31).bit0) break;
     }
     return true;
   }
@@ -592,7 +594,7 @@ class IopIo implements IopPort {
   /// Every block holds one command or its reply, at the start of the block
   /// (as the memory card driver lays out its buffers).
   bool _sio2In(IopDmaChannel c) {
-    final size = (c.bcr & 0xffff) * 4, count = (c.bcr >>> 16) & 0xffff;
+    final size = (c.bcr.mask16) * 4, count = (c.bcr >>> 16).mask16;
     for (var b = 0; b < (count == 0 ? 1 : count); b++) {
       sio2.sendBlock([
         for (var i = 0; i < size; i++) memory.read8(c.madr + b * size + i),
@@ -603,7 +605,7 @@ class IopIo implements IopPort {
 
   bool _sio2Out(IopDmaChannel c) {
     if (!sio2.replyReady) return false;
-    final size = (c.bcr & 0xffff) * 4, count = (c.bcr >>> 16) & 0xffff;
+    final size = (c.bcr.mask16) * 4, count = (c.bcr >>> 16).mask16;
     final replies = sio2.replies;
     if (count > 1 && replies.length == count) {
       for (var b = 0; b < count; b++) {
@@ -628,7 +630,7 @@ class IopIo implements IopPort {
   /// writes to the SPU2. With AutoDMA the blocks of 512 halfwords go to the
   /// input buffer as fast as the core plays them.
   bool _spu2Dma(int core, IopDmaChannel c) {
-    if (c.chcr & 1 == 0) {
+    if (!c.chcr.bit0) {
       for (var i = 0; i < _words(c) * 2; i++) {
         memory.write16(c.madr, spu2.readTransfer(core));
         c.madr += 2;
@@ -708,7 +710,7 @@ class IopIo implements IopPort {
         _timerFraction[t] = 0;
       case 8:
         _timerTarget[t] = value & (_is32(t) ? 0xffffffff : 0xffff);
-        if (_timerMode[t] & 0x80 == 0) _timerMode[t] |= 0x400;
+        if (!_timerMode[t].bit7) _timerMode[t] |= 0x400;
     }
     _quietClocks = _timerQuiet();
   }
@@ -721,16 +723,17 @@ class IopIo implements IopPort {
 
   /// true when timer [t] counts horizontal blanks instead of clocks
   bool _countsLines(int t) =>
-      (t == 1 || t == 3) && (_timerMode[t] >> 8) & 1 != 0;
+      (t == 1 || t == 3) && _timerMode[t].bit8;
 
   /// The rate of timer [t] as ticks per IOP clock, numerator and
   /// denominator. Timer 0 with bit 8 counts the 13.5 MHz pixel clock
   /// (1125 / 3072 of the 36.864 MHz IOP clock).
+  @pragma('vm:prefer-inline')
   (int, int) _rate(int t) {
     final mode = _timerMode[t];
-    if (t == 0 && (mode >> 8) & 1 != 0) return (1125, 3072);
-    if (t == 2 && (mode >> 9) & 1 != 0) return (1, 8);
-    if (t >= 4) return (1, const [1, 8, 16, 256][(mode >> 13) & 3]);
+    if (t == 0 && mode.bit8) return (1125, 3072);
+    if (t == 2 && mode.bit9) return (1, 8);
+    if (t >= 4) return (1, const [1, 8, 16, 256][(mode >> 13).mask2]);
     return (1, 1);
   }
 
@@ -789,12 +792,12 @@ class IopIo implements IopPort {
     final target = _timerTarget[t];
     final passedTarget = _timerCount[t] < target && count >= target;
     if (passedTarget) {
-      _timerEvent(t, 0x800, mode & 0x10 != 0);
-      if (mode & 8 != 0) count = count - target;
+      _timerEvent(t, 0x800, mode.bit4);
+      if (mode.bit3) count = count - target;
     }
     if (count >= limit) {
       count %= limit;
-      _timerEvent(t, 0x1000, mode & 0x20 != 0);
+      _timerEvent(t, 0x1000, mode.bit5);
     }
     _timerCount[t] = count;
   }
@@ -807,10 +810,10 @@ class IopIo implements IopPort {
     _timerMode[t] |= flag;
     final mode = _timerMode[t];
     if (!enabled) return;
-    final on = mode & 0x400 != 0;
+    final on = mode.bit10;
     if (mode & 0xc0 == 0xc0) {
       _timerMode[t] ^= 0x400;
-    } else if (on && mode & 0x40 == 0) {
+    } else if (on && !mode.bit6) {
       _timerMode[t] &= ~0x400;
     }
     if (on) raise(_timerIrq[t]);

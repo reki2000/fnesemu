@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../core.dart';
 import '../../core_module.dart';
+import '../../util/int.dart';
 import 'ws.dart';
 
 CoreModule createModule() => WsModule();
@@ -22,7 +23,7 @@ class WsModule extends CoreModule {
         'wsc' => color,
         // games with the color flag in the header run on the color console
         'ws' =>
-          body.length >= 16 && body[body.length - 9] & 1 != 0 ? color : mono,
+          body.length >= 16 && body[body.length - 9].bit0 ? color : mono,
         _ => null,
       };
 }

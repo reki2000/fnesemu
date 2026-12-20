@@ -524,8 +524,8 @@ class Vdp {
   int get data => ram == ramVram
       ? vram[_addr].shl8 | vram[postInc(1)]
       : ram == ramCram
-          ? encodeCram(cram[postInc().shr1 & 0x3f])
-          : vsram[postInc().shr1 & 0x3f];
+          ? encodeCram(cram[postInc().shr1.mask6])
+          : vsram[postInc().shr1.mask6];
 
   set data(int value) {
     // _log.debugc(() =>
@@ -538,10 +538,10 @@ class Vdp {
       vram[_addr] = value.shr8;
       vram[postInc(1)] = value.mask8;
     } else if (ram == ramCram) {
-      cram[postInc().shr1 & 0x3f] =
+      cram[postInc().shr1.mask6] =
           value.shr3 & 0x1c0 | value.shr2 & 0x038 | value.shr1.mask3;
     } else {
-      vsram[postInc().shr1 & 0x3f] = value;
+      vsram[postInc().shr1.mask6] = value;
     }
   }
 
