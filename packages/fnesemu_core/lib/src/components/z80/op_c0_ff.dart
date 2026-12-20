@@ -74,7 +74,7 @@ extension OpC0ff on Z80 {
             r.pc = pc16();
             return true;
           case 0xd3: // out (n), a
-            output(pc8(), r.a);
+            output(r.a.shl8 | pc8(), r.a);
             cycles += 4;
             return true;
           case 0xe3: // ex (sp), hl
@@ -93,7 +93,7 @@ extension OpC0ff on Z80 {
             eiDelay = false;
             return true;
           case 0xdb: // in a, (n)
-            r.a = input(pc8());
+            r.a = input(r.a.shl8 | pc8());
             cycles += 4;
             return true;
           case 0xeb: // ex de, hl

@@ -38,7 +38,7 @@ extension OpEd on Z80 {
   }
 
   bool repIn(int repDirection) {
-    final val = input(r.c);
+    final val = input(r.bc);
     write(r.hl, val);
     cycles += 6;
     r.hl = (r.hl + repDirection).mask16;
@@ -59,10 +59,10 @@ extension OpEd on Z80 {
 
   bool repOut(int repDirection) {
     final val = read(r.hl);
-    output(r.c, val);
+    r.b = (r.b - 1).mask8;
+    output(r.bc, val);
     cycles += 6;
     r.hl = (r.hl + repDirection).mask16;
-    r.b = (r.b - 1).mask8;
 
     final t = r.l + val;
     r.nf = val & Regs.S != 0;
@@ -285,7 +285,7 @@ extension OpEd on Z80 {
       case 0x68: // in l, (c)
       case 0x78: // in a, (c)
         final reg = (op & 0x38).shr3;
-        final result = input(r.c);
+        final result = input(r.bc);
         r.r8[reg] = result;
         r.setSZ(result);
         r.setP(result);
@@ -294,7 +294,7 @@ extension OpEd on Z80 {
         cycles += 4;
         return true;
       case 0x070: // in (c)
-        final result = input(r.c);
+        final result = input(r.bc);
         r.setSZ(result);
         r.setP(result);
         r.nf = false;
@@ -310,11 +310,11 @@ extension OpEd on Z80 {
       case 0x69: // out (c), l
       case 0x79: // out (c), a
         final reg = (op & 0x38).shr3;
-        output(r.c, r.r8[reg]);
+        output(r.bc, r.r8[reg]);
         cycles += 4;
         return true;
       case 0x71: // out (c), 0
-        output(r.c, 0);
+        output(r.bc, 0);
         cycles += 4;
         return true;
 
