@@ -10,6 +10,7 @@ import '../../sram.dart';
 import '../../state.dart';
 import '../../types.dart';
 import '../../util/int.dart';
+import '../../util/bytedata.dart';
 
 /// a TLB exception: refill when no entry matches, modified when a valid
 /// entry is not writable, invalid otherwise
@@ -103,7 +104,7 @@ class N64Bus {
       case 0x3c:
         _flashMode = 0x3c;
       case 0x4b:
-        _flashPage = value & 0x3ff;
+        _flashPage = value.mask10;
         _flashMode = 0x4b;
       case 0x78:
         if (_flashMode == 0x4b || _flashMode == 0x3c) {
@@ -117,7 +118,7 @@ class N64Bus {
         }
         _flashMode = 0xd2;
       case 0xa5:
-        _flashPage = value & 0x3ff;
+        _flashPage = value.mask10;
         for (var i = 0; i < 128; i++) {
           final address = _flashPage * 128 + i;
           _flashWrite(address, _flashRead(address) & _flashBuffer[i]);
@@ -137,11 +138,11 @@ class N64Bus {
   }
 
   int _flashStatusByte(int offset) {
-    final high = offset & 4 == 0;
+    final high = !offset.bit2;
     final word = _flashMode == 0xe1
         ? (high ? 0x11118001 : 0x00c2001e)
         : (high ? _flashStatusHigh : _flashStatusLow);
-    return (word >>> ((3 - (offset & 3)) * 8)) & 255;
+    return (word >>> ((3 - (offset & 3)) * 8)).mask8;
   }
 
   static const sramOffset = 512;
@@ -323,9 +324,9 @@ class N64Bus {
     final regs = registers(a), index = registerIndex(a);
     if (regs != null && index < regs.length) {
       var value = regs[index];
-      if (regs == vi && index == 4) value = (scanline * 2) | (vi[0] & 0x40 != 0 ? _viField : 0);
+      if (regs == vi && index == 4) value = (scanline * 2) | (vi[0].bit6 ? _viField : 0);
       // PI_STATUS bit 3: the PI interrupt is pending
-      if (regs == pi && index == 4) value = (mi[2] & 16) != 0 ? 8 : 0;
+      if (regs == pi && index == 4) value = mi[2].bit4 ? 8 : 0;
       if (regs == spRegs && index == 7) {
         value = spRegs[7];
         spRegs[7] = 1;
@@ -344,7 +345,7 @@ class N64Bus {
       final physicalAddress = a & 0x1fffffff;
       if (physicalAddress + 4 <= ram.length) {
         touchRdram(physicalAddress, 4);
-        return ramData.getUint32(physicalAddress);
+        return ramData.getUint32BE(physicalAddress);
       }
     }
     return read(address, 4);
@@ -354,16 +355,16 @@ class N64Bus {
     final a = physical(address);
     if (a + size <= ram.length) {
       touchRdram(a, size);
-      if (size == 4) return ramData.getUint32(a);
-      if (size == 2) return ramData.getUint16(a);
+      if (size == 4) return ramData.getUint32BE(a);
+      if (size == 2) return ramData.getUint16BE(a);
       if (size == 1) return ram[a];
     }
     if (size == 4 && a == 0x04080000) return spPc;
     if (size == 4 && a.mask2 == 0 && a >= 0x04040000) {
       final regs = registers(a), index = registerIndex(a);
       if (regs != null && index < regs.length) {
-        if (regs == vi && index == 4) return (scanline * 2) | (vi[0] & 0x40 != 0 ? _viField : 0);
-        if (regs == pi && index == 4) return (mi[2] & 16) != 0 ? 8 : 0;
+        if (regs == vi && index == 4) return (scanline * 2) | (vi[0].bit6 ? _viField : 0);
+        if (regs == pi && index == 4) return mi[2].bit4 ? 8 : 0;
         if (regs == spRegs && index == 7) {
           final old = spRegs[7];
           spRegs[7] = 1;
@@ -387,7 +388,7 @@ class N64Bus {
       final p = a & 0x1fffffff;
       if (p + 8 <= ram.length) {
         touchRdram(p, 8);
-        return ramData.getUint32(p) << 32 | ramData.getUint32(p + 4);
+        return ramData.getUint32BE(p) << 32 | ramData.getUint32BE(p + 4);
       }
     }
     return read(address, 4) << 32 | read(address + 4, 4);
@@ -401,8 +402,8 @@ class N64Bus {
       final p = a & 0x1fffffff;
       if (p + 8 <= ram.length) {
         touchRdram(p, 8);
-        ramData.setUint32(p, value >>> 32);
-        ramData.setUint32(p + 4, value & 0xffffffff);
+        ramData.setUint32BE(p, value >>> 32);
+        ramData.setUint32BE(p + 4, value.mask32);
         return;
       }
     }
@@ -413,8 +414,8 @@ class N64Bus {
   int ramRead(int address, int size) {
     final a = address & 0x7fffff;
     touchRdram(a, size);
-    if (size == 4) return ramData.getUint32(a);
-    if (size == 2) return ramData.getUint16(a);
+    if (size == 4) return ramData.getUint32BE(a);
+    if (size == 2) return ramData.getUint16BE(a);
     if (size == 1) return ram[a];
     throw ArgumentError('RAM access size $size');
   }
@@ -423,11 +424,11 @@ class N64Bus {
     final a = address & 0x7fffff;
     touchRdram(a, size);
     if (size == 4) {
-      ramData.setUint32(a, value);
+      ramData.setUint32BE(a, value);
       return;
     }
     if (size == 2) {
-      ramData.setUint16(a, value);
+      ramData.setUint16BE(a, value);
       return;
     }
     if (size == 1) {
@@ -689,7 +690,7 @@ class N64Bus {
     }
 
     var rom0 = cart - 0x10000000;
-    final misalign = dram & 7;
+    final misalign = dram.mask3;
     final fill = min(length, min(128 - misalign, 0x800 - dram.mask11));
     if (fill > misalign) copy(dram, rom0, fill - misalign);
     rom0 += fill;
@@ -865,7 +866,7 @@ class N64Bus {
 
   /// Latches the completed field before the next field changes VI registers.
   void finishVideoField() {
-    if (vi[0] & 0x40 != 0) {
+    if (vi[0].bit6) {
       _readImage(completed: true);
       _viField ^= 1;
     } else {
@@ -877,7 +878,7 @@ class N64Bus {
   /// Returns the RDRAM byte range (start, size) currently scanned out by VI,
   /// or null when video output is inactive.
   (int, int)? videoOutputRange() {
-    final interlaced = vi[0] & 0x40 != 0;
+    final interlaced = vi[0].bit6;
     final mode = vi[0].mask2;
     final stride = vi[2].mask12;
     final hStart = vi[9].shr16.mask10;
@@ -899,7 +900,7 @@ class N64Bus {
     final origin = vi[1].mask24;
     final size = mode == 2 ? 2 : 4;
     final lastSourceY = interlaced
-        ? ((height - 1) * vi[13].mask12 + (vi[13] >> 16 & 0xfff)) ~/ 1024
+        ? ((height - 1) * vi[13].mask12 + ((vi[13] >> 16).mask12)) ~/ 1024
         : height - 1;
     final sourceWidth = width < stride ? width : stride;
     return (origin, (lastSourceY * stride + sourceWidth) * size);
@@ -908,7 +909,7 @@ class N64Bus {
   /// The picture to show: the fields that the output holds when VI scans
   /// interlaced, and otherwise the scanout, read now.
   ImageBuffer picture() {
-    if (vi[0] & 0x40 != 0 && _fields.hasFields) return _fields.picture!;
+    if (vi[0].bit6 && _fields.hasFields) return _fields.picture!;
     _readImage();
     return _fields.picture!;
   }
@@ -916,7 +917,7 @@ class N64Bus {
   /// Reads the VI scanout into the field output: an interlaced field is a
   /// field, any other picture is the progressive picture.
   void _readImage({bool completed = false}) {
-    final interlaced = vi[0] & 0x40 != 0;
+    final interlaced = vi[0].bit6;
     final mode = vi[0].mask2;
     final stride = vi[2].mask12;
     final hStart = vi[9].shr16.mask10;
@@ -948,14 +949,14 @@ class N64Bus {
     // the Web JIT
     final data = ramData, expand = _expand5, limit = ram.length - size;
     final lastSourceY = interlaced
-        ? ((height - 1) * vi[13].mask12 + (vi[13] >> 16 & 0xfff)) ~/ 1024
+        ? ((height - 1) * vi[13].mask12 + ((vi[13] >> 16).mask12)) ~/ 1024
         : height - 1;
     final sourceWidth = width < stride ? width : stride;
     touchRdram(origin, (lastSourceY * stride + sourceWidth) * size);
     // x is visible while it is inside the stride and the pixel is in RDRAM.
     for (var y = 0; y < height; y++) {
       final sourceY = interlaced
-          ? (y * vi[13].mask12 + (vi[13] >> 16 & 0xfff)) ~/ 1024
+          ? (y * vi[13].mask12 + ((vi[13] >> 16).mask12)) ~/ 1024
           : y;
       final row = origin + sourceY * stride * size, out = y * width;
       var end = width < stride ? width : stride;
@@ -969,16 +970,16 @@ class N64Bus {
       if (end < width) output.fillRange(out + end, out + width, 0);
       if (size == 2) {
         for (var x = 0, source = row; x < end; x++, source += 2) {
-          final color = data.getUint16(source);
+          final color = data.getUint16BE(source);
           output[out + x] = 0xff000000 |
-              expand[color >> 11 & 31] |
-              expand[color >> 6 & 31] << 8 |
-              expand[color >> 1 & 31] << 16;
+              expand[(color >> 11).mask5] |
+              expand[(color >> 6).mask5] << 8 |
+              expand[(color >> 1).mask5] << 16;
         }
       } else {
         for (var x = 0, source = row; x < end; x++, source += 4) {
           output[out + x] =
-              0xff000000 | data.getUint32(source, Endian.little) & 0xffffff;
+              0xff000000 | data.getUint32LE(source).mask24;
         }
       }
     }

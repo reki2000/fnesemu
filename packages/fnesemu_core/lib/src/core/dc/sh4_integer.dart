@@ -40,7 +40,7 @@ extension _Sh4Integer on Sh4 {
         final difference = a ^ b;
         t = [0, 8, 16, 24].any((shift) => (difference >> shift) & 255 == 0);
       case 0x6008: // SWAP.B.
-        r[n] = (b & 0xffff0000) | ((b & 255) << 8) | ((b >> 8) & 255);
+        r[n] = (b & 0xffff0000) | ((b.mask8) << 8) | ((b >> 8).mask8);
       case 0x6009: // SWAP.W.
         r[n] = ((b << 16) | (b >> 16)).mask32;
       case 0x200d: // XTRCT.
@@ -48,9 +48,9 @@ extension _Sh4Integer on Sh4 {
       case 0x400c: // SHAD.
       case 0x400d: // SHLD.
         if (!b.bit31) {
-          r[n] = (a << (b & 31)).mask32;
+          r[n] = (a << (b.mask5)).mask32;
         } else {
-          final count = 32 - (b & 31);
+          final count = 32 - (b.mask5);
           // Handle 32 explicitly: JavaScript shifts mask their count to 5 bits.
           r[n] = count == 32
               ? (op & 15 == 12 && a.bit31 ? 0xffffffff : 0)
@@ -69,7 +69,7 @@ extension _Sh4Integer on Sh4 {
       case 0x400f: // MAC.W.
         _accumulate(n, m, 2);
       case 0x200e: // MULU.W.
-        macl = ((a & 65535) * (b & 65535)).mask32;
+        macl = ((a.mask16) * (b.mask16)).mask32;
       case 0x200f: // MULS.W.
         macl = (a.rel16 * b.rel16).mask32;
       case 0x2007: // DIV0S.
@@ -78,12 +78,12 @@ extension _Sh4Integer on Sh4 {
       case 0x0004:
       case 0x0005:
       case 0x0006:
-        final size = 1 << ((op & 15) - 4);
+        final size = 1 << ((op.mask4) - 4);
         _write((r[0] + a).mask32, size, b);
       case 0x000c:
       case 0x000d:
       case 0x000e:
-        final size = 1 << ((op & 15) - 12);
+        final size = 1 << ((op.mask4) - 12);
         r[n] = _read((r[0] + b).mask32, size).rel(size);
       default:
         return _singleRegisterOp(op, n) || _extraMemoryOp(op);
@@ -93,16 +93,16 @@ extension _Sh4Integer on Sh4 {
 
   (int, int) _product32(int a, int b, {required bool signed}) {
     // Four 16-bit products remain exact on both the VM and JavaScript.
-    final low = (a & 65535) * (b & 65535);
-    final ab = (a >> 16) * (b & 65535);
-    final ba = (b >> 16) * (a & 65535);
-    final middle = (low >> 16) + (ab & 65535) + (ba & 65535);
+    final low = (a.mask16) * (b.mask16);
+    final ab = (a >> 16) * (b.mask16);
+    final ba = (b >> 16) * (a.mask16);
+    final middle = (low >> 16) + (ab.mask16) + (ba.mask16);
     var high = (a >> 16) * (b >> 16) + (ab >> 16) + (ba >> 16) + (middle >> 16);
     if (signed) {
       if (a.bit31) high -= b;
       if (b.bit31) high -= a;
     }
-    return (high.mask32, (((middle & 65535) << 16) | (low & 65535)).mask32);
+    return (high.mask32, (((middle.mask16) << 16) | (low.mask16)).mask32);
   }
 
   void _accumulate(int n, int m, int size) {
@@ -146,7 +146,7 @@ extension _Sh4Integer on Sh4 {
       } else {
         nextHigh = highSum.mask32;
       }
-      final preservedHigh = (mach & 0xffff0000) | (nextHigh & 0xffff);
+      final preservedHigh = (mach & 0xffff0000) | (nextHigh.mask16);
       if (preservedHigh != nextHigh) {
         // The two hardware manuals disagree on MACH's upper 16 result bits.
         throw const DcUnsupported(
@@ -179,12 +179,12 @@ extension _Sh4Integer on Sh4 {
         t = value.bit0;
       case 0x4004: // ROTL.
       case 0x4024: // ROTCL.
-        final input = op & 0x20 != 0 ? t : value.bit31;
+        final input = op.bit5 ? t : value.bit31;
         r[n] = ((value << 1) | (input ? 1 : 0)).mask32;
         t = value.bit31;
       case 0x4005: // ROTR.
       case 0x4025: // ROTCR.
-        final input = op & 0x20 != 0 ? t : value.bit0;
+        final input = op.bit5 ? t : value.bit0;
         r[n] = (value >> 1) | (input ? 0x80000000 : 0);
         t = value.bit0;
       case 0x4008:
@@ -193,7 +193,7 @@ extension _Sh4Integer on Sh4 {
       case 0x4009:
       case 0x4019:
       case 0x4029:
-        final count = switch ((op >> 4) & 3) { 0 => 2, 1 => 8, _ => 16 };
+        final count = switch ((op >> 4).mask2) { 0 => 2, 1 => 8, _ => 16 };
         r[n] = op.bit0 ? value >> count : (value << count).mask32;
       case 0x4011: // CMP/PZ.
         t = value.rel32 >= 0;
@@ -221,7 +221,7 @@ extension _Sh4Integer on Sh4 {
   }
 
   bool _systemOp(int op, int n) {
-    final selector = (op >> 4) & 15;
+    final selector = (op >> 4).mask4;
     if (selector > 2) return false;
     final code = op & 0xf00f;
     if (code != 0x000a && code != 0x400a && code != 0x4002 && code != 0x4006) {
@@ -256,9 +256,9 @@ extension _Sh4Integer on Sh4 {
   bool _extraMemoryOp(int op) {
     final high = op >> 8;
     if (high == 0x80 || high == 0x81 || high == 0x84 || high == 0x85) {
-      final size = 1 << (high & 1);
-      final address = (r[(op >> 4) & 15] + (op & 15) * size).mask32;
-      if (high & 4 == 0) {
+      final size = 1 << (high.mask1);
+      final address = (r[(op >> 4).mask4] + (op.mask4) * size).mask32;
+      if (!high.bit2) {
         _write(address, size, r[0]);
       } else {
         r[0] = _read(address, size).rel(size);
@@ -266,9 +266,9 @@ extension _Sh4Integer on Sh4 {
       return true;
     }
     if ([0xc0, 0xc1, 0xc2, 0xc4, 0xc5, 0xc6].contains(high)) {
-      final size = 1 << (high & 3);
-      final address = (gbr + (op & 255) * size).mask32;
-      if (high & 4 == 0) {
+      final size = 1 << (high.mask2);
+      final address = (gbr + (op.mask8) * size).mask32;
+      if (!high.bit2) {
         _write(address, size, r[0]);
       } else {
         r[0] = _read(address, size).rel(size);
@@ -277,7 +277,7 @@ extension _Sh4Integer on Sh4 {
     }
     if (high >= 0xcc && high <= 0xcf) {
       final address = (gbr + r[0]).mask32;
-      final value = _read(address, 1), immediate = op & 255;
+      final value = _read(address, 1), immediate = op.mask8;
       switch (high) {
         case 0xcc:
           t = value & immediate == 0;

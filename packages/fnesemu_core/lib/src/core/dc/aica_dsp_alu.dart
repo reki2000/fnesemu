@@ -1,4 +1,5 @@
 import '../../state.dart';
+import '../../util/int.dart';
 
 /// Decoded AICA DSP arithmetic stage, original AICA manual pages 34–37.
 /// This does not decode MPRO or provide memory/address generation.
@@ -52,14 +53,14 @@ class DcAicaDspAlu {
       bool latchY = false,
       bool latchFraction = false,
       bool latchAddress = false}) {
-    input = input.toSigned(24);
-    temporary = temporary.toSigned(24);
+    input = input.rel24;
+    temporary = temporary.rel24;
     final x = xInput ? input : temporary;
     final y = switch (ySelect) {
-      0 => fraction.toSigned(13),
-      1 => ((coefficient & 0xffff) >> 3).toSigned(13),
-      2 => (yRegister >> 11).toSigned(13),
-      _ => (yRegister >> 4) & 0xfff,
+      0 => fraction.rel13,
+      1 => ((coefficient & 0xffff) >> 3).rel13,
+      2 => (yRegister >> 11).rel13,
+      _ => (yRegister >> 4).mask12,
     };
     var b = zero
         ? 0
@@ -73,12 +74,12 @@ class DcAicaDspAlu {
     final old = accumulator.toSigned(26);
     final shifted = (shift == 1 || shift == 2) ? old * 2 : old;
     final output =
-        shift < 2 ? shifted.clamp(-0x800000, 0x7fffff) : shifted.toSigned(24);
+        shift < 2 ? shifted.clamp(-0x800000, 0x7fffff) : shifted.rel24;
     if (latchFraction) {
-      fraction = shift == 3 ? output & 0xfff : (output >> 11).toSigned(13);
+      fraction = shift == 3 ? output.mask12 : (output >> 11).rel13;
     }
     if (latchAddress) {
-      address = shift == 3 ? (output >> 12) & 0xfff : (input >> 16) & 0xfff;
+      address = shift == 3 ? (output >> 12).mask12 : (input >> 16).mask12;
     }
     if (latchY) yRegister = input & 0xfffff0;
     accumulator = next;

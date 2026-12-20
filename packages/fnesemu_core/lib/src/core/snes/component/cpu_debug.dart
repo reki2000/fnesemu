@@ -47,7 +47,7 @@ extension CpuDebugger on Cpu {
               address.x6,
               List.generate(
                   length,
-                  (i) => peek((address & 0xff0000) | ((address + i) & 0xffff))
+                  (i) => peek((address & 0xff0000) | ((address + i).mask16))
                       .x2).join(' '),
               mnemonic,
               codeWidth: 11)

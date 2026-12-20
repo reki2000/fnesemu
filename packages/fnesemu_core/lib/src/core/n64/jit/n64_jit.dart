@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
+import '../../../util/int.dart';
 import '../../../util/jit_adapter.dart';
 import '../bus.dart';
 import '../cpu.dart';
@@ -144,8 +145,8 @@ final class N64Jit extends JitAdapter {
     _code.map(0, ram.length, ram);
     final fp = rt.addHelper((op, _, __) {
       fpu.control = rt.ctx[Vr4300Translator.ctxFpuControl];
-      fpu.execute((op >>> 21) & 31, (op >>> 16) & 31, (op >>> 11) & 31,
-          (op >>> 6) & 31, op & 63);
+      fpu.execute((op >>> 21).mask5, (op >>> 16).mask5, (op >>> 11).mask5,
+          (op >>> 6).mask5, op.mask6);
       rt.ctx[Vr4300Translator.ctxFpuControl] = fpu.control;
       return 0;
     });
@@ -174,7 +175,7 @@ final class N64Jit extends JitAdapter {
       if (term is IrExitTerm) {
         final op = _fetch(term.exit.pc);
         final code = op == null ? -1 : op >>> 26;
-        name = code == 0 ? 'special:${op! & 63}' : 'opcode:$code';
+        name = code == 0 ? 'special:${(op!).mask6}' : 'opcode:$code';
       } else if (term is IrJumpDyn) {
         name = 'indirect';
       } else if (term is IrBranch) {
@@ -231,7 +232,7 @@ final class N64Jit extends JitAdapter {
     if (!_canFetch(originalPc)) return false;
     bus.touchRdram(originalPc & 0x1fffffff, 4);
     final tag = cop1
-        ? (fpu.wide ? 1 : 0) | ((cpu.cop0[12] & (1 << 29)) != 0 ? 2 : 0)
+        ? (fpu.wide ? 1 : 0) | (cpu.cop0[12].bit29 ? 2 : 0)
         : 0;
     if (_driver.isFallback(originalPc, tag)) return false;
     if (!cpu.prepareCompiled()) return false;
@@ -244,7 +245,7 @@ final class N64Jit extends JitAdapter {
     if (cop1) fpu.control = ctx[Vr4300Translator.ctxFpuControl];
     cpu.clocks += spent;
     cpu.pc = pc;
-    cpu.nextPc = (pc + 4) & 0xffffffff;
+    cpu.nextPc = (pc + 4).mask32;
     return true;
   }
 

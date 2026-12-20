@@ -17,6 +17,7 @@ dependencies:
     path: ../mp_compute
 
 dev_dependencies:
+  analyzer: ^14.5.0
   archive: ^4.4.0
   cdrom_image: # tool/ and the tests of the cd cores
     path: ../cdrom_image

@@ -141,8 +141,8 @@ class DcGpu {
         v[0] > 7 ||
         v[1] & ~0x1ffffff != 0 ||
         v[2] & ~0xffff7f != 0 ||
-        (v[2] & 0x400000 != 0 &&
-            (v[2] & 0x3f0000 == 0 || v[2] & 0x10000 != 0)) ||
+        (v[2].bit22 &&
+            (v[2] & 0x3f0000 == 0 || v[2].bit16)) ||
         v[3] & ~0xfffffc != 0 ||
         v[4] & ~0xfffffc != 0 ||
         v[5] & ~0x3fffffff != 0 ||
@@ -264,7 +264,7 @@ class DcGpu {
       throw const DcUnsupported(
           'TA interface registers require aligned longwords');
     }
-    if (offset != 0x80) _linearModes[(offset - 0x84) ~/ 4] = value & 1;
+    if (offset != 0x80) _linearModes[(offset - 0x84) ~/ 4] = value.mask1;
   }
 
   void writeTexture(int address, Uint8List bytes) {
@@ -275,7 +275,7 @@ class DcGpu {
     if (_reset & 5 != 0) {
       throw const DcUnsupported('TA or SDRAM interface is held in reset');
     }
-    final select = (address >> 25) & 1;
+    final select = (address >> 25).mask1;
     final aperture = _linearModes[select] != 0 ? 0x05000000 : 0x04000000;
     writeMemory(aperture | (address & 0x7fffff), bytes);
   }
@@ -421,6 +421,7 @@ class DcGpu {
   int _sof1 = 0, _sof2 = 0, _size = 0, _videoControl = 0x108;
 
   /// Storage uses the 32-bit aperture's two contiguous 4 MiB banks.
+  @pragma('vm:prefer-inline')
   static int? vramOffset(int address) {
     address = address.mask32;
     if (address >= 0xc0000000) return null;
@@ -430,7 +431,7 @@ class DcGpu {
     }
     if (physical >= 0x04000000 && physical < 0x05000000) {
       final offset = physical & 0x7fffff;
-      return (offset & 3) | ((offset >> 1) & 0x3ffffc) | ((offset & 4) << 20);
+      return (offset.mask2) | ((offset >> 1) & 0x3ffffc) | ((offset & 4) << 20);
     }
     return null;
   }
@@ -499,7 +500,7 @@ class DcGpu {
       if ((size != 1 && size != 2) || offset & (size - 1) != 0) {
         throw DcUnsupported('GPU registers require aligned access');
       }
-      final shift = (offset & 3) * 8;
+      final shift = (offset.mask2) * 8;
       return (read(offset & ~3, 4) >>> shift) & ((1 << (size * 8)) - 1);
     }
     if (_spgRegister(offset)) {
@@ -511,7 +512,7 @@ class DcGpu {
     if (offset == 0x108) return palette.control;
     if (offset == 0x110) return _memoryTiming[3];
     if (const [0xa0, 0xa4, 0xa8].contains(offset)) {
-      return _memoryTiming[(offset - 0xa0) ~/ 4];
+      return _memoryTiming.getUint32LE(offset - 0xa0);
     }
     if (const [0x148, 0x14c, 0x150].contains(offset)) return yuv.read(offset);
     if (_taRegister(offset)) return ta.read(offset);
@@ -572,12 +573,12 @@ class DcGpu {
       case 0x114:
         return;
       case 8:
-        _reset = value & 7;
-        if (value & 1 != 0) {
+        _reset = value.mask3;
+        if (value.bit0) {
           ta.reset(registers: false);
           yuv.reset();
         }
-        if (value & 2 != 0) render.reset(registers: false);
+        if (value.bit1) render.reset(registers: false);
       case 0x40:
         _border = value & 0x1ffffff;
       case 0x44:
@@ -586,12 +587,12 @@ class DcGpu {
           throw const DcUnsupported(
               'GPU strip configuration changed during rendering');
         }
-        if (value & 0x400000 != 0 &&
-            (value & 0x3f0000 == 0 || value & 0x10000 != 0)) {
+        if (value.bit22 &&
+            (value & 0x3f0000 == 0 || value.bit16)) {
           throw const DcUnsupported('GPU invalid strip-buffer size');
         }
         _readControl = value & 0xffff7f;
-        spg.setFastClock(value & 0x800000 != 0);
+        spg.setFastClock(value.bit23);
       case 0x50:
         _sof1 = value & 0xfffffc;
       case 0x54:
@@ -604,7 +605,7 @@ class DcGpu {
         }
         _videoControl = value & 0x3f01ff;
       case 0xec:
-        spg.displayX = value & 1023;
+        spg.displayX = value.mask10;
       case 0xf0:
         _startY = value & 0x03ff03ff;
       default:
@@ -632,7 +633,7 @@ class DcGpu {
         0x164
       ].contains(offset);
 
-  bool _selectSecond(bool field2) => switch ((_videoControl >> 4) & 15) {
+  bool _selectSecond(bool field2) => switch ((_videoControl >> 4).mask4) {
         1 => !field2,
         2 => false,
         3 => true,
@@ -647,26 +648,26 @@ class DcGpu {
   }
 
   void _scanRow(int line, bool field2) {
-    if (_readControl & 1 == 0 && _scanning == null) return;
+    if (!_readControl.bit0 && _scanning == null) return;
     final second = _selectSecond(field2);
-    final firstLine = (second ? _startY >> 16 : _startY) & 1023;
+    final firstLine = (second ? _startY >> 16 : _startY).mask10;
     final delta = line - firstLine;
     if (delta < 0 && _scanning == null) return;
     final targetDelta = line - (_scanning == null ? firstLine : _scanStartY);
     if (targetDelta < 0 || (spg.interlaced && targetDelta.isOdd)) return;
     final row = targetDelta ~/ (spg.interlaced ? 2 : 1);
     final sourceLine = delta ~/ (spg.interlaced ? 2 : 1);
-    final lineRepeat = _readControl & 2 != 0 ? 2 : 1;
+    final lineRepeat = _readControl.bit1 ? 2 : 1;
     final sourceRow = sourceLine ~/ lineRepeat;
-    final sourceHeight = ((_size >> 10) & 1023) + 1;
+    final sourceHeight = ((_size >> 10).mask10) + 1;
     if (sourceRow >= sourceHeight && _scanning == null) return;
-    final depth = (_readControl >> 2) & 3;
+    final depth = (_readControl >> 2).mask2;
     final bytesPerPixel = depth < 2 ? 2 : depth + 1;
-    final words = (_size & 1023) + 1;
+    final words = (_size.mask10) + 1;
     final sourceWidth = words * 4 ~/ bytesPerPixel;
-    final stride = (words - 1 + ((_size >> 20) & 1023)) * 4;
+    final stride = (words - 1 + ((_size >> 20).mask10)) * 4;
     final border = _borderColor;
-    final pixelRepeat = _videoControl & 0x100 != 0 ? 2 : 1;
+    final pixelRepeat = _videoControl.bit8 ? 2 : 1;
     if (_scanning == null) {
       _scanStartY = firstLine;
       final length = sourceWidth * sourceHeight * lineRepeat;
@@ -714,13 +715,13 @@ class DcGpu {
         ? (second ? _activeSof2 : _activeSof1) + sourceRow * stride
         : render.read((sourceRow ~/ stripLines).isOdd ? 0x64 : 0x60) +
             (sourceRow % stripLines) * stride;
-    final concat = (_readControl >> 4) & 7;
-    final blank = _readControl & 1 == 0 ||
-        _videoControl & 8 != 0 ||
+    final concat = (_readControl >> 4).mask3;
+    final blank = !_readControl.bit0 ||
+        _videoControl.bit3 ||
         spg.verticalBlank ||
         delta < 0 ||
         sourceRow >= sourceHeight;
-    final blankStart = spg.hblank & 1023, blankEnd = (spg.hblank >> 16) & 1023;
+    final blankStart = spg.hblank.mask10, blankEnd = (spg.hblank >> 16).mask10;
     if (!blank && render.deferred) {
       if (stripLines == 0) {
         final first = start & (vramSize - 1);
@@ -790,7 +791,7 @@ class DcGpu {
         }
       } else if (table != null) {
         final first = (start + x * 2) & mask, count = edge - x;
-        if (first & 1 == 0 && first + count * 2 <= vramSize) {
+        if (!first.bit0 && first + count * 2 <= vramSize) {
           // Aligned and without wrap: one 16-bit load per pixel.
           final words = _vram16;
           final from = first >> 1, end = from + count, at = base + x - from;
@@ -845,13 +846,13 @@ class DcGpu {
   }
 
   int get _stripLines =>
-      _readControl & 0x400000 == 0 ? 0 : ((_readControl >> 17) & 31) * 32;
+      !_readControl.bit22 ? 0 : ((_readControl >> 17).mask5) * 32;
 
   int? get clocksToStripScan =>
       _stripLines == 0 ? null : spg.clocksToScanPosition;
 
   int get _borderColor =>
-      _color((_border >> 16) & 255, (_border >> 8) & 255, _border & 255);
+      _color((_border >> 16).mask8, (_border >> 8).mask8, _border.mask8);
 
   Uint32List? _table;
   int _tableKey = -1;
@@ -869,11 +870,11 @@ class DcGpu {
   }
 
   int _color16(int value, int depth, int concat) {
-    final red = (((value >> (depth == 0 ? 10 : 11)) & 31) << 3) | concat;
+    final red = (((value >> (depth == 0 ? 10 : 11)).mask5) << 3) | concat;
     final green = depth == 0
-        ? (((value >> 5) & 31) << 3) | concat
-        : (((value >> 5) & 63) << 2) | (concat & 3);
-    final blue = ((value & 31) << 3) | concat;
+        ? (((value >> 5).mask5) << 3) | concat
+        : (((value >> 5).mask6) << 2) | (concat.mask2);
+    final blue = ((value.mask5) << 3) | concat;
     return _color(red, green, blue);
   }
 
@@ -885,9 +886,9 @@ class DcGpu {
   }
 
   int _byte(int address) {
-    if (_stripLines != 0 && address & 0x1000000 != 0) {
+    if (_stripLines != 0 && address.bit24) {
       address =
-          (address & 3) | ((address >> 1) & 0x3ffffc) | ((address & 4) << 20);
+          (address.mask2) | ((address >> 1) & 0x3ffffc) | ((address & 4) << 20);
     }
     return vram[address & (vramSize - 1)];
   }
@@ -899,27 +900,27 @@ class DcGpu {
   ImageBuffer image({bool field2 = false}) => _image(field2: field2);
 
   ImageBuffer _image({bool field2 = false}) {
-    if (_readControl & 1 == 0) {
+    if (!_readControl.bit0) {
       _capture.publishPicture(_blank);
       return _capture.picture!;
     }
-    final depth = (_readControl >> 2) & 3;
+    final depth = (_readControl >> 2).mask2;
     final bytesPerPixel = depth < 2 ? 2 : depth + 1;
-    final words = (_size & 1023) + 1;
+    final words = (_size.mask10) + 1;
     final width = words * 4 ~/ bytesPerPixel;
-    final height = ((_size >> 10) & 1023) + 1;
-    final stride = (words - 1 + ((_size >> 20) & 1023)) * 4;
+    final height = ((_size >> 10).mask10) + 1;
+    final stride = (words - 1 + ((_size >> 20).mask10)) * 4;
     final second = _selectSecond(field2);
     final start = second ? _sof2 : _sof1;
-    final concat = (_readControl >> 4) & 7;
+    final concat = (_readControl >> 4).mask3;
     final pixels = _capture.beginPicture(
         width,
         height,
-        width * (_videoControl & 0x100 != 0 ? 2 : 1),
-        height * (_readControl & 2 != 0 ? 2 : 1));
-    final blank = _videoControl & 8 != 0;
+        width * (_videoControl.bit8 ? 2 : 1),
+        height * (_readControl.bit1 ? 2 : 1));
+    final blank = _videoControl.bit3;
     final border =
-        _color((_border >> 16) & 255, (_border >> 8) & 255, _border & 255);
+        _color((_border >> 16).mask8, (_border >> 8).mask8, _border.mask8);
     for (var y = 0; y < height; y++) {
       final stripLines = _stripLines;
       final rowStart = stripLines == 0

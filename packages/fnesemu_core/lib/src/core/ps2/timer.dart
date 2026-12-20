@@ -1,3 +1,4 @@
+import '../../util/int.dart';
 import 'intc.dart';
 import 'state.dart';
 
@@ -85,7 +86,7 @@ class EeTimers {
     for (var t = 0; t < 4; t++) {
       final m = mode[t];
       if (!_counting(t)) continue;
-      final select = m & 3;
+      final select = m.mask2;
       if (select == 3) continue;
       final c = count[t], comp = compare[t];
       var ticks = 0x10000 - c;
@@ -100,7 +101,7 @@ class EeTimers {
     for (var t = 0; t < 4; t++) {
       final m = mode[t];
       if (!_counting(t)) continue;
-      final select = m & 3;
+      final select = m.mask2;
       if (select == 3) continue;
       final divisor = _divisors[select];
       _prescale[t] += busClocks;
@@ -179,8 +180,8 @@ class EeTimers {
 
   int read(int address) {
     _flush();
-    final t = (address >> 11) & 3;
-    return switch ((address >> 4) & 15) {
+    final t = (address >> 11).mask2;
+    return switch ((address >> 4).mask4) {
       0 => count[t],
       1 => mode[t],
       2 => compare[t],
@@ -191,16 +192,16 @@ class EeTimers {
 
   void write(int address, int value) {
     _flush();
-    final t = (address >> 11) & 3;
-    switch ((address >> 4) & 15) {
+    final t = (address >> 11).mask2;
+    switch ((address >> 4).mask4) {
       case 0:
-        count[t] = value & 0xffff;
+        count[t] = value.mask16;
       case 1:
         // the compare and overflow flags clear when written with 1
         final flags = mode[t] & (_compareFlag | _overflowFlag);
-        mode[t] = (value & 0x3ff) | (flags & ~value);
+        mode[t] = (value.mask10) | (flags & ~value);
       case 2:
-        compare[t] = value & 0xffff;
+        compare[t] = value.mask16;
     }
     _quietClocks = _quiet();
   }

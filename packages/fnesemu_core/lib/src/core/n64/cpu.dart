@@ -198,7 +198,7 @@ class Vr4300 {
   // A deadline for compiled execution; a block may run past it.
   int get clocksUntilCompare {
     final delta = (cop0[11] - count).mask32;
-    return delta == 0 ? 0x200000000 : delta * 2 - (clocks & 1);
+    return delta == 0 ? 0x200000000 : delta * 2 - (clocks.mask1);
   }
 
   bool prepareCompiled() {

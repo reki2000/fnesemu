@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 
 import 'sink.dart';
+import '../../../util/uint8list.dart';
 
 /// The texture registers of the eight texture maps (BP 0x80..0xbb) and the
 /// TLUT bank of the texture memory, on the front end side.
@@ -49,9 +51,10 @@ class GcTextureRegs {
   }
 
   /// Stores a write to the texture registers BP 0x80..0xbb.
+  @pragma('vm:prefer-inline')
   void writeBp(int reg, int value) {
-    final map = (reg & 3) | (reg >= 0xa0 ? 4 : 0);
-    switch ((reg & 0x1f) >> 2) {
+    final map = (reg.mask2) | (reg >= 0xa0 ? 4 : 0);
+    switch ((reg.mask5) >> 2) {
       case 0:
         mode0[map] = value;
       case 1:
@@ -76,8 +79,8 @@ class GcTextureRegs {
   /// place, as does the TMEM offset of SETTLUT.
   void loadTlut(int bp64, int bp65) {
     final source = (bp64 & 0x1fffff) << 5;
-    final target = (bp65 & 0x3ff) << 9 & 0x7ffff;
-    final bytes = (bp65 >> 10 & 0x7ff) * 32;
+    final target = (bp65.mask10) << 9 & 0x7ffff;
+    final bytes = ((bp65 >> 10).mask11) * 32;
     for (var i = 0; i < bytes; i++) {
       final s = source + i;
       tlutMemory[(target + i) & 0x7ffff] = s < ram.length ? ram[s] : 0;
@@ -90,19 +93,19 @@ class GcTextureRegs {
     for (var m = 0; m < 8; m++) {
       final i0 = image0[m], m0 = mode0[m], t = tlut[m];
       final o = m * GxTex.fields;
-      out[o + GxTex.format] = i0 >> 20 & 0xf;
-      out[o + GxTex.width] = (i0 & 0x3ff) + 1;
-      out[o + GxTex.height] = (i0 >> 10 & 0x3ff) + 1;
-      out[o + GxTex.address] = (image3[m] & 0xffffff) << 5 & 0x3ffffff;
-      out[o + GxTex.wrapS] = m0 & 3;
-      out[o + GxTex.wrapT] = m0 >> 2 & 3;
-      out[o + GxTex.tlutAddress] = (t & 0x3ff) << 9 & 0x7ffff;
-      out[o + GxTex.tlutFormat] = t >> 10 & 3;
-      out[o + GxTex.filter] = m0 >> 4 & 15;
-      out[o + GxTex.diagonalLod] = m0 >> 8 & 1;
-      out[o + GxTex.lodBias] = (m0 >> 9 & 0xff) - (m0 >> 9 & 0x80) * 2;
-      out[o + GxTex.minLod] = mode1[m] & 0xff;
-      out[o + GxTex.maxLod] = mode1[m] >> 8 & 0xff;
+      out[o + GxTex.format] = (i0 >> 20).mask4;
+      out[o + GxTex.width] = (i0.mask10) + 1;
+      out[o + GxTex.height] = ((i0 >> 10).mask10) + 1;
+      out[o + GxTex.address] = ((image3[m] & 0xffffff) << 5).mask26;
+      out[o + GxTex.wrapS] = m0.mask2;
+      out[o + GxTex.wrapT] = (m0 >> 2).mask2;
+      out[o + GxTex.tlutAddress] = (t.mask10) << 9 & 0x7ffff;
+      out[o + GxTex.tlutFormat] = (t >> 10).mask2;
+      out[o + GxTex.filter] = (m0 >> 4).mask4;
+      out[o + GxTex.diagonalLod] = (m0 >> 8).mask1;
+      out[o + GxTex.lodBias] = ((m0 >> 9).mask8) - (m0 >> 9 & 0x80) * 2;
+      out[o + GxTex.minLod] = mode1[m].mask8;
+      out[o + GxTex.maxLod] = (mode1[m] >> 8).mask8;
     }
   }
 }
@@ -260,17 +263,17 @@ class GxSampler {
     bool linear;
     var mip = 0;
     if (lod & GxLodValue.magnify != 0) {
-      linear = filter & 1 != 0;
+      linear = filter.bit0;
     } else {
-      linear = filter & 8 != 0;
-      mip = filter >> 1 & 3;
+      linear = filter.bit3;
+      mip = (filter >> 1).mask2;
     }
     final l = lod & GxLodValue.mask;
     switch (mip) {
       case 1:
         _level(d, o, (l + 16) >> 5, s, t, linear);
       case 2:
-        final l0 = l >> 5, f = l & 31;
+        final l0 = l >> 5, f = l.mask5;
         _level(d, o, l0, s, t, linear);
         if (f != 0) {
           final r0 = r, g0 = g, b0 = b, a0 = a;
@@ -307,7 +310,7 @@ class GxSampler {
     }
     // the texel centers at 0
     final x = fs - 64, y = ft - 64;
-    final fx = x & 127, fy = y & 127;
+    final fx = x.mask7, fy = y.mask7;
     final u0 = _wrap(x >> 7, w, ws), u1 = _wrap((x >> 7) + 1, w, ws);
     final v0 = _wrap(y >> 7, h, wt), v1 = _wrap((y >> 7) + 1, h, wt);
     final w00 = (128 - fx) * (128 - fy), w10 = fx * (128 - fy);
@@ -349,7 +352,7 @@ class GxSampler {
 
   @pragma('vm:prefer-inline')
   int _half(int address) =>
-      address + 1 < ram.length ? ram[address] << 8 | ram[address + 1] : 0;
+      address + 1 < ram.length ? ram.getUint16BE(address) : 0;
 
   /// Decodes texel ([u], [v]) of a texture of format [format] at [base]
   /// that is [width] texels wide into [r], [g], [b] and [a].
@@ -358,45 +361,45 @@ class GxSampler {
     switch (format) {
       case 0: // I4
         final tile = base + ((v >> 3) * ((width + 7) >> 3) + (u >> 3)) * 32;
-        final byte = _byte(tile + (((v & 7) << 3 | (u & 7)) >> 1));
-        final i = (u & 1 == 0 ? byte >> 4 : byte & 15) * 0x11;
+        final byte = _byte(tile + (((v.mask3) << 3 | (u.mask3)) >> 1));
+        final i = (!u.bit0 ? byte >> 4 : byte.mask4) * 0x11;
         r = g = b = a = i;
       case 1: // I8
         final tile = base + ((v >> 2) * ((width + 7) >> 3) + (u >> 3)) * 32;
-        r = g = b = a = _byte(tile + ((v & 3) << 3 | (u & 7)));
+        r = g = b = a = _byte(tile + ((v.mask2) << 3 | (u.mask3)));
       case 2: // IA4: alpha in the high nibble (assumption)
         final tile = base + ((v >> 2) * ((width + 7) >> 3) + (u >> 3)) * 32;
-        final byte = _byte(tile + ((v & 3) << 3 | (u & 7)));
-        r = g = b = (byte & 15) * 0x11;
+        final byte = _byte(tile + ((v.mask2) << 3 | (u.mask3)));
+        r = g = b = (byte.mask4) * 0x11;
         a = (byte >> 4) * 0x11;
       case 3: // IA8: alpha in the first byte (assumption)
         final tile = base + ((v >> 2) * ((width + 3) >> 2) + (u >> 2)) * 32;
-        final o = tile + ((v & 3) << 2 | (u & 3)) * 2;
+        final o = tile + ((v.mask2) << 2 | (u.mask2)) * 2;
         a = _byte(o);
         r = g = b = _byte(o + 1);
       case 4: // RGB565
         final tile = base + ((v >> 2) * ((width + 3) >> 2) + (u >> 2)) * 32;
-        _rgb565(_half(tile + ((v & 3) << 2 | (u & 3)) * 2));
+        _rgb565(_half(tile + ((v.mask2) << 2 | (u.mask2)) * 2));
       case 5: // RGB5A3
         final tile = base + ((v >> 2) * ((width + 3) >> 2) + (u >> 2)) * 32;
-        _rgb5a3(_half(tile + ((v & 3) << 2 | (u & 3)) * 2));
+        _rgb5a3(_half(tile + ((v.mask2) << 2 | (u.mask2)) * 2));
       case 6: // RGBA8
         final tile = base + ((v >> 2) * ((width + 3) >> 2) + (u >> 2)) * 64;
-        final o = tile + ((v & 3) << 2 | (u & 3)) * 2;
+        final o = tile + ((v.mask2) << 2 | (u.mask2)) * 2;
         a = _byte(o);
         r = _byte(o + 1);
         g = _byte(o + 32);
         b = _byte(o + 33);
       case 8: // C4
         final tile = base + ((v >> 3) * ((width + 7) >> 3) + (u >> 3)) * 32;
-        final byte = _byte(tile + (((v & 7) << 3 | (u & 7)) >> 1));
-        _palette(u & 1 == 0 ? byte >> 4 : byte & 15, tlutBase, tlutFormat);
+        final byte = _byte(tile + (((v.mask3) << 3 | (u.mask3)) >> 1));
+        _palette(!u.bit0 ? byte >> 4 : byte.mask4, tlutBase, tlutFormat);
       case 9: // C8
         final tile = base + ((v >> 2) * ((width + 7) >> 3) + (u >> 3)) * 32;
-        _palette(_byte(tile + ((v & 3) << 3 | (u & 7))), tlutBase, tlutFormat);
+        _palette(_byte(tile + ((v.mask2) << 3 | (u.mask3))), tlutBase, tlutFormat);
       case 10: // C14X2
         final tile = base + ((v >> 2) * ((width + 3) >> 2) + (u >> 2)) * 32;
-        _palette(_half(tile + ((v & 3) << 2 | (u & 3)) * 2) & 0x3fff, tlutBase,
+        _palette(_half(tile + ((v & 3) << 2 | (u & 3)) * 2).mask14, tlutBase,
             tlutFormat);
       case 14: // CMPR
         _cmpr(base, width, u, v);
@@ -407,11 +410,11 @@ class GxSampler {
 
   void _palette(int index, int base, int format) {
     final o = (base + index * 2) & 0x7fffe;
-    final entry = tlutMemory[o] << 8 | tlutMemory[o + 1];
+    final entry = tlutMemory.getUint16BE(o);
     switch (format) {
       case 0: // IA8
         a = entry >> 8;
-        r = g = b = entry & 0xff;
+        r = g = b = entry.mask8;
       case 1:
         _rgb565(entry);
       default:
@@ -421,7 +424,7 @@ class GxSampler {
 
   @pragma('vm:prefer-inline')
   void _rgb565(int c) {
-    final r5 = c >> 11, g6 = c >> 5 & 0x3f, b5 = c & 0x1f;
+    final r5 = c >> 11, g6 = (c >> 5).mask6, b5 = c.mask5;
     r = r5 << 3 | r5 >> 2;
     g = g6 << 2 | g6 >> 4;
     b = b5 << 3 | b5 >> 2;
@@ -431,18 +434,18 @@ class GxSampler {
   /// Bit 15 set: RGB555 and opaque; clear: A3 RGB444.
   @pragma('vm:prefer-inline')
   void _rgb5a3(int c) {
-    if (c & 0x8000 != 0) {
-      final r5 = c >> 10 & 0x1f, g5 = c >> 5 & 0x1f, b5 = c & 0x1f;
+    if (c.bit15) {
+      final r5 = (c >> 10).mask5, g5 = (c >> 5).mask5, b5 = c.mask5;
       r = r5 << 3 | r5 >> 2;
       g = g5 << 3 | g5 >> 2;
       b = b5 << 3 | b5 >> 2;
       a = 0xff;
     } else {
-      final a3 = c >> 12 & 7;
+      final a3 = (c >> 12).mask3;
       a = a3 << 5 | a3 << 2 | a3 >> 1;
-      r = (c >> 8 & 15) * 0x11;
-      g = (c >> 4 & 15) * 0x11;
-      b = (c & 15) * 0x11;
+      r = ((c >> 8).mask4) * 0x11;
+      g = ((c >> 4).mask4) * 0x11;
+      b = (c.mask4) * 0x11;
     }
   }
 
@@ -453,9 +456,9 @@ class GxSampler {
   /// selectors 2 and 3 follow YAGCD 17.14.1.
   void _cmpr(int base, int width, int u, int v) {
     final tile = base + ((v >> 3) * ((width + 7) >> 3) + (u >> 3)) * 32;
-    final block = tile + ((v & 4) >> 1 | (u & 4) >> 2) * 8;
+    final block = tile + ((v & 4) >> 1 | (u >> 2).mask1) * 8;
     final c0 = _half(block), c1 = _half(block + 2);
-    final sel = _byte(block + 4 + (v & 3)) >> (6 - 2 * (u & 3)) & 3;
+    final sel = (_byte(block + 4 + (v & 3)) >> (6 - 2 * (u & 3))).mask2;
     switch (sel) {
       case 0:
         _rgb565(c0);

@@ -62,7 +62,7 @@ extension Vdp2VideoDebug on Vdp2 {
             if (mode == 1) return vram[(base + y * 8 + x) & 0x7ffff];
             if (mode == 2) {
               return vramData
-                  .getUint16((base + (y * 8 + x) * 2) & 0x7fffe)
+                  .getUint16BE((base + (y * 8 + x) * 2) & 0x7fffe)
                   .mask11;
             }
             final pixel = copy._dot(cfg, base, x, y, 8, 0, 1);
@@ -107,7 +107,7 @@ extension Vdp2VideoDebug on Vdp2 {
             ]
           : banks;
       result.add(DebugPatternTable(
-          'VDP1 texture ${base.toRadixString(16).toUpperCase()}',
+          'VDP1 texture ${base.hex.toUpperCase()}',
           kind: DebugLayerKind.sprites,
           count: 1,
           width: w,
@@ -175,7 +175,7 @@ extension Vdp2VideoDebug on Vdp2 {
             if (!cfg.bitmap && px == 0 && py == 0) {
               canvas.patterns.add(DebugOutline.rect(x, y, 8, 8,
                   label:
-                      (copy._cellAddr ~/ 32).toRadixString(16).toUpperCase()));
+                      (copy._cellAddr ~/ 32).hex.toUpperCase()));
             }
           }
         }

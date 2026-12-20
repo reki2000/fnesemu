@@ -444,7 +444,7 @@ class Gba extends Core {
         cpu.dump().replaceAll("\n", " "),
         [...cpu.regs.r, cpu.regs.cpsr],
         flow: traceArmFlow(
-            cpu.regs.cpsr & 32 != 0
+            cpu.regs.cpsr.bit5
                 ? bus.read16(cpu.regs.pc)
                 : bus.read32(cpu.regs.pc),
             cpu.regs.pc,

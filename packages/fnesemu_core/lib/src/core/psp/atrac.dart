@@ -1,8 +1,10 @@
 import 'dart:typed_data';
 
 import '../../media_decoder.dart';
+import '../../util/int.dart';
 import '../../util/state.dart';
 import 'memory.dart';
+import '../../util/uint8list.dart';
 
 /// The ATRAC player accepts RIFF WAVE files. The format chunk identifies the
 /// codec, channels, sample rate and frame size through block alignment. The
@@ -150,12 +152,12 @@ class PspAtrac {
     final header = _header;
     final i = at - _headerAt;
     if (header == null || i < 0 || i + 2 > header.length) return mem.read16(at);
-    return header[i] | header[i + 1] << 8;
+    return header.getUint16LE(i);
   }
 
   int _read32(int at) => _read16(at) | _read16(at + 2) << 16;
 
-  int _read8(int at) => _read16(at & ~1) >> (at & 1) * 8 & 0xff;
+  int _read8(int at) => (_read16(at & ~1) >> (at & 1) * 8).mask8;
 
   int _parse(_AtracSlot slot, int at, int size) {
     if (size < 12 ||
@@ -211,7 +213,7 @@ class PspAtrac {
             ..dataSize = length;
           hasData = true;
       }
-      chunk = body + length + (length & 1);
+      chunk = body + length + (length.mask1);
     }
     if (!hasFormat || !hasData || slot.blockAlign == 0) {
       return errorUnknownFormat;
@@ -256,7 +258,7 @@ class PspAtrac {
         left = samples[at];
         right = samples[at + channels - 1];
       }
-      mem.write32(out + i * 4, (left & 0xffff) | (right & 0xffff) << 16);
+      mem.write32(out + i * 4, (left.mask16) | (right.mask16) << 16);
     }
     slot.position += count;
     if (slot.position >= slot.limit && slot.looping) {

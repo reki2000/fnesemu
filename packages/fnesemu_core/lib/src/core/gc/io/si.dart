@@ -2,9 +2,12 @@ import 'dart:typed_data';
 
 import '../../../pad_button.dart';
 import '../../../pad_source.dart';
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 import '../bus.dart';
 import 'pi.dart';
+import '../../../util/bytedata.dart';
+import '../../../util/uint8list.dart';
 
 /// Serial Interface (SI) at 0x0c006400.
 ///
@@ -133,14 +136,8 @@ class GcSi extends GcWordDevice {
       final shift = 24 - ch * 8;
       if (ch == 0) {
         _samplePort0();
-        _inBufH[0] = (_sampleBytes[0] << 24) |
-            (_sampleBytes[1] << 16) |
-            (_sampleBytes[2] << 8) |
-            _sampleBytes[3];
-        _inBufL[0] = (_sampleBytes[4] << 24) |
-            (_sampleBytes[5] << 16) |
-            (_sampleBytes[6] << 8) |
-            _sampleBytes[7];
+        _inBufH[0] = _sampleBytes.getUint32BE(0);
+        _inBufL[0] = _sampleBytes.getUint32BE(4);
         _sr = (_sr & ~(_srNorep << shift)) | (_srRdst << shift);
       } else {
         _inBufH[ch] = 0x80000000; // ERRSTAT
@@ -216,7 +213,7 @@ class GcSi extends GcWordDevice {
   }
 
   void _runTransfer() {
-    final ch = (_comCsr >> 1) & 3;
+    final ch = (_comCsr >> 1).mask2;
     final shift = 24 - ch * 8;
     if (ch != 0) {
       _comCsr |= _comErr;
@@ -263,7 +260,7 @@ class GcSi extends GcWordDevice {
   @override
   int readWord(int offset) {
     if (offset >= 0x80 && offset < 0x100) {
-      return _ioView.getUint32(offset - 0x80);
+      return _ioView.getUint32BE(offset - 0x80);
     }
     if (offset < 0x30) {
       final ch = offset ~/ 0x0c;
@@ -301,7 +298,7 @@ class GcSi extends GcWordDevice {
   void writeWord(int offset, int value) {
     value &= 0xffffffff;
     if (offset >= 0x80 && offset < 0x100) {
-      _ioView.setUint32(offset - 0x80, value);
+      _ioView.setUint32BE(offset - 0x80, value);
       return;
     }
     if (offset < 0x30) {
@@ -330,7 +327,7 @@ class GcSi extends GcWordDevice {
         }
       case 0x38:
         // Writing 1 to bit 31 copies shadow OUTBUFs (clears WRST bits).
-        if ((value & 0x80000000) != 0) {
+        if (value.bit31) {
           _sr &= ~0x10101010;
         }
         // Writing 1 to per-channel error bits clears them.

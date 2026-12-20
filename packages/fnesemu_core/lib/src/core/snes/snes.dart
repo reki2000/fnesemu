@@ -380,7 +380,7 @@ class Snes extends Core {
     if (cpuNo == 2 && gsu != null) {
       addr &= 0xffffff;
       final bytes = [for (var i = 0; i < 5; i++) gsu.debugRead(addr + i)];
-      final (text, length) = SuperFxDisasm.disasm(bytes, addr & 0xffff);
+      final (text, length) = SuperFxDisasm.disasm(bytes, addr.mask16);
       final code = bytes.take(length).map((b) => b.x2).join(' ');
       return (formatDisasm(addr.x6, code, text, codeWidth: 11), length);
     }
@@ -406,7 +406,7 @@ class Snes extends Core {
   int _spcPeek(int addr) {
     final spc = apu.spc;
     addr &= 0xffff;
-    if (addr >= 0xffc0 && spc.control & 0x80 != 0) return iplRom[addr - 0xffc0];
+    if (addr >= 0xffc0 && spc.control.bit7) return iplRom[addr - 0xffc0];
     return spc.ram[addr];
   }
 

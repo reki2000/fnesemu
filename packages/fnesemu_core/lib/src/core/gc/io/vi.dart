@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../../types.dart';
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 import '../bus.dart';
 import 'pi.dart';
@@ -88,17 +89,17 @@ class GcVi extends GcHalfDevice {
 
   @override
   int readHalf(int offset) => switch (offset & 0x7e) {
-        0x2c => line & 0x7ff, // DPV
+        0x2c => line.mask11, // DPV
         0x2e => 1, // DPH: the line is not divided into pixels
-        _ => _regs[(offset & 0x7e) >> 1],
+        _ => _regs[(offset >> 1).mask6],
       };
 
   @override
   void writeHalf(int offset, int value) {
-    final i = (offset & 0x7e) >> 1;
+    final i = (offset >> 1).mask6;
     if (i >= 0x18 && i < 0x20 && i.isEven) {
       // the high half of DI0..DI3: the status bit (15) only clears
-      value = value & 0x7fff | value & _regs[i] & 0x8000;
+      value = value.mask15 | value & _regs[i] & 0x8000;
     }
     _regs[i] = value;
     if (i >= 0x18 && i < 0x20) _update();
@@ -110,7 +111,7 @@ class GcVi extends GcHalfDevice {
     line = line == frameLines ? 1 : line + 1;
     for (var n = 0; n < 4; n++) {
       final i = 0x18 + n * 2, hi = _regs[i];
-      if (hi & 0x1000 != 0 && hi & 0x3ff == line) _regs[i] = hi | 0x8000;
+      if (hi.bit12 && hi & 0x3ff == line) _regs[i] = hi | 0x8000;
     }
     _update();
     return line == 1 || line == 264;
@@ -127,7 +128,7 @@ class GcVi extends GcHalfDevice {
 
   int _fieldAddress(int offset) {
     final v = _word(offset);
-    return v & 0x10000000 != 0 ? (v & 0xffffff) << 5 : v & 0xffffff;
+    return v.bit28 ? (v.mask24) << 5 : v.mask24;
   }
 
   /// Called with each framebuffer range before [image] scans it, so that
@@ -137,13 +138,13 @@ class GcVi extends GcHalfDevice {
   /// The screen image: the frame scanned from the external framebuffer.
   ImageBuffer image() {
     final config = _regs[0x48 >> 1];
-    var width = (config >> 8 & 0x7f) * 16;
+    var width = ((config >> 8).mask7) * 16;
     if (width == 0 || width > 720) width = 640;
-    var stride = (config & 0xff) * 32;
+    var stride = (config.mask8) * 32;
     if (stride == 0) stride = width * 2;
-    var fieldLines = _regs[0] >> 4 & 0x3ff;
+    var fieldLines = (_regs[0] >> 4).mask10;
     if (fieldLines == 0 || fieldLines > 300) fieldLines = 240;
-    final interlaced = _regs[0x02 >> 1] & 4 == 0;
+    final interlaced = !_regs[0x02 >> 1].bit2;
     final height = interlaced ? fieldLines * 2 : fieldLines;
     // the same pixels while the shape stays, so that the lines that did not
     // change are not converted again; a new surface starts the cache again
@@ -211,11 +212,11 @@ class GcVi extends GcHalfDevice {
     final words = _words, pixels = _pixels, clamp = _clamp8;
     for (var x = 0; x < width; x += 2, word++) {
       final w = words[word];
-      final cb = (w >> 8 & 0xff) - 128, cr = (w >> 24) - 128;
+      final cb = ((w >> 8).mask8) - 128, cr = (w >> 24) - 128;
       final r = (351 * cr >> 8) + _clampBias,
           g = (-179 * cr - 86 * cb >> 8) + _clampBias,
           b = (443 * cb >> 8) + _clampBias;
-      final y1 = w & 0xff, y2 = w >> 16 & 0xff;
+      final y1 = w.mask8, y2 = (w >> 16).mask8;
       pixels[out + x] = 0xff000000 |
           clamp[y1 + b] << 16 |
           clamp[y1 + g] << 8 |

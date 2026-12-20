@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 import '../bus.dart';
 import '../io/pi.dart';
@@ -14,6 +15,7 @@ import 'tev.dart';
 import 'texture.dart';
 import 'vertex.dart';
 import 'xf.dart';
+import '../../../util/bytedata.dart';
 
 /// The graphics processor of the Flipper: the command processor ([cp]),
 /// the write-gather pipe ([pipeWrite]), the vertex loader, the transform
@@ -110,13 +112,13 @@ class GcGx {
   /// index, 4 bits of length - 1 and 12 bits of XF address, from the array
   /// CP 0xac + unit.
   void loadXfIndexed(int unit, int value) {
-    final index = value >> 16 & 0xffff, n = (value >> 12 & 15) + 1;
-    final address = value & 0xfff;
+    final index = (value >> 16).mask16, n = ((value >> 12).mask4) + 1;
+    final address = value.mask12;
     final source =
         loader.arrayBase[12 + unit] + index * loader.arrayStride[12 + unit];
     for (var i = 0; i < n; i++) {
       final s = source + i * 4;
-      xf.write(address + i, s + 4 <= bus.ram.length ? ramData.getUint32(s) : 0);
+      xf.write(address + i, s + 4 <= bus.ram.length ? ramData.getUint32BE(s) : 0);
     }
   }
 
@@ -166,8 +168,8 @@ class GcGx {
 
   /// A LOAD_BP_REG command: the register in bits 24-31, 24 bits of value.
   void loadBp(int value) {
-    final reg = value >> 24 & 0xff;
-    var v = value & 0xffffff;
+    final reg = (value >> 24).mask8;
+    var v = value.mask24;
     if (reg == 0xfe) {
       // SS_MASK: the bits the next BP write changes
       _bpMask = v;
@@ -180,13 +182,13 @@ class GcGx {
     bp[reg] = v;
     switch (reg) {
       case 0x45:
-        if (v & 2 != 0) {
+        if (v.bit1) {
           _flush();
           pe.finish();
         }
         return;
       case 0x47:
-        pe.token = v & 0xffff;
+        pe.token = v.mask16;
         return;
       case 0x48:
         _flush();
@@ -204,7 +206,7 @@ class GcGx {
         if (reg >= 0x80 && reg < 0xbc) {
           textures.writeBp(reg, v);
         } else if (reg >= 0xc0 && reg < 0xe0) {
-          if (reg & 1 == 0) {
+          if (!reg.bit0) {
             tev.colorEnv[(reg - 0xc0) >> 1] = v;
           } else {
             tev.alphaEnv[(reg - 0xc0) >> 1] = v;
@@ -230,8 +232,8 @@ class GcGx {
     final descriptors = Int32List(8 * GxTex.fields);
     textures.describe(descriptors);
     final gen = bp[0x00];
-    final stageCount = (gen >> 10 & 15) + 1;
-    final xo = (bp[0x59] & 0x3ff) * 2, yo = (bp[0x59] >> 10 & 0x3ff) * 2;
+    final stageCount = ((gen >> 10).mask4) + 1;
+    final xo = (bp[0x59].mask10) * 2, yo = ((bp[0x59] >> 10).mask10) * 2;
     final indirect = Int32List(GxIndirect.fields);
     for (var s = 0; s < 16; s++) {
       indirect[GxIndirect.command + s] = bp[0x10 + s];
@@ -242,9 +244,9 @@ class GcGx {
     indirect[GxIndirect.scale] = bp[0x25];
     indirect[GxIndirect.scale + 1] = bp[0x26];
     indirect[GxIndirect.reference] = bp[0x27];
-    indirect[GxIndirect.stages] = gen >> 16 & 7;
+    indirect[GxIndirect.stages] = (gen >> 16).mask3;
     for (var s = 0; s < stageCount; s++) {
-      final m = bp[0x10 + s] >> 9 & 15;
+      final m = (bp[0x10 + s] >> 9).mask4;
       if (m >= 4 && m != 8 && m < 12) _missing('indirect dynamic matrix');
     }
     final fog = Int32List(GxFog.fields);
@@ -266,10 +268,10 @@ class GcGx {
       colorMode: bp[0x41],
       alphaMode: bp[0x42],
       control: bp[0x43],
-      scissorLeft: (bp[0x20] >> 12 & 0x7ff) - xo,
-      scissorTop: (bp[0x20] & 0x7ff) - yo,
-      scissorRight: (bp[0x21] >> 12 & 0x7ff) - xo,
-      scissorBottom: (bp[0x21] & 0x7ff) - yo,
+      scissorLeft: ((bp[0x20] >> 12).mask11) - xo,
+      scissorTop: (bp[0x20].mask11) - yo,
+      scissorRight: ((bp[0x21] >> 12).mask11) - xo,
+      scissorBottom: (bp[0x21].mask11) - yo,
       colors: xf.colorCount,
       texCoords: xf.texCount,
       zEnv0: bp[0xf4],
@@ -308,13 +310,13 @@ class GcGx {
       _drawing = state;
     }
     final lp = bp[0x22];
-    setup.lineWidth = (lp & 0xff) / 6;
-    setup.pointSize = (lp >> 8 & 0xff) / 6;
+    setup.lineWidth = (lp.mask8) / 6;
+    setup.pointSize = ((lp >> 8).mask8) / 6;
     setup.begin(
-        bp[0x00] >> 14 & 3,
+        (bp[0x00] >> 14).mask2,
         state.texCoords,
-        ((bp[0x59] & 0x3ff) * 2).toDouble(),
-        ((bp[0x59] >> 10 & 0x3ff) * 2).toDouble());
+        ((bp[0x59].mask10) * 2).toDouble(),
+        (((bp[0x59] >> 10).mask10) * 2).toDouble());
     final size = loader.vertexSize(vat), raw = _raw, verts = _verts;
     const s = GxVertex.stride;
     for (var i = 0; i < count; i++, p += size) {
@@ -322,15 +324,15 @@ class GcGx {
       switch (prim) {
         case 0:
         case 1:
-          slot = i & 3;
+          slot = i.mask2;
         case 2:
         case 3:
           slot = i % 3;
         case 4:
-          slot = i == 0 ? 0 : 1 + ((i - 1) & 1);
+          slot = i == 0 ? 0 : 1 + ((i - 1).mask1);
         case 5:
         case 6:
-          slot = i & 1;
+          slot = i.mask1;
         default:
           slot = 0;
       }
@@ -349,7 +351,7 @@ class GcGx {
           if (i >= 2) {
             final k = i - 2;
             final a = (k % 3) * s, b = ((k + 1) % 3) * s, c = slot * s;
-            if (k & 1 == 0) {
+            if (!k.bit0) {
               setup.triangle(verts, a, b, c);
             } else {
               setup.triangle(verts, a, c, b);
@@ -357,7 +359,7 @@ class GcGx {
           }
         case 4:
           if (i >= 2) {
-            setup.triangle(verts, 0, (1 + ((i - 2) & 1)) * s, slot * s);
+            setup.triangle(verts, 0, (1 + ((i - 2).mask1)) * s, slot * s);
           }
         case 5:
           if (slot == 1) setup.line(verts, 0, s);
@@ -375,29 +377,29 @@ class GcGx {
   /// to the clear color (BP 0x4f/0x50) and depth (BP 0x51).
   void _copy(int v) {
     _flush();
-    final x = bp[0x49] & 0x3ff, y = bp[0x49] >> 10 & 0x3ff;
-    final w = (bp[0x4a] & 0x3ff) + 1, h = (bp[0x4a] >> 10 & 0x3ff) + 1;
+    final x = bp[0x49].mask10, y = (bp[0x49] >> 10).mask10;
+    final w = (bp[0x4a].mask10) + 1, h = ((bp[0x4a] >> 10).mask10) + 1;
     sink.copy(GxCopy(
       x: x,
       y: y,
       width: w,
       height: h,
-      address: (bp[0x4b] & 0xffffff) << 5 & 0x3ffffff,
-      stride: (bp[0x4d] & 0x3ff) << 5,
-      toXfb: v & 0x4000 != 0,
-      yScale: v & 0x400 != 0 ? bp[0x4e] & 0x1ff : 0,
-      format: (v >> 4 & 7) | (v >> 3 & 1) << 3,
-      intensity: v & 0x8000 != 0,
-      half: v & 0x200 != 0,
+      address: ((bp[0x4b] & 0xffffff) << 5).mask26,
+      stride: (bp[0x4d].mask10) << 5,
+      toXfb: v.bit14,
+      yScale: v.bit10 ? bp[0x4e].mask9 : 0,
+      format: ((v >> 4).mask3) | ((v >> 3).mask1) << 3,
+      intensity: v.bit15,
+      half: v.bit9,
       control: bp[0x43],
     ));
-    if (v & 0x800 != 0) {
+    if (v.bit11) {
       final ar = bp[0x4f], gb = bp[0x50];
-      final color = (ar & 0xff) |
-          (gb >> 8 & 0xff) << 8 |
-          (gb & 0xff) << 16 |
-          (ar >> 8 & 0xff) << 24;
-      sink.clear(x, y, w, h, color, bp[0x51] & 0xffffff);
+      final color = (ar.mask8) |
+          ((gb >> 8).mask8) << 8 |
+          (gb.mask8) << 16 |
+          ((ar >> 8).mask8) << 24;
+      sink.clear(x, y, w, h, color, bp[0x51].mask24);
     }
   }
 
@@ -407,30 +409,30 @@ class GcGx {
   /// selects the depth with bit 22; a color reads as 0xAARRGGBB.
   int efbRead(int offset) {
     _flush();
-    final x = offset >> 2 & 0x3ff, y = offset >> 12 & 0x3ff;
-    final z = offset & 0x400000 != 0;
+    final x = (offset >> 2).mask10, y = (offset >> 12).mask10;
+    final z = offset.bit22;
     final v = sink.peek(x, y, z);
     if (z) return v;
-    return (v >> 24 & 0xff) << 24 |
-        (v & 0xff) << 16 |
-        (v >> 8 & 0xff) << 8 |
-        (v >> 16 & 0xff);
+    return ((v >> 24).mask8) << 24 |
+        (v.mask8) << 16 |
+        ((v >> 8).mask8) << 8 |
+        ((v >> 16).mask8);
   }
 
   /// A CPU write of the EFB at [offset] in the area at 0x08000000.
   void efbWrite(int offset, int value) {
     _flush();
-    final x = offset >> 2 & 0x3ff, y = offset >> 12 & 0x3ff;
-    final z = offset & 0x400000 != 0;
+    final x = (offset >> 2).mask10, y = (offset >> 12).mask10;
+    final z = offset.bit22;
     sink.poke(
         x,
         y,
         z,
         z
-            ? value & 0xffffff
-            : (value >> 16 & 0xff) |
-                (value >> 8 & 0xff) << 8 |
-                (value & 0xff) << 16 |
-                (value >> 24 & 0xff) << 24);
+            ? value.mask24
+            : ((value >> 16).mask8) |
+                ((value >> 8).mask8) << 8 |
+                (value.mask8) << 16 |
+                ((value >> 24).mask8) << 24);
   }
 }

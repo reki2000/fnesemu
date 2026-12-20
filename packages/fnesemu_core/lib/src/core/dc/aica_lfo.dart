@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../../state.dart';
+import '../../util/int.dart';
 
 /// Sample-domain LFO model, System Architecture section 8.1.1.5 and AICA Specification.
 /// Frequencies are the published rounded values; divider/phase/noise matching is pending.
@@ -69,36 +70,36 @@ class DcAicaLfo {
   }
 
   void _synchronize(int clock, int control) {
-    if (control & 0x8000 != 0) {
+    if (control.bit15) {
       _phase = 0;
     } else {
       // Reduce elapsed time first so products remain exact in browser integer arithmetic.
       final elapsed = (clock - _clock) % _denominator;
       _phase =
-          (_phase + elapsed * _frequency[(control >> 10) & 31]) % _denominator;
+          (_phase + elapsed * _frequency[(control >> 10).mask5]) % _denominator;
     }
     _clock = clock;
   }
 
   void write(int clock, int previous, int control) {
     _synchronize(clock, previous);
-    if (control & 0x8000 != 0) _phase = 0;
+    if (control.bit15) _phase = 0;
   }
 
   int _noise(int clock) {
     // Counter-based deterministic stand-in, not a measured hardware RNG polynomial.
     // Both small-constant products fit exactly below 2^53 on browser runtimes.
-    var value = ((clock & 0xffffffff) ^ seed) & 0xffffffff;
-    value = ((value ^ (value >> 16)) * 40503) & 0xffffffff;
-    value = ((value ^ (value >> 13)) * 34717) & 0xffffffff;
+    var value = ((clock & 0xffffffff) ^ seed).mask32;
+    value = ((value ^ (value >> 16)) * 40503).mask32;
+    value = ((value ^ (value >> 13)) * 34717).mask32;
     value ^= value >> 16;
-    return (value >> 24) & 255;
+    return (value >> 24).mask8;
   }
 
   (int, int) sample(int clock, int control) {
     _synchronize(clock, control);
     final phase = phaseCode;
-    final amplitudeWave = (control >> 3) & 3, pitchWave = (control >> 8) & 3;
+    final amplitudeWave = (control >> 3).mask2, pitchWave = (control >> 8).mask2;
     final noise = amplitudeWave == 3 || pitchWave == 3 ? _noise(clock) : 0;
     final amplitude = switch (amplitudeWave) {
       0 => phase,
@@ -115,7 +116,7 @@ class DcAicaLfo {
                   ? 256 - phase * 2
                   : phase * 2 - 512)
           .clamp(-128, 127),
-      _ => noise.toSigned(8),
+      _ => noise.rel8,
     };
     return (amplitude, pitch);
   }
@@ -127,9 +128,9 @@ class DcAicaLfo {
   /// FNS-domain truncation reproduces the rounded cent endpoints in Table 8-9.
   /// Intermediate pitch arithmetic and internal truncation boundaries remain unmeasured.
   static int pitchStep(int pitchRegister, int depth, int code) {
-    var number = 1024 + (pitchRegister & 1023);
+    var number = 1024 + (pitchRegister.mask10);
     if (depth != 0) number += (number * code) >> (17 - depth);
-    final octave = (((pitchRegister >> 11) & 15) ^ 8) - 8;
+    final octave = (((pitchRegister >> 11).mask4) ^ 8) - 8;
     return number << (octave + 8);
   }
 }

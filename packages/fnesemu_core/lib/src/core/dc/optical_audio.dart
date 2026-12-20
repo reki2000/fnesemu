@@ -2,7 +2,9 @@ import 'dart:typed_data';
 
 import '../../cdrom_drive.dart';
 import '../../state.dart';
+import '../../util/int.dart';
 import 'fault.dart';
+import '../../util/uint8list.dart';
 
 /// Functional CD-DA transport; seek and sample-boundary timing need hardware tests.
 class DcOpticalAudio {
@@ -175,8 +177,8 @@ class DcOpticalAudio {
     var left = 0, right = 0;
     if (audio) {
       final offset = sourceFrame * 4, raw = _sector!;
-      left = (raw[offset] | raw[offset + 1] << 8).toSigned(16);
-      right = (raw[offset + 2] | raw[offset + 3] << 8).toSigned(16);
+      left = (raw.getUint16LE(offset)).rel16;
+      right = (raw.getUint16LE(offset + 2)).rel16;
     }
     fad = sourceFad;
     _frame = sourceFrame;

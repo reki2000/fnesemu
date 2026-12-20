@@ -59,7 +59,7 @@ class Timer {
       final distance = (value - counter) % period;
       return distance == 0 ? period : distance;
     }
-    final distance = (value - counter) & 0xffff;
+    final distance = (value - counter).mask16;
     return distance == 0 ? 0x10000 : distance;
   }
 
@@ -70,7 +70,7 @@ class Timer {
     if (!_resetAfterTarget && !_irqWhenTarget && !_irqWhenFfff) {
       reachTarget |= cycles >= _distance(target);
       reachFfff |= cycles >= _distance(0xffff);
-      counter = (counter + cycles) & 0xffff;
+      counter = (counter + cycles).mask16;
       return;
     }
 
@@ -95,7 +95,7 @@ class Timer {
       if (target != 0xffff) {
         hits(0xffff, _distance(0xffff), 0x10000, cycles, 0);
       }
-      counter = (initial + cycles) & 0xffff;
+      counter = (initial + cycles).mask16;
     } else {
       int remaining = cycles, offset = 0;
       if (initial > target) {

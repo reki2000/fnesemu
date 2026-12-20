@@ -5,6 +5,7 @@ import '../../../util/int.dart';
 import '../../../util/state.dart';
 import 'bus.dart';
 import 'vdc_render.dart';
+import '../../../util/uint8list.dart';
 
 // final _log = DebugLog('pce.vdc');
 
@@ -467,7 +468,7 @@ class Vdc {
       throw const StateMismatch('vdc word array size');
     }
     for (var i = 0; i < into.length; i++) {
-      into[i] = bytes[i * 2] | bytes[i * 2 + 1].shl8;
+      into[i] = bytes.getUint16LE(i * 2);
     }
   }
 

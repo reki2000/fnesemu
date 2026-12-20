@@ -137,14 +137,14 @@ class Bus implements CpuBus {
   int read(int addr) {
     addr &= 0xffffff;
     final bank = addr >> 16;
-    final page = addr & 0xffff;
+    final page = addr.mask16;
 
     if (!_hasCoprocessor) {
-      if ((bank & 0x7f) < 0x40) {
+      if ((bank.mask7) < 0x40) {
         if (page >= 0x8000) {
           final a = _isHiRom
-              ? ((bank & 0x3f) << 16) | page
-              : ((bank & 0x7f) << 15) | (page & 0x7fff);
+              ? ((bank.mask6) << 16) | page
+              : ((bank.mask7) << 15) | (page.mask15);
           return rom[a & _romMask];
         }
         if (page < 0x2000) return wram[page];
@@ -153,15 +153,15 @@ class Bus implements CpuBus {
         return off < 0 ? 0 : sramRead(off);
       }
       if (bank == 0x7e || bank == 0x7f) {
-        return wram[((bank & 1) << 16) | page];
+        return wram[((bank.mask1) << 16) | page];
       }
       if (_sramMask != 0) {
         final off = _sramOffset(bank, page);
         if (off >= 0) return sramRead(off);
       }
       final a = _isHiRom
-          ? ((bank & 0x3f) << 16) | page
-          : ((bank & 0x7f) << 15) | (page & 0x7fff);
+          ? ((bank.mask6) << 16) | page
+          : ((bank.mask7) << 15) | (page.mask15);
       return rom[a & _romMask];
     }
 
@@ -246,10 +246,10 @@ class Bus implements CpuBus {
     addr &= 0xffffff;
     data &= 0xff;
     final bank = addr >> 16;
-    final page = addr & 0xffff;
+    final page = addr.mask16;
 
     if (!_hasCoprocessor) {
-      if ((bank & 0x7f) < 0x40) {
+      if ((bank.mask7) < 0x40) {
         if (page < 0x2000) {
           wram[page] = data;
           return;
@@ -265,7 +265,7 @@ class Bus implements CpuBus {
         return;
       }
       if (bank == 0x7e || bank == 0x7f) {
-        wram[((bank & 1) << 16) | page] = data;
+        wram[((bank.mask1) << 16) | page] = data;
         return;
       }
       if (_sramMask != 0) {
@@ -343,7 +343,7 @@ class Bus implements CpuBus {
           return v;
         }
       case 0x4211: // TIMEUP: reading acknowledges the timer IRQ
-        final v = (_irqFlag ? 0x80 : 0) | (0x42 & 0x7f);
+        final v = (_irqFlag ? 0x80 : 0) | ((0x42).mask7);
         _irqFlag = false;
         cpu.releaseIrq();
         return v;
@@ -415,11 +415,11 @@ class Bus implements CpuBus {
     if (page == 0x420a) _vTime = _vTime.mask8 | data.mask1.shl8;
     if (page == 0x4203) {
       // WRMPYB: unsigned 8x8 multiply of WRMPYA * WRMPYB
-      _mulResult = _mmio[0x4202 & 0x3ff] * data;
+      _mulResult = _mmio[(0x4202).mask10] * data;
     }
     if (page == 0x4206) {
       // WRDIVB: unsigned 16/8 divide of WRDIVH:WRDIVL by WRDIVB
-      final dividend = _mmio[0x4204 & 0x3ff] | _mmio[0x4205 & 0x3ff].shl8;
+      final dividend = _mmio[(0x4204).mask10] | _mmio[(0x4205).mask10].shl8;
       if (data == 0) {
         _divResult = 0xffff;
         _mulResult = dividend;
@@ -466,7 +466,7 @@ class Bus implements CpuBus {
 
   void enterVBlank() {
     _hvbjoy |= 0x80;
-    if (_mmio[0x4200 & 0x3ff].bit0) pad.autoRead();
+    if (_mmio[(0x4200).mask10].bit0) pad.autoRead();
     _nmiFlag = true;
     if (_nmiEnabled) cpu.onNmi();
   }

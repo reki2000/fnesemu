@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../state.dart';
 import 'gs.dart';
 import 'gs_memory.dart';
@@ -64,19 +65,19 @@ class GsRaster {
     final mem = gs.mem;
     _ctx = gs.contexts[ctxIndex];
     final frame = _ctx.frame;
-    _fbp = (frame & 0x1ff) * 32;
-    _fbw = (frame >> 16) & 0x3f;
-    _fpsm = (frame >> 24) & 0x3f;
+    _fbp = (frame.mask9) * 32;
+    _fbw = (frame >> 16).mask6;
+    _fpsm = (frame >> 24).mask6;
     _fcolor = GsPsm.colorFormat(_fpsm);
-    _fbmsk = (frame >> 32) & 0xffffffff;
+    _fbmsk = (frame >> 32).mask32;
     _fba = _ctx.fba;
     final zbuf = _ctx.zbuf;
-    _zbp = (zbuf & 0x1ff) * 32;
-    _zpsm = 0x30 | ((zbuf >> 24) & 0xf);
+    _zbp = (zbuf.mask9) * 32;
+    _zpsm = 0x30 | ((zbuf >> 24).mask4);
     // The manual prohibits ZTE=0. For compatibility a draw with it writes
     // no depth, whatever ZMSK says: a clear with ZTE=0 and ZMSK=0 must not
     // overwrite a buffer that shares memory with the depth buffer.
-    _zmsk = (zbuf >> 32) & 1 != 0 || (_ctx.test >> 16) & 1 == 0;
+    _zmsk = (zbuf >> 32).bit0 || !_ctx.test.bit16;
     _zmax = switch (_zpsm) {
       GsPsm.z24 => 0xffffff,
       GsPsm.z16 || GsPsm.z16s => 0xffff,
@@ -87,57 +88,57 @@ class GsRaster {
     _zLayout = mem.layout(_zpsm);
     // the Z buffer has the width of the frame buffer
     _zPages = _zLayout.pagesInRow(_fbw);
-    _ofx = _ctx.xyoffset & 0xffff;
-    _ofy = (_ctx.xyoffset >> 32) & 0xffff;
+    _ofx = _ctx.xyoffset.mask16;
+    _ofy = (_ctx.xyoffset >> 32).mask16;
     final sc = _ctx.scissor;
-    _sx0 = sc & 0x7ff;
-    _sx1 = (sc >> 16) & 0x7ff;
-    _sy0 = (sc >> 32) & 0x7ff;
-    _sy1 = (sc >> 48) & 0x7ff;
+    _sx0 = sc.mask11;
+    _sx1 = (sc >> 16).mask11;
+    _sy0 = (sc >> 32).mask11;
+    _sy1 = (sc >> 48).mask11;
     final test = _ctx.test;
-    _ate = test & 1 != 0;
-    _atst = (test >> 1) & 7;
-    _aref = (test >> 4) & 0xff;
-    _afail = (test >> 12) & 3;
-    _date = (test >> 14) & 1 != 0;
-    _datm = (test >> 15) & 1 != 0;
-    _zte = (test >> 16) & 1 != 0;
-    _ztst = (test >> 17) & 3;
-    _tme = attrs & 0x10 != 0;
-    _fge = attrs & 0x20 != 0;
-    _abe = attrs & 0x40 != 0;
-    _fst = attrs & 0x100 != 0;
-    _iip = attrs & 0x08 != 0;
+    _ate = test.bit0;
+    _atst = (test >> 1).mask3;
+    _aref = (test >> 4).mask8;
+    _afail = (test >> 12).mask2;
+    _date = test.bit14;
+    _datm = test.bit15;
+    _zte = test.bit16;
+    _ztst = (test >> 17).mask2;
+    _tme = attrs.bit4;
+    _fge = attrs.bit5;
+    _abe = attrs.bit6;
+    _fst = attrs.bit8;
+    _iip = attrs.bit3;
     _pabe = gs.pabe != 0;
     _colclamp = gs.colclamp != 0;
     final alpha = _ctx.alpha;
-    _blendA = alpha & 3;
-    _blendB = (alpha >> 2) & 3;
-    _blendC = (alpha >> 4) & 3;
-    _blendD = (alpha >> 6) & 3;
-    _fix = (alpha >> 32) & 0xff;
+    _blendA = alpha.mask2;
+    _blendB = (alpha >> 2).mask2;
+    _blendC = (alpha >> 4).mask2;
+    _blendD = (alpha >> 6).mask2;
+    _fix = (alpha >> 32).mask8;
     if (_tme) {
       final t0 = _ctx.tex0;
-      _tbp = t0 & 0x3fff;
-      _tbw = (t0 >> 14) & 0x3f;
-      _tpsm = (t0 >> 20) & 0x3f;
+      _tbp = t0.mask14;
+      _tbw = (t0 >> 14).mask6;
+      _tpsm = (t0 >> 20).mask6;
       _tcolor = GsPsm.colorFormat(_tpsm);
       // the size is at most 1024 (ps2tek)
-      _tw = math.min((t0 >> 26) & 15, 10);
-      _th = math.min((t0 >> 30) & 15, 10);
-      _tcc = (t0 >> 34) & 1;
-      _tfx = (t0 >> 35) & 3;
+      _tw = math.min((t0 >> 26).mask4, 10);
+      _th = math.min((t0 >> 30).mask4, 10);
+      _tcc = (t0 >> 34).mask1;
+      _tfx = (t0 >> 35).mask2;
       _clutPsm = _clutFormat(t0);
       _clutOffset = _clutStart(t0, _clutPsm);
       _texLayout = mem.layout(_tpsm);
       _texPages = _texLayout.pagesInRow(_tbw);
       final c = _ctx.clamp;
-      _wms = c & 3;
-      _wmt = (c >> 2) & 3;
-      _minu = (c >> 4) & 0x3ff;
-      _maxu = (c >> 14) & 0x3ff;
-      _minv = (c >> 24) & 0x3ff;
-      _maxv = (c >> 34) & 0x3ff;
+      _wms = c.mask2;
+      _wmt = (c >> 2).mask2;
+      _minu = (c >> 4).mask10;
+      _maxu = (c >> 14).mask10;
+      _minv = (c >> 24).mask10;
+      _maxv = (c >> 34).mask10;
       _setupMipmap();
       _texFast = !_mipmap &&
           !_linear &&
@@ -146,9 +147,9 @@ class GsRaster {
           _wms <= 1 &&
           _wmt <= 1;
       final texa = gs.texa;
-      _ta0 = texa & 0xff;
-      _aem = (texa >> 15) & 1 != 0;
-      _ta1 = (texa >> 32) & 0xff;
+      _ta0 = texa.mask8;
+      _aem = texa.bit15;
+      _ta1 = (texa >> 32).mask8;
     }
   }
 
@@ -176,7 +177,7 @@ class GsRaster {
       resident.primitive(type, attrs, v);
       return;
     }
-    _setup((attrs >> 9) & 1, attrs);
+    _setup((attrs >> 9).mask1, attrs);
     switch (type) {
       case Gs.primPoint:
         _point(a, attrs);
@@ -384,8 +385,8 @@ class GsRaster {
     if (_tme) {
       if (_texFast) {
         final texel = _sampleFast(mem);
-        final tr = texel & 0xff, tg = (texel >> 8) & 0xff;
-        final tb = (texel >> 16) & 0xff, ta = (texel >> 24) & 0xff;
+        final tr = texel.mask8, tg = (texel >> 8).mask8;
+        final tb = (texel >> 16).mask8, ta = (texel >> 24).mask8;
         if (_tfx == 0) {
           r = _clamp8((tr * r) >> 7);
           g = _clamp8((tg * g) >> 7);
@@ -407,9 +408,9 @@ class GsRaster {
     }
     if (_fge) {
       final fc = gs.fogcol;
-      r = (f * r + (255 - f) * (fc & 0xff)) >> 8;
-      g = (f * g + (255 - f) * ((fc >> 8) & 0xff)) >> 8;
-      b = (f * b + (255 - f) * ((fc >> 16) & 0xff)) >> 8;
+      r = (f * r + (255 - f) * (fc.mask8)) >> 8;
+      g = (f * g + (255 - f) * ((fc >> 8).mask8)) >> 8;
+      b = (f * b + (255 - f) * ((fc >> 16).mask8)) >> 8;
     }
     var writeColor = true, writeZ = !_zmsk, keepAlpha = false;
     if (_ate && !_alphaPasses(a)) {
@@ -432,7 +433,7 @@ class GsRaster {
     // share memory. The 32-bit formats read as a plain word, without the
     // format switch of readAt on the per-pixel path.
     final needFraw = (_date && _fcolor != GsPsm.ct24) ||
-        (_abe && (!_pabe || a & 0x80 != 0)) ||
+        (_abe && (!_pabe || a.bit7)) ||
         _fbmsk != 0 ||
         keepAlpha;
     final fraw = !needFraw
@@ -441,7 +442,7 @@ class GsRaster {
             ? mem.word(fi)
             : mem.readAt(_fpsm, fi);
     if (_date && _fcolor != GsPsm.ct24) {
-      final bit = _fcolor == GsPsm.ct32 ? (fraw >> 31) & 1 : (fraw >> 15) & 1;
+      final bit = _fcolor == GsPsm.ct32 ? (fraw >> 31).mask1 : (fraw >> 15).mask1;
       if ((bit != 0) != _datm) return;
     }
     if (writeZ) {
@@ -453,7 +454,7 @@ class GsRaster {
       }
     }
     if (!writeColor) return;
-    if (_abe && (!_pabe || a & 0x80 != 0)) {
+    if (_abe && (!_pabe || a.bit7)) {
       _decodeFrame(fraw);
       final coef = _blendC == 0 ? a : (_blendC == 1 ? _da : _fix);
       final clamp = _colclamp;
@@ -461,14 +462,14 @@ class GsRaster {
       g = _blend(g, _dg, coef, clamp);
       b = _blend(b, _db, coef, clamp);
     }
-    if (gs.dthe & 1 != 0 && (_fcolor == GsPsm.ct16 || _fcolor == GsPsm.ct16s)) {
-      final d = ((gs.dimx >> ((y & 3) * 16 + (x & 3) * 4)) & 7).toSigned(3);
+    if (gs.dthe.bit0 && (_fcolor == GsPsm.ct16 || _fcolor == GsPsm.ct16s)) {
+      final d = ((gs.dimx >> ((y & 3) * 16 + (x & 3) * 4)).mask3).toSigned(3);
       final clamp = _colclamp;
-      r = clamp ? _clamp8(r + d) : (r + d) & 0xff;
-      g = clamp ? _clamp8(g + d) : (g + d) & 0xff;
-      b = clamp ? _clamp8(b + d) : (b + d) & 0xff;
+      r = clamp ? _clamp8(r + d) : (r + d).mask8;
+      g = clamp ? _clamp8(g + d) : (g + d).mask8;
+      b = clamp ? _clamp8(b + d) : (b + d).mask8;
     }
-    _writeFrame(fi, fraw, r & 0xff, g & 0xff, b & 0xff, a & 0xff, keepAlpha);
+    _writeFrame(fi, fraw, r.mask8, g.mask8, b.mask8, a.mask8, keepAlpha);
   }
 
   /// one channel of (A - B) * C >> 7 + D from source [cs] and destination
@@ -478,7 +479,7 @@ class GsRaster {
     final pb = _blendB == 0 ? cs : (_blendB == 1 ? cd : 0);
     final pd = _blendD == 0 ? cs : (_blendD == 1 ? cd : 0);
     final v = (((pa - pb) * coef) >> 7) + pd;
-    return clamp ? _clamp8(v) : v & 0xff;
+    return clamp ? _clamp8(v) : v.mask8;
   }
 
   bool _alphaPasses(int a) => switch (_atst) {
@@ -495,20 +496,20 @@ class GsRaster {
   void _decodeFrame(int raw) {
     switch (_fcolor) {
       case GsPsm.ct16 || GsPsm.ct16s:
-        _dr = (raw & 31) << 3;
-        _dg = ((raw >> 5) & 31) << 3;
-        _db = ((raw >> 10) & 31) << 3;
-        _da = (raw >> 15) & 1 != 0 ? 0x80 : 0;
+        _dr = (raw.mask5) << 3;
+        _dg = ((raw >> 5).mask5) << 3;
+        _db = ((raw >> 10).mask5) << 3;
+        _da = raw.bit15 ? 0x80 : 0;
       case GsPsm.ct24:
-        _dr = raw & 0xff;
-        _dg = (raw >> 8) & 0xff;
-        _db = (raw >> 16) & 0xff;
+        _dr = raw.mask8;
+        _dg = (raw >> 8).mask8;
+        _db = (raw >> 16).mask8;
         _da = 0x80;
       default:
-        _dr = raw & 0xff;
-        _dg = (raw >> 8) & 0xff;
-        _db = (raw >> 16) & 0xff;
-        _da = (raw >> 24) & 0xff;
+        _dr = raw.mask8;
+        _dg = (raw >> 8).mask8;
+        _db = (raw >> 16).mask8;
+        _da = (raw >> 24).mask8;
     }
   }
 
@@ -521,10 +522,10 @@ class GsRaster {
         packed =
             (r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10) | ((a >> 7) << 15);
         if (_fba != 0) packed |= 0x8000;
-        mask = _fbmsk & 0xffff;
+        mask = _fbmsk.mask16;
       case GsPsm.ct24:
         packed = r | (g << 8) | (b << 16);
-        mask = _fbmsk & 0xffffff;
+        mask = _fbmsk.mask24;
       default:
         packed = r | (g << 8) | (b << 16) | (a << 24);
         if (_fba != 0) packed |= 0x80000000;
@@ -552,12 +553,12 @@ class GsRaster {
   /// decodes TEX1 and the base pointers of the mipmap levels
   void _setupMipmap() {
     final t1 = _ctx.tex1;
-    _lcm = t1 & 1 != 0;
-    _mxl = math.min((t1 >> 2) & 7, 6);
-    _linear = (t1 >> 5) & 1 != 0;
-    _mmin = (t1 >> 6) & 7;
-    _l = (t1 >> 19) & 3;
-    _k = ((t1 >> 32) & 0xfff).toSigned(12) / 16;
+    _lcm = t1.bit0;
+    _mxl = math.min((t1 >> 2).mask3, 6);
+    _linear = t1.bit5;
+    _mmin = (t1 >> 6).mask3;
+    _l = (t1 >> 19).mask2;
+    _k = (t1 >> 32).rel12 / 16;
     final minLinear = _mmin == 1 || _mmin >= 4;
     // the LOD matters when it changes the filter or the level
     _mipmap = minLinear != _linear || _mxl > 0 && _mmin >= 2;
@@ -566,7 +567,7 @@ class GsRaster {
     _mipTw[0] = _tw;
     _mipTh[0] = _th;
     if (!_mipmap || _mxl == 0) return;
-    final auto = (t1 >> 9) & 1 != 0;
+    final auto = t1.bit9;
     var tbw = _tbw;
     for (var n = 1; n <= _mxl; n++) {
       _mipTw[n] = math.max(_tw - n, 0);
@@ -574,13 +575,13 @@ class GsRaster {
       if (auto && n <= 3) {
         final bits = GsPsm.bits(_tpsm);
         final words = ((1 << _mipTw[n - 1]) * (1 << _mipTh[n - 1]) * bits) >> 5;
-        _mipTbp[n] = (_mipTbp[n - 1] + (words >> 6)) & 0x3fff;
+        _mipTbp[n] = (_mipTbp[n - 1] + (words >> 6)).mask14;
         tbw = math.max(tbw >> 1, 1);
       } else {
         final reg = n <= 3 ? _ctx.miptbp1 : _ctx.miptbp2;
         final f = reg >> (((n - 1) % 3) * 20);
-        _mipTbp[n] = f & 0x3fff;
-        tbw = (f >> 14) & 0x3f;
+        _mipTbp[n] = f.mask14;
+        tbw = (f >> 14).mask6;
       }
       _mipPages[n] = _texLayout.pagesInRow(tbw);
     }
@@ -603,8 +604,8 @@ class GsRaster {
     } else {
       texel = _sampleMipmap(u, v);
     }
-    final tr = texel & 0xff, tg = (texel >> 8) & 0xff;
-    final tb = (texel >> 16) & 0xff, ta = (texel >> 24) & 0xff;
+    final tr = texel.mask8, tg = (texel >> 8).mask8;
+    final tb = (texel >> 16).mask8, ta = (texel >> 24).mask8;
     switch (_tfx) {
       case 0:
         _tr = _clamp8((tr * r) >> 7);
@@ -733,13 +734,13 @@ class GsRaster {
   static int _bilinear(
       int c00, int c10, int c01, int c11, double fu, double fv) {
     final r =
-        _round(_mix(c00 & 0xff, c10 & 0xff, c01 & 0xff, c11 & 0xff, fu, fv));
-    final g = _round(_mix((c00 >> 8) & 0xff, (c10 >> 8) & 0xff,
-        (c01 >> 8) & 0xff, (c11 >> 8) & 0xff, fu, fv));
-    final b = _round(_mix((c00 >> 16) & 0xff, (c10 >> 16) & 0xff,
-        (c01 >> 16) & 0xff, (c11 >> 16) & 0xff, fu, fv));
-    final a = _round(_mix((c00 >> 24) & 0xff, (c10 >> 24) & 0xff,
-        (c01 >> 24) & 0xff, (c11 >> 24) & 0xff, fu, fv));
+        _round(_mix(c00.mask8, c10.mask8, c01.mask8, c11.mask8, fu, fv));
+    final g = _round(_mix((c00 >> 8).mask8, (c10 >> 8).mask8,
+        (c01 >> 8).mask8, (c11 >> 8).mask8, fu, fv));
+    final b = _round(_mix((c00 >> 16).mask8, (c10 >> 16).mask8,
+        (c01 >> 16).mask8, (c11 >> 16).mask8, fu, fv));
+    final a = _round(_mix((c00 >> 24).mask8, (c10 >> 24).mask8,
+        (c01 >> 24).mask8, (c11 >> 24).mask8, fu, fv));
     return r | g << 8 | b << 16 | a << 24;
   }
 
@@ -785,19 +786,20 @@ class GsRaster {
   }
 
   /// decodes a texel or CLUT entry of format [psm] into RGBA8888
+  @pragma('vm:prefer-inline')
   int _color(int psm, int raw) {
     switch (psm) {
       case GsPsm.ct32:
-        return raw & 0xffffffff;
+        return raw.mask32;
       case GsPsm.ct24:
-        final rgb = raw & 0xffffff;
+        final rgb = raw.mask24;
         return rgb | (_aem && rgb == 0 ? 0 : _ta0) << 24;
       default:
         final alpha =
-            _aem && raw & 0x7fff == 0 ? 0 : (raw & 0x8000 != 0 ? _ta1 : _ta0);
-        return (raw & 31) << 3 |
-            ((raw >> 5) & 31) << 11 |
-            ((raw >> 10) & 31) << 19 |
+            _aem && raw & 0x7fff == 0 ? 0 : (raw.bit15 ? _ta1 : _ta0);
+        return (raw.mask5) << 3 |
+            ((raw >> 5).mask5) << 11 |
+            ((raw >> 10).mask5) << 19 |
             alpha << 24;
     }
   }
@@ -824,7 +826,7 @@ class GsRaster {
     _cbp1 = v[1];
   }
 
-  static int _clutFormat(int tex0) => switch ((tex0 >> 51) & 15) {
+  static int _clutFormat(int tex0) => switch ((tex0 >> 51).mask4) {
         0 => GsPsm.ct32,
         1 => GsPsm.ct24,
         0xa => GsPsm.ct16s,
@@ -841,18 +843,18 @@ class GsRaster {
   /// the first buffer entry of the texture: CSA selects a group of 16
   /// entries for the 4-bit formats and for the 16-bit CLUT formats
   static int _clutStart(int tex0, int clutPsm) {
-    final csa = (tex0 >> 56) & 31;
+    final csa = (tex0 >> 56).mask5;
     if (GsPsm.bits(clutPsm) == 16) return csa * 16;
-    return GsPsm.pixelBits((tex0 >> 20) & 0x3f) == 4 ? (csa & 15) * 16 : 0;
+    return GsPsm.pixelBits((tex0 >> 20).mask6) == 4 ? (csa.mask4) * 16 : 0;
   }
 
   /// Loads the CLUT buffer from local memory when CLD of a TEX0 or TEX2
   /// write asks for it. The load is done for the indexed formats only.
   void loadClut(int tex0) {
-    final psm = (tex0 >> 20) & 0x3f;
+    final psm = (tex0 >> 20).mask6;
     if (!_isIndexed(psm)) return;
-    final cbp = (tex0 >> 37) & 0x3fff;
-    switch ((tex0 >> 61) & 7) {
+    final cbp = (tex0 >> 37).mask14;
+    switch ((tex0 >> 61).mask3) {
       case 1:
         break;
       case 2:
@@ -874,11 +876,11 @@ class GsRaster {
     final count = eight ? 256 : 16;
     final resident = gs.residentSink;
     final mem = gs.mem;
-    final csm2 = tex0 >> 55 & 1 != 0;
+    final csm2 = (tex0 >> 55).bit0;
     final layout = mem.layout(cpsm);
-    final pages = layout.pagesInRow(csm2 ? gs.texclut & 0x3f : 1);
-    final cou = (gs.texclut >> 6 & 0x3f) * 16;
-    final cov = gs.texclut >> 12 & 0x3ff;
+    final pages = layout.pagesInRow(csm2 ? gs.texclut.mask6 : 1);
+    final cou = ((gs.texclut >> 6).mask6) * 16;
+    final cov = (gs.texclut >> 12).mask10;
     // the units depend only on these, so a table of them is reused
     final key = cbp |
         cpsm << 14 |
@@ -900,7 +902,7 @@ class GsRaster {
       return;
     }
     for (var i = 0; i < count; i++) {
-      _clutBuffer[(start + i) & 511] = mem.readAt(cpsm, index[i]);
+      _clutBuffer[(start + i).mask9] = mem.readAt(cpsm, index[i]);
     }
   }
 
@@ -914,13 +916,13 @@ class GsRaster {
     var n = 0;
     for (var i = 0; i < (eight ? 256 : 16); i++) {
       // CSM1 swaps bits 3 and 4 in the 16x16 image. CSM2 reads a row.
-      final x = csm2 ? cou + i : eight ? (i & 7) | (i & 0x10) >> 1 : i & 7;
-      final y = csm2 ? cov : eight ? (i & 0xe0) >> 4 | (i & 8) >> 3 : i >> 3;
+      final x = csm2 ? cou + i : eight ? (i.mask3) | (i & 0x10) >> 1 : i.mask3;
+      final y = csm2 ? cov : eight ? (i & 0xe0) >> 4 | (i >> 3).mask1 : i >> 3;
       final index = layout.index(cbp, pages, x, y);
       table.index[i] = index;
-      final page = (index >> shift) & 511;
-      if (seen[page >> 5] & (1 << (page & 31)) == 0) {
-        seen[page >> 5] |= 1 << (page & 31);
+      final page = (index >> shift).mask9;
+      if (seen[page >> 5] & (1 << (page.mask5)) == 0) {
+        seen[page >> 5] |= 1 << (page.mask5);
         table.pages[n++] = page;
       }
     }
@@ -928,5 +930,5 @@ class GsRaster {
   }
 
   int _clut(int index) =>
-      _color(_clutPsm, _clutBuffer[(_clutOffset + index) & 511]);
+      _color(_clutPsm, _clutBuffer[(_clutOffset + index).mask9]);
 }

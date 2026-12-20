@@ -1,4 +1,5 @@
 import '../../components/sh2/bus.dart';
+import '../../util/int.dart';
 
 /// CPU abstraction used by the SS core.
 ///
@@ -90,8 +91,8 @@ class NullCpu extends SsCpu {
   void frtInputCapture() {}
 
   @override
-  String dump() => "pc:${_pc.toRadixString(16)} (no sh-2 core)";
+  String dump() => "pc:${_pc.hex} (no sh-2 core)";
 
   @override
-  (String, int) disasm(int addr) => ("${addr.toRadixString(16)}: ???", 2);
+  (String, int) disasm(int addr) => ("${addr.hex}: ???", 2);
 }

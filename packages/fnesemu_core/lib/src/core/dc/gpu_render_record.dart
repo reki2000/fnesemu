@@ -21,7 +21,7 @@ extension on DcGpuRender {
           control: read(0x80),
           shadow: read(0x74),
           alphaReference: read(0x11c));
-      final type2 = read(0x7c) & 0x200000 != 0;
+      final type2 = read(0x7c).bit21;
       var region = _region;
       for (;;) {
         final control = _word(region);
@@ -31,7 +31,7 @@ extension on DcGpuRender {
           frame.fail(error);
           break;
         }
-        if (control & 0x80000000 != 0) break;
+        if (control.bit31) break;
         region += type2 ? 24 : 20;
       }
     } on DcUnsupported catch (error) {
@@ -45,45 +45,45 @@ extension on DcGpuRender {
 
   void _recordEntry(DcComputeFrame frame, int region, int control, bool type2) {
     _primitiveOrder = 0;
-    final x = (control >> 2) & 63, y = (control >> 8) & 63;
+    final x = (control >> 2).mask6, y = (control >> 8).mask6;
     final originX = x * 32, originY = y * 32;
-    final drawsBackground = control & 0x40000000 == 0;
-    final backgroundShadow = drawsBackground && read(0x8c) & 0x08000000 != 0;
+    final drawsBackground = !control.bit30;
+    final backgroundShadow = drawsBackground && read(0x8c).bit27;
     final opaque = _word(region + 4);
     final opaqueModifier = _nonEmptyModifier(_word(region + 8));
     final translucent = _word(region + 12),
         translucentModifier = _nonEmptyModifier(_word(region + 16));
     final punch = type2 ? _word(region + 20) : 0x80000000;
     var mode = 0;
-    if (translucent & 0x80000000 == 0) {
-      final presort = type2 ? control & 0x20000000 != 0 : read(0x98) & 1 != 0;
+    if (!translucent.bit31) {
+      final presort = type2 ? control.bit29 : read(0x98).bit0;
       if (presort) {
-        if (translucentModifier & 0x80000000 == 0) {
+        if (!translucentModifier.bit31) {
           throw const DcUnsupported(
               'CORE translucent modifiers require auto-sort');
         }
         mode = 1;
       } else {
-        mode = translucentModifier & 0x80000000 == 0 ? 3 : 2;
+        mode = !translucentModifier.bit31 ? 3 : 2;
       }
     }
-    final hasModifier = opaqueModifier & 0x80000000 == 0;
+    final hasModifier = !opaqueModifier.bit31;
     frame.beginEntry(
         drawsBackground: drawsBackground,
         backgroundShadow: backgroundShadow && hasModifier,
         opaqueModifier: hasModifier,
         translucentMode: mode,
-        writes: control & 0x10000000 == 0,
+        writes: !control.bit28,
         backgroundDepth: drawsBackground ? _value(read(0x88)) : 0);
     frame.section(DcComputeFrame.backgroundList);
     if (drawsBackground) _background(originX, originY);
     frame.section(DcComputeFrame.opaqueList);
     _sortMode = 0;
-    if (opaque & 0x80000000 == 0) {
+    if (!opaque.bit31) {
       _objects(opaque & 0xfffffc, originX, originY);
     }
     frame.section(DcComputeFrame.punchList);
-    if (punch & 0x80000000 == 0) {
+    if (!punch.bit31) {
       _sortMode = 2;
       _primitiveOrder = 0;
       _objects(punch & 0xfffffc, originX, originY);
@@ -111,7 +111,7 @@ extension on DcGpuRender {
 
   void _recordModifier(
       DcComputeFrame frame, int list, int originX, int originY) {
-    final offset = read(0x80) & 1 != 0 ? 0.5 : 0.0;
+    final offset = read(0x80).bit0 ? 0.5 : 0.0;
     modifier.walk(list, read(0x20), (vertices, plane) {
       frame.modifierTriangle(vertices, plane, originX, originY, offset);
     }, frame.modifierClose);
@@ -138,7 +138,7 @@ extension on DcGpuRender {
       double? backgroundDepth,
       int originX,
       int originY) {
-    final offset = read(0x80) & 1 != 0 ? 0.5 : 0.0;
+    final offset = read(0x80).bit0 ? 0.5 : 0.0;
     final minX = a.x < b.x ? (a.x < c.x ? a.x : c.x) : (b.x < c.x ? b.x : c.x);
     final maxX = a.x > b.x ? (a.x > c.x ? a.x : c.x) : (b.x > c.x ? b.x : c.x);
     final minY = a.y < b.y ? (a.y < c.y ? a.y : c.y) : (b.y < c.y ? b.y : c.y);
@@ -154,8 +154,8 @@ extension on DcGpuRender {
     words[r + 1] = tsp;
     words[r + 2] = texture == null ? 0xffffffff : frame.texture(texture, tsp);
     words[r + 3] = order;
-    words[r + 4] = ((_materialArea + 1) & 3) |
-        (((_shadowArea + 1) & 3) << 2) |
+    words[r + 4] = ((_materialArea + 1).mask2) |
+        (((_shadowArea + 1).mask2) << 2) |
         (_shadowObject ? 16 : 0) |
         (plane ? 32 : 0) |
         (backgroundDepth != null ? 64 : 0) |
@@ -201,7 +201,7 @@ extension on DcGpuRender {
       floats[r + 22] = vza * ay + vzb * by + vzc * cy;
       floats[r + 23] = vza * a0o + vzb * b0o + vzc * c0o;
     }
-    if (isp & 0x00800000 != 0) {
+    if (isp.bit23) {
       floats[r + 24] = zax;
       floats[r + 25] = zay;
       floats[r + 26] = za0;

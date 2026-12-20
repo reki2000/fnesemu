@@ -25,6 +25,8 @@ import 'disasm.dart';
 import 'graphics.dart';
 import 'jit/n64_jit.dart';
 import 'rom.dart';
+import '../../util/bytedata.dart';
+import '../../util/uint8list.dart';
 
 /// N64 core with recompilation, CPU fallback and graphics/audio HLE.
 class N64 extends Core {
@@ -37,10 +39,10 @@ class N64 extends Core {
     if (map) graphics.syncCompute();
     final image = bus.picture();
     if (!map) return DebugRaster.copy(image);
-    final stride = bus.vi[2] & 0xfff, mode = bus.vi[0] & 3;
+    final stride = bus.vi[2].mask12, mode = bus.vi[0].mask2;
     if (stride == 0 || mode < 2) return DebugRaster.copy(image);
     final canvas = DebugCanvas(stride, image.height);
-    final origin = bus.vi[1] & 0xffffff, bytes = mode == 2 ? 2 : 4;
+    final origin = bus.vi[1].mask24, bytes = mode == 2 ? 2 : 4;
     for (var y = 0; y < image.height; y++)
       for (var x = 0; x < stride; x++) {
         final a = origin + (y * stride + x) * bytes;
@@ -51,12 +53,12 @@ class N64 extends Core {
               bus.ram[a + 1] << 8 |
               bus.ram[a + 2] << 16;
         } else {
-          final c = bus.ram[a] << 8 | bus.ram[a + 1];
+          final c = bus.ram.getUint16BE(a);
           int expand(int n) => (n << 3) | (n >> 2);
           canvas.pixels[y * stride + x] = 0xff000000 |
-              expand((c >> 11) & 31) |
-              expand((c >> 6) & 31) << 8 |
-              expand((c >> 1) & 31) << 16;
+              expand((c >> 11).mask5) |
+              expand((c >> 6).mask5) << 8 |
+              expand((c >> 1).mask5) << 16;
         }
       }
     canvas.viewport(0, 0, image.width, image.height);
@@ -116,13 +118,13 @@ class N64 extends Core {
     bus.onDp = (start, end) => graphics.commands(start, end, defer: true);
     bus.onTask = () {
       final task = ByteData.sublistView(bus.sp, 0xfc0);
-      final type = task.getUint32(0);
+      final type = task.getUint32BE(0);
       if (type == 1) {
-        graphics.task(task.getUint32(48) & 0x7fffff, task.getUint32(52),
-            task.getUint32(24) & 0x7fffff, task.getUint32(28), defer: true);
+        graphics.task(task.getUint32BE(48) & 0x7fffff, task.getUint32BE(52),
+            task.getUint32BE(24) & 0x7fffff, task.getUint32BE(28), defer: true);
       } else if (type == 2) {
-        audio.task(task.getUint32(48) & 0x7fffff, task.getUint32(52),
-            ucodeData: task.getUint32(24) & 0x7fffff);
+        audio.task(task.getUint32BE(48) & 0x7fffff, task.getUint32BE(52),
+            ucodeData: task.getUint32BE(24) & 0x7fffff);
       } else if (type == 4 && _initializationTask(task)) {
         // The recognized task has completed without a display or audio list.
       } else {
@@ -135,11 +137,11 @@ class N64 extends Core {
   // register contents. Match instructions rather than treating JPEG tasks
   // (which also use type 4) as empty tasks.
   bool _initializationTask(ByteData task) {
-    final code = task.getUint32(16) & 0x1fffffff;
-    final data = task.getUint32(24) & 0x1fffffff;
-    if (task.getUint32(20) != 0x20 ||
-        task.getUint32(28) != 8 ||
-        task.getUint32(52) != 0 ||
+    final code = task.getUint32BE(16) & 0x1fffffff;
+    final data = task.getUint32BE(24) & 0x1fffffff;
+    if (task.getUint32BE(20) != 0x20 ||
+        task.getUint32BE(28) != 8 ||
+        task.getUint32BE(52) != 0 ||
         code + 32 > bus.ram.length ||
         data + 8 > bus.ram.length) {
       return false;

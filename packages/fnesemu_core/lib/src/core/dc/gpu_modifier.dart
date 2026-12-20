@@ -1,6 +1,9 @@
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import 'fault.dart';
+import '../../util/bytedata.dart';
+import '../../util/uint32list.dart';
 
 /// Functional closed-volume parity and planar masks, System Architecture §§3.4.5, 3.7.8–9.
 /// Coplanar comparisons, parameter packing and raster precision need hardware validation.
@@ -41,7 +44,7 @@ class DcGpuModifier {
       if (address < 0 || address + 4 > _memoryLength || address & 3 != 0) {
         throw const DcUnsupported('CORE display-list read outside retail VRAM');
       }
-      return words[address >> 2];
+      return words.getUint32LE(address);
     }
     return readWord(address);
   }
@@ -56,8 +59,8 @@ class DcGpuModifier {
       }
       value = floats[address >> 2];
     } else {
-      _float.setUint32(0, readWord(address), Endian.little);
-      value = _float.getFloat32(0, Endian.little);
+      _float.setUint32LE(0, readWord(address));
+      value = _float.getFloat32LE(0);
     }
     if (!value.isFinite) {
       throw const DcUnsupported('CORE nonfinite modifier coordinate');
@@ -65,6 +68,7 @@ class DcGpuModifier {
     return value;
   }
 
+  @pragma('vm:prefer-inline')
   Uint8List evaluate(int objectList, int parameterBase, int originX,
       int originY, Float64List depth, double sampleOffset,
       {Uint8List? active}) {
@@ -107,7 +111,7 @@ class DcGpuModifier {
     for (var address = objectList;; address += 4) {
       final pointer = _word(address);
       if (pointer >> 29 == 7) {
-        if (pointer & 0x10000000 != 0) {
+        if (pointer.bit28) {
           if (unfinished) {
             throw const DcUnsupported(
                 'CORE modifier volume has no last polygon');
@@ -126,7 +130,7 @@ class DcGpuModifier {
             'CORE modifier requires XYZ-only triangle/quad arrays');
       }
       var parameter = parameterBase + (pointer & 0x1fffff) * 4;
-      final count = ((pointer >> 25) & 15) + 1;
+      final count = ((pointer >> 25).mask4) + 1;
       for (var object = 0; object < count; object++) {
         final isp = _word(parameter), instruction = isp >> 29;
         if (instruction > 2) {
@@ -153,7 +157,7 @@ class DcGpuModifier {
             p3.y = _number(parameter + 52);
             p3.z = 0;
             for (var i = 1; i < 4; i++) {
-              final e = _quad[i], f = _quad[(i + 1) & 3], g = _quad[(i + 2) & 3];
+              final e = _quad[i], f = _quad[(i + 1).mask2], g = _quad[(i + 2).mask2];
               if (_edge(e, f, g.x, g.y) * determinant.sign < 0) {
                 throw const DcUnsupported(
                     'CORE concave/crossed modifier quad is unverified');

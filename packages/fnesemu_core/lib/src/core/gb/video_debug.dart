@@ -1,11 +1,12 @@
+import '../../util/int.dart';
 import '../../video_debug.dart';
 import 'ppu.dart';
 
 extension PpuVideoDebug on Ppu {
   int _pixel(int number, int x, int y) => debugPlanarPixel(
-      (a) => vram[a & 0x1fff], number * 16, x, y, const [0, 1]);
+      (a) => vram[a.mask13], number * 16, x, y, const [0, 1]);
   int _color(int palette, int index) =>
-      Ppu.colors[(palette >> (index * 2)) & 3];
+      Ppu.colors[(palette >> (index * 2)).mask2];
   int get _background => _color(bgp, 0);
   List<DebugPatternTable> get debugPatternTables => [
         DebugPatternTable('BG / Sprites (shared)',
@@ -28,7 +29,7 @@ extension PpuVideoDebug on Ppu {
             kind: DebugLayerKind.sprites, originalBackground: _background),
       ];
   DebugRaster _backgroundMap(bool window, bool map) {
-    if (!map && (!lcdOn || lcdc & 1 == 0 || window && lcdc & 0x20 == 0)) {
+    if (!map && (!lcdOn || !lcdc.bit0 || window && !lcdc.bit5)) {
       return DebugCanvas(160, 144).raster();
     }
     final canvas = DebugCanvas(256, 256);
@@ -37,7 +38,7 @@ extension PpuVideoDebug on Ppu {
       for (var x = 0; x < 32; x++) {
         final tile = vram[base + y * 32 + x];
         final number =
-            lcdc & 0x10 != 0 ? tile : 256 + (tile >= 128 ? tile - 256 : tile);
+            lcdc.bit4 ? tile : 256 + (tile >= 128 ? tile - 256 : tile);
         canvas.tile(number, x * 8, y * 8, 8, 8,
             (px, py) => _color(bgp, _pixel(number, px, py)));
       }
@@ -55,7 +56,7 @@ extension PpuVideoDebug on Ppu {
     for (var y = wy.clamp(0, 144); y < 144; y++) {
       for (var x = (wx - 7).clamp(0, 160); x < 160; x++) {
         out.pixels[y * 160 + x] =
-            source[((y - wy) & 255) * 256 + ((x - wx + 7) & 255)];
+            source[((y - wy).mask8) * 256 + ((x - wx + 7).mask8)];
       }
     }
     for (final shape in canvas.patterns) {
@@ -66,8 +67,8 @@ extension PpuVideoDebug on Ppu {
 
   DebugRaster _sprites() {
     final canvas = DebugCanvas(160, 144);
-    if (!lcdOn || lcdc & 2 == 0) return canvas.raster();
-    final height = lcdc & 4 != 0 ? 16 : 8;
+    if (!lcdOn || !lcdc.bit1) return canvas.raster();
+    final height = lcdc.bit2 ? 16 : 8;
     final visibility = debugSpriteLineVisibility(
         [for (var n = 0; n < 40; n++) (oam[n * 4] - 16, height)], 10);
     final order = [for (var n = 0; n < 40; n++) n]..sort((a, b) {
@@ -80,11 +81,11 @@ extension PpuVideoDebug on Ppu {
       final attr = oam[n * 4 + 3];
       if (x >= 160 || y >= 144 || y + height <= 0) continue;
       canvas.tile(number, x, y, 8, height, (px, py) {
-        final screenY = y + (attr & 0x40 != 0 ? height - 1 - py : py);
+        final screenY = y + (attr.bit6 ? height - 1 - py : py);
         if (visibility[n][screenY - y] == 0) return 0;
         final color = _pixel(number + py ~/ 8, px, py % 8);
-        return color == 0 ? 0 : _color(attr & 0x10 != 0 ? obp1 : obp0, color);
-      }, flipX: attr & 0x20 != 0, flipY: attr & 0x40 != 0);
+        return color == 0 ? 0 : _color(attr.bit4 ? obp1 : obp0, color);
+      }, flipX: attr.bit5, flipY: attr.bit6);
     }
     return canvas.raster();
   }

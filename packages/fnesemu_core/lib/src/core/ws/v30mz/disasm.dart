@@ -28,7 +28,7 @@ import '../../../util/int.dart';
   var op = u8();
   while (true) {
     if (op == 0x26 || op == 0x2e || op == 0x36 || op == 0x3e) {
-      seg = "${sreg[(op >> 3) & 3]}:";
+      seg = "${sreg[(op >> 3).mask2]}:";
     } else if (op == 0xf2) {
       prefix = "repne ";
     } else if (op == 0xf3) {
@@ -45,8 +45,8 @@ import '../../../util/int.dart';
   var reg = 0;
   String modrm(bool word) {
     final b = u8();
-    final mod = b >> 6, rm = b & 7;
-    reg = (b >> 3) & 7;
+    final mod = b >> 6, rm = b.mask3;
+    reg = (b >> 3).mask3;
     if (mod == 3) return word ? r16[rm] : r8[rm];
     final size = word ? "word " : "byte ";
     if (mod == 0 && rm == 6) return "$size$seg[${u16().x4}]";
@@ -67,7 +67,7 @@ import '../../../util/int.dart';
 
   final word = op.bit0;
   final text = switch (op) {
-    < 0x40 when op & 7 < 6 => switch (op & 7) {
+    < 0x40 when op.mask3 < 6 => switch (op.mask3) {
         0 || 1 => () {
             final m = modrm(word);
             return "${alu[op >> 3]} $m, ${word ? r16[reg] : r8[reg]}";
@@ -85,10 +85,10 @@ import '../../../util/int.dart';
     0x2f => "das",
     0x37 => "aaa",
     0x3f => "aas",
-    >= 0x40 && <= 0x47 => "inc ${r16[op & 7]}",
-    >= 0x48 && <= 0x4f => "dec ${r16[op & 7]}",
-    >= 0x50 && <= 0x57 => "push ${r16[op & 7]}",
-    >= 0x58 && <= 0x5f => "pop ${r16[op & 7]}",
+    >= 0x40 && <= 0x47 => "inc ${r16[op.mask3]}",
+    >= 0x48 && <= 0x4f => "dec ${r16[op.mask3]}",
+    >= 0x50 && <= 0x57 => "push ${r16[op.mask3]}",
+    >= 0x58 && <= 0x5f => "pop ${r16[op.mask3]}",
     0x60 => "pusha",
     0x61 => "popa",
     0x62 => () {
@@ -108,7 +108,7 @@ import '../../../util/int.dart';
     0x6f => "${prefix}outsw",
     >= 0x70 && <= 0x7f => () {
         final d = s8();
-        return "j${cc[op & 15]} ${rel(d)}";
+        return "j${cc[op.mask4]} ${rel(d)}";
       }(),
     >= 0x80 && <= 0x83 => () {
         final m = modrm(word);
@@ -137,7 +137,7 @@ import '../../../util/int.dart';
       }(),
     0x8c => () {
         final m = modrm(true);
-        return "mov $m, ${sreg[reg & 3]}";
+        return "mov $m, ${sreg[reg.mask2]}";
       }(),
     0x8d => () {
         final m = modrm(true);
@@ -145,11 +145,11 @@ import '../../../util/int.dart';
       }(),
     0x8e => () {
         final m = modrm(true);
-        return "mov ${sreg[reg & 3]}, $m";
+        return "mov ${sreg[reg.mask2]}, $m";
       }(),
     0x8f => "pop ${modrm(true)}",
     0x90 => "nop",
-    >= 0x91 && <= 0x97 => "xchg ax, ${r16[op & 7]}",
+    >= 0x91 && <= 0x97 => "xchg ax, ${r16[op.mask3]}",
     0x98 => "cbw",
     0x99 => "cwd",
     0x9a => () {
@@ -177,8 +177,8 @@ import '../../../util/int.dart';
     0xad => "${prefix}lodsw",
     0xae => "${prefix}scasb",
     0xaf => "${prefix}scasw",
-    >= 0xb0 && <= 0xb7 => "mov ${r8[op & 7]}, ${u8().x2}",
-    >= 0xb8 && <= 0xbf => "mov ${r16[op & 7]}, ${u16().x4}",
+    >= 0xb0 && <= 0xb7 => "mov ${r8[op.mask3]}, ${u8().x2}",
+    >= 0xb8 && <= 0xbf => "mov ${r16[op.mask3]}, ${u16().x4}",
     0xc0 || 0xc1 || >= 0xd0 && <= 0xd3 => () {
         final m = modrm(word);
         final count = op < 0xd0
@@ -293,7 +293,7 @@ TraceFlow traceV30Flow(int Function(int offset) read, int ip, int length) {
   final next = (ip + length).mask16;
   return switch (op) {
     0xe8 || 0x9a => TraceFlow.call(next),
-    0xff when (read(pos + 1) >> 3 & 7) == 2 || (read(pos + 1) >> 3 & 7) == 3 =>
+    0xff when ((read(pos + 1) >> 3).mask3) == 2 || ((read(pos + 1) >> 3).mask3) == 3 =>
       TraceFlow.call(next),
     0xc2 || 0xc3 || 0xca || 0xcb => const TraceFlow.returned(),
     0xcf => const TraceFlow.interruptReturn(),

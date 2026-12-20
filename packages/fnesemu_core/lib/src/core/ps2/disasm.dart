@@ -1,4 +1,5 @@
 import '../../components/mips/disasm.dart';
+import '../../util/int.dart';
 
 /// Disassembler for the PS2 Emotion Engine (R5900). The IOP uses the
 /// R3000 disassembler of the PS core.
@@ -40,12 +41,12 @@ class Ps2Disasm {
             '${const ['mfc2', '', 'cfc2', '', 'mtc2', '', 'ctc2'][rs]} $t, vi${m.rd}',
           1 || 5 => '${rs == 1 ? 'qmfc2' : 'qmtc2'} $t, vf${m.rd}',
           8 when rt < 4 => '${const ['bc2f', 'bc2t', 'bc2fl', 'bc2tl'][rt]} ${m.branch}',
-          >= 16 => 'c2 0x${m.word.toRadixString(16)}',
+          >= 16 => 'c2 0x${m.word.hex}',
           _ => null,
         },
       28 => _mmi(m.word, rs, rt, m.rd, m.sa, m.fn),
       30 || 31 => m.memory(m.op == 30 ? 'lq' : 'sq'),
-      51 => 'pref 0x${rt.toRadixString(16)}, ${m.address}',
+      51 => 'pref 0x${rt.hex}, ${m.address}',
       54 || 62 => m.memory(m.op == 54 ? 'lqc2' : 'sqc2', 'vf$rt'),
       _ => null,
     };
@@ -191,11 +192,11 @@ class Ps2Disasm {
       case 0x31:
         return 'pmthl.lw $regS';
       case 0x34:
-        return 'psllh $regD, $regT, ${sa & 15}';
+        return 'psllh $regD, $regT, ${sa.mask4}';
       case 0x36:
-        return 'psrlh $regD, $regT, ${sa & 15}';
+        return 'psrlh $regD, $regT, ${sa.mask4}';
       case 0x37:
-        return 'psrah $regD, $regT, ${sa & 15}';
+        return 'psrah $regD, $regT, ${sa.mask4}';
       case 0x3c:
         return 'psllw $regD, $regT, $sa';
       case 0x3e:
@@ -203,6 +204,6 @@ class Ps2Disasm {
       case 0x3f:
         return 'psraw $regD, $regT, $sa';
     }
-    return '.mmi 0x${word.toRadixString(16)}';
+    return '.mmi 0x${word.hex}';
   }
 }

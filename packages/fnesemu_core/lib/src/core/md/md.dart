@@ -777,10 +777,10 @@ class Md extends Core {
     final flow = _isShCpu(cpuNo)
         ? traceSh2Flow(word(pc), pc)
         : cpuNo == 1
-            ? traceZ80Flow(read(cpuNo, pc), pc, cpuZ80.r.af & 255,
-                operand: read(cpuNo, (pc + 1) & 0xffff) |
-                    read(cpuNo, (pc + 2) & 0xffff) << 8,
-                second: read(cpuNo, (pc + 1) & 0xffff))
+            ? traceZ80Flow(read(cpuNo, pc), pc, cpuZ80.r.af.mask8,
+                operand: read(cpuNo, (pc + 1).mask16) |
+                    read(cpuNo, (pc + 2).mask16) << 8,
+                second: read(cpuNo, (pc + 1).mask16))
             : traceM68kFlow(word(pc), pc, extension: word(pc + 2));
     return _trace(cpuNo).withFlow(flow);
   }

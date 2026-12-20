@@ -70,7 +70,7 @@ extension Vdp1VideoDebug on Vdp1 {
     final xb = _r16(addr + 16).rel11 + lx, yb = _r16(addr + 18).rel11 + ly;
     final xc = _r16(addr + 20).rel11 + lx, yc = _r16(addr + 22).rel11 + ly;
     final xd = _r16(addr + 24).rel11 + lx, yd = _r16(addr + 26).rel11 + ly;
-    final label = _r16(addr + 8).toRadixString(16).toUpperCase();
+    final label = _r16(addr + 8).hex.toUpperCase();
     if (control.mask4 == 0) {
       return DebugOutline.rect(xa, ya, width, height, label: label);
     }
@@ -81,9 +81,9 @@ extension Vdp1VideoDebug on Vdp1 {
             label: label);
       }
       final w = _r16(addr + 16).rel11, h = _r16(addr + 18).rel11;
-      final anchorX = (zoom & 3) == 2
+      final anchorX = (zoom.mask2) == 2
           ? w ~/ 2
-          : (zoom & 3) == 3
+          : (zoom.mask2) == 3
               ? w
               : 0;
       final anchorY = (zoom >> 2) == 2

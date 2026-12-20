@@ -10,6 +10,7 @@ import '../../pad_button.dart';
 import '../../sram.dart';
 import '../../types.dart';
 import '../../util/debug.dart';
+import '../../util/int.dart';
 import '../../util/jit_adapter.dart';
 import '../../util/state.dart';
 import 'boot.dart';
@@ -396,7 +397,7 @@ class Gc extends Core {
       bool showSpriteVram = false,
       bool showStack = false,
       bool showApu = false}) {
-    String h(int v) => v.toRadixString(16).padLeft(8, '0');
+    String h(int v) => v.hex.padLeft(8, '0');
     final b = StringBuffer()
       ..writeln('pc:${h(cpu.pc)} lr:${h(cpu.lr)} ctr:${h(cpu.ctr)} '
           'msr:${h(cpu.msr)} cr:${h(cpu.cr)} xer:${h(cpu.xer)}');
@@ -426,7 +427,7 @@ class _GxEfb implements GcDevice {
   int read(int offset, int size) {
     final v = gx.efbRead(offset & ~3);
     if (size == 4) return v;
-    final shift = (4 - size - (offset & 3)) * 8;
+    final shift = (4 - size - (offset.mask2)) * 8;
     return v >> shift & (size == 1 ? 0xff : 0xffff);
   }
 

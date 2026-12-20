@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import 'state.dart';
 
 /// Assembles a quadword from the 32-bit or 64-bit writes the CPU makes to
@@ -15,18 +16,19 @@ class QuadFifo {
   void loadState(StateReader s) => s.typed(_q);
 
   /// Returns true when the write completed a quadword.
+  @pragma('vm:prefer-inline')
   bool write(int address, int size, int value) {
     if (size == 4) {
-      final w = (address >> 2) & 3;
-      final shift = (w & 1) * 32;
+      final w = (address >> 2).mask2;
+      final shift = (w.mask1) * 32;
       final lane = w >> 1;
       _q[lane] =
-          (_q[lane] & ~(0xffffffff << shift)) | ((value & 0xffffffff) << shift);
+          (_q[lane] & ~(0xffffffff << shift)) | ((value.mask32) << shift);
       return w == 3;
     }
     if (size == 8) {
-      _q[(address >> 3) & 1] = value;
-      return address & 8 != 0;
+      _q[(address >> 3).mask1] = value;
+      return address.bit3;
     }
     return false;
   }

@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../pad_source.dart';
 import '../../state.dart';
+import '../../util/int.dart';
 import '../../util/uint8list.dart';
 import 'dmac.dart';
 import 'fault.dart';
@@ -155,8 +156,8 @@ class DcMaple {
         v[1] > 1 ||
         v[2] > 1 ||
         v[3] & ~0xffff130f != 0 ||
-        (v[3] >> 8) & 3 > 1 ||
-        v[3] & 15 > 10 ||
+        (v[3] >> 8).mask2 > 1 ||
+        v[3].mask4 > 10 ||
         v[4] & ~0x07f00000 != 0x08000000 ||
         v[5] & ~0x07f00000 != 0x080fffff ||
         v[6] > 1 ||
@@ -217,7 +218,7 @@ class DcMaple {
   }
 
   void verticalBlankOut() {
-    if (!hardwareEnabled || _busy || (_system & 0x1000 != 0 && !_armed)) {
+    if (!hardwareEnabled || _busy || (_system.bit12 && !_armed)) {
       return;
     }
     _begin(hardware: true);
@@ -237,7 +238,7 @@ class DcMaple {
     _resetPort = -1;
     _aborting = _data = false;
     _cursor = _start;
-    _remaining = hardware ? (_system & 15) * 260000 : 0;
+    _remaining = hardware ? (_system.mask4) * 260000 : 0;
     _waitingDelay = _remaining != 0;
     if (!_waitingDelay && !hardware) _prepare();
   }
@@ -290,10 +291,10 @@ class DcMaple {
 
   int _word(int address) {
     final block = _source[address & ~31]!;
-    return block.getUint32LE(address & 31);
+    return block.getUint32LE(address.mask5);
   }
 
-  int _byte(int address) => _source[address & ~31]![address & 31];
+  int _byte(int address) => _source[address & ~31]![address.mask5];
 
   /// Invoked at the current bus time, never during credit for an earlier slice.
   void prepare() {
@@ -348,14 +349,14 @@ class DcMaple {
     }
     if (!write) {
       _source[actual] = Uint8List.fromList(
-          ram.sublist(actual & 0xffffff, (actual & 0xffffff) + 32));
+          ram.sublist(actual.mask24, (actual.mask24) + 32));
       _pendingDdt = false;
       return true;
     }
     final response = _response;
     for (var i = 0; i < 32; i++) {
       final source = _writeOffset + (_selection == 0 ? i ^ 3 : i);
-      ram[(actual + i) & 0xffffff] = response == null
+      ram[(actual + i).mask24] = response == null
           ? (_writeOffset == 0 && i < 4 ? 255 : 0)
           : source < response.length
               ? response[source]
@@ -408,14 +409,14 @@ class DcMaple {
         _start = value & 0x1fffffe0;
         if (!_valid(_start, 4)) _fail(8);
       case 0x10:
-        if (_trigger == (value & 1)) return;
+        if (_trigger == (value.mask1)) return;
         if (_enable != 0) {
           throw const DcUnsupported('Maple trigger write while enabled');
         }
-        if (_trigger == 0 && value & 1 != 0) _armed = true;
-        _trigger = value & 1;
+        if (_trigger == 0 && value.bit0) _armed = true;
+        _trigger = value.mask1;
       case 0x14:
-        _enable = value & 1;
+        _enable = value.mask1;
         if (_busy && _enable == 0) {
           _aborting = true;
           if (_waitingDelay || (_remaining == 0 && !_writing)) {
@@ -426,7 +427,7 @@ class DcMaple {
           }
         }
       case 0x18:
-        if (value & 1 == 0 || _trigger != 0 || _busy) return;
+        if (!value.bit0 || _trigger != 0 || _busy) return;
         // A disabled interface cannot initiate a transfer, including BIOS teardown.
         if (_enable == 0) return;
         _begin(hardware: false);
@@ -434,24 +435,24 @@ class DcMaple {
         if (_enable != 0) {
           throw const DcUnsupported('Maple system write while enabled');
         }
-        if ((value >> 8) & 3 > 1 || value & 15 > 10) {
+        if ((value >> 8).mask2 > 1 || value.mask4 > 10) {
           throw const DcUnsupported('prohibited Maple system configuration');
         }
         _system = value & 0xffff130f;
       case 0x88:
-        if (value & 1 != 0 && _trigger != 0 && _system & 0x1000 != 0) {
+        if (value.bit0 && _trigger != 0 && _system.bit12) {
           _armed = true;
         }
       case 0x8c:
         if (value >>> 16 == 0x6155) {
-          _top = 0x08000000 | ((value >> 8) & 127) << 20;
-          _bottom = 0x080fffff | (value & 127) << 20;
+          _top = 0x08000000 | ((value >> 8).mask7) << 20;
+          _bottom = 0x080fffff | (value.mask7) << 20;
         }
       case 0xe8:
         if (_busy) {
           throw const DcUnsupported('Maple byte order change while busy');
         }
-        _selection = value & 1;
+        _selection = value.mask1;
       default:
         throw DcUnsupported('unimplemented Maple write: $offset');
     }
@@ -464,8 +465,8 @@ class DcMaple {
       _fail(11);
       return;
     }
-    final pattern = (instruction >> 8) & 7;
-    final port = (instruction >> 16) & 3;
+    final pattern = (instruction >> 8).mask3;
+    final port = (instruction >> 16).mask2;
     if (pattern == 2 || pattern == 4) {
       throw DcUnsupported('Maple control pattern $pattern');
     }
@@ -473,7 +474,7 @@ class DcMaple {
       _fail(11);
       return;
     }
-    final length = ((instruction & 255) + 1) * 4;
+    final length = ((instruction.mask8) + 1) * 4;
     if (pattern == 0) {
       if (!_fetch(_cursor + 4, length + 4)) return;
       final packet = Uint8List(length);
@@ -491,7 +492,7 @@ class DcMaple {
       _cursor += length + 8;
       _source.removeWhere((address, _) => address < (_cursor & ~31));
       _response = response;
-      final period = _system & 0x100 != 0 ? 200 : 100;
+      final period = _system.bit8 ? 200 : 100;
       // Functional serial budget: bytes plus parity, not START/END/pin timing.
       _remaining = (length + 1) * 8 * period +
           (response == null
@@ -503,13 +504,13 @@ class DcMaple {
       if (pattern == 3) {
         _resetPort = port;
         // Fourteen SDCKB falling edges; physical setup/hold timing is unmodeled.
-        _remaining = 28 * (_system & 0x100 != 0 ? 200 : 100);
+        _remaining = 28 * (_system.bit8 ? 200 : 100);
       } else {
         _remaining =
             32000; // About 160 microseconds, System Architecture §5.1.6.
       }
     }
-    _last = instruction & 0x80000000 != 0;
+    _last = instruction.bit31;
     _data = pattern == 0;
     _tx = _cursor;
   }

@@ -31,6 +31,7 @@ dart build cli -t tool/core_headless.dart -o /tmp/core-headless
 - The repetitions are consecutive frame blocks after one warmup, not resets of the same block. Compare the same `fromFrame`/`toFrame` blocks across builds and report their median.
 - `us`, `msPerFrame` and `fps` are the elapsed time of the core execution and one `imageBuffer()` call per frame. Waiting for the disc, the input, the hashes and the files are outside of it. `cpuUs`, `cpuMsPerFrame` and `cpuFps` are the process CPU time of the whole block from `/proc/self/stat` and `getconf CLK_TCK`, so scheduling delays can be told from emulator work.
 - `--checksum` adds the hashes of the frame images and the audio, and `--hashes FILE` writes the hash of every frame, to check that an optimization does not change the output. `--sync DIR` times two builds side by side: each writes `DIR/ready.<pid>` and waits for `DIR/go`.
+- `--micro-tasks N` runs a software-only N64 microbenchmark on the measured frames. The `microTasks` object reports synchronous graphics and audio task counts and elapsed microseconds, time in picture reads and the remaining timed work. Each requested picture is read N times and only the last read is hashed. Use 1 for the original workload and a larger value to amplify picture reads. Divide `imageUs` by `imageReads` for the cost per read when the count is positive. Cached pictures can make repeated reads cheaper. The timers perturb throughput, so compare ordinary runs separately.
 - `--profile-compile --jit on` reports translation/publication time, published payload bytes, host driver cache lookups, fallback-cache hits, guard failures, invalidations and clears in `compilationProfiles`, in CPU descriptor order. Collection starts after warmup without flushing code and resets at each timed block. Payload bytes are cumulative, rather than resident memory; repeated installations are tracked only at retained bounded sites. Host driver lookups exclude linked native block transitions. Combining with `--profile-blocks` also records that diagnostic's explicit cache clear. Timing is perturbed; use separate runs for throughput. See the [shared telemetry contract](../../mp_jit_recompiler/README.md).
 - `--profile-cpu --jit on|off` enables bounded CPU dispatch, idle-clock and CPU-side bus-request statistics for each available JIT CPU, in descriptor order. A compiled backend must be available even with `--jit off`; that mode suspends compilation and uses the interpreter on shared buffers. Collection starts after warmup and resets for each timed block. The JSON `cpuProfiles` includes dispatch sites, guest clocks and fetch/read/write requests by region and width. Dispatches can service interrupts instead of executing the selected opcode. Bus requests include synchronous nested accesses; mapped native loads/stores are outside this scope. Capacity overflow preserves totals and reports omitted sites. Region labels describe observations and do not establish access permissions. Profiling perturbs timing.
 - `--profile-blocks` records positive executed block-cycle spans in a separate diagnostic; `--profile-exits` profiles actual native returns after warmup. Both perturb timing. See the [canonical metrics and diagnostic contracts](../../mp_jit_recompiler/docs/diagnostics.md#interval-metrics), including standard interval coverage, entry count and mean return cycles.
@@ -72,6 +73,18 @@ Renderer host stages use exclusive times during synchronous core calls.
 `presentedFields` and `repeatedFields` count scanout fields.
 Startup times are separate from measured frame totals.
 `firstDispatchUs` runs from the first submission to its observed queue-completion callback, including callback delivery latency.
+
+### Synthetic triangle input
+
+Generate an input to isolate software rasterization without rebuilding the runner. The arguments are the destination file, triangle count, shading mode and even byte offset of the render target from its default base. The first frame submits the entire list and later frames idle. Use zero warmup and measure exactly one frame per process. The reported FPS varies inversely with the cost of one list.
+
+```sh
+dart tool/generate_triangle_fixture.dart /tmp/tri.z64 1024 shade 0
+core_headless bench n64 /tmp/tri.z64 -r --measure 1 --checksum --micro-tasks 1
+core_headless ab A B --rounds 4 -- bench n64 /tmp/tri.z64 -r --measure 1 --checksum
+```
+
+Use `sample` to add a texture fetch without changing the output. Change the byte offset to vary framebuffer placement while keeping the same executable. Compare the same input across builds with `ab`. Older runners can use the generated input without the optional task timers.
 
 ## JIT configuration
 

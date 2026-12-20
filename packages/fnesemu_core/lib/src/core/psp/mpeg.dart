@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../media_decoder.dart';
+import '../../util/int.dart';
 import '../../util/state.dart';
 import 'memory.dart';
 
@@ -178,7 +179,7 @@ class PspMpeg {
     final at = dataAt + (index % packets) * packetSize;
     final out = <({int stream, int pts, int dts, int start, int end})>[];
     if (mem.read32(at) != 0xba010000) return out;
-    var pes = at + 14 + (mem.read8(at + 13) & 7);
+    var pes = at + 14 + (mem.read8(at + 13).mask3);
     while (pes + 6 <= at + packetSize &&
         mem.read8(pes) == 0 &&
         mem.read8(pes + 1) == 0 &&
@@ -191,9 +192,9 @@ class PspMpeg {
       if (stream == 0xe0 || stream == 0xbd) {
         final flags = mem.read8(pes + 7);
         var pts = -1, dts = -1;
-        if (flags & 0x80 != 0) {
+        if (flags.bit7) {
           pts = _timeStamp(pes + 9);
-          dts = flags & 0x40 != 0 ? _timeStamp(pes + 14) : pts;
+          dts = flags.bit6 ? _timeStamp(pes + 14) : pts;
         }
         out.add((
           stream: stream,
@@ -210,7 +211,7 @@ class PspMpeg {
 
   /// The 33-bit time stamp coded in five bytes at [at].
   int _timeStamp(int at) =>
-      (mem.read8(at) >> 1 & 7) << 30 |
+      ((mem.read8(at) >> 1).mask3) << 30 |
       mem.read8(at + 1) << 22 |
       (mem.read8(at + 2) >> 1) << 15 |
       mem.read8(at + 3) << 7 |
@@ -347,7 +348,7 @@ class PspMpeg {
             }
             if (header.length == 8) {
               final params = header[2] << 8 | header[3];
-              frame = Uint8List(((params & 0x3ff) + 1) * 8);
+              frame = Uint8List(((params.mask10) + 1) * 8);
               lastAudioParams = params;
             }
             continue;
@@ -382,9 +383,9 @@ class PspMpeg {
   /// the elementary stream buffer and the size, which stay.
   void _writeUnit(int au, int pts, int dts) {
     mem.write32(au, pts >>> 32);
-    mem.write32(au + 4, pts & 0xffffffff);
+    mem.write32(au + 4, pts.mask32);
     mem.write32(au + 8, dts >>> 32);
-    mem.write32(au + 12, dts & 0xffffffff);
+    mem.write32(au + 12, dts.mask32);
   }
 
   /// Resets an access unit to no time stamp with its stream buffer.
@@ -436,7 +437,7 @@ class PspMpeg {
       }
       for (var x = 0; x < w; x++) {
         final p = pixels[src + x];
-        final r = p & 0xff, g = p >> 8 & 0xff, b = p >> 16 & 0xff;
+        final r = p.mask8, g = (p >> 8).mask8, b = (p >> 16).mask8;
         final c = switch (pixelMode) {
           0 => r >> 3 | (g >> 2) << 5 | (b >> 3) << 11,
           1 => r >> 3 | (g >> 3) << 5 | (b >> 3) << 10 | 0x8000,
@@ -492,7 +493,7 @@ class PspMpeg {
           final left = i < count ? samples[i * channels] : 0;
           final right =
               i < count ? samples[i * channels + channels - 1] : 0;
-          mem.write32(at + i * 4, (left & 0xffff) | (right & 0xffff) << 16);
+          mem.write32(at + i * 4, (left.mask16) | (right.mask16) << 16);
         }
         return;
       }

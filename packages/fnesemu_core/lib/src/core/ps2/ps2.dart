@@ -149,6 +149,7 @@ class Ps2 extends Core {
       ..cdvd.drive = _drive
       ..cdvd.discId = _discId
       ..cdvd.dvd = _dvd
+      ..cdvd.layer0Sectors = _layer0Sectors
       ..cdvd.onDiscChange = _lookUpDisc
       ..spu2.onAudio =
           (samples) => _onAudio(AudioBuffer(Spu2.sampleHz, 2, samples));
@@ -244,14 +245,14 @@ class Ps2 extends Core {
       final start = segment.address & (ram.length - 1);
       if (segment.address >= ram.length ||
           start + segment.memorySize > ram.length) {
-        throw RangeError('ELF segment at 0x${segment.address.toRadixString(16)}'
+        throw RangeError('ELF segment at 0x${segment.address.hex}'
             ' is outside main memory');
       }
       ram.setAll(start, segment.data);
     }
     entry = elf.entry;
     reset();
-    _log.info('loaded ELF, entry 0x${elf.entry.toRadixString(16)}');
+    _log.info('loaded ELF, entry 0x${elf.entry.hex}');
   }
 
   @override
@@ -286,6 +287,7 @@ class Ps2 extends Core {
   CdromDrive? _drive;
   String? _discId;
   bool _dvd = false;
+  int _layer0Sectors = 0;
 
   /// Inserts [drive] and looks up the disc in it with [_lookUpDisc]. The
   /// CDVD looks up a disc changed later through the tray again.
@@ -305,18 +307,25 @@ class Ps2 extends Core {
     if (drive == null) return;
     _discId = null;
     _dvd = false;
+    _layer0Sectors = 0;
     iopIo.cdvd
       ..discId = null
-      ..dvd = false;
+      ..dvd = false
+      ..layer0Sectors = 0;
     final status = drive.status;
     if (!status.isReady) return;
     final disc = status.discId;
     bool current() => _drive == drive && drive.status.discId == disc;
     discLookup = Future.wait([
-      isDvd(drive).then((dvd) {
+      isDvd(drive).then((dvd) async {
         if (!current()) return;
         _dvd = dvd;
         iopIo.cdvd.dvd = dvd;
+        if (!dvd) return;
+        final layer0 = await dvdLayer0Sectors(drive);
+        if (!current()) return;
+        _layer0Sectors = layer0;
+        iopIo.cdvd.layer0Sectors = layer0;
       }),
       readSystemCnf(drive).then((text) {
         if (!current() || text == null) return;
@@ -485,7 +494,7 @@ class Ps2 extends Core {
   /// at half the CPU clock
   void _advanceDevices() {
     final elapsed = cpu.clocks - _lastDeviceClock + _busRemainder;
-    _busRemainder = elapsed & 1;
+    _busRemainder = elapsed.mask1;
     io.timers.advance(elapsed >> 1);
     io.dmac
       ..advance(elapsed >> 1)
@@ -696,7 +705,7 @@ class Ps2 extends Core {
   int stackPointer(int cpuNo) => switch (cpuNo) {
         1 => iop.r[29],
         2 || 3 => 0,
-        _ => cpu.reg(29) & 0xffffffff,
+        _ => cpu.reg(29).mask32,
       };
 
   @override
@@ -704,7 +713,7 @@ class Ps2 extends Core {
     final vu = _debugVu(cpuNo);
     if (vu != null) {
       final word = vu.data[(addr >> 2) % vu.data.length];
-      return (word >> ((addr & 3) * 8)) & 0xff;
+      return (word >> ((addr & 3) * 8)).mask8;
     }
     return cpuNo == 1 ? iopMemory.read8(addr) : bus.read8(addr);
   }
@@ -781,9 +790,9 @@ class Ps2 extends Core {
         vu.pc * 8,
         vu.cycles,
         disasm(cpuNo, vu.pc * 8).$1,
-        [for (var i = 1; i < 16; i++) 'vi$i:${(vu.vi[i] & 0xffff).x4}']
+        [for (var i = 1; i < 16; i++) 'vi$i:${(vu.vi[i].mask16).x4}']
             .join(' '),
-        [vu.pc, for (var i = 0; i < 16; i++) vu.vi[i] & 0xffff],
+        [vu.pc, for (var i = 0; i < 16; i++) vu.vi[i].mask16],
       );
     }
     if (cpuNo == 1) {
@@ -803,7 +812,7 @@ class Ps2 extends Core {
       cpu.clocks,
       disasm(cpuNo, cpu.pc).$1,
       _traceEeRegisters(),
-      [cpu.pc, for (var i = 0; i < 32; i++) cpu.reg(i) & 0xffffffff],
+      [cpu.pc, for (var i = 0; i < 32; i++) cpu.reg(i).mask32],
       flow: traceMipsFlow(
         opcode,
         cpu.pc,
@@ -830,7 +839,7 @@ class Ps2 extends Core {
         'FACC:${cpu.facc.x8} FCR31:${cpu.fcr31.x8}\n'
         'INTC stat:${io.intc.stat.x8} mask:${io.intc.mask.x8}\n'
         'DMAC stat:${io.dmac.stat.x8} ctrl:${io.dmac.ctrl.x8}\n'
-        'GS CSR:${io.gs.readPrivileged(0x1000).toRadixString(16).padLeft(16, "0")}\n'
+        'GS CSR:${io.gs.readPrivileged(0x1000).hex.padLeft(16, "0")}\n'
         'IOP $iopDisasm clocks:${iop.clocks} (BIOS loaded: $biosLoaded)\n'
         '${registerRows([for (var i = 0; i < 32; i++) ("iop.r$i", iop.r[i])])}\n'
         'IOP HI:${iop.hi.x8} LO:${iop.lo.x8} SR:${iop.readCop0(Iop.cop0Status).x8} CAUSE:${iop.readCop0(Iop.cop0Cause).x8} EPC:${iop.readCop0(Iop.cop0Epc).x8}';

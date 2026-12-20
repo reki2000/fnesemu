@@ -5,6 +5,7 @@ import '../../../cdrom.dart';
 import '../../../util/int.dart';
 import '../../../util/state.dart';
 import 'bus.dart';
+import '../../../util/uint8list.dart';
 
 // Register-level CD interface.
 // SCSI bytes advance on ACK edges; $1808 provides the automatic data ACK port.
@@ -635,7 +636,7 @@ class PceCdrom {
     for (var channel = 0; channel < 2; channel++) {
       final offset = _audioOffset + channel * 2;
       final unsigned = offset + 1 < _audioSector.length
-          ? _audioSector[offset] | _audioSector[offset + 1].shl8
+          ? _audioSector.getUint16LE(offset)
           : 0;
       _pcm[channel] = unsigned.rel16;
     }

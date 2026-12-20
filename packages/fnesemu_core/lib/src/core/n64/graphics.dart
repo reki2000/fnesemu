@@ -8,6 +8,8 @@ import '../../state.dart';
 import '../../util/int.dart';
 import 'bus.dart';
 import 'rdp_compute.dart';
+import '../../util/bytedata.dart';
+import '../../util/uint8list.dart';
 
 /// A colour with named channels, held as two vectors: red and green, then
 /// blue and alpha. The combiner and the interpolation pass the vectors.
@@ -923,9 +925,9 @@ class N64Graphics {
             final at = colorImage + (y * width + x) * destSize;
             if (at + destSize > ramLength) continue;
             if (destSize == 4) {
-              ramData.setUint32(at & 0x7fffff, _lutColor[value]);
+              ramData.setUint32BE(at & 0x7fffff, _lutColor[value]);
             } else {
-              ramData.setUint16(at & 0x7fffff, _lutColor[value]);
+              ramData.setUint16BE(at & 0x7fffff, _lutColor[value]);
             }
             continue;
           }
@@ -1499,7 +1501,7 @@ class N64Graphics {
     var dy = edges[4] * a + edges[7] * b + edges[1] * c;
     var origin = edges[5] * a + edges[8] * b + edges[2] * c;
     var exponent = -fractionBits - (scaledArea.bitLength - 1);
-    while ((dx | dy | origin) != 0 && ((dx | dy | origin) & 1) == 0) {
+    while ((dx | dy | origin) != 0 && !(dx | dy | origin).bit0) {
       dx >>= 1;
       dy >>= 1;
       origin >>= 1;
@@ -1579,7 +1581,7 @@ class N64Graphics {
     if (format == 2) {
       final paletteIndex = size == 0 ? palette * 16 + v : v;
       final p = (2048 + paletteIndex * 8).mask12;
-      final entry = memory[p].shl8 | memory[p + 1];
+      final entry = memory.getUint16BE(p);
       // otherHigh bits 15..14 select the palette format: 3 is IA16
       if (iaPalette) {
         final intensity = _byte[entry.shr8.mask8];
@@ -1833,9 +1835,9 @@ class N64Graphics {
     }
     final packed = _pack(redValue, greenValue, blueValue, size);
     if (size == 4) {
-      bus.ramData.setUint32(at & 0x7fffff, packed);
+      bus.ramData.setUint32BE(at & 0x7fffff, packed);
     } else {
-      bus.ramData.setUint16(at & 0x7fffff, packed);
+      bus.ramData.setUint16BE(at & 0x7fffff, packed);
     }
     return true;
   }

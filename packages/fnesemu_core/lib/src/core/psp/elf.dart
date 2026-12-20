@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import 'memory.dart';
+import '../../util/bytedata.dart';
 
 /// One imported library function: the library name and the name identifier
 /// (a hash of the function name) from the module's stub table, plus the
@@ -54,14 +56,14 @@ class PspElf {
   /// address zero of a relocatable module.
   static int memorySize(Uint8List body) {
     final data = ByteData.sublistView(body);
-    final phoff = data.getUint32(28, Endian.little);
-    final phnum = data.getUint16(44, Endian.little);
+    final phoff = data.getUint32LE(28);
+    final phnum = data.getUint16LE(44);
     var end = 0;
     for (var i = 0; i < phnum; i++) {
       final at = phoff + i * 32;
-      if (data.getUint32(at, Endian.little) != 1) continue;
-      final top = data.getUint32(at + 8, Endian.little) +
-          data.getUint32(at + 20, Endian.little);
+      if (data.getUint32LE(at) != 1) continue;
+      final top = data.getUint32LE(at + 8) +
+          data.getUint32LE(at + 20);
       if (top > end) end = top;
     }
     return end;
@@ -80,16 +82,16 @@ class PspElf {
   static bool hasModuleInfo(Uint8List body) {
     if (!isElf(body) || body.length < 52) return false;
     final data = ByteData.sublistView(body);
-    final shoff = data.getUint32(32, Endian.little);
-    final shnum = data.getUint16(48, Endian.little);
-    final shstrndx = data.getUint16(50, Endian.little);
+    final shoff = data.getUint32LE(32);
+    final shnum = data.getUint16LE(48);
+    final shstrndx = data.getUint16LE(50);
     if (shoff == 0 || shstrndx >= shnum || shoff + shnum * 40 > body.length) {
       return false;
     }
-    final strOff = data.getUint32(shoff + shstrndx * 40 + 16, Endian.little);
+    final strOff = data.getUint32LE(shoff + shstrndx * 40 + 16);
     const wanted = '.rodata.sceModuleInfo';
     for (var i = 0; i < shnum; i++) {
-      final nameAt = strOff + data.getUint32(shoff + i * 40, Endian.little);
+      final nameAt = strOff + data.getUint32LE(shoff + i * 40);
       if (nameAt + wanted.length >= body.length) continue;
       var match = true;
       for (var j = 0; j < wanted.length; j++) {
@@ -107,8 +109,8 @@ class PspElf {
   static Uint8List pbpExecutable(Uint8List body) {
     if (body.length < 40) throw const FormatException('Truncated PBP header');
     final data = ByteData.sublistView(body);
-    final at = data.getUint32(32, Endian.little);
-    final next = data.getUint32(36, Endian.little);
+    final at = data.getUint32LE(32);
+    final next = data.getUint32LE(36);
     final end = next > at ? next : body.length;
     if (at < 40 || at >= end || end > body.length) {
       throw const FormatException('PBP has no executable section');
@@ -134,8 +136,8 @@ class PspElf {
       throw const FormatException('not an ELF executable');
     }
     final data = ByteData.sublistView(body);
-    int u16(int at) => data.getUint16(at, Endian.little);
-    int u32(int at) => data.getUint32(at, Endian.little);
+    int u16(int at) => data.getUint16LE(at);
+    int u32(int at) => data.getUint32LE(at);
     if (data.getUint8(4) != 1 || data.getUint8(5) != 1 || u16(18) != 8) {
       throw const FormatException('not a 32-bit little-endian MIPS ELF');
     }
@@ -281,17 +283,17 @@ class PspElf {
     if (base == 0) return;
     final data = ByteData.sublistView(body);
     for (var at = offset; at + 8 <= offset + size; at += 8) {
-      final rInfo = data.getUint32(at + 4, Endian.little);
-      final offsetBase = (rInfo >> 8) & 0xff, addrBase = (rInfo >> 16) & 0xff;
+      final rInfo = data.getUint32LE(at + 4);
+      final offsetBase = (rInfo >> 8).mask8, addrBase = (rInfo >> 16).mask8;
       if (offsetBase >= segmentAddrs.length ||
           addrBase >= segmentAddrs.length) {
         throw const FormatException('Invalid ELF relocation');
       }
-      final rOffset = data.getUint32(at, Endian.little) +
+      final rOffset = data.getUint32LE(at) +
           segmentAddrs[offsetBase] +
           base;
       final addend = segmentAddrs[addrBase] + base;
-      switch (rInfo & 0xff) {
+      switch (rInfo.mask8) {
         case 2: // word
           mem.write32(rOffset, mem.read32(rOffset) + addend);
         case 4: // jump target field
@@ -299,7 +301,7 @@ class PspElf {
           mem.write32(
               rOffset,
               (word & 0xfc000000) |
-                  (((word & 0x3ffffff) + (addend >> 2)) & 0x3ffffff));
+                  (((word & 0x3ffffff) + (addend >> 2)).mask26));
         case 5: // high half (a lui): collected by the state, which
           // pairs it with the low half behind it.
           state.addHi(mem, rOffset, addend);
@@ -327,13 +329,13 @@ class _RelocState {
 
   void addHi(PspMemory mem, int at, int base) {
     final word = mem.read32(at);
-    _halves.add((true, at, word & 0xffff, (word >> 16) & 31, base));
+    _halves.add((true, at, word.mask16, (word >> 16).mask5, base));
   }
 
   void addLo(PspMemory mem, int at, int base) {
     final word = mem.read32(at);
     _halves.add(
-        (false, at, (word & 0xffff).toSigned(16), (word >> 21) & 31, base));
+        (false, at, word.rel16, (word >> 21).mask5, base));
   }
 
   /// Ends the relocation section being read.
@@ -367,11 +369,11 @@ class _RelocState {
       final (isHi, at, imm, _, base) = _halves[i];
       final word = mem.read32(at);
       if (isHi) {
-        final target = ((imm << 16) + _partner(i) + base) & 0xffffffff;
+        final target = ((imm << 16) + _partner(i) + base).mask32;
         mem.write32(
-            at, (word & 0xffff0000) | (((target + 0x8000) >>> 16) & 0xffff));
+            at, (word & 0xffff0000) | (((target + 0x8000) >>> 16).mask16));
       } else {
-        mem.write32(at, (word & 0xffff0000) | ((imm + base) & 0xffff));
+        mem.write32(at, (word & 0xffff0000) | ((imm + base).mask16));
       }
     }
     _halves.clear();

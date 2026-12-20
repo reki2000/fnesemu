@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../../../cdrom.dart';
 import '../../../util/int.dart';
 import '../../../util/state.dart';
+import '../../../util/uint8list.dart';
 
 /// Ten-nibble CDD command/status protocol and 75 Hz disc transport.
 class CdDrive {
@@ -310,5 +311,5 @@ class CdDrive {
     sampleRight = _signed(offset + 2) / 32768 * volume;
   }
 
-  int _signed(int i) => (_audio[i] | _audio[i + 1].shl8).rel16;
+  int _signed(int i) => (_audio.getUint16LE(i)).rel16;
 }

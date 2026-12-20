@@ -4,9 +4,11 @@ import 'dart:typed_data';
 import '../../cdrom.dart' show Msf;
 import '../../cdrom_drive.dart';
 import '../../state.dart';
+import '../../util/int.dart';
 import 'disc.dart';
 import 'fault.dart';
 import 'optical_audio.dart';
+import '../../util/uint8list.dart';
 
 // signature bytes, as character codes
 const dcDriveVendor = '\x53\x45';
@@ -139,7 +141,7 @@ class DcOpticalDrive {
   /// Invalidates G1 staging when reset, media or failed commands replace a stream.
   int dmaEpoch = 0;
   bool get dmaActive => _dmaActive;
-  int get dmaAvailable => _dmaActive && _status & 8 != 0 && _reason == 2
+  int get dmaAvailable => _dmaActive && _status.bit3 && _reason == 2
       ? _buffer.length - _position
       : 0;
 
@@ -181,7 +183,7 @@ class DcOpticalDrive {
       _action != 5 &&
       !_reading &&
       _subcodeFormat < 0;
-  int get _standbyPeriod => ((_mode[4] << 8) | _mode[5]) * masterHz;
+  int get _standbyPeriod => (_mode.getUint16BE(4)) * masterHz;
   int get clocksToEvent {
     if (!_paused || _standbyPeriod == 0) return _remaining;
     final left = _standbyPeriod - _pauseClocks;
@@ -203,7 +205,7 @@ class DcOpticalDrive {
   }
 
   int get status => _status;
-  bool get interrupt => _irq && _control & 2 == 0;
+  bool get interrupt => _irq && !_control.bit1;
 
   void saveState(StateWriter writer) {
     _captureDriveEvents();
@@ -322,7 +324,7 @@ class DcOpticalDrive {
         v[9] < 0 ||
         v[9] > buffer.length ||
         v[10] < 0 ||
-        (v[0] & 8 != 0 &&
+        (v[0].bit3 &&
             v[11] < 0 &&
             (v[10] > buffer.length || v[9] > v[10])) ||
         v[11] < -1 ||
@@ -589,9 +591,9 @@ class DcOpticalDrive {
       _sense.fillRange(0, 10, 0);
       _sense[0] = 0xf0;
       _sense[2] = key;
-      _sense[5] = (_fad >> 16) & 255;
-      _sense[6] = (_fad >> 8) & 255;
-      _sense[7] = _fad & 255;
+      _sense[5] = (_fad >> 16).mask8;
+      _sense[6] = (_fad >> 8).mask8;
+      _sense[7] = _fad.mask8;
       _sense[8] = asc;
       _sense[9] = qualifier;
     }
@@ -727,7 +729,7 @@ class DcOpticalDrive {
       if (size != 2) {
         throw const DcUnsupported('Optical drive data requires word access');
       }
-      if (_dmaActive || _status & 8 == 0 || _reason != 2) {
+      if (_dmaActive || !_status.bit3 || _reason != 2) {
         throw const DcUnsupported(
             'Optical drive data read outside PIO input phase');
       }
@@ -759,7 +761,7 @@ class DcOpticalDrive {
       0x84 => _error,
       0x88 => _reason,
       0x8c => _signature ? 1 : _format | _driveStatus,
-      0x90 => _byteCount & 255,
+      0x90 => _byteCount.mask8,
       0x94 => _byteCount >> 8,
       0x98 => _select,
       _ => throw DcUnsupported(
@@ -773,19 +775,19 @@ class DcOpticalDrive {
       if (size != 2) {
         throw const DcUnsupported('Optical drive data requires word access');
       }
-      if (_status & 8 == 0) {
+      if (!_status.bit3) {
         throw const DcUnsupported('Optical drive data write without DRQ');
       }
       if (_packetPosition >= 0) {
-        _packet[_packetPosition++] = value & 255;
-        _packet[_packetPosition++] = (value >> 8) & 255;
+        _packet[_packetPosition++] = value.mask8;
+        _packet[_packetPosition++] = (value >> 8).mask8;
         if (_packetPosition == 12) {
           _packetPosition = -1;
           _schedule(2);
         }
       } else if (_modeStart >= 0) {
-        _buffer[_position++] = value & 255;
-        if (_position < _phaseEnd) _buffer[_position++] = (value >> 8) & 255;
+        _buffer[_position++] = value.mask8;
+        if (_position < _phaseEnd) _buffer[_position++] = (value >> 8).mask8;
         if (_position == _phaseEnd) {
           if (_position < _buffer.length) {
             _schedule(3);
@@ -804,7 +806,7 @@ class DcOpticalDrive {
     }
     value &= 255;
     if (offset == 0x18) {
-      if (value & 4 != 0)
+      if (value.bit2)
         throw const DcUnsupported('Optical drive ATA SRST protocol');
       _control = value & 2;
       onInterrupt(interrupt);
@@ -848,7 +850,7 @@ class DcOpticalDrive {
       case 0x90:
         _byteCount = (_byteCount & 0xff00) | value;
       case 0x94:
-        _byteCount = (_byteCount & 255) | (value << 8);
+        _byteCount = (_byteCount.mask8) | (value << 8);
       case 0x98:
         _select = value;
       default:
@@ -862,7 +864,7 @@ class DcOpticalDrive {
     switch (_ata) {
       case 0xa0:
         dmaEpoch++;
-        _dmaRequested = _features & 1 != 0;
+        _dmaRequested = _features.bit0;
         _limit = _byteCount;
         _packetPosition = 0;
         _reason = 1;
@@ -932,7 +934,7 @@ class DcOpticalDrive {
   }
 
   void _slice(List<int> bytes, int start, int length) {
-    if (start & 1 != 0 ||
+    if (start.bit0 ||
         start > bytes.length ||
         start + length > bytes.length) {
       _finish(key: 5, asc: 0x24);
@@ -944,7 +946,7 @@ class DcOpticalDrive {
   void _executePacket() {
     onTrace?.call('packet', _packet.toList(growable: false));
     if (_packet[0] == 0x71) {
-      onTrace?.call('startup-response-window', [_limit & 255, _limit >> 8]);
+      onTrace?.call('startup-response-window', [_limit.mask8, _limit >> 8]);
     }
     final command = _packet[0];
     if (command != 0x13) {
@@ -970,9 +972,9 @@ class DcOpticalDrive {
                   : 0x14,
           track?.number ?? 0,
           track == null ? 0 : 1,
-          (_fad >> 16) & 255,
-          (_fad >> 8) & 255,
-          _fad & 255,
+          (_fad >> 16).mask8,
+          (_fad >> 8).mask8,
+          _fad.mask8,
           0,
           0
         ], _packet[2], _packet[4]);
@@ -980,7 +982,7 @@ class DcOpticalDrive {
         _slice(_mode, _packet[2], _packet[4]);
       case 0x12:
         final start = _packet[2], length = _packet[4];
-        if (start & 1 != 0 || start + length > 10) {
+        if (start.bit0 || start + length > 10) {
           _finish(key: 5, asc: 0x24);
           return;
         }
@@ -997,12 +999,12 @@ class DcOpticalDrive {
         _slice(_sense, 0, _packet[4]);
       case 0x14:
         if (!_ready()) return;
-        final allocation = (_packet[3] << 8) | _packet[4];
+        final allocation = _packet.getUint16BE(3);
         if (allocation > 408) {
           _finish(key: 5, asc: 0x24);
           return;
         }
-        final highDensity = _packet[1] & 1 != 0;
+        final highDensity = _packet[1].bit0;
         if (highDensity) {
           if (diagnosticFormatOverride != 0x80) {
             if (!_gdromLayout &&
@@ -1041,22 +1043,22 @@ class DcOpticalDrive {
       case 0x31:
         if (!_ready()) return;
         final flags = _packet[1];
-        if (flags & 1 != 0 && (_packet[3] >= 60 || _packet[4] >= 75)) {
+        if (flags.bit0 && (_packet[3] >= 60 || _packet[4] >= 75)) {
           _finish(key: 5, asc: 0x24);
           return;
         }
-        final start = flags & 1 != 0
+        final start = flags.bit0
             ? (_packet[2] * 60 + _packet[3]) * 75 + _packet[4]
             : (_packet[2] << 16) | (_packet[3] << 8) | _packet[4];
         _readCount = command == 0x30
             ? (_packet[8] << 16) | (_packet[9] << 8) | _packet[10]
-            : (_packet[6] << 8) | _packet[7];
+            : _packet.getUint16BE(6);
         if (command == 0x31) {
-          if (flags & 1 != 0 && (_packet[9] >= 60 || _packet[10] >= 75)) {
+          if (flags.bit0 && (_packet[9] >= 60 || _packet[10] >= 75)) {
             _finish(key: 5, asc: 0x24);
             return;
           }
-          final next = flags & 1 != 0
+          final next = flags.bit0
               ? (_packet[8] * 60 + _packet[9]) * 75 + _packet[10]
               : (_packet[8] << 16) | (_packet[9] << 8) | _packet[10];
           if (next < 150 || next >= _reachableSectors + 150) {
@@ -1114,7 +1116,7 @@ class DcOpticalDrive {
         _beginSeek(target - 150);
       case 0x20:
         if (!_ready()) return;
-        final type = _packet[1] & 7;
+        final type = _packet[1].mask3;
         if (type == 7) {
           if (!audio.resume()) {
             _finish(key: 5, asc: 0x24);
@@ -1148,16 +1150,16 @@ class DcOpticalDrive {
           _finish(key: 5, asc: 0x21);
           return;
         }
-        audio.start(start, end, _packet[6] & 15);
+        audio.start(start, end, _packet[6].mask4);
         _beginSeek(start - 150);
       case 0x40:
         if (!_ready()) return;
-        final format = _packet[1] & 15;
+        final format = _packet[1].mask4;
         if (format >= 4) {
           _finish(key: 5, asc: 0x24);
           return;
         }
-        final allocation = (_packet[3] << 8) | _packet[4];
+        final allocation = _packet.getUint16BE(3);
         if (allocation == 0) {
           _finish();
           return;
@@ -1185,7 +1187,7 @@ class DcOpticalDrive {
         _loadSubcode();
       case 0x22:
         if (!_ready()) return;
-        if (!audio.scan(reverse: _packet[2] & 1 != 0, speed: _packet[3])) {
+        if (!audio.scan(reverse: _packet[2].bit0, speed: _packet[3])) {
           _finish(key: 5, asc: 0x24);
           return;
         }
@@ -1235,7 +1237,7 @@ class DcOpticalDrive {
   }
 
   void _sendSubcode(List<int> bytes) {
-    final allocation = (_packet[3] << 8) | _packet[4];
+    final allocation = _packet.getUint16BE(3);
     final length = allocation < bytes.length ? allocation : bytes.length;
     if (length >= 2) bytes[1] = audio.takeStatus();
     _subcodeFormat = -1;
@@ -1295,13 +1297,13 @@ class DcOpticalDrive {
       (position.control << 4) | 1,
       position.track,
       position.index,
-      (position.trackFrames >> 16) & 255,
-      (position.trackFrames >> 8) & 255,
-      position.trackFrames & 255,
+      (position.trackFrames >> 16).mask8,
+      (position.trackFrames >> 8).mask8,
+      position.trackFrames.mask8,
       0,
-      (absolute >> 16) & 255,
-      (absolute >> 8) & 255,
-      absolute & 255,
+      (absolute >> 16).mask8,
+      (absolute >> 8).mask8,
+      absolute.mask8,
     ]);
   }
 
@@ -1330,11 +1332,11 @@ class DcOpticalDrive {
     time(3, lba - track.startLba);
     time(7, lba + 150);
     final crc = cdromSubcodeCrc16(Uint8List.sublistView(q, 0, 10));
-    q[10] = (~crc >> 8) & 255;
-    q[11] = ~crc & 255;
+    q[10] = (~crc >> 8).mask8;
+    q[11] = (~crc).mask8;
     final raw = Uint8List(96);
     for (var bit = 0; bit < 96; bit++) {
-      raw[bit] = ((q[bit >> 3] >> (7 - (bit & 7))) & 1) << 6;
+      raw[bit] = ((q[bit >> 3] >> (7 - (bit & 7))).mask1) << 6;
     }
     return CdromSubcode.fromRaw(raw);
   }
@@ -1405,12 +1407,12 @@ class DcOpticalDrive {
     final fad =
         (number == 0 ? toc.totalSectors : sessions[number - 1].startLba) + 150;
     return Uint8List.fromList([
-      _driveStatus & 15,
+      _driveStatus.mask4,
       0,
       number == 0 ? sessions.length : sessions[number - 1].firstTrack,
-      (fad >> 16) & 255,
-      (fad >> 8) & 255,
-      fad & 255,
+      (fad >> 16).mask8,
+      (fad >> 8).mask8,
+      fad.mask8,
     ]);
   }
 
@@ -1442,9 +1444,9 @@ class DcOpticalDrive {
       }
       final offset = (track.number - 1) * 4, fad = track.startLba + 150;
       bytes[offset] = track.isAudio ? 1 : 0x41;
-      bytes[offset + 1] = (fad >> 16) & 255;
-      bytes[offset + 2] = (fad >> 8) & 255;
-      bytes[offset + 3] = fad & 255;
+      bytes[offset + 1] = (fad >> 16).mask8;
+      bytes[offset + 2] = (fad >> 8).mask8;
+      bytes[offset + 3] = fad.mask8;
     }
     if (tracks.isEmpty) return bytes;
     final first = tracks.first, last = tracks.last;
@@ -1464,9 +1466,9 @@ class DcOpticalDrive {
         150;
     bytes.setRange(404, 408, [
       last.isAudio ? 1 : 0x41,
-      (end >> 16) & 255,
-      (end >> 8) & 255,
-      end & 255
+      (end >> 16).mask8,
+      (end >> 8).mask8,
+      end.mask8
     ]);
     return bytes;
   }
@@ -1493,7 +1495,7 @@ class DcOpticalDrive {
         _audioDataSessions &&
         lba == _drive.status.toc.tracks.last.startLba) {
       final offset = raw[15] == 1 ? 16 : 24;
-      if ((raw[15] == 1 || (raw[15] == 2 && raw[18] & 0x20 == 0)) &&
+      if ((raw[15] == 1 || (raw[15] == 2 && !raw[18].bit5)) &&
           _hasBootSignature(raw, offset)) {
         _compatibilityArea = 1;
       }
@@ -1518,7 +1520,7 @@ class DcOpticalDrive {
   }
 
   List<int>? _sectorData(Uint8List raw, {required bool audio}) {
-    final type = (_readFlags >> 1) & 7, select = _readFlags & 0xf0;
+    final type = (_readFlags >> 1).mask3, select = _readFlags & 0xf0;
     List<int>? invalid() {
       _finish(key: 5, asc: 0x24);
       return null;
@@ -1546,9 +1548,9 @@ class DcOpticalDrive {
       throw DcUnsupported('Optical drive sector mode ${raw[15]}');
     }
     final xa = !nonXa && raw[15] == 2;
-    final form2 = xa && raw[18] & 0x20 != 0;
+    final form2 = xa && raw[18].bit5;
     if ((type == 4 && form2) || (type == 5 && !form2)) return invalid();
-    if (select & 0x10 != 0) return raw;
+    if (select.bit4) return raw;
     if (!xa) {
       final end = nonXa ? 2352 : 2064;
       return switch (select) {
@@ -1570,23 +1572,23 @@ class DcOpticalDrive {
         }
       }
     }
-    if (type == 3 && select & 0x20 != 0) {
+    if (type == 3 && select.bit5) {
       if (!form2) {
         // SPI prints 28 dummy bytes for Form 1, inconsistent with 2336 bytes.
         throw const DcUnsupported(
             'Optical drive ambiguous Mode 2 aggregate padding');
       }
       // Mode 2 data implicitly includes the subheader; dummy contents are a policy.
-      return [...raw.sublist(select & 0x80 != 0 ? 12 : 16, 2348), 0, 0, 0, 0];
+      return [...raw.sublist(select.bit7 ? 12 : 16, 2348), 0, 0, 0, 0];
     }
-    final start = select & 0x80 != 0
+    final start = select.bit7
         ? 12
-        : select & 0x40 != 0
+        : select.bit6
             ? 16
             : 24;
-    final end = select & 0x20 != 0
+    final end = select.bit5
         ? (form2 ? 2348 : 2072)
-        : select & 0x40 != 0
+        : select.bit6
             ? 24
             : 16;
     return raw.sublist(start, end);

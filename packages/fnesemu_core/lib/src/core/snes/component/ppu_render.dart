@@ -4,6 +4,7 @@ import '../../../util/int.dart';
 import '../../../video_debug.dart';
 
 import 'ppu.dart';
+import '../../../util/uint8list.dart';
 
 part 'video_debug.dart';
 
@@ -133,7 +134,7 @@ extension PpuRenderer on Ppu {
   /// converts a CGRAM color index (0-255) into a 0xAABBGGRR pixel.
   int _rgba(int cgramIndex) {
     final base = cgramIndex.mask8 * 2;
-    final c = cgram[base] | cgram[base + 1].shl8;
+    final c = cgram.getUint16LE(base);
     final r5 = c.mask5;
     final g5 = c.shr5.mask5;
     final b5 = c.shr10.mask5;
@@ -182,7 +183,7 @@ extension PpuRenderer on Ppu {
 
     final entryAddr =
         (bg.tilemapAddr + extra + localRow * 32 + localCol).mask15;
-    return vram[entryAddr * 2] | vram[entryAddr * 2 + 1].shl8;
+    return vram.getUint16LE(entryAddr * 2);
   }
 
   /// offset-per-tile (modes 2/4/6): BG3's tilemap is repurposed as a table
@@ -241,7 +242,7 @@ extension PpuRenderer on Ppu {
     final yInCell = sy & tileMask;
     final cellRow = sy >> tileShift;
     final quadYOff = (wideY && cellRow >= 32) ? (wideX ? 0x800 : 0x400) : 0;
-    final rowTmBase = bg.tilemapAddr + quadYOff + ((cellRow & 31) << 5);
+    final rowTmBase = bg.tilemapAddr + quadYOff + ((cellRow.mask5) << 5);
     final wordsPerTile = bpp << 2;
     final charBase = bg.charBase;
     final hofs = bg.hofs;
@@ -253,50 +254,50 @@ extension PpuRenderer on Ppu {
     int x = 0;
     while (x < w) {
       final sx = (x + hofs) & mapMaskW;
-      final sub = sx & 7;
+      final sub = sx.mask3;
       final rem = w - x;
       final run = 8 - sub < rem ? 8 - sub : rem;
 
       final cellCol = sx >> tileShift;
       final quadXOff = (wideX && cellCol >= 32) ? 0x400 : 0;
-      final entryAddr = (rowTmBase + quadXOff + (cellCol & 31)) & 0x7fff;
+      final entryAddr = (rowTmBase + quadXOff + (cellCol & 31)).mask15;
       final entryByte = entryAddr << 1;
-      final entry = vr[entryByte] | (vr[entryByte + 1] << 8);
+      final entry = vr.getUint16LE(entryByte);
 
-      final tileNum = entry & 0x3ff;
-      final hFlip = (entry & 0x4000) != 0;
-      final vFlip = (entry & 0x8000) != 0;
-      final cgramBase = palBase + ((entry >> 10) & 7) * palStep;
+      final tileNum = entry.mask10;
+      final hFlip = entry.bit14;
+      final vFlip = entry.bit15;
+      final cgramBase = palBase + ((entry >> 10).mask3) * palStep;
       final priFlag = 0x200 | ((entry >> 5) & 0x100);
 
       final xInCell = sx & tileMask;
       final srcX = hFlip ? (tileMask - xInCell) : xInCell;
       final srcY = vFlip ? (tileMask - yInCell) : yInCell;
       final subTile = tileNum + (srcX >> 3) + ((srcY >> 3) << 4);
-      final byteBase = ((charBase + subTile * wordsPerTile) << 1) & 0xffff;
-      final rowAddress = (byteBase + ((srcY & 7) << 1)) & 0xffff;
+      final byteBase = ((charBase + subTile * wordsPerTile) << 1).mask16;
+      final rowAddress = (byteBase + ((srcY & 7) << 1)).mask16;
 
       int low, high;
       if (bpp == 4) {
-        final a0 = vr[rowAddress], b0 = vr[(rowAddress + 1) & 0xffff];
-        final r1 = (rowAddress + 16) & 0xffff;
-        final a1 = vr[r1], b1 = vr[(r1 + 1) & 0xffff];
+        final a0 = vr[rowAddress], b0 = vr[(rowAddress + 1).mask16];
+        final r1 = (rowAddress + 16).mask16;
+        final a1 = vr[r1], b1 = vr[(r1 + 1).mask16];
         low = (exp[a0 >> 4] | (exp[b0 >> 4] << 1)) |
             ((exp[a1 >> 4] | (exp[b1 >> 4] << 1)) << 2);
-        high = (exp[a0 & 15] | (exp[b0 & 15] << 1)) |
-            ((exp[a1 & 15] | (exp[b1 & 15] << 1)) << 2);
+        high = (exp[a0.mask4] | (exp[b0.mask4] << 1)) |
+            ((exp[a1.mask4] | (exp[b1.mask4] << 1)) << 2);
       } else if (bpp == 2) {
-        final a0 = vr[rowAddress], b0 = vr[(rowAddress + 1) & 0xffff];
+        final a0 = vr[rowAddress], b0 = vr[(rowAddress + 1).mask16];
         low = exp[a0 >> 4] | (exp[b0 >> 4] << 1);
-        high = exp[a0 & 15] | (exp[b0 & 15] << 1);
+        high = exp[a0.mask4] | (exp[b0.mask4] << 1);
       } else {
         low = 0;
         high = 0;
         for (var plane = 0; plane < bpp; plane += 2) {
-          final addr = (rowAddress + (plane << 3)) & 0xffff;
-          final a = vr[addr], b = vr[(addr + 1) & 0xffff];
+          final addr = (rowAddress + (plane << 3)).mask16;
+          final a = vr[addr], b = vr[(addr + 1).mask16];
           low |= (exp[a >> 4] | (exp[b >> 4] << 1)) << plane;
-          high |= (exp[a & 15] | (exp[b & 15] << 1)) << plane;
+          high |= (exp[a.mask4] | (exp[b.mask4] << 1)) << plane;
         }
       }
 
@@ -308,14 +309,14 @@ extension PpuRenderer on Ppu {
         int col = sub;
         for (int k = 0; k < run; k++, col++) {
           final rowPixels = col < 4 ? low : high;
-          final ci = (rowPixels >> ((col & 3) << 3)) & 0xff;
+          final ci = (rowPixels >> ((col & 3) << 3)).mask8;
           out[x + k] = ci == 0 ? 0 : (priFlag | (cgramBase + ci));
         }
       } else {
         int col = 7 - sub;
         for (int k = 0; k < run; k++, col--) {
           final rowPixels = col < 4 ? low : high;
-          final ci = (rowPixels >> ((col & 3) << 3)) & 0xff;
+          final ci = (rowPixels >> ((col & 3) << 3)).mask8;
           out[x + k] = ci == 0 ? 0 : (priFlag | (cgramBase + ci));
         }
       }
@@ -389,7 +390,7 @@ extension PpuRenderer on Ppu {
     final objInterlace = setini.bit1;
     final oddBit = oddField ? 1 : 0;
     final base0 = objBase.shl13;
-    final base1 = (base0 + (objGap + 1).shl12) & 0x7fff;
+    final base1 = (base0 + (objGap + 1).shl12).mask15;
 
     int found = 0;
     int tileBudget = 34;
@@ -397,8 +398,8 @@ extension PpuRenderer on Ppu {
     for (int i = 0; i < 128; i++) {
       final base = i << 2;
       final hiByte = oamBuf[512 + (i >> 2)];
-      final hiShift = (i & 3) << 1;
-      final xMsb = (hiByte >> hiShift) & 1;
+      final hiShift = (i.mask2) << 1;
+      final xMsb = (hiByte >> hiShift).mask1;
       final large = (hiByte & (1 << (hiShift + 1))) != 0;
 
       final rawX = oamBuf[base] | (xMsb << 8);
@@ -408,7 +409,7 @@ extension PpuRenderer on Ppu {
       final w = large ? largeW : smallW;
       final h = large ? largeH : smallH;
 
-      final fieldY = (y - oy) & 0xff;
+      final fieldY = (y - oy).mask8;
       final dy = objInterlace ? (fieldY << 1) + oddBit : fieldY;
       if (dy >= h) continue;
       // fully off-screen (OBJ is always 256px)
@@ -429,15 +430,15 @@ extension PpuRenderer on Ppu {
 
       final tileLow = oamBuf[base + 2];
       final attr = oamBuf[base + 3];
-      final vFlip = (attr & 0x80) != 0;
-      final hFlip = (attr & 0x40) != 0;
-      final priority = (attr >> 4) & 3;
-      final palette = (attr >> 1) & 7;
-      final tileBase24 = (attr & 1) != 0 ? base1 : base0;
+      final vFlip = attr.bit7;
+      final hFlip = attr.bit6;
+      final priority = (attr >> 4).mask2;
+      final palette = (attr >> 1).mask3;
+      final tileBase24 = attr.bit0 ? base1 : base0;
 
       final srcY = vFlip ? (h - 1 - dy) : dy;
       final cellRow = srcY >> 3;
-      final row8x2 = (srcY & 7) << 1;
+      final row8x2 = (srcY.mask3) << 1;
       final rowNib = (tileLow + (cellRow << 4)) & 0xf0;
 
       final startSx = x < 0 ? -x : 0;
@@ -454,20 +455,20 @@ extension PpuRenderer on Ppu {
         if (cellCol != lastCellCol) {
           lastCellCol = cellCol;
           // OBJ name table wraps independently in each nibble (16-wide grid)
-          final subTile = rowNib | ((tileLow + cellCol) & 0x0f);
-          final r0 = (((tileBase24 + (subTile << 4)) << 1) + row8x2) & 0xffff;
-          final a0 = vr[r0], b0 = vr[(r0 + 1) & 0xffff];
-          final r1 = (r0 + 16) & 0xffff;
-          final a1 = vr[r1], b1 = vr[(r1 + 1) & 0xffff];
+          final subTile = rowNib | ((tileLow + cellCol).mask4);
+          final r0 = (((tileBase24 + (subTile << 4)) << 1) + row8x2).mask16;
+          final a0 = vr[r0], b0 = vr[(r0 + 1).mask16];
+          final r1 = (r0 + 16).mask16;
+          final a1 = vr[r1], b1 = vr[(r1 + 1).mask16];
           low = (exp[a0 >> 4] | (exp[b0 >> 4] << 1)) |
               ((exp[a1 >> 4] | (exp[b1 >> 4] << 1)) << 2);
-          high = (exp[a0 & 15] | (exp[b0 & 15] << 1)) |
-              ((exp[a1 & 15] | (exp[b1 & 15] << 1)) << 2);
+          high = (exp[a0.mask4] | (exp[b0.mask4] << 1)) |
+              ((exp[a1.mask4] | (exp[b1.mask4] << 1)) << 2);
         }
 
-        final col8 = srcX & 7;
+        final col8 = srcX.mask3;
         final rowPixels = col8 < 4 ? low : high;
-        final colorIndex = (rowPixels >> ((col8 & 3) << 3)) & 0xff;
+        final colorIndex = (rowPixels >> ((col8 & 3) << 3)).mask8;
         if (colorIndex == 0) continue;
         outColor[screenX] = colorIndex;
         outPalette[screenX] = palette;
@@ -599,8 +600,8 @@ extension PpuRenderer on Ppu {
           for (int x = 0; x < Ppu.widthNormal; x++) {
             final s = bg[x];
             if (s != 0) {
-              outRank[x] = (s & 0x100) != 0 ? rHi : rLo;
-              outPix[x] = (s & 0xff) | layerBits;
+              outRank[x] = s.bit8 ? rHi : rLo;
+              outPix[x] = (s.mask8) | layerBits;
             } else {
               outRank[x] = 0;
               outPix[x] = _ScreenPixel.backdrop;
@@ -610,8 +611,8 @@ extension PpuRenderer on Ppu {
           for (int x = 0; x < Ppu.widthNormal; x++) {
             final s = bg[x];
             if (s != 0 && win[x] == 0) {
-              outRank[x] = (s & 0x100) != 0 ? rHi : rLo;
-              outPix[x] = (s & 0xff) | layerBits;
+              outRank[x] = s.bit8 ? rHi : rLo;
+              outPix[x] = (s.mask8) | layerBits;
             } else {
               outRank[x] = 0;
               outPix[x] = _ScreenPixel.backdrop;
@@ -622,20 +623,20 @@ extension PpuRenderer on Ppu {
         for (int x = 0; x < Ppu.widthNormal; x++) {
           final s = bg[x];
           if (s == 0) continue;
-          final r = (s & 0x100) != 0 ? rHi : rLo;
+          final r = s.bit8 ? rHi : rLo;
           if (r > outRank[x]) {
             outRank[x] = r;
-            outPix[x] = (s & 0xff) | layerBits;
+            outPix[x] = (s.mask8) | layerBits;
           }
         }
       } else {
         for (int x = 0; x < Ppu.widthNormal; x++) {
           final s = bg[x];
           if (s == 0 || win[x] != 0) continue;
-          final r = (s & 0x100) != 0 ? rHi : rLo;
+          final r = s.bit8 ? rHi : rLo;
           if (r > outRank[x]) {
             outRank[x] = r;
-            outPix[x] = (s & 0xff) | layerBits;
+            outPix[x] = (s.mask8) | layerBits;
           }
         }
       }
@@ -644,12 +645,12 @@ extension PpuRenderer on Ppu {
       outRank.fillRange(0, Ppu.widthNormal, 0);
       outPix.fillRange(0, Ppu.widthNormal, _ScreenPixel.backdrop);
     }
-    if ((screenEnable & 0x10) != 0) {
+    if (screenEnable.bit4) {
       final objColor = objLineColor;
       final objPal = objLinePalette;
       final objPri = objLinePriority;
       final oRank = objRank;
-      final Uint8List? win = (winMask & 0x10) != 0 ? _windowLineOf(4) : null;
+      final Uint8List? win = winMask.bit4 ? _windowLineOf(4) : null;
       const objBits = _ScreenPixel.objSource << _ScreenPixel.sourceShift;
       if (win == null) {
         for (int x = 0; x < Ppu.widthNormal; x++) {
@@ -689,9 +690,9 @@ extension PpuRenderer on Ppu {
     final bgLines = bgLinePixels;
     for (var i = start; i < end; i++) {
       final slot = slots[i];
-      final layer = slot & 7;
+      final layer = slot.mask3;
       if ((slot & _slotWindowed) != 0 && windowLine[layer][bgX] != 0) continue;
-      final hi = (slot >> 4) & 3;
+      final hi = (slot >> 4).mask2;
       if (layer == 4) {
         final color = objColor[objX];
         if (color != -1 && objLinePriority[objX] == hi) {
@@ -702,8 +703,8 @@ extension PpuRenderer on Ppu {
         }
       } else {
         final sample = bgLines[layer][bgX];
-        if (sample > 0 && ((sample >> 8) & 1) == hi) {
-          return (sample & 0xff) | (layer << _ScreenPixel.sourceShift);
+        if (sample > 0 && ((sample >> 8).mask1) == hi) {
+          return (sample.mask8) | (layer << _ScreenPixel.sourceShift);
         }
       }
     }
@@ -722,9 +723,9 @@ extension PpuRenderer on Ppu {
       int y, List<int> bpp) {
     for (var i = start; i < end; i++) {
       final slot = slots[i];
-      final layer = slot & 7;
+      final layer = slot.mask3;
       if (slot & _slotWindowed != 0 && windowLine[layer][bgX] != 0) continue;
-      final hi = (slot >> 4) & 3;
+      final hi = (slot >> 4).mask2;
       if (layer == 4) {
         final color = objLineColor[objX];
         if (color != -1 && objLinePriority[objX] == hi) {
@@ -749,8 +750,8 @@ extension PpuRenderer on Ppu {
                       _BgSample.colorIndex(raw)));
           pixels[bgX] = sample;
         }
-        if (sample > 0 && ((sample >> 8) & 1) == hi) {
-          return (sample & 0xff) | (layer << _ScreenPixel.sourceShift);
+        if (sample > 0 && ((sample >> 8).mask1) == hi) {
+          return (sample.mask8) | (layer << _ScreenPixel.sourceShift);
         }
       }
     }
@@ -889,9 +890,9 @@ extension PpuRenderer on Ppu {
       final mLine = mainLine;
       _composeScreenLayers(mLine, mainRank, mainScreenEnable, tmw, bpp);
 
-      if (((cgad & 0x3f) == 0 || mmBits == 3) && ccBits == 0) {
+      if (((cgad.mask6) == 0 || mmBits == 3) && ccBits == 0) {
         for (int x = 0; x < Ppu.widthNormal; x++) {
-          outBuf[row + x] = rgba[mLine[x] & 0xff];
+          outBuf[row + x] = rgba[mLine[x].mask8];
         }
         _applyBrightness(row, w);
         return;
@@ -945,17 +946,17 @@ extension PpuRenderer on Ppu {
           subIsBackdrop =
               _ScreenPixel.source(sub) == _ScreenPixel.backdropSource;
           if (!subIsBackdrop) {
-            final c = c15[sub & 0xff];
-            subR = c & 0x1f;
-            subG = (c >> 5) & 0x1f;
-            subB = (c >> 10) & 0x1f;
+            final c = c15[sub.mask8];
+            subR = c.mask5;
+            subG = (c >> 5).mask5;
+            subB = (c >> 10).mask5;
           }
         }
 
         final base = clipToBlack ? 0 : c15[mainIdx];
-        var r = base & 0x1f;
-        var g = (base >> 5) & 0x1f;
-        var b = (base >> 10) & 0x1f;
+        var r = base.mask5;
+        var g = (base >> 5).mask5;
+        var b = (base >> 10).mask5;
         final half = halfBit && !clipToBlack && !subIsBackdrop;
         r = _mathChannel(r, subR, subtract, half);
         g = _mathChannel(g, subG, subtract, half);
@@ -973,13 +974,13 @@ extension PpuRenderer on Ppu {
         : mainEnd;
 
     // Fast path: no color math and no clip-to-black on this scanline.
-    if (((cgad & 0x3f) == 0 || mmBits == 3) && ccBits == 0) {
+    if (((cgad.mask6) == 0 || mmBits == 3) && ccBits == 0) {
       for (int x = 0; x < w; x++) {
         final objX = hires ? (x >> 1) : x;
         final main = allPrefetched
             ? _compositeFast(slots, 0, mainEnd, x, objX)
             : _composite(slots, 0, mainEnd, x, objX, bgY, bpp);
-        outBuf[row + x] = rgba[main & 0xff];
+        outBuf[row + x] = rgba[main.mask8];
       }
       _applyBrightness(row, w);
       return;
@@ -1034,19 +1035,19 @@ extension PpuRenderer on Ppu {
             : _composite(slots, mainEnd, subEnd, x, objX, bgY, bpp);
         // the sub screen's backdrop is the fixed color, not CGRAM[0]
         subIsBackdrop =
-            ((sub >> _ScreenPixel.sourceShift) & 7) == _ScreenPixel.backdropSource;
+            ((sub >> _ScreenPixel.sourceShift).mask3) == _ScreenPixel.backdropSource;
         if (!subIsBackdrop) {
-          final c = c15[sub & 0xff];
-          subR = c & 0x1f;
-          subG = (c >> 5) & 0x1f;
-          subB = (c >> 10) & 0x1f;
+          final c = c15[sub.mask8];
+          subR = c.mask5;
+          subG = (c >> 5).mask5;
+          subB = (c >> 10).mask5;
         }
       }
 
       final base = clipToBlack ? 0 : c15[mainIdx];
-      var r = base & 0x1f;
-      var g = (base >> 5) & 0x1f;
-      var b = (base >> 10) & 0x1f;
+      var r = base.mask5;
+      var g = (base >> 5).mask5;
+      var b = (base >> 10).mask5;
       // no halving when the main pixel is clipped to black or when the
       // sub screen shows its backdrop (the fixed color)
       final half = halfBit && !clipToBlack && !subIsBackdrop;
@@ -1067,9 +1068,9 @@ extension PpuRenderer on Ppu {
     final end = row + w;
     for (int i = row; i < end; i++) {
       final c = outBuf[i];
-      final r = (c & 0xff) * br ~/ 15;
-      final g = ((c >> 8) & 0xff) * br ~/ 15;
-      final b = ((c >> 16) & 0xff) * br ~/ 15;
+      final r = (c.mask8) * br ~/ 15;
+      final g = ((c >> 8).mask8) * br ~/ 15;
+      final b = ((c >> 16).mask8) * br ~/ 15;
       outBuf[i] = 0xff000000 | (b << 16) | (g << 8) | r;
     }
   }
@@ -1150,10 +1151,10 @@ extension PpuRenderer on Ppu {
 
         int bg1Pixel = 0;
         if (!outOfRange || overMode < 2) {
-          final tileNum = vr[(((v >> 3) & 0x7f) << 8) | (((u >> 3) & 0x7f) << 1)];
-          bg1Pixel = vr[((tileNum << 6) | ((v & 7) << 3) | (u & 7)) * 2 + 1];
+          final tileNum = vr[(((v >> 3).mask7) << 8) | (((u >> 3).mask7) << 1)];
+          bg1Pixel = vr[((tileNum << 6) | ((v.mask3) << 3) | (u.mask3)) * 2 + 1];
         } else if (overMode == 3) {
-          bg1Pixel = vr[(((v & 7) << 3) | (u & 7)) * 2 + 1];
+          bg1Pixel = vr[(((v.mask3) << 3) | (u.mask3)) * 2 + 1];
         }
 
         if (bg1Pixel != 0) {

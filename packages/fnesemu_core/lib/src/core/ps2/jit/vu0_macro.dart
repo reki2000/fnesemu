@@ -1,5 +1,7 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
+import '../../../util/int.dart';
+
 /// VU0 COP2 macros use vector IR operations without a pipeline. Results,
 /// flags and Q apply immediately, as in [Vu.macro], with no micro program
 /// between EE instructions. VF and accumulator entries use four context words
@@ -179,22 +181,22 @@ final class Vu0Macro {
 
   /// Whether the COP2 instruction [ir] with the CO bit set is translated.
   static bool supports(int ir) {
-    final op = ir & 63;
+    final op = ir.mask6;
     if (op < 0x30) return true;
     if (op < 0x36) return op != 0x33;
     if (op < 0x3c) return false;
-    final code = ((ir >> 6) & 31) << 2 | (ir & 3);
+    final code = ((ir >> 6).mask5) << 2 | (ir.mask2);
     if (code < 0x30) return true;
     return const [0x30, 0x31, 0x3b, 0x3c, 0x3d].contains(code);
   }
 
   /// Translates the COP2 instruction [ir] that [supports] accepts.
   void emit(int ir) {
-    final mask = (ir >> 21) & 15;
-    final ft = (ir >> 16) & 31, fs = (ir >> 11) & 31, fd = (ir >> 6) & 31;
-    final op = ir & 63;
+    final mask = (ir >> 21).mask4;
+    final ft = (ir >> 16).mask5, fs = (ir >> 11).mask5, fd = (ir >> 6).mask5;
+    final op = ir.mask6;
     if (op < 0x1c) {
-      _fmac(const [0, 1, 2, 3, 4, 5, 6][op >> 2], op & 3, mask, fs, ft, fd);
+      _fmac(const [0, 1, 2, 3, 4, 5, 6][op >> 2], op.mask2, mask, fs, ft, fd);
     } else if (op < 0x28) {
       const table = [
         (6, 4), (4, 5), (6, 5), (5, 5), //
@@ -282,24 +284,24 @@ final class Vu0Macro {
 
   /// VIADD, VISUB, VIADDI, VIAND and VIOR
   void _integer(int ir, int it, int fs) {
-    final id = (ir >> 6) & 15, s = viGet(fs & 15);
-    switch (ir & 63) {
+    final id = (ir >> 6).mask4, s = viGet(fs.mask4);
+    switch (ir.mask6) {
       case 0x30:
-        viSet(id, b.add(s, viGet(it & 15)));
+        viSet(id, b.add(s, viGet(it.mask4)));
       case 0x31:
-        viSet(id, b.sub(s, viGet(it & 15)));
+        viSet(id, b.sub(s, viGet(it.mask4)));
       case 0x32:
-        viSet(it & 15, b.add(s, _c(((ir >> 6) & 31).toSigned(5))));
+        viSet(it.mask4, b.add(s, _c(((ir >> 6).mask5).toSigned(5))));
       case 0x34:
-        viSet(id, b.and(s, viGet(it & 15)));
+        viSet(id, b.and(s, viGet(it.mask4)));
       case 0x35:
-        viSet(id, b.or(s, viGet(it & 15)));
+        viSet(id, b.or(s, viGet(it.mask4)));
     }
   }
 
   /// the instructions of the special codes 0x3c to 0x3f
   void _special(int ir, int mask, int ft, int fs) {
-    final sub = (ir >> 6) & 31, col = ir & 3;
+    final sub = (ir >> 6).mask5, col = ir.mask2;
     if (sub < 4) return _fmac(sub, col, mask, fs, ft, _acc);
     if (sub == 6) return _fmac(6, col, mask, fs, ft, _acc);
     if (sub == 4 || sub == 5) {
@@ -363,9 +365,9 @@ final class Vu0Macro {
       case const (12 << 2 | 1): // MR32
         vfSet(ft, mask, b.vShuffle(vfGet(fs), 0x39));
       case const (15 << 2 | 0): // MTIR
-        viSet(ft & 15, b.vExtract(vfGet(fs), (ir >> 21) & 3));
+        viSet(ft.mask4, b.vExtract(vfGet(fs), (ir >> 21).mask2));
       case const (15 << 2 | 1): // MFIR
-        final value = b.sext16(viGet(fs & 15));
+        final value = b.sext16(viGet(fs.mask4));
         vfSet(ft, mask, b.vSplat(value));
     }
     // NOP, WAITQ and the unassigned upper codes do nothing

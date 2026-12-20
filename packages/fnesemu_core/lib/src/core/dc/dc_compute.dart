@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import '../../benchmark_metrics.dart';
 import '../../compute_sink.dart';
+import '../../util/int.dart';
 import 'dc_compute_shader.dart';
 import 'fault.dart';
 import 'gpu_fog.dart';
@@ -237,7 +238,7 @@ class DcComputeFrame {
   DcGpuTexture view(
       Uint8List memory, DcGpuPalette palette, int tcw, int tsp, int control) {
     final key =
-        (tcw & 0xffffffff) | ((tsp & 0x7ffff) << 32) | ((control & 31) << 51);
+        (tcw.mask32) | ((tsp & 0x7ffff) << 32) | ((control.mask5) << 51);
     return _views[key] ??= DcGpuTexture(memory,
         tcw: tcw, tsp: tsp, control: control, palette: palette);
   }
@@ -268,7 +269,7 @@ class DcComputeFrame {
         (texture.superSample ? 256 : 0) |
         (texture.trilinear ? 512 : 0);
     tables[t + 7] = texture.maxLevel;
-    _tableFloats[t + 8] = ((tsp >> 8) & 15) / 4;
+    _tableFloats[t + 8] = ((tsp >> 8).mask4) / 4;
     tables[t + 9] = texture.filterMode;
     _textures[texture] = index;
     _span(texture);
@@ -307,7 +308,7 @@ class DcComputeFrame {
     records.fillRange(r, r + recordWords, 0);
     records[r + 1] = tsp;
     records[r + 2] = 0xffffffff;
-    records[r + 4] = ((area + 1) & 3) | (shadow ? 16 : 0) | 128;
+    records[r + 4] = ((area + 1).mask2) | (shadow ? 16 : 0) | 128;
     records[r + 33] = color;
     records[r + 34] = shaded;
   }

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../../state.dart';
+import '../../util/int.dart';
 
 /// Functional linear cutoff envelope from System Architecture Table 8-14.
 /// Hardware stepping and the conflicting standalone AICA timings are unverified.
@@ -48,15 +49,15 @@ class DcAicaFeg {
     final target = regs[12 + state];
     if (level != target) {
       final rate = switch (state) {
-        0 => (regs[16] >> 8) & 31,
-        1 => regs[16] & 31,
-        2 => (regs[17] >> 8) & 31,
-        _ => regs[17] & 31,
+        0 => (regs[16] >> 8).mask5,
+        1 => regs[16].mask5,
+        2 => (regs[17] >> 8).mask5,
+        _ => regs[17].mask5,
       };
-      final krs = (regs[5] >> 10) & 15;
-      final octave = (((regs[6] >> 11) & 15) ^ 8) - 8;
+      final krs = (regs[5] >> 10).mask4;
+      final octave = (((regs[6] >> 11).mask4) ^ 8) - 8;
       final effective = (rate * 2 +
-              (krs == 15 ? 0 : 2 * (krs + octave) + ((regs[6] >> 9) & 1)))
+              (krs == 15 ? 0 : 2 * (krs + octave) + ((regs[6] >> 9).mask1)))
           .clamp(0, 63);
       final time = _milliseconds[effective];
       final delta = (0x1ff8 - 8) * 1000 / (time * 44100);

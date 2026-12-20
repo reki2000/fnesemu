@@ -2,8 +2,10 @@ import 'dart:typed_data';
 
 import '../../state.dart';
 
+import '../../util/int.dart';
 import 'aica_dsp_alu.dart';
 import 'fault.dart';
+import '../../util/uint8list.dart';
 
 /// DSP CPU-visible storage and mixer boundary, System Architecture section 8.4.5.
 /// Functional MPRO layout is inferred from original manufacturer tool data; chip-level matching remains unverified.
@@ -36,8 +38,8 @@ class DcAicaDsp {
   bool get hasProgram => _programWords != 0;
   bool get hasMix => _mixNonzero;
   int get ringCounter => _ringCounter;
-  int get ringLengthWords => 8192 << ((_ringControl >> 13) & 3);
-  int get ringBaseBytes => (_ringControl & 0xfff) << 11;
+  int get ringLengthWords => 8192 << ((_ringControl >> 13).mask2);
+  int get ringBaseBytes => (_ringControl.mask12) << 11;
 
   static bool handles(int offset) =>
       offset == 0x2804 ||
@@ -137,7 +139,7 @@ class DcAicaDsp {
     }
     if (control & ~0x6fff != 0 ||
         counter < 0 ||
-        counter >= (8192 << ((control >> 13) & 3)) ||
+        counter >= (8192 << ((control >> 13).mask2)) ||
         values[0].any((value) => value & 7 != 0)) {
       throw const StateMismatch('AICA DSP control state');
     }
@@ -176,15 +178,15 @@ class DcAicaDsp {
     }
     if (offset >= 0x4000 && offset < 0x4400) {
       final value = _temporary[(offset - 0x4000) ~/ 8];
-      return offset & 4 == 0 ? value & 255 : value >> 8;
+      return !offset.bit2 ? value.mask8 : value >> 8;
     }
     if (offset >= 0x4400 && offset < 0x4500) {
       final value = _memory[(offset - 0x4400) ~/ 8];
-      return offset & 4 == 0 ? value & 255 : value >> 8;
+      return !offset.bit2 ? value.mask8 : value >> 8;
     }
     if (offset >= 0x4500 && offset < 0x4580) {
       final value = _mix[(offset - 0x4500) ~/ 8];
-      return offset & 4 == 0 ? value & 15 : value >> 4;
+      return !offset.bit2 ? value.mask4 : value >> 4;
     }
     if (offset >= 0x4580 && offset < 0x45c0) {
       return _effects[(offset - 0x4580) ~/ 4];
@@ -196,7 +198,7 @@ class DcAicaDsp {
   }
 
   int writeShadow(int offset) =>
-      offset >= 0x4400 && offset < 0x4500 && offset & 4 == 0
+      offset >= 0x4400 && offset < 0x4500 && !offset.bit2
           ? _memoryLow[(offset - 0x4400) ~/ 8]
           : read(offset);
 
@@ -204,7 +206,7 @@ class DcAicaDsp {
     value = (writeShadow(offset) & ~mask) | (value & mask);
     value &= 0xffff;
     if (offset == 0x2804) {
-      if (value & 0x8000 != 0) {
+      if (value.bit15) {
         throw const DcUnsupported('AICA DSP IC-test mode');
       }
       _ringControl = value & 0x6fff;
@@ -222,16 +224,16 @@ class DcAicaDsp {
       if (value != 0) _programWords++;
     } else if (offset >= 0x4000 && offset < 0x4400) {
       final index = (offset - 0x4000) ~/ 8;
-      _temporary[index] = offset & 4 == 0
-          ? (_temporary[index] & 0xffff00) | (value & 255)
-          : (_temporary[index] & 255) | (value << 8);
+      _temporary[index] = !offset.bit2
+          ? (_temporary[index] & 0xffff00) | (value.mask8)
+          : (_temporary[index].mask8) | (value << 8);
     } else if (offset >= 0x4400 && offset < 0x4500) {
       final index = (offset - 0x4400) ~/ 8;
-      if (offset & 4 == 0) {
-        _memoryLow[index] = value & 255;
+      if (!offset.bit2) {
+        _memoryLow[index] = value.mask8;
       } else {
         final low =
-            mask & 0xff00 != 0 ? _memoryLow[index] : _memory[index] & 255;
+            mask & 0xff00 != 0 ? _memoryLow[index] : _memory[index].mask8;
         _memory[index] = (value << 8) | low;
       }
     } else if (offset >= 0x4500 && offset < 0x4580) {
@@ -266,11 +268,11 @@ class DcAicaDsp {
       bool latchFraction = false,
       bool latchAddress = false}) {
     final input = inputAddress >= 0 && inputAddress < 32
-        ? _memory[inputAddress].toSigned(24)
+        ? _memory[inputAddress].rel24
         : inputAddress >= 32 && inputAddress < 48
             ? _mix[inputAddress - 32].toSigned(20) * 16
             : inputAddress >= 48 && inputAddress < 50
-                ? _external[inputAddress - 48].toSigned(16) * 256
+                ? _external[inputAddress - 48].rel16 * 256
                 : throw const DcUnsupported('AICA DSP reserved input address');
     final output = alu.step(
         input: input,
@@ -286,10 +288,10 @@ class DcAicaDsp {
         latchFraction: latchFraction,
         latchAddress: latchAddress);
     if (temporaryWriteAddress != null) {
-      _temporary[temporaryWriteAddress] = output & 0xffffff;
+      _temporary[temporaryWriteAddress] = output.mask24;
     }
     if (effectWriteAddress != null) {
-      _effects[effectWriteAddress] = (output >> 8) & 0xffff;
+      _effects[effectWriteAddress] = (output >> 8).mask16;
     }
     return output;
   }
@@ -305,7 +307,7 @@ class DcAicaDsp {
     // The documented address gate is 12 bits wide; provisionally zero-extend it.
     // Signed extension into the 16-bit adder has not been established on hardware.
     final sum = _addresses[addressIndex] +
-        (addressEnabled ? alu.address & 0xfff : 0) +
+        (addressEnabled ? alu.address.mask12 : 0) +
         (table ? 0 : _ringCounter) +
         (next ? 1 : 0);
     return sum & (table ? 0xffff : ringLengthWords - 1);
@@ -336,11 +338,11 @@ class DcAicaDsp {
           final at = step * 4;
           final a = _program[at], b = _program[at + 1];
           final c = _program[at + 2], d = _program[at + 3];
-          if (a & 1 != 0 || b & 1 != 0 || d & 0x403f != 0) {
+          if (a.bit0 || b.bit0 || d & 0x403f != 0) {
             throw DcUnsupported(
                 'AICA DSP reserved instruction bits at step $step');
           }
-          if ((b >> 7) & 63 >= 50) {
+          if ((b >> 7).mask6 >= 50) {
             throw DcUnsupported(
                 'AICA DSP reserved input selector at step $step');
           }
@@ -350,7 +352,7 @@ class DcAicaDsp {
               throw DcUnsupported(
                   'AICA DSP unsupported memory request timing at step $step');
             }
-            if (d & 0x8000 == 0) {
+            if (!d.bit15) {
               throw DcUnsupported(
                   'AICA DSP floating sound-memory conversion is pending at step $step');
             }
@@ -385,7 +387,7 @@ class DcAicaDsp {
       _memoryCycle(wave);
       return;
     }
-    final rotation = _ringCounter & 127;
+    final rotation = _ringCounter.mask7;
     for (var step = 0; step < 128; step++) {
       _memoryCycle(wave);
       final at = step * 4;
@@ -396,33 +398,33 @@ class DcAicaDsp {
       // Address generation observes the old address latch, before this step's ADRL write.
       final address = c & 0x6000 == 0
           ? -1
-          : _waveAddress(wave, (d >> 8) & 63,
-              table: c & 0x8000 != 0,
-              addressEnabled: d & 0x80 != 0,
-              next: d & 0x40 != 0);
+          : _waveAddress(wave, (d >> 8).mask6,
+              table: c.bit15,
+              addressEnabled: d.bit7,
+              next: d.bit6);
       final output = executeArithmetic(
           coefficientAddress: step,
-          temporaryReadAddress: ((a >> 9) + rotation) & 127,
+          temporaryReadAddress: ((a >> 9) + rotation).mask7,
           temporaryWriteAddress:
-              a & 0x100 != 0 ? ((a >> 1) + rotation) & 127 : null,
-          inputAddress: (b >> 7) & 63,
-          effectWriteAddress: c & 0x1000 != 0 ? (c >> 8) & 15 : null,
-          xInput: b & 0x8000 != 0,
-          ySelect: (b >> 13) & 3,
-          shift: (c >> 4) & 3,
-          latchAddress: c & 0x80 != 0,
-          latchFraction: c & 0x40 != 0,
-          latchY: c & 8 != 0,
-          negate: c & 4 != 0,
-          zero: c & 2 != 0,
-          bAccumulator: c & 1 != 0);
+              a.bit8 ? ((a >> 1) + rotation).mask7 : null,
+          inputAddress: (b >> 7).mask6,
+          effectWriteAddress: c.bit12 ? (c >> 8).mask4 : null,
+          xInput: b.bit15,
+          ySelect: (b >> 13).mask2,
+          shift: (c >> 4).mask2,
+          latchAddress: c.bit7,
+          latchFraction: c.bit6,
+          latchY: c.bit3,
+          negate: c.bit2,
+          zero: c.bit1,
+          bAccumulator: c.bit0);
       // The manual's step-1 MRD reaches IWT at step 3, then IRA at step 4.
       // Reading INPUTS/TEMP precedes their writes within the same step.
-      if (b & 0x40 != 0) _memory[(b >> 1) & 31] = _readValue;
-      if (c & 0x2000 != 0) _readAddress = address;
-      if (c & 0x4000 != 0) {
+      if (b.bit6) _memory[(b >> 1).mask5] = _readValue;
+      if (c.bit13) _readAddress = address;
+      if (c.bit14) {
         _writeAddress = address;
-        _writeValue = output & 0xffffff;
+        _writeValue = output.mask24;
       }
     }
   }
@@ -438,9 +440,8 @@ class DcAicaDsp {
         throw const DcUnsupported('AICA DSP pending read exceeds wave memory');
       }
       _readReturn =
-          ((wave[_readAddress] | (wave[_readAddress + 1] << 8)).toSigned(16) *
-                  256) &
-              0xffffff;
+          ((wave.getUint16LE(_readAddress)).toSigned(16) *
+                  256).mask24;
       _readReady = true;
       _readAddress = -1;
     }
@@ -448,8 +449,8 @@ class DcAicaDsp {
       if (_writeAddress + 1 >= wave.length) {
         throw const DcUnsupported('AICA DSP pending write exceeds wave memory');
       }
-      wave[_writeAddress] = (_writeValue >> 8) & 255;
-      wave[_writeAddress + 1] = (_writeValue >> 16) & 255;
+      wave[_writeAddress] = (_writeValue >> 8).mask8;
+      wave[_writeAddress + 1] = (_writeValue >> 16).mask8;
       _writeAddress = -1;
       _writeValue = 0;
     }
@@ -465,11 +466,11 @@ class DcAicaDsp {
   }
 
   void setExternalInput(int left, int right) {
-    _external[0] = left & 0xffff;
-    _external[1] = right & 0xffff;
+    _external[0] = left.mask16;
+    _external[1] = right.mask16;
   }
 
   int output(int index) => index < 16 && programBypassed
       ? 0
-      : (index < 16 ? _effects[index] : _external[index - 16]).toSigned(16);
+      : (index < 16 ? _effects[index] : _external[index - 16]).rel16;
 }

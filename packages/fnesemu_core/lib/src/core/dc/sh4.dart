@@ -4,8 +4,10 @@ import 'dart:typed_data';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../state.dart';
+import '../../util/bytedata.dart';
 import '../../util/int.dart';
 import '../../util/jit_adapter.dart';
+import '../../util/uint8list.dart';
 import 'bus.dart';
 import 'cache.dart';
 import 'fault.dart';
@@ -40,7 +42,7 @@ class Sh4 {
   int _fpscr = 0;
   int get fpscr => _fpscr;
   set fpscr(int value) {
-    final swap = (_fpscr ^ value) & 0x200000 != 0;
+    final swap = (_fpscr ^ value).bit21;
     _fpscr = value & 0x003fffff;
     if (swap) {
       for (var i = 0; i < 16; i++) {
@@ -217,7 +219,7 @@ class Sh4 {
     if (_acceptInterrupt()) return;
     if (sleeping) return;
     if (!inDelaySlot &&
-        pc & 1 == 0 &&
+        !pc.bit0 &&
         (privileged || pc.mask32 < 0x80000000) &&
         bus.mmu.instructionMiss(pc, privileged: privileged)) {
       // An ITLB miss enters its handler without a costly Dart exception.
@@ -246,7 +248,7 @@ class Sh4 {
   void _loadTlb() {
     bus.mmu
       ..load()
-      ..prime(bus.tea, privileged: ssr & 0x40000000 != 0);
+      ..prime(bus.tea, privileged: ssr.bit30);
   }
 
   bool _raiseDataMiss(int address, {required bool write}) {
@@ -279,7 +281,7 @@ class Sh4 {
     sgr = r[15];
     if (error.address != null) {
       bus.tea = error.address!;
-      bus.pteh = (bus.pteh & 0xff) | (error.address! & 0xfffffc00);
+      bus.pteh = (bus.pteh.mask8) | (error.address! & 0xfffffc00);
     }
     if (error.trap != null) bus.tra = error.trap! * 4;
     bus.expevt = error.event;
@@ -310,7 +312,7 @@ class Sh4 {
         (sr.bit28 &&
             !sleeping &&
             !(priority == 16 && bus.intc.nmiIgnoresBlock)) ||
-        priority <= ((sr >> 4) & 15));
+        priority <= ((sr >> 4).mask4));
   }
 
   bool _acceptInterrupt() {
@@ -357,7 +359,7 @@ class Sh4 {
   /// as [_checkAccess] would throw it.
   bool _fetchViolation(int address, bool? privileged) {
     address = address.mask32;
-    return address & 1 != 0 ||
+    return address.bit0 ||
         (!(privileged ?? this.privileged) &&
             (address >= 0x80000000 ||
                 (!bus.mmu.enabled && address & 0x1c000000 == 0x1c000000)));
@@ -367,7 +369,7 @@ class Sh4 {
       {bool? privileged, bool instruction = false}) {
     address = address.mask32;
     final userStoreQueue =
-        !instruction && DcBus.isStoreQueue(address) && bus.mmucr & 0x200 == 0;
+        !instruction && DcBus.isStoreQueue(address) && !bus.mmucr.bit9;
     final userCacheRam = !instruction &&
         DcCache.isRamArea(address) &&
         bus.cache.ccr & 0x21 == 0x21;
@@ -396,8 +398,8 @@ class Sh4 {
   void _step() {
     final op = bus.fetchInstruction(pc,
         privileged: _slotFetchPrivileged ?? privileged);
-    final n = (op >> 8) & 15, m = (op >> 4) & 15;
-    final imm = op & 255;
+    final n = (op >> 8).mask4, m = (op >> 4).mask4;
+    final imm = op.mask8;
     final target = _delayedTarget;
     if (target != null) {
       final branch = op >> 12 == 0xa ||
@@ -447,7 +449,7 @@ class Sh4 {
     } else if ((op & 0xf0ff == 0x0093 ||
         op & 0xf0ff == 0x00a3 ||
         op & 0xf0ff == 0x00b3)) {
-      final operation = ((op >> 4) & 15) - 9;
+      final operation = ((op >> 4).mask4) - 9;
       _checkAccess(r[n], 1, operation == 0);
       bus.cpuCacheOperation(r[n], operation, privileged: privileged);
     } else if (op & 0xf0ff == 0x00c3) {
@@ -455,10 +457,10 @@ class Sh4 {
       bus.cpuWrite(r[n], 4, r[0], allocate: true, privileged: privileged);
     } else if (op == 0x001b) {
       bus.syncDevices();
-      if (bus.cpg.standby & 0x80 != 0) {
+      if (bus.cpg.standby.bit7) {
         throw DcUnsupported('SH7750 standby entry is unimplemented');
       }
-      if (bus.cpg.standby2 & 0x80 != 0) {
+      if (bus.cpg.standby2.bit7) {
         if (bus.dma.hasEnabledTransfers) {
           throw const DcUnsupported(
               'SH7750 deep sleep requires terminated DMA');
@@ -501,16 +503,16 @@ class Sh4 {
     } else if (op >> 12 == 0xd) {
       r[n] = _read(((pc & ~3) + 4 + imm * 4).mask32, 4);
     } else if (op >> 12 == 0xa || op >> 12 == 0xb) {
-      final disp = ((op & 0xfff) ^ 0x800) - 0x800;
+      final disp = ((op.mask12) ^ 0x800) - 0x800;
       delayed = (pc + 4 + disp * 2).mask32;
       if (op >> 12 == 0xb) {
         previousPr = pr;
         pr = (pc + 4).mask32;
       }
     } else if (op & 0xf900 == 0x8900) {
-      final taken = t == (op & 0x0200 == 0);
+      final taken = t == (!op.bit9);
       final destination = (pc + 4 + imm.rel8 * 2).mask32;
-      if (op & 0x0400 != 0) {
+      if (op.bit10) {
         delayed = taken ? destination : (pc + 4).mask32;
       } else if (taken) {
         next = destination;
@@ -528,9 +530,9 @@ class Sh4 {
     } else if (op & 0xff00 == 0xcb00) {
       r[0] |= imm;
     } else if (op >> 12 == 1) {
-      _write((r[n] + (op & 15) * 4).mask32, 4, r[m]);
+      _write((r[n] + (op.mask4) * 4).mask32, 4, r[m]);
     } else if (op >> 12 == 5) {
-      r[n] = _read((r[m] + (op & 15) * 4).mask32, 4);
+      r[n] = _read((r[m] + (op.mask4) * 4).mask32, 4);
     } else {
       _registerOp(op, n, m);
     }
@@ -578,13 +580,13 @@ class Sh4 {
   /// has to cover them.
   bool _controlCandidate(int op) {
     final top = op >> 12;
-    return (top == 0 || top == 4) && op & 2 != 0;
+    return (top == 0 || top == 4) && op.bit1;
   }
 
   bool _controlOp(int op, int n) {
     final code = op & 0xf0ff;
-    final low = op & 15;
-    var index = (op >> 4) & 15;
+    final low = op.mask4;
+    var index = (op >> 4).mask4;
     final directStore = op & 0xf00f == 0x0002;
     final memoryStore = op & 0xf00f == 0x4003;
     final directLoad = op & 0xf00f == 0x400e;
@@ -656,9 +658,9 @@ class Sh4 {
       case 0x600b:
         r[n] = (-r[m]).mask32;
       case 0x600c:
-        r[n] = r[m] & 255;
+        r[n] = r[m].mask8;
       case 0x600d:
-        r[n] = r[m] & 65535;
+        r[n] = r[m].mask16;
       case 0x600e:
         r[n] = r[m].rel8;
       case 0x600f:
@@ -669,26 +671,26 @@ class Sh4 {
       case 0x2004:
       case 0x2005:
       case 0x2006:
-        final size = 1 << (op & 3);
-        final address = (r[n] - (op & 4 != 0 ? size : 0)).mask32;
+        final size = 1 << (op.mask2);
+        final address = (r[n] - (op.bit2 ? size : 0)).mask32;
         // Read the source before predecrement, including when m == n.
         final value = r[m];
         _write(address, size, value);
-        if (op & 4 != 0) r[n] = address;
+        if (op.bit2) r[n] = address;
       case 0x6000:
       case 0x6001:
       case 0x6002:
       case 0x6004:
       case 0x6005:
       case 0x6006:
-        final size = 1 << (op & 3);
+        final size = 1 << (op.mask2);
         final address = r[m];
         r[n] = switch (size) {
           1 => _read(address, 1).rel8,
           2 => _read(address, 2).rel16,
           _ => _read(address, 4),
         };
-        if (op & 4 != 0 && n != m) r[m] = (address + size).mask32;
+        if (op.bit2 && n != m) r[m] = (address + size).mask32;
       default:
         if (op & 0xf0ff == 0x4010) {
           r[n] = (r[n] - 1).mask32;

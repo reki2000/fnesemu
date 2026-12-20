@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import '../../util/crc32.dart';
 import '../../util/int.dart';
+import '../../util/bytedata.dart';
 
 /// Cartridge dumps are normalized to the N64's big endian bus order.
 class N64Rom {
@@ -22,7 +23,7 @@ class N64Rom {
   N64Rom._(this.bytes, int crc)
       : ipl3Crc = crc,
         // the entry point in the header is scrambled for CIC-6103 / 6106
-        entryPoint = (ByteData.sublistView(bytes).getUint32(8) -
+        entryPoint = (ByteData.sublistView(bytes).getUint32BE(8) -
                 switch (crc) {
                   0x0b050ee0 => 0x100000,
                   0xacc8580a => 0x200000,
@@ -39,7 +40,7 @@ class N64Rom {
         'N64 ROM must include a header and program, aligned to 4 bytes',
       );
     }
-    final magic = ByteData.sublistView(input).getUint32(0);
+    final magic = ByteData.sublistView(input).getUint32BE(0);
     final bytes = Uint8List.fromList(input);
     switch (magic) {
       case 0x80371240: // .z64

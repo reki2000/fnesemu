@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import '../../media_decoder.dart';
 import '../../pad_button.dart';
 import '../../pad_source.dart';
+import '../../util/int.dart';
 import '../../util/state.dart';
 import 'allegrex.dart';
 import 'atrac.dart';
@@ -17,6 +18,7 @@ import 'printf.dart';
 import 'rtc.dart';
 import 'sas.dart';
 import 'utility.dart';
+import '../../util/bytedata.dart';
 
 /// Thread states of the kernel scheduler.
 class PspThreadStatus {
@@ -323,7 +325,7 @@ class PspKernel {
   Iterable<String> get unknownCallLines => unknownCalls.entries.map((e) {
         final library =
             _byCode.values.where((i) => i.nid == e.key).firstOrNull?.library;
-        return '$library 0x${e.key.toRadixString(16).padLeft(8, '0')} '
+        return '$library 0x${e.key.hex.padLeft(8, '0')} '
             'x${e.value}';
       });
   final log = StringBuffer();
@@ -362,7 +364,7 @@ class PspKernel {
     final callback = registered == null ? null : _callbacks[registered.$1];
     if (callback == null) return;
     callback.count = fd;
-    callback.arg = result & 0xffffffff;
+    callback.arg = result.mask32;
     _wakeCallbackOwner(callback);
   }
   int _nextFd = 3;
@@ -591,7 +593,7 @@ class PspKernel {
     mem.write32(_exitStubAt + 8, 0); // nop
     // A jump to itself: graphics callbacks return here and stop.
     mem.write32(_callbackSentinelAt,
-        0x08000000 | ((_callbackSentinelAt >> 2) & 0x3ffffff));
+        0x08000000 | ((_callbackSentinelAt >> 2).mask26));
     mem.write32(_guestReturnAt, 0x0000000c | (_guestReturnCode << 6));
     _images.add(image);
     _linkImports(image);
@@ -857,14 +859,14 @@ class PspKernel {
   /// arguments sit in an even-odd register pair, so a call whose first
   /// argument is a pointer passes its 64-bit second argument at index 2.
   int _arg64(Allegrex cpu, int i) =>
-      (_arg(cpu, i) & 0xffffffff) | ((_arg(cpu, i + 1) & 0xffffffff) << 32);
+      (_arg(cpu, i).mask32) | ((_arg(cpu, i + 1).mask32) << 32);
 
   int _readTick(int at) =>
       mem.read32(at) | (mem.read32(at + 4) << 32);
 
   void _writeTick(int at, int tick) {
-    mem.write32(at, tick & 0xffffffff);
-    mem.write32(at + 4, (tick >> 32) & 0xffffffff);
+    mem.write32(at, tick.mask32);
+    mem.write32(at + 4, (tick >> 32).mask32);
   }
 
   RtcDateTime _readDateTime(int at) => RtcDateTime(
@@ -917,7 +919,7 @@ class PspKernel {
       return flags;
     });
     int? resumeInterrupts(Allegrex cpu, PspImport? _) {
-      _interruptsEnabled = _arg(cpu, 0) & 1 != 0;
+      _interruptsEnabled = _arg(cpu, 0).bit0;
       if (!_inCallback) {
         while (_interruptsEnabled && _pendingHandlers.isNotEmpty) {
           final (func, id, arg) = _pendingHandlers.removeFirst();
@@ -1093,18 +1095,18 @@ class PspKernel {
     // returns its low word.
     on(0xdb738f35, (cpu, _) {
       final micros = cpu.clocks ~/ _clocksPerMicrosecond;
-      mem.write32(_arg(cpu, 0), micros & 0xffffffff);
+      mem.write32(_arg(cpu, 0), micros.mask32);
       mem.write32(_arg(cpu, 0) + 4, micros >>> 32);
       return 0;
     });
     on(0x82bc5777, (cpu, _) {
       final micros = cpu.clocks ~/ _clocksPerMicrosecond;
-      cpu.r[2] = micros & 0xffffffff;
+      cpu.r[2] = micros.mask32;
       cpu.r[3] = micros >>> 32;
       return null;
     });
     on(0x369ed59d,
-        (cpu, _) => (cpu.clocks ~/ _clocksPerMicrosecond) & 0xffffffff);
+        (cpu, _) => (cpu.clocks ~/ _clocksPerMicrosecond).mask32);
     int? sleepThread(Allegrex cpu, PspImport? _) {
       // SleepThread: wakes only through WakeupThread; a wake-up that came
       // first is consumed at once.
@@ -1460,7 +1462,7 @@ class PspKernel {
       ge.edramTranslation = _arg(cpu, 0);
       return 0;
     });
-    on(0xdc93cfef, (cpu, _) => ge.regs[_arg(cpu, 0) & 0xff]);
+    on(0xdc93cfef, (cpu, _) => ge.regs[_arg(cpu, 0).mask8]);
     on(0x57c8945b, (cpu, _) {
       final dest = _arg(cpu, 1);
       if (dest == 0) return 0;
@@ -1472,8 +1474,8 @@ class PspKernel {
       };
       final scratch = ByteData(4);
       for (var i = 0; i < 16; i++) {
-        scratch.setFloat32(0, matrix[i]);
-        mem.write32(dest + i * 4, scratch.getUint32(0));
+        scratch.setFloat32BE(0, matrix[i]);
+        mem.write32(dest + i * 4, scratch.getUint32BE(0));
       }
       return 0;
     });
@@ -1491,7 +1493,7 @@ class PspKernel {
     on(0x27cc57f0, (cpu, _) {
       // GetSystemTimeWide returns the 64-bit time in v0:v1.
       final micros = cpu.clocks ~/ _clocksPerMicrosecond;
-      cpu.r[2] = micros & 0xffffffff;
+      cpu.r[2] = micros.mask32;
       cpu.r[3] = micros >>> 32;
       return null;
     });
@@ -1522,7 +1524,7 @@ class PspKernel {
       _rng ^= _rng << 13;
       _rng ^= _rng >>> 17;
       _rng ^= _rng << 5;
-      return _rng & 0xffffffff;
+      return _rng.mask32;
     });
 
     // sceRtc: the current time comes from [_nowTick], the conversions
@@ -1638,7 +1640,7 @@ class PspKernel {
     on(0x27c4594c, (cpu, _) {
       final tick = rtcTickFromDateTime(_readDateTime(_arg(cpu, 0)));
       mem.write32(
-          _arg(cpu, 1), (tick - rtcUnixEpochTick) ~/ 1000000 & 0xffffffff);
+          _arg(cpu, 1), ((tick - rtcUnixEpochTick) ~/ 1000000).mask32);
       return 0;
     });
     on(0xe1c93e47, (cpu, _) {
@@ -1933,9 +1935,9 @@ class PspKernel {
       final word = mem.read32(at + 8);
       mem.write32(
           _arg(cpu, 2),
-          (word & 0xff) << 24 |
-              (word >> 8 & 0xff) << 16 |
-              (word >> 16 & 0xff) << 8 |
+          (word.mask8) << 24 |
+              ((word >> 8).mask8) << 16 |
+              ((word >> 16).mask8) << 8 |
               word >>> 24);
       return 0;
     });
@@ -1945,9 +1947,9 @@ class PspKernel {
       final word = mem.read32(_arg(cpu, 0) + 12);
       mem.write32(
           _arg(cpu, 1),
-          (word & 0xff) << 24 |
-              (word >> 8 & 0xff) << 16 |
-              (word >> 16 & 0xff) << 8 |
+          (word.mask8) << 24 |
+              ((word >> 8).mask8) << 16 |
+              ((word >> 16).mask8) << 8 |
               word >>> 24);
       return 0;
     });
@@ -1966,7 +1968,7 @@ class PspKernel {
     });
     on(0x591a4aa2, (cpu, _) {
       // UnRegistStream(mpeg, stream)
-      final type = _arg(cpu, 1) & 0xff;
+      final type = _arg(cpu, 1).mask8;
       if (type == PspMpeg.streamVideo) _mpeg.videoOn = false;
       if (type == PspMpeg.streamAudio) _mpeg.audioOn = false;
       return 0;
@@ -2401,13 +2403,13 @@ class PspKernel {
   /// Whether [pattern] meets the wait for [bits] in [mode]: all bits
   /// (mode bit 0 clear) or any of them (set).
   static bool _eventMatches(int pattern, int bits, int mode) =>
-      mode & 1 == 0 ? pattern & bits == bits : pattern & bits != 0;
+      !mode.bit0 ? pattern & bits == bits : pattern & bits != 0;
 
   /// Applies the clear modes of a satisfied wait: 0x20 clears the waited
   /// bits, 0x10 the whole pattern.
   static int _eventCleared(int pattern, int bits, int mode) {
-    if (mode & 0x10 != 0) return 0;
-    if (mode & 0x20 != 0) return pattern & ~bits;
+    if (mode.bit4) return 0;
+    if (mode.bit5) return pattern & ~bits;
     return pattern;
   }
 
@@ -2618,7 +2620,7 @@ class PspKernel {
       _writeLwMutex(at, mutex);
       return 0;
     }
-    if (mutex.owner == current?.id && mutex.attr & 0x200 != 0) {
+    if (mutex.owner == current?.id && mutex.attr.bit9) {
       mutex.count += count;
       _writeLwMutex(at, mutex);
       return 0;
@@ -2702,7 +2704,7 @@ class PspKernel {
     mem.write32(at + 72, 0);
     mem.write32(at + 76, 0);
     mem.write32(at + 80, thread.exitStatus);
-    mem.write32(at + 84, cpu.clocks & 0xffffffff);
+    mem.write32(at + 84, cpu.clocks.mask32);
     mem.write32(at + 88, cpu.clocks >>> 32);
     return 0;
   }
@@ -2759,7 +2761,7 @@ class PspKernel {
     final type = _arg(cpu, 2), size = _arg(cpu, 3);
     var align = 0x100;
     if (type == 3 || type == 4) {
-      final want = cpu.r[8] & 0xffffffff;
+      final want = cpu.r[8].mask32;
       if (want != 0 && want & (want - 1) == 0 && want > align) align = want;
     }
     final addr = _reserve(size, align);
@@ -2833,7 +2835,7 @@ class PspKernel {
           final target = owner.exports[(import.library, import.nid)];
           if (target == null) continue;
           mem.write32(
-              import.stubAddr, 0x08000000 | ((target >> 2) & 0x3ffffff));
+              import.stubAddr, 0x08000000 | ((target >> 2).mask26));
           mem.write32(import.stubAddr + 4, 0);
           break;
         }
@@ -2937,7 +2939,7 @@ class PspKernel {
     final ly =
         (0x80 + pad.axis(0, PadAxis.leftY).clamp(-1.0, 1.0) * 127).round();
     mem.write32(at, cpu.clocks ~/ _clocksPerMicrosecond);
-    mem.write32(at + 4, negative ? ~buttons & 0xffffffff : buttons);
+    mem.write32(at + 4, negative ? (~buttons).mask32 : buttons);
     mem.write8(at + 8, lx);
     mem.write8(at + 9, ly);
     mem.write8(at + 10, 0x80);
@@ -3005,21 +3007,21 @@ class PspKernel {
       if (node == null) {
         // Without the creation flag a missing file fails; with it,
         // the file appears as long as its directory exists.
-        if (flags & 0x0200 == 0) return 0x80010002;
+        if (!flags.bit9) return 0x80010002;
         node = memStick.createFile(rel);
         if (node == null) return 0x80010002;
         memStick.flush();
       } else {
         if (node.isDirectory) return 0x80010002;
         if (flags & 0x0a00 == 0x0a00) return 0x80010002;
-        if (flags & 0x0400 != 0 && flags & 3 != 1) {
+        if (flags.bit10 && flags & 3 != 1) {
           node.content.clear();
           node.modified = _nowSeconds;
         }
       }
       final fd = _nextFd++;
       final file = _OpenFile.stick(
-          path, node, flags & 3 == 0 ? 1 : flags & 3, flags & 0x0100 != 0);
+          path, node, flags & 3 == 0 ? 1 : flags.mask2, flags.bit8);
       if (file.append) file.position = node.content.length;
       _files[fd] = file;
       return fd;
@@ -3190,8 +3192,8 @@ class PspKernel {
 
   void _writeAsyncResult(int at, int result) {
     if (at == 0) return;
-    mem.write32(at, result & 0xffffffff);
-    mem.write32(at + 4, (result >> 32) & 0xffffffff);
+    mem.write32(at, result.mask32);
+    mem.write32(at + 4, (result >> 32).mask32);
   }
 
   /// sceIoWaitAsync: blocks until the call on the file has finished.
@@ -3307,10 +3309,10 @@ class PspKernel {
       return null;
     }
     final offset =
-        (cpu.r[7] & 0xffffffff) << 32 | (cpu.r[6] & 0xffffffff);
+        (cpu.r[7].mask32) << 32 | (cpu.r[6].mask32);
     final position = _seek(file, offset, cpu.r[8]);
-    cpu.r[2] = position & 0xffffffff;
-    cpu.r[3] = (position >> 32) & 0xffffffff;
+    cpu.r[2] = position.mask32;
+    cpu.r[3] = (position >> 32).mask32;
     return null;
   }
 
@@ -3326,7 +3328,7 @@ class PspKernel {
     final file = _files[fd];
     if (file == null) return 0x80010002;
     final offset =
-        (cpu.r[7] & 0xffffffff) << 32 | (cpu.r[6] & 0xffffffff);
+        (cpu.r[7].mask32) << 32 | (cpu.r[6].mask32);
     _asyncDone(fd, _seek(file, offset, cpu.r[8]));
     return 0;
   }
@@ -3342,8 +3344,8 @@ class PspKernel {
     final result = _async.remove(_arg(cpu, 0)) ?? 0;
     final at = _arg(cpu, 1);
     if (at != 0) {
-      mem.write32(at, result & 0xffffffff);
-      mem.write32(at + 4, (result >> 32) & 0xffffffff);
+      mem.write32(at, result.mask32);
+      mem.write32(at + 4, (result >> 32).mask32);
     }
     return 0;
   }
@@ -3382,8 +3384,8 @@ class PspKernel {
             ? 0x1000 | (writable ? 0x1ed : 0x16d)
             : 0x2000 | (writable ? 0x1a4 : 0x124));
     mem.write32(at + 4, ent.isDirectory ? 0x10 : 0x20);
-    mem.write32(at + 8, ent.size & 0xffffffff);
-    mem.write32(at + 12, (ent.size >> 32) & 0xffffffff);
+    mem.write32(at + 8, ent.size.mask32);
+    mem.write32(at + 12, (ent.size >> 32).mask32);
     for (final base in [16, 32, 48]) {
       mem.write16(at + base, ent.year);
       mem.write8(at + base + 2, ent.month);
@@ -3434,7 +3436,7 @@ class PspKernel {
       _writeStatEnt(at, ent, false);
       for (var i = 0; i < 256; i++) {
         mem.write8(at + 88 + i,
-            i < ent.name.length ? ent.name.codeUnitAt(i) & 0xff : 0);
+            i < ent.name.length ? ent.name.codeUnitAt(i).mask8 : 0);
       }
       mem.write32(at + 344, 0);
       mem.write32(at + 348, 0);

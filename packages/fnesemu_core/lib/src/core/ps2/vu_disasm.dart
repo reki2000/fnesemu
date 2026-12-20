@@ -4,11 +4,14 @@ library;
 
 import 'dart:typed_data';
 
+import '../../util/int.dart';
+import '../../util/bytedata.dart';
+
 class VuDisasm {
   static const _fields = 'xyzw';
 
   static String _hex(int value, int digits) =>
-      '0x${value.toRadixString(16).padLeft(digits, '0')}';
+      '0x${value.hex.padLeft(digits, '0')}';
 
   /// The destination fields of a mask, x in bit 3.
   static String _dest(int mask) => mask == 15
@@ -19,15 +22,15 @@ class VuDisasm {
         ].join()}';
 
   static String _vf(int n) => 'vf$n';
-  static String _vi(int n) => 'vi${n & 15}';
+  static String _vi(int n) => 'vi${n.mask4}';
 
   /// Formats the pair of [low] and [high] at byte address [address].
   static String pair(int low, int high, int address) {
     final flags = [
-      if (high & 0x40000000 != 0) 'e',
-      if (high & 0x20000000 != 0) 'm',
-      if (high & 0x10000000 != 0) 'd',
-      if (high & 0x08000000 != 0) 't',
+      if (high.bit30) 'e',
+      if (high.bit29) 'm',
+      if (high.bit28) 'd',
+      if (high.bit27) 't',
     ];
     final first = '${upper(high)}${flags.map((f) => '[$f]').join()}';
     final second =
@@ -37,18 +40,18 @@ class VuDisasm {
 
   static String _float(int bits) {
     final data = ByteData(4)..setUint32(0, bits);
-    return '${data.getFloat32(0)}';
+    return '${data.getFloat32BE(0)}';
   }
 
   /// The upper instruction of a pair.
   static String upper(int ir) {
-    final mask = (ir >> 21) & 15;
-    final ft = (ir >> 16) & 31, fs = (ir >> 11) & 31, fd = (ir >> 6) & 31;
-    final op = ir & 63;
+    final mask = (ir >> 21).mask4;
+    final ft = (ir >> 16).mask5, fs = (ir >> 11).mask5, fd = (ir >> 6).mask5;
+    final op = ir.mask6;
     final d = _dest(mask);
     if (op < 0x1c) {
       const names = ['add', 'sub', 'madd', 'msub', 'max', 'mini', 'mul'];
-      final bc = _fields[op & 3];
+      final bc = _fields[op.mask2];
       return '${names[op >> 2]}$bc$d ${_vf(fd)}, ${_vf(fs)}, ${_vf(ft)}$bc';
     }
     if (op < 0x28) {
@@ -74,7 +77,7 @@ class VuDisasm {
       return '${names[op - 0x28]}$d ${_vf(fd)}, ${_vf(fs)}, ${_vf(ft)}';
     }
     if (op < 0x3c) return 'upper? ${_hex(ir, 8)}';
-    final sub = (ir >> 6) & 31, col = ir & 3;
+    final sub = (ir >> 6).mask5, col = ir.mask2;
     final bc = _fields[col];
     if (sub < 4 || sub == 6) {
       const names = ['adda', 'suba', 'madda', 'msuba', '', '', 'mula'];
@@ -117,13 +120,13 @@ class VuDisasm {
   static String lower(int ir, int address) {
     if (ir == 0x8000033c) return 'nop';
     final op = ir >>> 25;
-    final mask = (ir >> 21) & 15, d = _dest(mask);
-    final it = (ir >> 16) & 31, is_ = (ir >> 11) & 31;
-    final imm11 = (ir & 0x7ff).toSigned(11);
-    final target = _hex(((address >> 3) + 1 + imm11) * 8 & 0xffff, 4);
-    final imm15 = ((mask << 11) | (ir & 0x7ff)) & 0x7fff;
-    final imm12 = ((ir >> 10) & 0x800) | (ir & 0x7ff);
-    final imm24 = _hex(ir & 0xffffff, 6);
+    final mask = (ir >> 21).mask4, d = _dest(mask);
+    final it = (ir >> 16).mask5, is_ = (ir >> 11).mask5;
+    final imm11 = ir.rel11;
+    final target = _hex((((address >> 3) + 1 + imm11) * 8).mask16, 4);
+    final imm15 = ((mask << 11) | (ir & 0x7ff)).mask15;
+    final imm12 = ((ir >> 10) & 0x800) | (ir.mask11);
+    final imm24 = _hex(ir.mask24, 6);
     return switch (op) {
       0x00 => 'lq$d ${_vf(it)}, $imm11(${_vi(is_)})',
       0x01 => 'sq$d ${_vf(is_)}, $imm11(${_vi(it)})',
@@ -159,24 +162,24 @@ class VuDisasm {
   }
 
   static String _special(int ir) {
-    final mask = (ir >> 21) & 15, d = _dest(mask);
-    final it = (ir >> 16) & 31, is_ = (ir >> 11) & 31, id = (ir >> 6) & 15;
-    final funct = ir & 0x3f;
+    final mask = (ir >> 21).mask4, d = _dest(mask);
+    final it = (ir >> 16).mask5, is_ = (ir >> 11).mask5, id = (ir >> 6).mask4;
+    final funct = ir.mask6;
     switch (funct) {
       case 0x30:
         return 'iadd ${_vi(id)}, ${_vi(is_)}, ${_vi(it)}';
       case 0x31:
         return 'isub ${_vi(id)}, ${_vi(is_)}, ${_vi(it)}';
       case 0x32:
-        return 'iaddi ${_vi(it)}, ${_vi(is_)}, ${((ir >> 6) & 31).toSigned(5)}';
+        return 'iaddi ${_vi(it)}, ${_vi(is_)}, ${((ir >> 6).mask5).toSigned(5)}';
       case 0x34:
         return 'iand ${_vi(id)}, ${_vi(is_)}, ${_vi(it)}';
       case 0x35:
         return 'ior ${_vi(id)}, ${_vi(is_)}, ${_vi(it)}';
     }
     if (funct < 0x3c) return 'lower? ${_hex(ir, 8)}';
-    final sub = (ir >> 6) & 31, col = funct & 3;
-    final fsf = _fields[(ir >> 21) & 3], ftf = _fields[(ir >> 23) & 3];
+    final sub = (ir >> 6).mask5, col = funct.mask2;
+    final fsf = _fields[(ir >> 21).mask2], ftf = _fields[(ir >> 23).mask2];
     final s = '${_vf(is_)}$fsf';
     return switch ((sub << 2) | col) {
       const (0x0c << 2 | 0) => 'move$d ${_vf(it)}, ${_vf(is_)}',

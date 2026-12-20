@@ -199,7 +199,7 @@ class Sh2 with Sh2Interpreter {
   }
 
   static String _memoryRegion(int address) {
-    final a = address & 0xffffffff;
+    final a = address.mask32;
     if (a >= 0xfffffe00) return 'onchip';
     if (a & 0xe0000000 == 0xc0000000) return 'cacheData';
     final p = a & 0x1fffffff;

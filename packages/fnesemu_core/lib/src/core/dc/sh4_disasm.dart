@@ -5,7 +5,7 @@ import '../../util/int.dart';
 /// the SH-4 additions here, the rest from the SH-2 disassembler.
 /// FPSCR selects the arithmetic precision and FMOV register-pair interpretation.
 String dcSh4Disasm(int opcode, int address, {int fpscr = 0}) {
-  final op = opcode & 0xffff, n = (op >> 8) & 15, m = (op >> 4) & 15;
+  final op = opcode.mask16, n = (op >> 8).mask4, m = (op >> 4).mask4;
   final sh4 = switch (op) {
         0x0038 => 'ldtlb',
         0x0048 => 'clrs',
@@ -39,7 +39,7 @@ String dcSh4Disasm(int opcode, int address, {int fpscr = 0}) {
 /// The transfers of the registers that the SH-2 lacks: SSR, SPC, the banked
 /// registers, FPUL and FPSCR.
 String? _register(int op, int n) {
-  final selector = (op >> 4) & 15;
+  final selector = (op >> 4).mask4;
   final control = switch (selector) {
     3 => 'ssr',
     4 => 'spc',
@@ -67,8 +67,8 @@ String? _register(int op, int n) {
 }
 
 String? _floating(int op, int fpscr) {
-  final n = (op >> 8) & 15, m = (op >> 4) & 15, low = op & 15;
-  final wide = fpscr & 0x80000 != 0, pair = fpscr & 0x100000 != 0;
+  final n = (op >> 8).mask4, m = (op >> 4).mask4, low = op.mask4;
+  final wide = fpscr.bit19, pair = fpscr.bit20;
   String? arithmetic(int index) =>
       wide ? (index.isEven ? 'dr$index' : null) : 'fr$index';
   String move(int index) =>
@@ -97,7 +97,7 @@ String? _floating(int op, int fpscr) {
   if (!wide && op & 0xf0ff == 0xf08d) return 'fldi0 fr$n';
   if (!wide && op & 0xf0ff == 0xf09d) return 'fldi1 fr$n';
   if (!wide && op & 0xf0ff == 0xf0ed) {
-    return 'fipr fv${(n & 3) * 4},fv${(n >> 2) * 4}';
+    return 'fipr fv${(n.mask2) * 4},fv${(n >> 2) * 4}';
   }
   if (!wide && op & 0xf3ff == 0xf1fd) return 'ftrv xmtrx,fv${(n >> 2) * 4}';
   if (!wide && op & 0xf1ff == 0xf0fd) return 'fsca fpul,dr$n';

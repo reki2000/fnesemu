@@ -1,5 +1,6 @@
 import '../../state.dart';
 
+import '../../util/int.dart';
 import 'bsc.dart';
 import 'cpg.dart';
 import 'dmac.dart';
@@ -17,14 +18,14 @@ class DcIntc {
 
   bool get nmiHigh => _nmiHigh;
   set nmiHigh(bool value) {
-    if (value != _nmiHigh && value == (_icr & 0x100 != 0)) {
+    if (value != _nmiHigh && value == (_icr.bit8)) {
       _nmiPending = true;
       onNmi?.call();
     }
     _nmiHigh = value;
   }
 
-  bool get nmiIgnoresBlock => _icr & 0x200 != 0;
+  bool get nmiIgnoresBlock => _icr.bit9;
 
   void acknowledgeNmi() {
     _nmiPending = false;
@@ -77,11 +78,11 @@ class DcIntc {
       case 0:
         _icr = value & 0x4380;
       case 4:
-        _ipra = value & 0xffff;
+        _ipra = value.mask16;
       case 8:
         _iprb = value & 0xfff0;
       case 12:
-        _iprc = value & 0xffff;
+        _iprc = value.mask16;
       case 2:
       case 6:
       case 10:
@@ -105,9 +106,9 @@ class DcIntc {
       DcBsc? bsc,
       DcGpio? gpio}) {
     if (_nmiPending) return (16, 0x1c0);
-    if (!_nmiHigh && _icr & 0x4000 != 0) return (0, 0);
+    if (!_nmiHigh && _icr.bit14) return (0, 0);
     var priority = 0, event = 0;
-    if (_icr & 0x80 == 0) {
+    if (!_icr.bit7) {
       priority = 15 - irlPins;
       event = priority == 0 ? 0 : 0x200 + irlPins * 0x20;
     } else {
@@ -120,12 +121,12 @@ class DcIntc {
         }
       }
     }
-    final gpioPriority = (_iprc >> 12) & 15;
+    final gpioPriority = (_iprc >> 12).mask4;
     if (gpio != null && gpioPriority > priority && gpio.interruptPending) {
       priority = gpioPriority;
       event = 0x620;
     }
-    final dmaPriority = (_iprc >> 8) & 15;
+    final dmaPriority = (_iprc >> 8).mask4;
     if (dma != null && dmaPriority > priority) {
       for (var channel = 0; channel < 4; channel++) {
         if (dma.interruptPending(channel)) {
@@ -140,28 +141,28 @@ class DcIntc {
       }
     }
     for (var channel = 0; channel < 3; channel++) {
-      final level = (_ipra >> (12 - channel * 4)) & 15;
+      final level = (_ipra >> (12 - channel * 4)).mask4;
       if (level > priority && tmu.interruptPending(channel)) {
         priority = level;
         event = 0x400 + channel * 0x20;
       }
     }
-    final sciPriority = (_iprb >> 4) & 15;
+    final sciPriority = (_iprb >> 4).mask4;
     if (sci != null && sciPriority > priority && sci.interruptEvent != 0) {
       priority = sciPriority;
       event = sci.interruptEvent;
     }
-    final serialPriority = (_iprc >> 4) & 15;
+    final serialPriority = (_iprc >> 4).mask4;
     if (scif != null && serialPriority > priority && scif.interruptEvent != 0) {
       priority = serialPriority;
       event = scif.interruptEvent;
     }
-    final watchdogPriority = (_iprb >> 12) & 15;
+    final watchdogPriority = (_iprb >> 12).mask4;
     if (cpg != null && watchdogPriority > priority && cpg.interruptPending) {
       priority = watchdogPriority;
       event = 0x560;
     }
-    final refreshPriority = (_iprb >> 8) & 15;
+    final refreshPriority = (_iprb >> 8).mask4;
     if (bsc != null && refreshPriority > priority && bsc.interruptEvent != 0) {
       priority = refreshPriority;
       event = bsc.interruptEvent;

@@ -34,7 +34,7 @@ class Timers {
   static const _never = 0x7fffffff;
 
   // prescaler shift: 1, 64, 256, 1024 cycles per tick
-  static int _prescalerShift(int control) => switch (control & 3) {
+  static int _prescalerShift(int control) => switch (control.mask2) {
         0 => 0,
         1 => 6,
         2 => 8,

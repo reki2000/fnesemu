@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'memory.dart';
 import 'memstick.dart';
+import '../../util/bytedata.dart';
 
 /// sceUtility save dialogs run without a screen. I/O completes when a dialog
 /// starts, and status advances on each poll. List selection follows the
@@ -340,7 +341,7 @@ Uint8List writeSfo(Map<String, Object> values) {
     final List<int> data;
     final int format, length;
     if (value is int) {
-      data = (ByteData(4)..setUint32(0, value, Endian.little))
+      data = (ByteData(4)..setUint32LE(0, value))
           .buffer
           .asUint8List();
       format = 0x0404;
@@ -352,11 +353,11 @@ Uint8List writeSfo(Map<String, Object> values) {
       format = 0x0204;
     }
     entries
-      ..setUint16(i * 16, keyTable.length, Endian.little)
-      ..setUint16(i * 16 + 2, format, Endian.little)
-      ..setUint32(i * 16 + 4, length, Endian.little)
-      ..setUint32(i * 16 + 8, data.length, Endian.little)
-      ..setUint32(i * 16 + 12, dataTable.length, Endian.little);
+      ..setUint16LE(i * 16, keyTable.length)
+      ..setUint16LE(i * 16 + 2, format)
+      ..setUint32LE(i * 16 + 4, length)
+      ..setUint32LE(i * 16 + 8, data.length)
+      ..setUint32LE(i * 16 + 12, dataTable.length);
     keyTable.add([...ascii.encode(keys[i]), 0]);
     dataTable.add(data);
   }
@@ -366,11 +367,11 @@ Uint8List writeSfo(Map<String, Object> values) {
   final keyStart = 20 + keys.length * 16;
   final dataStart = keyStart + keyTable.length;
   final header = ByteData(20)
-    ..setUint32(0, 0x46535000, Endian.little)
-    ..setUint32(4, 0x101, Endian.little)
-    ..setUint32(8, keyStart, Endian.little)
-    ..setUint32(12, dataStart, Endian.little)
-    ..setUint32(16, keys.length, Endian.little);
+    ..setUint32LE(0, 0x46535000)
+    ..setUint32LE(4, 0x101)
+    ..setUint32LE(8, keyStart)
+    ..setUint32LE(12, dataStart)
+    ..setUint32LE(16, keys.length);
   return (BytesBuilder()
         ..add(header.buffer.asUint8List())
         ..add(entries.buffer.asUint8List())
@@ -383,26 +384,26 @@ Uint8List writeSfo(Map<String, Object> values) {
 /// is not one.
 Map<String, Object> readSfo(List<int> bytes) {
   final data = ByteData.sublistView(Uint8List.fromList(bytes));
-  if (bytes.length < 20 || data.getUint32(0, Endian.little) != 0x46535000) {
+  if (bytes.length < 20 || data.getUint32LE(0) != 0x46535000) {
     return {};
   }
-  final keyStart = data.getUint32(8, Endian.little);
-  final dataStart = data.getUint32(12, Endian.little);
-  final count = data.getUint32(16, Endian.little);
+  final keyStart = data.getUint32LE(8);
+  final dataStart = data.getUint32LE(12);
+  final count = data.getUint32LE(16);
   final values = <String, Object>{};
   for (var i = 0; i < count && 20 + i * 16 + 16 <= bytes.length; i++) {
     final e = 20 + i * 16;
-    var k = keyStart + data.getUint16(e, Endian.little);
+    var k = keyStart + data.getUint16LE(e);
     final key = StringBuffer();
     while (k < bytes.length && bytes[k] != 0) {
       key.writeCharCode(bytes[k++]);
     }
-    final format = data.getUint16(e + 2, Endian.little);
-    final length = data.getUint32(e + 4, Endian.little);
-    final at = dataStart + data.getUint32(e + 12, Endian.little);
+    final format = data.getUint16LE(e + 2);
+    final length = data.getUint32LE(e + 4);
+    final at = dataStart + data.getUint32LE(e + 12);
     if (at + length > bytes.length) continue;
     if (format == 0x0404) {
-      values['$key'] = data.getUint32(at, Endian.little);
+      values['$key'] = data.getUint32LE(at);
     } else {
       var end = at + length;
       while (end > at && bytes[end - 1] == 0) {

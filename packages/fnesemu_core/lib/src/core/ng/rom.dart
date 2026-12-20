@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../../util/bytedata.dart';
+
 /// Parsed NG cartridge image loaded from the `.neo` container format.
 ///
 /// All ROM regions are mapped as unencrypted data.
@@ -66,16 +68,16 @@ class NgRom {
     }
 
     final view = ByteData.sublistView(body, 0, headerSize);
-    final pSize = view.getUint32(0x004, Endian.little);
-    final sSize = view.getUint32(0x008, Endian.little);
-    final mSize = view.getUint32(0x00c, Endian.little);
-    final v1Size = view.getUint32(0x010, Endian.little);
-    final v2Size = view.getUint32(0x014, Endian.little);
-    final cSize = view.getUint32(0x018, Endian.little);
-    final year = view.getUint32(0x01c, Endian.little);
-    final genre = view.getUint32(0x020, Endian.little);
-    final screenshot = view.getUint32(0x024, Endian.little);
-    final catalogNumber = view.getUint32(0x028, Endian.little);
+    final pSize = view.getUint32LE(0x004);
+    final sSize = view.getUint32LE(0x008);
+    final mSize = view.getUint32LE(0x00c);
+    final v1Size = view.getUint32LE(0x010);
+    final v2Size = view.getUint32LE(0x014);
+    final cSize = view.getUint32LE(0x018);
+    final year = view.getUint32LE(0x01c);
+    final genre = view.getUint32LE(0x020);
+    final screenshot = view.getUint32LE(0x024);
+    final catalogNumber = view.getUint32LE(0x028);
 
     final totalNeeded =
         headerSize + pSize + sSize + mSize + v1Size + v2Size + cSize;

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'cdrom_drive.dart';
+import 'util/bytedata.dart';
 
 /// A sparse CD/GD/DVD disc image for self-contained benchmarks: stores the TOC
 /// and only the sectors and subcodes actually accessed during a benchmark run.
@@ -50,7 +51,7 @@ class BenchDisc {
       out[i] = _magic[i];
     }
     var off = 8;
-    bd.setUint32(off, toc.totalSectors, Endian.little);
+    bd.setUint32LE(off, toc.totalSectors);
     off += 4;
     out[off++] = toc.medium.index;
     var flags = 0;
@@ -61,46 +62,46 @@ class BenchDisc {
     }
     if (hasSubcodes) flags |= _flagHasSubcodes;
     out[off++] = flags;
-    bd.setUint16(off, toc.tracks.length, Endian.little);
+    bd.setUint16LE(off, toc.tracks.length);
     off += 2;
-    bd.setUint16(off, sessions?.length ?? 0, Endian.little);
+    bd.setUint16LE(off, sessions?.length ?? 0);
     off += 2;
-    bd.setUint16(off, 0, Endian.little);
+    bd.setUint16LE(off, 0);
     off += 2;
 
     for (final t in toc.tracks) {
-      bd.setUint16(off, t.number, Endian.little);
+      bd.setUint16LE(off, t.number);
       out[off + 2] = t.isAudio ? 1 : 0;
       out[off + 3] = 0;
-      bd.setInt32(off + 4, t.startLba, Endian.little);
-      bd.setUint32(off + 8, t.sectors, Endian.little);
+      bd.setInt32LE(off + 4, t.startLba);
+      bd.setUint32LE(off + 8, t.sectors);
       off += 12;
     }
     if (sessions != null) {
       for (final s in sessions) {
-        bd.setUint16(off, s.number, Endian.little);
-        bd.setUint16(off + 2, s.firstTrack, Endian.little);
-        bd.setInt32(off + 4, s.startLba, Endian.little);
+        bd.setUint16LE(off, s.number);
+        bd.setUint16LE(off + 2, s.firstTrack);
+        bd.setInt32LE(off + 4, s.startLba);
         off += 8;
       }
     }
 
-    bd.setUint32(off, sectorKeys.length, Endian.little);
+    bd.setUint32LE(off, sectorKeys.length);
     off += 4;
     for (final lba in sectorKeys) {
       final data = sectors[lba]!;
-      bd.setInt32(off, lba, Endian.little);
-      bd.setUint16(off + 4, data.length, Endian.little);
+      bd.setInt32LE(off, lba);
+      bd.setUint16LE(off + 4, data.length);
       off += 6;
       out.setRange(off, off + data.length, data);
       off += data.length;
     }
 
-    bd.setUint32(off, subcodeKeys.length, Endian.little);
+    bd.setUint32LE(off, subcodeKeys.length);
     off += 4;
     for (final lba in subcodeKeys) {
       final sub = subcodes[lba]!;
-      bd.setInt32(off, lba, Endian.little);
+      bd.setInt32LE(off, lba);
       off += 4;
       if (!sub.readable) {
         out[off++] = 1;
@@ -127,7 +128,7 @@ class BenchDisc {
     }
     final bd = ByteData.sublistView(bytes);
     var off = 8;
-    final totalSectors = bd.getUint32(off, Endian.little);
+    final totalSectors = bd.getUint32LE(off);
     off += 4;
     final mediumIndex = bytes[off++];
     if (mediumIndex >= CdromMedium.values.length) {
@@ -135,18 +136,18 @@ class BenchDisc {
     }
     final medium = CdromMedium.values[mediumIndex];
     final flags = bytes[off++];
-    final trackCount = bd.getUint16(off, Endian.little);
+    final trackCount = bd.getUint16LE(off);
     off += 2;
-    final sessionCount = bd.getUint16(off, Endian.little);
+    final sessionCount = bd.getUint16LE(off);
     off += 2;
     off += 2; // reserved
 
     final tracks = <CdromTrack>[];
     for (var i = 0; i < trackCount; i++) {
-      final number = bd.getUint16(off, Endian.little);
+      final number = bd.getUint16LE(off);
       final isAudio = bytes[off + 2] != 0;
-      final startLba = bd.getInt32(off + 4, Endian.little);
-      final sectors = bd.getUint32(off + 8, Endian.little);
+      final startLba = bd.getInt32LE(off + 4);
+      final sectors = bd.getUint32LE(off + 8);
       tracks.add(CdromTrack(number, isAudio, startLba, sectors));
       off += 12;
     }
@@ -155,9 +156,9 @@ class BenchDisc {
     if (flags & _flagHasSessions != 0) {
       sessions = <CdromSession>[];
       for (var i = 0; i < sessionCount; i++) {
-        final number = bd.getUint16(off, Endian.little);
-        final firstTrack = bd.getUint16(off + 2, Endian.little);
-        final startLba = bd.getInt32(off + 4, Endian.little);
+        final number = bd.getUint16LE(off);
+        final firstTrack = bd.getUint16LE(off + 2);
+        final startLba = bd.getInt32LE(off + 4);
         sessions.add(CdromSession(number, firstTrack, startLba));
         off += 8;
       }
@@ -166,22 +167,22 @@ class BenchDisc {
         flags & _flagHasIsXa != 0 ? (flags & _flagIsXa != 0) : null;
     final hasSubcodes = flags & _flagHasSubcodes != 0;
 
-    final sectorCount = bd.getUint32(off, Endian.little);
+    final sectorCount = bd.getUint32LE(off);
     off += 4;
     final sectors = <int, Uint8List>{};
     for (var i = 0; i < sectorCount; i++) {
-      final lba = bd.getInt32(off, Endian.little);
-      final len = bd.getUint16(off + 4, Endian.little);
+      final lba = bd.getInt32LE(off);
+      final len = bd.getUint16LE(off + 4);
       off += 6;
       sectors[lba] = Uint8List.sublistView(bytes, off, off + len);
       off += len;
     }
 
-    final subcodeCount = bd.getUint32(off, Endian.little);
+    final subcodeCount = bd.getUint32LE(off);
     off += 4;
     final subcodes = <int, CdromSubcode>{};
     for (var i = 0; i < subcodeCount; i++) {
-      final lba = bd.getInt32(off, Endian.little);
+      final lba = bd.getInt32LE(off);
       final kind = bytes[off + 4];
       off += 5;
       switch (kind) {

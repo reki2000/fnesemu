@@ -1,5 +1,7 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
+import '../../../util/int.dart';
+
 /// Builds the GTE commands as IR functions, see [JitRuntime.addFunction],
 /// which the blocks call directly.
 ///
@@ -14,10 +16,10 @@ final class GteIr {
 
   /// the function of the command word [inst]
   IrBlock build(int inst) {
-    final lm = inst & 0x400 != 0;
-    final shift = inst & 0x80000 != 0 ? 12 : 0;
+    final lm = inst.bit10;
+    final shift = inst.bit19 ? 12 : 0;
     final g = _Gte(IrBuilder(0), ctx, lm, shift);
-    switch (inst & 0x3f) {
+    switch (inst.mask6) {
       case 0x01:
         g.rtps(0, last: true);
       case 0x06:
@@ -96,7 +98,7 @@ final class _Gte {
   final _written = <int>{};
   late IrValue _flag;
 
-  IrValue k(int v) => b.c64Parts(v & 0xffffffff, (v >> 32) & 0xffffffff);
+  IrValue k(int v) => b.c64Parts(v.mask32, (v >> 32).mask32);
 
   IrValue word(int r) => _regs[r] ??= b.ctxLoad(ctx + r);
   void setWord(int r, IrValue v32) {
@@ -325,9 +327,9 @@ final class _Gte {
 
   /// [Cop2Command.mvmva]
   void mvmva(int inst) {
-    final matrixSel = inst >> 17 & 3;
-    final vectorSel = inst >> 15 & 3;
-    final transSel = inst >> 13 & 3;
+    final matrixSel = (inst >> 17).mask2;
+    final vectorSel = (inst >> 15).mask2;
+    final transSel = (inst >> 13).mask2;
     final vec = vectorSel == 3 ? ir() : v(vectorSel);
     final m = matrixSel == 3
         ? [

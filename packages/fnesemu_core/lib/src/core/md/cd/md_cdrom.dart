@@ -10,6 +10,7 @@ import 'cdc.dart';
 import 'cdd.dart';
 import 'graphics.dart';
 import 'pcm.dart';
+import '../../../util/uint8list.dart';
 
 /// MD CD-ROM in BIOS boot mode (the cartridge slot is unused).
 class MdCdrom {
@@ -279,7 +280,7 @@ class MdCdrom {
     }
     if (offset >= 0x38 && offset <= 0x41) return drive.response[offset - 0x38];
     if (offset >= 0x50 && offset <= 0x57) {
-      final bits = registers[0x4e].shl8 | registers[0x4f];
+      final bits = registers.getUint16BE(78);
       int word = 0;
       final row = (offset - 0x50).shr1;
       for (int i = 0; i < 4; i++) {
@@ -365,7 +366,7 @@ class MdCdrom {
         _irqMask = data & 0x7e;
       case 0x34 || 0x35:
         registers[offset] = data;
-        final fade = registers[0x34].shl8 | registers[0x35];
+        final fade = registers.getUint16BE(52);
         drive.volume = fade.shr4.mask11.clamp(0, 1024) / 1024;
       case 0x37:
         drive.hostClock = data.bit2;

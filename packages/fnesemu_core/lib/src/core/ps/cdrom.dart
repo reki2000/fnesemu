@@ -8,6 +8,7 @@ import 'bus.dart';
 import 'interrupt.dart';
 import 'log.dart';
 import 'state.dart';
+import '../../util/uint8list.dart';
 
 part 'cdrom_async.dart';
 part 'cdrom_xa.dart';
@@ -418,8 +419,8 @@ class Cdrom {
 
   void _pushCdda() {
     for (int i = 0; i < rawSector.length; i += 4) {
-      final l = rawSector[i + 0] | rawSector[i + 1].shl8;
-      final r = rawSector[i + 2] | rawSector[i + 3].shl8;
+      final l = rawSector.getUint16LE(i);
+      final r = rawSector.getUint16LE(i + 2);
       audioBufferL.add(l.rel16);
       audioBufferR.add(r.rel16);
     }

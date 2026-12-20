@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../bus.dart';
+import '../../../util/uint8list.dart';
 
 /// The work of a voice mixing microcode that runs command lists (the task
 /// of CRC32 0x8a7a05e2), done at a high level.
@@ -87,7 +89,7 @@ class GcDspListMixer {
 
   int _read16(int a) {
     final pa = a & 0x01fffffe;
-    return pa < GcBus.ramSize - 1 ? bus.ram[pa] << 8 | bus.ram[pa + 1] : 0;
+    return pa < GcBus.ramSize - 1 ? bus.ram.getUint16BE(pa) : 0;
   }
 
   int _read32(int a) => _read16(a) << 16 | _read16(a + 2);
@@ -95,8 +97,8 @@ class GcDspListMixer {
   void _write16(int a, int v) {
     final pa = a & 0x01fffffe;
     if (pa >= GcBus.ramSize - 1) return;
-    bus.ram[pa] = v >> 8 & 0xff;
-    bus.ram[pa + 1] = v & 0xff;
+    bus.ram[pa] = (v >> 8).mask8;
+    bus.ram[pa + 1] = v.mask8;
   }
 
   void _write32(int a, int v) {
@@ -164,7 +166,7 @@ class GcDspListMixer {
   void _init(int address) {
     for (var c = 0; c < 9; c++) {
       final v = _read32(address + c * 6).toSigned(32);
-      final step = _read16(address + c * 6 + 4).toSigned(16);
+      final step = _read16(address + c * 6 + 4).rel16;
       for (var i = 0; i < samples; i++) {
         _mix[c * samples + i] = v + i * step;
       }
@@ -202,7 +204,7 @@ class GcDspListMixer {
       ? 0x8000
       : v > 0x7fff
           ? 0x7fff
-          : v & 0xffff;
+          : v.mask16;
 
   void _output(int address) {
     for (var i = 0; i < samples; i++) {
@@ -239,32 +241,32 @@ class GcDspListMixer {
       }
       if (pb[7] != 1) continue;
       _resample();
-      var vol = pb[0x32].toSigned(16);
-      final step = pb[0x33].toSigned(16);
+      var vol = pb[0x32].rel16;
+      final step = pb[0x33].rel16;
       for (var i = 0; i < _ms; i++) {
         _voice[i] = _voice[i] * vol >> 15;
         vol += step;
       }
-      pb[0x32] = vol & 0xffff;
+      pb[0x32] = vol.mask16;
       final base = ms * _ms;
       final route = pb[6];
-      final main = route & 0xf, auxA = route >> 4 & 0x1f, auxB = route >> 9;
-      final mainRamp = main & 8 != 0;
-      if (main & 1 != 0) _mixInto(0, base, 0x09, mainRamp, 0x29);
-      if (main & 2 != 0) _mixInto(1, base, 0x0b, mainRamp, 0x2c);
-      if (main & 4 != 0) _mixInto(2, base, 0x17, mainRamp, 0x2f);
-      if (auxA & 1 != 0) _mixInto(3, base, 0x0d, auxA & 4 != 0, 0x2a);
-      if (auxA & 2 != 0) _mixInto(4, base, 0x0f, auxA & 4 != 0, 0x2d);
-      if (auxA & 8 != 0) _mixInto(5, base, 0x19, auxA & 0x10 != 0, 0x30);
-      if (auxB & 1 != 0) _mixInto(6, base, 0x11, auxB & 4 != 0, 0x2b);
-      if (auxB & 2 != 0) _mixInto(7, base, 0x13, auxB & 4 != 0, 0x2e);
+      final main = route.mask4, auxA = (route >> 4).mask5, auxB = route >> 9;
+      final mainRamp = main.bit3;
+      if (main.bit0) _mixInto(0, base, 0x09, mainRamp, 0x29);
+      if (main.bit1) _mixInto(1, base, 0x0b, mainRamp, 0x2c);
+      if (main.bit2) _mixInto(2, base, 0x17, mainRamp, 0x2f);
+      if (auxA.bit0) _mixInto(3, base, 0x0d, auxA.bit2, 0x2a);
+      if (auxA.bit1) _mixInto(4, base, 0x0f, auxA.bit2, 0x2d);
+      if (auxA.bit3) _mixInto(5, base, 0x19, auxA.bit4, 0x30);
+      if (auxB.bit0) _mixInto(6, base, 0x11, auxB.bit2, 0x2b);
+      if (auxB.bit1) _mixInto(7, base, 0x13, auxB.bit2, 0x2e);
     }
   }
 
   void _mixInto(int channel, int base, int field, bool ramp, int last) {
     final pb = _pb;
-    var vol = pb[field].toSigned(16);
-    final step = ramp ? pb[field + 1].toSigned(16) : 0;
+    var vol = pb[field].rel16;
+    final step = ramp ? pb[field + 1].rel16 : 0;
     final o = channel * samples + base;
     var v = 0;
     for (var i = 0; i < _ms; i++) {
@@ -272,8 +274,8 @@ class GcDspListMixer {
       _mix[o + i] += v;
       vol += step;
     }
-    if (ramp) pb[field] = vol & 0xffff;
-    pb[last] = v & 0xffff;
+    if (ramp) pb[field] = vol.mask16;
+    pb[last] = v.mask16;
   }
 
   /// Fills [_voice] with the next 32 samples of the voice.
@@ -284,28 +286,28 @@ class GcDspListMixer {
         _voice[i] = _sample();
       }
       for (var i = 0; i < 4; i++) {
-        pb[0x56 + i] = _voice[_ms - 4 + i] & 0xffff;
+        pb[0x56 + i] = _voice[_ms - 4 + i].mask16;
       }
       pb[0x55] = 0;
       return;
     }
     final ratio = pb[0x53] << 16 | pb[0x54];
     var frac = pb[0x55];
-    var h0 = pb[0x58].toSigned(16), h1 = pb[0x59].toSigned(16);
+    var h0 = pb[0x58].rel16, h1 = pb[0x59].rel16;
     for (var i = 0; i < _ms; i++) {
       _voice[i] = h0 + ((h1 - h0) * frac >> 16);
       frac += ratio;
       for (var k = frac >> 16; k > 0; k--) {
         pb[0x56] = pb[0x57];
-        pb[0x57] = h0 & 0xffff;
+        pb[0x57] = h0.mask16;
         h0 = h1;
         h1 = _sample();
       }
       frac &= 0xffff;
     }
     pb[0x55] = frac;
-    pb[0x58] = h0 & 0xffff;
-    pb[0x59] = h1 & 0xffff;
+    pb[0x58] = h0.mask16;
+    pb[0x59] = h1.mask16;
   }
 
   /// The next sample of the accelerator, which steps the current address
@@ -318,17 +320,17 @@ class GcDspListMixer {
     int s;
     if (format == 0) {
       if (cur & 15 == 0) {
-        pb[0x50] = aram[cur >> 1 & 0xffffff];
+        pb[0x50] = aram[(cur >> 1).mask24];
         cur += 2;
       }
-      final byte = aram[cur >> 1 & 0xffffff];
-      final nibble = (cur & 1 == 0 ? byte >> 4 : byte & 15).toSigned(4);
+      final byte = aram[(cur >> 1).mask24];
+      final nibble = (cur & 1 == 0 ? byte >> 4 : byte & 15).rel4;
       final header = pb[0x50];
-      final c = 0x3f + (header >> 4 & 7) * 2;
-      final yn1 = pb[0x51].toSigned(16), yn2 = pb[0x52].toSigned(16);
-      s = ((nibble << (header & 15)) << 11) +
-              pb[c].toSigned(16) * yn1 +
-              pb[c + 1].toSigned(16) * yn2 +
+      final c = 0x3f + ((header >> 4).mask3) * 2;
+      final yn1 = pb[0x51].rel16, yn2 = pb[0x52].rel16;
+      s = ((nibble << (header.mask4)) << 11) +
+              pb[c].rel16 * yn1 +
+              pb[c + 1].rel16 * yn2 +
               1024 >>
           11;
       s = s < -0x8000
@@ -337,12 +339,12 @@ class GcDspListMixer {
               ? 0x7fff
               : s;
       pb[0x52] = pb[0x51];
-      pb[0x51] = s & 0xffff;
+      pb[0x51] = s.mask16;
     } else if (format & 3 == 1) {
-      s = aram[cur & 0xffffff].toSigned(8) << 8;
+      s = aram[cur & 0xffffff].rel8 << 8;
     } else {
       final b = cur * 2 & 0xfffffe;
-      s = (aram[b] << 8 | aram[b + 1]).toSigned(16);
+      s = (aram.getUint16BE(b)).rel16;
     }
     final end = pb[0x3b] << 16 | pb[0x3c];
     if (cur == end) {
@@ -359,8 +361,8 @@ class GcDspListMixer {
     } else {
       cur++;
     }
-    pb[0x3d] = cur >> 16 & 0xffff;
-    pb[0x3e] = cur & 0xffff;
+    pb[0x3d] = (cur >> 16).mask16;
+    pb[0x3e] = cur.mask16;
     return s;
   }
 }

@@ -4,9 +4,11 @@
 /// that it turns into MOVE or MOVES. Never reads machine state.
 library;
 
+import '../../../util/int.dart';
+
 class SuperFxDisasm {
   static String _hex(int value, int digits) =>
-      '\$${value.toRadixString(16).padLeft(digits, '0')}';
+      '\$${value.hex.padLeft(digits, '0')}';
 
   static const _branches = [
     'bra', 'bge', 'blt', 'bne', 'beq', 'bpl', 'bmi', 'bcc', 'bcs', //
@@ -16,16 +18,16 @@ class SuperFxDisasm {
   /// Formats the instruction in [bytes] (at least five) at the 16-bit
   /// address [pc]; returns the text and the length.
   static (String, int) disasm(List<int> bytes, int pc) {
-    final first = bytes[0] & 0xff;
+    final first = bytes[0].mask8;
     if (first >= 0x3d && first <= 0x3f) {
       final alt = first - 0x3c;
       final (text, length) = _plain(bytes.sublist(1), pc + 1, alt);
       return (text, length + 1);
     }
     if (first >> 4 == 2) {
-      final next = bytes[1] & 0xff;
-      if (next >> 4 == 1) return ('move r${next & 15}, r${first & 15}', 2);
-      if (next >> 4 == 0xb) return ('moves r${first & 15}, r${next & 15}', 2);
+      final next = bytes[1].mask8;
+      if (next >> 4 == 1) return ('move r${next.mask4}, r${first.mask4}', 2);
+      if (next >> 4 == 0xb) return ('moves r${first.mask4}, r${next.mask4}', 2);
     }
     return _plain(bytes, pc, 0);
   }
@@ -33,10 +35,10 @@ class SuperFxDisasm {
   /// One instruction under the ALT mode [alt]: 1 for ALT1, 2 for ALT2 and
   /// 3 for both.
   static (String, int) _plain(List<int> bytes, int pc, int alt) {
-    final op = bytes[0] & 0xff, n = op & 15;
-    final alt1 = alt & 1 != 0, alt2 = alt & 2 != 0;
-    final byte1 = bytes[1] & 0xff;
-    final word1 = byte1 | (bytes[2] & 0xff) << 8;
+    final op = bytes[0].mask8, n = op.mask4;
+    final alt1 = alt.bit0, alt2 = alt.bit1;
+    final byte1 = bytes[1].mask8;
+    final word1 = byte1 | (bytes[2].mask8) << 8;
     String operand() => alt2 ? '#$n' : 'r$n';
     final text = switch (op >> 4) {
       0x0 => switch (op) {
@@ -46,7 +48,7 @@ class SuperFxDisasm {
           0x03 => 'lsr',
           0x04 => 'rol',
           _ => '${_branches[op - 5]} '
-              '${_hex((pc + 2 + byte1.toSigned(8)) & 0xffff, 4)}',
+              '${_hex((pc + 2 + byte1.toSigned(8)).mask16, 4)}',
         },
       0x1 => 'to r$n',
       0x2 => 'with r$n',

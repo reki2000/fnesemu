@@ -441,7 +441,7 @@ abstract class R3000Core {
         delay(rt, read8(r[rs] + inst32.rel16).rel8);
       case 0x21: // lh
         final addr = r[rs] + inst32.rel16;
-        if (strictAlignment && addr & 1 != 0) {
+        if (strictAlignment && addr.bit0) {
           cop0[cop0BadVAddr] = addr.mask32;
           exception(excAdEL);
         } else {
@@ -461,7 +461,7 @@ abstract class R3000Core {
         delay(rt, read8(r[rs] + inst32.rel16));
       case 0x25: // lhu
         final addr = r[rs] + inst32.rel16;
-        if (strictAlignment && addr & 1 != 0) {
+        if (strictAlignment && addr.bit0) {
           cop0[cop0BadVAddr] = addr.mask32;
           exception(excAdEL);
         } else {
@@ -473,7 +473,7 @@ abstract class R3000Core {
         write8(r[rs] + inst32.rel16, r[rt]);
       case 0x29: // sh
         final addr = r[rs] + inst32.rel16;
-        if (strictAlignment && addr & 1 != 0) {
+        if (strictAlignment && addr.bit0) {
           cop0[cop0BadVAddr] = addr.mask32;
           exception(excAdES);
         } else {

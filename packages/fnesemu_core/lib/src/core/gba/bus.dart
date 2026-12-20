@@ -8,6 +8,8 @@ import 'dma.dart';
 import 'irq.dart';
 import 'pad.dart';
 import 'timer.dart';
+import '../../util/bytedata.dart';
+import '../../util/uint8list.dart';
 
 /// GBA memory bus. Wires the address-space regions, on-chip RAM and the I/O
 /// register file. I/O is dispatched at 16-bit granularity (the natural register
@@ -218,11 +220,11 @@ class Bus {
     switch (addr.shr24.mask4) {
       case 0:
         final a = addr & 0x0fffffff;
-        if (a + 2 <= bios.length) return _biosData.getUint16(a, Endian.little);
+        if (a + 2 <= bios.length) return _biosData.getUint16LE(a);
       case 2:
-        return _ewramData.getUint16(addr & 0x3ffff, Endian.little);
+        return _ewramData.getUint16LE(addr & 0x3ffff);
       case 3:
-        return _iwramData.getUint16(addr.mask15, Endian.little);
+        return _iwramData.getUint16LE(addr.mask15);
       case 8 || 9 || 10 || 11 || 12:
         return cart.fetch16(addr & 0x01ffffff);
     }
@@ -234,11 +236,11 @@ class Bus {
     switch (addr.shr24.mask4) {
       case 0:
         final a = addr & 0x0fffffff;
-        if (a + 4 <= bios.length) return _biosData.getUint32(a, Endian.little);
+        if (a + 4 <= bios.length) return _biosData.getUint32LE(a);
       case 2:
-        return _ewramData.getUint32(addr & 0x3ffff, Endian.little);
+        return _ewramData.getUint32LE(addr & 0x3ffff);
       case 3:
-        return _iwramData.getUint32(addr.mask15, Endian.little);
+        return _iwramData.getUint32LE(addr.mask15);
       case 8 || 9 || 10 || 11 || 12:
         return cart.fetch32(addr & 0x01ffffff);
     }
@@ -298,7 +300,7 @@ class Bus {
       case 0xe:
       case 0xf:
         // the 8-bit bus stores the byte of the lane that the address selects
-        cart.writeSram(addr.mask16, (data >> (addr & 1) * 8).mask8);
+        cart.writeSram(addr.mask16, (data >> (addr.mask1) * 8).mask8);
         return;
       default:
         return; // BIOS / ROM are not writable
@@ -307,7 +309,7 @@ class Bus {
 
   void write32(int addr, int data) {
     if (addr.shr24.mask4 >= 0xe) {
-      cart.writeSram(addr.mask16, (data >> (addr & 3) * 8).mask8);
+      cart.writeSram(addr.mask16, (data >> (addr.mask2) * 8).mask8);
       return;
     }
     if (addr.shr24.mask4 == 0x4) {
@@ -343,7 +345,7 @@ class Bus {
   static const _haltcnt = 0x300; // POSTFLG(0x300) / HALTCNT(0x301)
 
   // DISPSTAT enable bits / VCount setting, read from the backing store.
-  int get _dispstatRaw => io[_dispstat] | io[_dispstat + 1].shl8;
+  int get _dispstatRaw => io.getUint16LE(_dispstat);
   bool get vblankIrqEnabled => _dispstatRaw.bit3;
   bool get hblankIrqEnabled => _dispstatRaw.bit4;
   bool get vcountIrqEnabled => _dispstatRaw.bit5;
@@ -380,7 +382,7 @@ class Bus {
     }
     // write-only registers do not read back what was written, so merge the
     // untouched byte from the last written value instead.
-    final cur = _isWriteOnly(r) ? io[r] | io[r + 1].shl8 : _readIo16(r);
+    final cur = _isWriteOnly(r) ? io.getUint16LE(r) : _readIo16(r);
     _writeIo16(r, !reg.bit0 ? cur.setL8(data) : cur.setH8(data));
   }
 
@@ -420,7 +422,7 @@ class Bus {
       case _ime:
         return irq.ime;
       default:
-        return io[reg] | io[reg + 1].shl8;
+        return io.getUint16LE(reg);
     }
   }
 

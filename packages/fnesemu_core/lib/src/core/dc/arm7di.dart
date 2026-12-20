@@ -5,6 +5,7 @@ import '../../components/arm7/regs.dart';
 import '../../state.dart';
 import '../../util/int.dart';
 import 'fault.dart';
+import '../../util/bytedata.dart';
 
 /// This ARM7DI embedding uses the shared ARM7 engine and DDI 0027D. Strict
 /// mode rejects Thumb, ARMv4 extensions and reserved encodings. The embedding
@@ -42,7 +43,7 @@ class DcArm7di extends Arm7Core {
     if (address >= 0 && address + size <= _memory.length) {
       return size == 1
           ? _memory[address]
-          : _words.getUint32(address, Endian.little);
+          : _words.getUint32LE(address);
     }
     return read(address, size);
   }
@@ -52,7 +53,7 @@ class DcArm7di extends Arm7Core {
       if (size == 1) {
         _memory[address] = value;
       } else {
-        _words.setUint32(address, value & 0xffffffff, Endian.little);
+        _words.setUint32LE(address, value.mask32);
       }
       return;
     }
@@ -103,7 +104,7 @@ class DcArm7di extends Arm7Core {
   int msrMask(int op, bool toSpsr) {
     // The ARM7DI MSR writes either the flag bits only, or the whole
     // register when bit 16 is set and the write may touch control bits.
-    final whole = op & 0x10000 != 0;
+    final whole = op.bit16;
     return whole && (toSpsr || regs.mode != CpuMode.usr)
         ? 0xf00000df
         : 0xf0000000;
@@ -240,7 +241,7 @@ class DcArm7di extends Arm7Core {
     reader.section('dc.arm7di');
     final banks = _stateBanks;
     final values = [for (final _ in banks) reader.ints()];
-    final status = reader.int32() & 0xffffffff;
+    final status = reader.int32().mask32;
     final elapsed = reader.int64();
     final executed = reader.boolean(),
         irqLevel = reader.boolean(),
@@ -252,7 +253,7 @@ class DcArm7di extends Arm7Core {
       }
     }
     if (status & ~0xf00000df != 0 ||
-        !const [0x10, 0x11, 0x12, 0x13, 0x17, 0x1b].contains(status & 31) ||
+        !const [0x10, 0x11, 0x12, 0x13, 0x17, 0x1b].contains(status.mask5) ||
         values[0][15] & 3 != 0 ||
         elapsed < 0) {
       throw const StateMismatch('ARM7DI control state');

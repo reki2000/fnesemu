@@ -1,3 +1,4 @@
+import '../../../util/int.dart';
 import 'r5900.dart';
 
 /// COP2: the interface to VU0. The 128-bit transfers and control register
@@ -6,7 +7,7 @@ extension R5900Cop2 on R5900 {
   bool executeCop2(int ir) {
     final v = vu0;
     if (v == null) return false;
-    final rs = (ir >> 21) & 31, rt = (ir >> 16) & 31, rd = (ir >> 11) & 31;
+    final rs = (ir >> 21).mask5, rt = (ir >> 16).mask5, rd = (ir >> 11).mask5;
     switch (rs) {
       case 1: // QMFC2
         if (rt != 0) {

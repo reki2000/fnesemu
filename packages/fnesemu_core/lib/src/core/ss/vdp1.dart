@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../../state.dart';
 import '../../util/int.dart';
 import '../../video_debug.dart';
+import '../../util/bytedata.dart';
 
 part 'vdp1_debug.dart';
 
@@ -299,7 +300,7 @@ class Vdp1 {
 
   // ---- command processing ----
 
-  int _r16(int addr) => vramData.getUint16(addr & 0x7fffe);
+  int _r16(int addr) => vramData.getUint16BE(addr & 0x7fffe);
 
   void _draw() {
     edsr &= ~2;

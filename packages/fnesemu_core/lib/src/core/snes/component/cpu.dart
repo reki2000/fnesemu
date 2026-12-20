@@ -221,7 +221,7 @@ class Cpu {
         int hi2 = a.shr8.mask4 + v.shr8.mask4 + (hi > 0x0f ? 1 : 0);
         if (hi2 > 0x09) hi2 += 0x06;
         int hi3 = a.shr12.mask4 + v.shr12.mask4 + (hi2 > 0x0f ? 1 : 0);
-        pre = hi3.shl12 | (hi2.shl8 & 0x0f00) | (r & 0xff);
+        pre = hi3.shl12 | (hi2.shl8 & 0x0f00) | (r.mask8);
         msb = 0x8000;
         if (hi3 > 0x09) hi3 += 0x06;
         r |= (hi2.shl8 & 0x0f00) | (hi3.shl12 & 0xf000);

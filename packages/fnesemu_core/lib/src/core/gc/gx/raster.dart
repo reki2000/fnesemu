@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import 'efb.dart';
 import 'fog.dart';
 import 'sink.dart';
@@ -55,16 +56,16 @@ class GcRaster implements GxRasterSink {
     efb.bind(s);
     final zOp = s.zOp;
     _zOp = zOp == 1 || zOp == 2 ? zOp : 0;
-    _zBias = s.zEnv0 & 0xffffff;
+    _zBias = s.zEnv0.mask24;
     // Assumption: with a Z texture the depth test follows the TEV.
-    _early = s.control & 0x40 != 0 && _zOp == 0;
+    _early = s.control.bit6 && _zOp == 0;
     _textured = s.usesTexture;
     _fog = s.fog;
     _fogged = _fog[GxFog.select] != 0;
     final fc = _fog[GxFog.color];
-    _fogR = fc & 0xff;
-    _fogG = fc >> 8 & 0xff;
-    _fogB = fc >> 16 & 0xff;
+    _fogR = fc.mask8;
+    _fogG = (fc >> 8).mask8;
+    _fogB = (fc >> 16).mask8;
     _colors = s.colors;
     _texCoords = s.texCoords;
     _left = s.scissorLeft < 0 ? 0 : s.scissorLeft;
@@ -177,7 +178,7 @@ class GcRaster implements GxRasterSink {
           // Assumption: the sum wraps to 24 bits.
           final zt = _zOp == 0
               ? z
-              : ((_zOp == 1 ? z : 0) + tev.zTexel + _zBias) & 0xffffff;
+              : ((_zOp == 1 ? z : 0) + tev.zTexel + _zBias).mask24;
           if (!efb.depthTest(i, zt)) continue;
         }
         if (_fogged) {

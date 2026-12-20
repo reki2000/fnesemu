@@ -1,5 +1,6 @@
 import '../../../pad_button.dart';
 import '../../../pad_source.dart';
+import '../../../util/int.dart';
 import '../state.dart';
 
 /// The controller on port 1 accepts `01 cmd 00` followed by parameters.
@@ -113,7 +114,7 @@ class Ps2Pad {
   /// left X, left Y) in the analog mode, then the pressure bytes
   List<int> _poll({bool pressure = true}) {
     final buttons = value;
-    final data = [buttons & 0xff, buttons >> 8];
+    final data = [buttons.mask8, buttons >> 8];
     if (!analogMode && !configMode) return data;
     data.addAll([
       _stick(PadAxis.rightX),
@@ -150,9 +151,9 @@ class Ps2Pad {
         case 0x41:
           data = analogMode
               ? [
-                  responseMask & 0xff,
-                  (responseMask >> 8) & 0xff,
-                  (responseMask >> 16) & 0xff,
+                  responseMask.mask8,
+                  (responseMask >> 8).mask8,
+                  (responseMask >> 16).mask8,
                   0,
                   0,
                   0x5a,
@@ -175,7 +176,7 @@ class Ps2Pad {
             _rumble[i] = at(3 + i);
           }
         case 0x4f:
-          responseMask = at(3) | at(4) << 8 | (at(5) & 3) << 16;
+          responseMask = at(3) | at(4) << 8 | (at(5).mask2) << 16;
           data = [0, 0, 0, 0, 0, 0x5a];
       }
     }

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../state.dart';
+import '../../util/int.dart';
 
 /// Sequential AICA ADPCM with history retained across long-stream loops.
 /// System Architecture §8.1.1.1–2; bus prefetch timing is not modeled.
@@ -64,12 +65,12 @@ class DcAicaAdpcmStream {
       final index = _position <= end
           ? _position
           : loopStart + 1 + (_position - end - 1) % (end - loopStart);
-      final nibble = (memory[start + index ~/ 2] >> ((index & 1) * 4)) & 15;
-      final delta = ((2 * (nibble & 7) + 1) * _step) ~/ 8;
+      final nibble = (memory[start + index ~/ 2] >> ((index & 1) * 4)).mask4;
+      final delta = ((2 * (nibble.mask3) + 1) * _step) ~/ 8;
       _previous = _value;
       _value =
-          (_value + (nibble & 8 != 0 ? -delta : delta)).clamp(-32768, 32767);
-      _step = (_step * factors[nibble & 7] ~/ 256).clamp(127, 24576);
+          (_value + (nibble.bit3 ? -delta : delta)).clamp(-32768, 32767);
+      _step = (_step * factors[nibble.mask3] ~/ 256).clamp(127, 24576);
     }
     return _value;
   }

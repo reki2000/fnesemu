@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import 'iop.dart';
+import '../../../util/bytedata.dart';
 
 /// The peripherals of the IOP address space outside RAM, the scratchpad and
 /// the BIOS ROM.
@@ -63,10 +65,10 @@ class IopMemory implements IopBus {
   int read16(int a) {
     final phys = a & 0x1fffffff;
     if (phys < 0x00800000) {
-      return _ram.getUint16(phys & (ramSize - 1), Endian.little);
+      return _ram.getUint16LE(phys & (ramSize - 1));
     }
     final m = _locate(phys, false);
-    if (m != null) return m.getUint16(_offset, Endian.little);
+    if (m != null) return m.getUint16LE(_offset);
     return port?.read(phys, 2) ?? 0;
   }
 
@@ -74,10 +76,10 @@ class IopMemory implements IopBus {
   int read32(int a) {
     final phys = a & 0x1fffffff;
     if (phys < 0x00800000) {
-      return _ram.getUint32(phys & (ramSize - 1), Endian.little);
+      return _ram.getUint32LE(phys & (ramSize - 1));
     }
     final m = _locate(phys, false);
-    if (m != null) return m.getUint32(_offset, Endian.little);
+    if (m != null) return m.getUint32LE(_offset);
     return port?.read(phys, 4) ?? 0;
   }
 
@@ -92,7 +94,7 @@ class IopMemory implements IopBus {
     if (m != null) {
       m.setUint8(_offset, v);
     } else {
-      port?.write(phys, 1, v & 0xff);
+      port?.write(phys, 1, v.mask8);
     }
   }
 
@@ -100,14 +102,14 @@ class IopMemory implements IopBus {
   void write16(int a, int v) {
     final phys = a & 0x1fffffff;
     if (phys < 0x00800000) {
-      _ram.setUint16(phys & (ramSize - 1), v, Endian.little);
+      _ram.setUint16LE(phys & (ramSize - 1), v);
       return;
     }
     final m = _locate(phys, true);
     if (m != null) {
-      m.setUint16(_offset, v, Endian.little);
+      m.setUint16LE(_offset, v);
     } else {
-      port?.write(phys, 2, v & 0xffff);
+      port?.write(phys, 2, v.mask16);
     }
   }
 
@@ -115,14 +117,14 @@ class IopMemory implements IopBus {
   void write32(int a, int v) {
     final phys = a & 0x1fffffff;
     if (phys < 0x00800000) {
-      _ram.setUint32(phys & (ramSize - 1), v, Endian.little);
+      _ram.setUint32LE(phys & (ramSize - 1), v);
       return;
     }
     final m = _locate(phys, true);
     if (m != null) {
-      m.setUint32(_offset, v, Endian.little);
+      m.setUint32LE(_offset, v);
     } else {
-      port?.write(phys, 4, v & 0xffffffff);
+      port?.write(phys, 4, v.mask32);
     }
   }
 }

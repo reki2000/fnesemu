@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import '../../util/state.dart';
 
 /// The chips built around an OPLL.
@@ -80,7 +81,7 @@ final class Opll {
   // the last chip sample, with the output gain
   double _last = 0;
 
-  bool get _rhythm => _hasRhythm && _rhythmRegister & 0x20 != 0;
+  bool get _rhythm => _hasRhythm && _rhythmRegister.bit5;
 
   /// Clears the registers and the sound.
   void reset() {
@@ -154,7 +155,7 @@ final class Opll {
     }
   }
 
-  void writeAddress(int value) => _address = value & 0xff;
+  void writeAddress(int value) => _address = value.mask8;
 
   void writeData(int value) {
     final reg = _address;
@@ -174,7 +175,7 @@ final class Opll {
       return;
     }
 
-    final n = reg & 0x0f;
+    final n = reg.mask4;
     if (n >= _channels.length) return;
     final c = _channels[n];
 
@@ -182,10 +183,10 @@ final class Opll {
       case 0x10:
         c.fnum = c.fnum & 0x100 | value;
       case 0x20:
-        c.fnum = (value & 1) << 8 | c.fnum & 0xff;
-        c.block = value >> 1 & 7;
-        c.susOn = value & 0x20 != 0;
-        final key = value & 0x10 != 0;
+        c.fnum = (value.mask1) << 8 | c.fnum.mask8;
+        c.block = (value >> 1).mask3;
+        c.susOn = value.bit5;
+        final key = value.bit4;
         if (key && !c.key) {
           final p = _patchOf(n);
           c.mod.keyOn(p.mod);
@@ -196,7 +197,7 @@ final class Opll {
         c.key = key;
       case 0x30:
         c.inst = value >> 4;
-        c.vol = value & 15;
+        c.vol = value.mask4;
       default:
         return;
     }
@@ -207,14 +208,14 @@ final class Opll {
   // cymbal (1) and high hat (0)
   void _writeRhythm(int value) {
     final old = _rhythmRegister;
-    _rhythmRegister = value & 0x3f;
-    if ((old ^ value) & 0x20 != 0) {
+    _rhythmRegister = value.mask6;
+    if ((old ^ value).bit5) {
       for (var n = 6; n < 9; n++) {
         _update(n);
       }
     }
     void key(_Slot slot, _OpParam p, int bit) {
-      final on = value >> bit & 1 != 0, was = old >> bit & 1 != 0;
+      final on = (value >> bit).bit0, was = (old >> bit).bit0;
       if (on && !was) slot.keyOn(p);
       if (!on && was) slot.keyOff();
     }
@@ -284,8 +285,8 @@ final class Opll {
     }
     if (rhythm) {
       final noise = _noise;
-      _noise = noise >> 1 | ((noise ^ noise >> 14) & 1) << 22;
-      sum += _rhythmSounds(am, pm, noise & 1 != 0 ? 1 : -1) * 2;
+      _noise = noise >> 1 | ((noise ^ noise >> 14).mask1) << 22;
+      sum += _rhythmSounds(am, pm, noise.bit0 ? 1 : -1) * 2;
     }
     return sum;
   }
@@ -358,8 +359,8 @@ final class Opll {
     final level = (eg + att + (p.am ? am : 0)) * 16;
     final shift = level >> 8;
     if (shift >= 13) return 0;
-    final amplitude = _expTable[level & 0xff] >> shift;
-    final square = s.phase & 0x40000 != 0 ? -1 : 1;
+    final amplitude = _expTable[level.mask8] >> shift;
+    final square = s.phase.bit18 ? -1 : 1;
     return amplitude * (square * tone + noise * (4 - tone)) >> 2;
   }
 
@@ -367,14 +368,14 @@ final class Opll {
   // and the attenuation [att] in EG units
   @pragma('vm:prefer-inline')
   int _wave(int index, int att, bool rectify) {
-    final i = index & 0x3ff;
-    final negative = i & 0x200 != 0;
+    final i = index.mask10;
+    final negative = i.bit9;
     if (negative && rectify) return 0;
-    final q = i & 0x100 != 0 ? 0xff - (i & 0xff) : i & 0xff;
+    final q = i.bit8 ? 0xff - (i.mask8) : i.mask8;
     final level = _logSinTable[q] + att * 16;
     final shift = level >> 8;
     if (shift >= 13) return 0;
-    final out = _expTable[level & 0xff] >> shift;
+    final out = _expTable[level.mask8] >> shift;
     return negative ? -out : out;
   }
 
@@ -386,9 +387,9 @@ final class Opll {
   }
 
   String dump() => _channels
-      .map((c) => "${c.inst.toRadixString(16)}${c.key ? '*' : '-'}"
-          "${c.block}:${c.fnum.toRadixString(16).padLeft(3, '0')}"
-          "v${c.vol.toRadixString(16)}${c.car.state.name[0]}")
+      .map((c) => "${c.inst.hex}${c.key ? '*' : '-'}"
+          "${c.block}:${c.fnum.hex.padLeft(3, '0')}"
+          "v${c.vol.hex}${c.car.state.name[0]}")
       .join(" ");
 
   // the built-in instruments of the YM2413 1-15 and its rhythm instruments,
@@ -515,21 +516,21 @@ final class _Patch {
 
   void set(List<int> r) {
     for (final (op, i) in [(mod, 0), (car, 1)]) {
-      op.am = r[i] & 0x80 != 0;
-      op.pm = r[i] & 0x40 != 0;
-      op.egSustained = r[i] & 0x20 != 0;
-      op.ksr = r[i] & 0x10 != 0;
-      op.mul = r[i] & 15;
+      op.am = r[i].bit7;
+      op.pm = r[i].bit6;
+      op.egSustained = r[i].bit5;
+      op.ksr = r[i].bit4;
+      op.mul = r[i].mask4;
       op.ksl = r[2 + i] >> 6;
       op.ar = r[4 + i] >> 4;
-      op.dr = r[4 + i] & 15;
+      op.dr = r[4 + i].mask4;
       op.sl = r[6 + i] >> 4;
-      op.rr = r[6 + i] & 15;
+      op.rr = r[6 + i].mask4;
     }
-    mod.tl = r[2] & 0x3f;
-    car.rectify = r[3] & 0x10 != 0;
-    mod.rectify = r[3] & 0x08 != 0;
-    fb = r[3] & 7;
+    mod.tl = r[2].mask6;
+    car.rectify = r[3].bit4;
+    mod.rectify = r[3].bit3;
+    fb = r[3].mask3;
   }
 }
 
@@ -581,13 +582,13 @@ final class _Slot {
   static int _decayInc(int rate, int rks) {
     if (rate == 0) return 0;
     final rm = min(15, rate + (rks >> 2));
-    return ((rks & 3) + 4) << (rm - 1);
+    return ((rks.mask2) + 4) << (rm - 1);
   }
 
   static int _attackInc(int rate, int rks) {
     if (rate == 0) return 0;
     final rm = min(15, rate + (rks >> 2));
-    return (3 * ((rks & 3) + 4)) << (rm + 1);
+    return (3 * ((rks.mask2) + 4)) << (rm + 1);
   }
 
   /// advances the envelope and returns its attenuation in EG units
@@ -668,10 +669,10 @@ final class _Channel {
 
   void loadState(StateReader s) {
     final v = s.fields(7, 'opll channel');
-    fnum = v[0] & 0x1ff;
-    block = v[1] & 7;
-    inst = v[2] & 15;
-    vol = v[3] & 15;
+    fnum = v[0].mask9;
+    block = v[1].mask3;
+    inst = v[2].mask4;
+    vol = v[3].mask4;
     fb1 = v[4];
     fb2 = v[5];
     output = v[6];

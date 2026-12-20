@@ -1,9 +1,11 @@
 import 'dart:typed_data';
 
 import '../../state.dart';
+import '../../util/int.dart';
 import 'dmac.dart';
 import 'fault.dart';
 import 'optical_drive.dart';
+import '../../util/uint32list.dart';
 
 /// HOLLY G1 control and drive DMA, System Architecture §8.4.1.3.
 /// A 32-byte FIFO separates device serial transfers from root-bus commits.
@@ -249,7 +251,7 @@ class DcG1 {
       12 => _direction,
       0x14 => _enable,
       0x18 => _busy ? 1 : 0,
-      0xb0 => systemMode & 255,
+      0xb0 => systemMode.mask8,
       0xec => bypassBiosVerification && _biosVerificationRequest != null
           ? 3
           : throw const DcUnsupported(
@@ -274,12 +276,12 @@ class DcG1 {
       case 8:
         _length = value & 0x01ffffff;
       case 12:
-        _direction = value & 1;
+        _direction = value.mask1;
       case 0x14:
-        _enable = value & 1;
+        _enable = value.mask1;
         if (_enable == 0) _abort();
       case 0x18:
-        if (value & 1 == 0 || _busy) return;
+        if (!value.bit0 || _busy) return;
         _requireBiosVerification();
         if (_enable == 0) {
           throw const DcUnsupported('Drive DMA start while disabled');
@@ -301,26 +303,26 @@ class DcG1 {
       case 0x84:
       case 0x88:
       case 0x8c:
-        _timing[(offset - 0x80) >> 2] = value & 0x1ff7;
+        _timing.setUint32LE(offset - 0x80, value & 0x1ff7);
       case 0x90:
       case 0x94:
         _timing[4 + ((offset - 0x90) >> 2)] = value & 0xff7;
       case 0xa0:
       case 0xa4:
-        _timing[6 + ((offset - 0xa0) >> 2)] = value & 0xffff;
+        _timing[6 + ((offset - 0xa0) >> 2)] = value.mask16;
       case 0xb4:
-        _readyControl = value & 1;
+        _readyControl = value.mask1;
       case 0xb8:
         if (value >>> 16 == 0x8843) {
-          _top = 0x08000000 | ((value >> 8) & 127) << 20;
-          _bottom = 0x080fffff | (value & 127) << 20;
+          _top = 0x08000000 | ((value >> 8).mask7) << 20;
+          _bottom = 0x080fffff | (value.mask7) << 20;
         }
       case 0xe4:
         if (_busy) {
           throw const DcUnsupported(
               'HOLLY BIOS verification requested during drive DMA');
         }
-        _biosVerificationRequest = value & 0xffffffff;
+        _biosVerificationRequest = value.mask32;
       default:
         throw DcUnsupported('unimplemented/read-only G1 write: $offset');
     }
@@ -359,10 +361,10 @@ class DcG1 {
       final available = device.dmaAvailable;
       _fetching = available < _wanted - _filled ? available : _wanted - _filled;
       final timing = _timing[6];
-      final a = ((timing >> 12) & 15) + 3;
-      final b = ((timing >> 8) & 15) + 3;
-      final c = ((timing >> 4) & 15) + 1;
-      final d = (timing & 15) + 1;
+      final a = ((timing >> 12).mask4) + 3;
+      final b = ((timing >> 8).mask4) + 3;
+      final c = ((timing >> 4).mask4) + 1;
+      final d = (timing.mask4) + 1;
       _remaining = ((b + c) + (a + d) * ((_fetching + 1) ~/ 2) - a) * 4;
     }
   }

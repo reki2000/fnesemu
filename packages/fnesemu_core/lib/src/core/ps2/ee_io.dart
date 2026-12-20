@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../field_output.dart' show FieldProducer;
+import '../../util/int.dart';
 import 'bus.dart';
 import 'dmac.dart';
 import 'gif.dart';
@@ -158,7 +159,7 @@ class EeIo implements IoPort {
     final ram = iopRam!;
     final o = address - 0x1c000000;
     for (var i = 0; i < size; i++) {
-      ram[o + i] = value & 0xff;
+      ram[o + i] = value.mask8;
       value >>>= 8;
     }
   }
@@ -184,11 +185,11 @@ class EeIo implements IoPort {
   void _sysWrite(int address, int value) {
     _sys[address] = value;
     if (address != 0x1000f430) return;
-    final reg = (value >> 16) & 0xfff;
-    final target = value & 0x3f;
+    final reg = (value >> 16).mask12;
+    final target = value.mask6;
     final matches = [
       for (final d in _rdram)
-        if ((d[0x21]! & 0x3f) == target) d
+        if (((d[0x21]!).mask6) == target) d
     ];
     final reach = matches.isEmpty ? _rdram : [matches.first];
     final isRead = value >>> 28 == 0xb;
@@ -256,10 +257,10 @@ class EeIo implements IoPort {
   @override
   int read(int address, int size) {
     if (address & 3 != 0 && size < 4 && _isWordRegister(address)) {
-      return _readRegister(address & ~3) >>> ((address & 3) * 8);
+      return _readRegister(address & ~3) >>> ((address.mask2) * 8);
     }
     if (_isGs(address) && address & 7 != 0) {
-      return gs.readPrivileged(address & ~7) >>> ((address & 7) * 8);
+      return gs.readPrivileged(address & ~7) >>> ((address.mask3) * 8);
     }
     return _readRegister(address, size);
   }
@@ -294,11 +295,11 @@ class EeIo implements IoPort {
       return gif.read(address);
     }
     if (_isVif(address)) {
-      return (address < 0x10003c00 ? vif0 : vif1).read(address & 0x3ff);
+      return (address < 0x10003c00 ? vif0 : vif1).read(address.mask10);
     }
     if (_isSif(address)) {
       onBeforeTimingAccess?.call();
-      return sif.eeRead(address & 0xff);
+      return sif.eeRead(address.mask8);
     }
     if (Ipu.handlesRegister(address)) return ipu.read(address, size);
     if (Ipu.handlesFifo(address)) return ipu.readFifo(address, size);
@@ -327,7 +328,7 @@ class EeIo implements IoPort {
   bool write(int address, int size, int value) {
     if (size < 4 && _isWordRegister(address)) {
       final aligned = address & ~3;
-      final shift = (address & 3) * 8;
+      final shift = (address.mask2) * 8;
       final mask = (size == 1 ? 0xff : 0xffff) << shift;
       final old = _isClearOnWrite(aligned) ? 0 : _readRegister(aligned);
       return _writeRegister(
@@ -336,7 +337,7 @@ class EeIo implements IoPort {
     if (_isGs(address) && size < 8) {
       // the privileged registers are 64 bits wide; CSR bits clear on a 1
       final aligned = address & ~7;
-      final shift = (address & 7) * 8;
+      final shift = (address.mask3) * 8;
       final mask = (size == 4 ? 0xffffffff : (1 << size * 8) - 1) << shift;
       final old = aligned & 0x1fff == 0x1000 ? 0 : gs.readPrivileged(aligned);
       gs.writePrivileged(aligned, (old & ~mask) | ((value << shift) & mask));
@@ -364,7 +365,7 @@ class EeIo implements IoPort {
       onAfterTimingWrite?.call();
     } else if (_isSif(address)) {
       onBeforeTimingAccess?.call();
-      sif.eeWrite(address & 0xff, value);
+      sif.eeWrite(address.mask8, value);
       onAfterTimingWrite?.call();
     } else if (Ipu.handlesRegister(address)) {
       onBeforeTimingAccess?.call();
@@ -376,7 +377,7 @@ class EeIo implements IoPort {
       onAfterTimingWrite?.call();
     } else if (_isVif(address)) {
       onBeforeTimingAccess?.call();
-      (address < 0x10003c00 ? vif0 : vif1).write(address & 0x3ff, value);
+      (address < 0x10003c00 ? vif0 : vif1).write(address.mask10, value);
       onAfterTimingWrite?.call();
     } else if (_isVifFifo(address)) {
       if (_vifFifo.write(address, size, value)) {

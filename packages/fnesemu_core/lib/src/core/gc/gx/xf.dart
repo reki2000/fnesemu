@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 
 import 'sink.dart';
@@ -63,8 +64,8 @@ class GcXf {
       registerBits[address - 0x1000] = value;
       generation++;
     } else {
-      unimplemented['xf 0x${address.toRadixString(16)}'] =
-          (unimplemented['xf 0x${address.toRadixString(16)}'] ?? 0) + 1;
+      unimplemented['xf 0x${address.hex}'] =
+          (unimplemented['xf 0x${address.hex}'] ?? 0) + 1;
     }
   }
 
@@ -77,12 +78,12 @@ class GcXf {
   }
 
   int get colorCount {
-    final n = registerBits[0x09] & 3;
+    final n = registerBits[0x09].mask2;
     return n > 2 ? 2 : n;
   }
 
   int get texCount {
-    final n = registerBits[0x3f] & 15;
+    final n = registerBits[0x3f].mask4;
     return n > 8 ? 8 : n;
   }
 
@@ -123,7 +124,7 @@ class GcXf {
       _ez = ez;
       if (v.hasNormal) {
         // the normal matrix of the position matrix index (rows of 3)
-        final q = 0x400 + (v.matrix[0] & 31) * 3;
+        final q = 0x400 + (v.matrix[0].mask5) * 3;
         final nx = v.normal[0], ny = v.normal[1], nz = v.normal[2];
         _nx = m[q] * nx + m[q + 1] * ny + m[q + 2] * nz;
         _ny = m[q + 3] * nx + m[q + 4] * ny + m[q + 5] * nz;
@@ -151,6 +152,7 @@ class GcXf {
   /// [q] of [out].
   ///
   /// A missing vertex color reads as white (assumption).
+  @pragma('vm:prefer-inline')
   void _channel(int c, GcRawVertex v, Float64List out, int q) {
     final rb = registerBits;
     final colorControl = rb[0x0e + c], alphaControl = rb[0x10 + c];
@@ -161,18 +163,18 @@ class GcXf {
     for (var ch = 0; ch < 4; ch++) {
       final control = ch < 3 ? colorControl : alphaControl;
       final shift = 24 - ch * 8;
-      final mat = (control & 1 != 0 ? vertex : material) >> shift & 0xff;
-      if (control & 2 == 0) {
+      final mat = ((control & 1 != 0 ? vertex : material) >> shift).mask8;
+      if (!control.bit1) {
         out[q + ch] = mat + 0.0;
         continue;
       }
-      final amb = (control & 0x40 != 0 ? vertex : ambient) >> shift & 0xff;
+      final amb = ((control & 0x40 != 0 ? vertex : ambient) >> shift).mask8;
       var illum = amb * (1 / 255);
-      final lights = (control >> 2 & 15) | (control >> 7 & 0xf0);
+      final lights = ((control >> 2).mask4) | (control >> 7 & 0xf0);
       if (lights != 0) {
         for (var n = 0; n < 8; n++) {
           if (lights & 1 << n == 0) continue;
-          final color = memoryBits[0x603 + n * 16] >> shift & 0xff;
+          final color = (memoryBits[0x603 + n * 16] >> shift).mask8;
           illum += color * (1 / 255) * _light(n, control);
         }
       }
@@ -203,7 +205,7 @@ class GcXf {
     }
     final nl = _nx * lx + _ny * ly + _nz * lz;
     double diffuse;
-    switch (control >> 7 & 3) {
+    switch ((control >> 7).mask2) {
       case 0:
         diffuse = 1.0;
       case 1:
@@ -211,9 +213,9 @@ class GcXf {
       default:
         diffuse = nl < 0 ? 0.0 : nl;
     }
-    if (control & 0x200 == 0) return diffuse;
+    if (!control.bit9) return diffuse;
     double cos, dist;
-    if (control & 0x400 != 0) {
+    if (control.bit10) {
       cos = lx * m[b + 13] + ly * m[b + 14] + lz * m[b + 15];
       dist = d;
     } else {
@@ -236,7 +238,7 @@ class GcXf {
   /// scaled to 0..1, with q = 1.
   void _texgen(int t, GcRawVertex v, Float64List out, int q, int o) {
     final control = registerBits[0x40 + t];
-    final type = control >> 4 & 7;
+    final type = (control >> 4).mask3;
     if (type == 2 || type == 3) {
       final c = o + GxVertex.color0 + (type - 2) * 4;
       out[q] = out[c] * (1 / 255);
@@ -251,7 +253,7 @@ class GcXf {
       out[q + 2] = 1.0;
       return;
     }
-    final row = control >> 7 & 31;
+    final row = (control >> 7).mask5;
     double a, b, c;
     switch (row) {
       case 0:
@@ -277,16 +279,16 @@ class GcXf {
         c = 1.0;
     }
     // AB11 takes (A, B, 1, 1), ABC1 takes (A, B, C, 1)
-    if (control & 4 == 0) c = 1.0;
+    if (!control.bit2) c = 1.0;
     final m = memory, i = v.matrix[1 + t] * 4;
     var s = m[i] * a + m[i + 1] * b + m[i + 2] * c + m[i + 3];
     var tt = m[i + 4] * a + m[i + 5] * b + m[i + 6] * c + m[i + 7];
-    var w = control & 2 != 0
+    var w = control.bit1
         ? m[i + 8] * a + m[i + 9] * b + m[i + 10] * c + m[i + 11]
         : 1.0;
-    if (registerBits[0x12] & 1 != 0) {
+    if (registerBits[0x12].bit0) {
       final dual = registerBits[0x50 + t];
-      if (dual & 0x100 != 0) {
+      if (dual.bit8) {
         final len = math.sqrt(s * s + tt * tt + w * w);
         if (len > 0) {
           final inv = 1 / len;
@@ -295,7 +297,7 @@ class GcXf {
           w *= inv;
         }
       }
-      final d = 0x500 + (dual & 63) * 4;
+      final d = 0x500 + (dual.mask6) * 4;
       final s2 = m[d] * s + m[d + 1] * tt + m[d + 2] * w + m[d + 3];
       final t2 = m[d + 4] * s + m[d + 5] * tt + m[d + 6] * w + m[d + 7];
       final w2 = m[d + 8] * s + m[d + 9] * tt + m[d + 10] * w + m[d + 11];

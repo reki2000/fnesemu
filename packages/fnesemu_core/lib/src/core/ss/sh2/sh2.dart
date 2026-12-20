@@ -13,6 +13,8 @@ import '../../../util/disasm.dart';
 import '../../../util/int.dart';
 import '../../../util/register_dump.dart';
 import '../cpu.dart';
+import '../../../util/uint8list.dart';
+import '../../../util/bytedata.dart';
 
 // SH-2 address space: cache areas and on-chip modules in front of the external bus
 class _Sh2Memory implements SsCpuBus {
@@ -59,7 +61,7 @@ class _Sh2Memory implements SsCpuBus {
   @override
   int read16(int a) {
     a &= 0xfffffffe;
-    if (_fastWram && _isWram(a)) return _wramData.getUint16(a & 0xffffe);
+    if (_fastWram && _isWram(a)) return _wramData.getUint16BE(a & 0xffffe);
     switch (a >>> 29) {
       case _areaCache || _areaThrough:
         return ext.read16(a);
@@ -78,7 +80,7 @@ class _Sh2Memory implements SsCpuBus {
   @override
   int read32(int a) {
     a &= 0xfffffffc;
-    if (_fastWram && _isWram(a)) return _wramData.getUint32(a & 0xffffc);
+    if (_fastWram && _isWram(a)) return _wramData.getUint32BE(a & 0xffffc);
     switch (a >>> 29) {
       case _areaCache || _areaThrough:
         return ext.read32(a);
@@ -120,7 +122,7 @@ class _Sh2Memory implements SsCpuBus {
     writes++;
     a &= 0xfffffffe;
     if (_fastWram && _isWram(a)) {
-      _wramData.setUint16(a & 0xffffe, d.mask16);
+      _wramData.setUint16BE(a & 0xffffe, d.mask16);
       return;
     }
     switch (a >>> 29) {
@@ -143,7 +145,7 @@ class _Sh2Memory implements SsCpuBus {
     writes++;
     a &= 0xfffffffc;
     if (_fastWram && _isWram(a)) {
-      _wramData.setUint32(a & 0xffffc, d.mask32);
+      _wramData.setUint32BE(a & 0xffffc, d.mask32);
       return;
     }
     switch (a >>> 29) {
@@ -173,37 +175,37 @@ class _ObservedBus implements SsCpuBus {
 
   @override
   int read8(int a) {
-    stats.recordMemory(a & 0xffffffff, 1);
+    stats.recordMemory(a.mask32, 1);
     return inner.read8(a);
   }
 
   @override
   int read16(int a) {
-    stats.recordMemory(a & 0xffffffff, 2);
+    stats.recordMemory(a.mask32, 2);
     return inner.read16(a);
   }
 
   @override
   int read32(int a) {
-    stats.recordMemory(a & 0xffffffff, 4);
+    stats.recordMemory(a.mask32, 4);
     return inner.read32(a);
   }
 
   @override
   void write8(int a, int d) {
-    stats.recordMemory(a & 0xffffffff, 1, write: true);
+    stats.recordMemory(a.mask32, 1, write: true);
     inner.write8(a, d);
   }
 
   @override
   void write16(int a, int d) {
-    stats.recordMemory(a & 0xffffffff, 2, write: true);
+    stats.recordMemory(a.mask32, 2, write: true);
     inner.write16(a, d);
   }
 
   @override
   void write32(int a, int d) {
-    stats.recordMemory(a & 0xffffffff, 4, write: true);
+    stats.recordMemory(a.mask32, 4, write: true);
     inner.write32(a, d);
   }
 }
@@ -300,11 +302,11 @@ class Sh2 extends SsCpu with Sh2Interpreter {
     // big-endian halfword from the bytes (cheaper than ByteData.getUint16)
     if (_hasFetchWram && a & 0xde000000 == 0x06000000) {
       final m = _fetchWramBytes, i = a & 0xffffe;
-      return m[i].shl8 | m[i + 1];
+      return m.getUint16BE(i);
     }
     if (_hasFetchRom && a & 0xdff00000 == 0) {
       final m = _fetchRomBytes, i = a & 0x7fffe;
-      return m[i].shl8 | m[i + 1];
+      return m.getUint16BE(i);
     }
     // instruction fetches bypass the bus wrapper; see _execObserved
     return _mem.read16(a);
@@ -548,7 +550,7 @@ class Sh2 extends SsCpu with Sh2Interpreter {
   }
 
   static String _memoryRegion(int address) {
-    final a = address & 0xffffffff, area = (address & 0xffffffff) >>> 29;
+    final a = address.mask32, area = (address.mask32) >>> 29;
     if (area == 6) return 'cacheData';
     if (area == 7) return 'onchip';
     if (area > 1) return 'cacheControl';
@@ -650,8 +652,8 @@ class Sh2 extends SsCpu with Sh2Interpreter {
 
   @override
   String dump() {
-    String h(int v) => v.mask32.toRadixString(16).padLeft(8, '0');
-    return 'pc:${h(pc)} sr:${(sr & 0x3f3).toRadixString(16).padLeft(3, '0')} gbr:${h(gbr)} vbr:${h(vbr)} pr:${h(pr)} mach:${h(mach)} macl:${h(macl)}\n'
+    String h(int v) => v.mask32.hex.padLeft(8, '0');
+    return 'pc:${h(pc)} sr:${(sr & 0x3f3).hex.padLeft(3, '0')} gbr:${h(gbr)} vbr:${h(vbr)} pr:${h(pr)} mach:${h(mach)} macl:${h(macl)}\n'
         '${registerRows([
           for (var i = 0; i < 16; i++) ('r$i', r[i])
         ])}\n${onchip.dump()}';

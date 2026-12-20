@@ -24,6 +24,8 @@ bench <core> <media...> [options]: times the frames after a warmup
                      --jit for the timed blocks; both share one core instance,
                      whose interpreter then runs on the JIT-shared buffers
   --measure N        frames in a timed block (default: 600)
+  --micro-tasks N    n64 software only: time graphics and audio tasks and
+                     read each requested picture N times (1 for normal work)
   --repetitions N    timed blocks one after another (default: 1)
   --lock FILE        hold flock(1) on FILE during each timed block (a shared lock,
                      e.g. \$TMPDIR/fnesemu-bench.lock)
@@ -66,6 +68,7 @@ Future<void> bench(List<String> args) async {
     "--save-disc",
     "--load-state",
     "--measure",
+    "--micro-tasks",
     "--repetitions",
     "--lock",
     "--sync",
@@ -90,6 +93,11 @@ Future<void> bench(List<String> args) async {
   final (name, files) = coreAndFiles(o);
   final warmup = o.integer("--warmup", 0);
   final measure = o.integer("--measure", 600);
+  final reads = o.integer("--micro-tasks", 1);
+  final micro = o["--micro-tasks"] != null;
+  if (micro && (name != 'n64' || o.flag('--gpu') || reads < 1)) {
+    throw UsageError('--micro-tasks requires n64 software and a positive count');
+  }
   final repetitions = o.integer("--repetitions", 1);
   final every = o.integer("--every", 300);
   final imageEvery = o.integer("--image-every", 1);
@@ -158,6 +166,7 @@ Future<void> bench(List<String> args) async {
   BenchmarkMetrics? metrics;
   final end = warmup + measure * repetitions;
   Process? lock;
+  _TaskTimes? tasks;
   var cpuStart = 0, jitStart = 0;
   late JitCounters countersStart;
   try {
@@ -209,6 +218,10 @@ Future<void> bench(List<String> args) async {
           metrics = BenchmarkMetrics(s.computeSink, renderMetrics: name == 'dc');
         }
         timer.reset();
+        if (micro) {
+          tasks ??= _TaskTimes(core as N64);
+          tasks.reset();
+        }
         cpuStart = _cpuTicks();
         if (core is N64 && core.jit != null) {
           final jit = core.jit!;
@@ -235,10 +248,20 @@ Future<void> bench(List<String> args) async {
       // the conversion does not change the emulated state.
       final save = outDir != null && (s.frame + 1) % every == 0;
       final shown = imageEvery > 0 && (s.frame - warmup) % imageEvery == 0;
-      final image = timed && shown || checksum || hashes != null || save
+      final read = timed && shown || checksum || hashes != null || save;
+      if (tasks != null && read) {
+        tasks.image.start();
+        for (var i = 1; i < reads; i++) {
+          core.imageBuffer();
+        }
+      }
+      final image = read
           ? (metrics == null ? core.imageBuffer() : metrics.run(core.imageBuffer))
           : null;
-      if (timed && image != null) imageReads++;
+      if (timed && image != null) {
+        tasks?.image.stop();
+        imageReads += reads;
+      }
       timer.stop();
       metrics?.frame(timer.elapsedMicroseconds - start);
       if (!running) throw StateError("stopped at frame ${s.frame}");
@@ -275,7 +298,8 @@ Future<void> bench(List<String> args) async {
           "core": name,
           "frameRunner": s.frameRunner,
           "jitEnabled": core.jitEnabled && !core.jitSuspended,
-          "profiled": runtimes.isNotEmpty ||
+          if (tasks != null) "microTasks": tasks.report(us),
+          "profiled": micro || runtimes.isNotEmpty ||
               exitStats.isNotEmpty ||
               cpuStats.isNotEmpty || compilationStats.isNotEmpty,
           if (compilationStats.isNotEmpty)
@@ -320,6 +344,7 @@ Future<void> bench(List<String> args) async {
       }
     }
   } finally {
+    tasks?.detach();
     if (o.flag('--profile-compile')) {
       for (final diagnostics in core.jitDiagnostics) {
         diagnostics.disableCompilationStats();
@@ -407,6 +432,55 @@ Map<String, Object?> _blockStats(List<JitRuntime> runtimes, int nativeCycles) {
     'meanCycles': count == 0 ? null : cycles / count,
     'p90Cycles': p90,
     'histogram': {for (final e in histogram.entries) '${e.key}': e.value}
+  };
+}
+
+/// Time the synchronous entry points on the actual task stream. Replaying
+/// a task in isolation would mutate shared memory and subsequent commands.
+class _TaskTimes {
+  final N64 core;
+  final void Function() original;
+  final graphics = Stopwatch(), audio = Stopwatch(), image = Stopwatch();
+  int graphicsCalls = 0, audioCalls = 0;
+
+  _TaskTimes(this.core) : original = core.bus.onTask! {
+    core.bus.onTask = _run;
+  }
+
+  void _run() {
+    final type = core.bus.spData.getUint32(0xfc0);
+    if (type == 1) {
+      graphicsCalls++;
+      graphics.start();
+      original();
+      graphics.stop();
+    } else if (type == 2) {
+      audioCalls++;
+      audio.start();
+      original();
+      audio.stop();
+    } else {
+      original();
+    }
+  }
+
+  void reset() {
+    graphicsCalls = audioCalls = 0;
+    graphics.reset();
+    audio.reset();
+    image.reset();
+  }
+
+  void detach() => core.bus.onTask = original;
+
+  Map<String, int> report(int us) => {
+    'graphicsCalls': graphicsCalls,
+    'graphicsUs': graphics.elapsedMicroseconds,
+    'audioCalls': audioCalls,
+    'audioUs': audio.elapsedMicroseconds,
+    'imageUs': image.elapsedMicroseconds,
+    'otherUs': us - graphics.elapsedMicroseconds -
+        audio.elapsedMicroseconds - image.elapsedMicroseconds,
   };
 }
 

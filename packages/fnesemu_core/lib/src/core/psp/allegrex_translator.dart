@@ -1,5 +1,6 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
+import '../../util/int.dart';
 import 'allegrex.dart';
 import 'vfpu.dart';
 
@@ -124,11 +125,12 @@ final class _Block {
         : IrJump(at));
   }
 
+  @pragma('vm:prefer-inline')
   static bool _isBranch(int word) => switch (word >>> 26) {
-        0 => (word & 63) == 8 || (word & 63) == 9,
-        1 => (word >>> 16 & 15) <= 3,
+        0 => (word.mask6) == 8 || (word.mask6) == 9,
+        1 => ((word >>> 16).mask4) <= 3,
         >= 2 && <= 7 || >= 0x14 && <= 0x17 => true,
-        0x11 => (word >>> 21 & 31) == 8,
+        0x11 => ((word >>> 21).mask5) == 8,
         _ => false,
       };
 
@@ -137,7 +139,7 @@ final class _Block {
     final slot = _fetch(at + 4);
     if (slot == null) return b.finish(IrExitTerm(before), cost: _count);
 
-    final op = word >>> 26, rs = word >>> 21 & 31, rt = word >>> 16 & 31;
+    final op = word >>> 26, rs = (word >>> 21).mask5, rt = (word >>> 16).mask5;
     final source = _get(AllegrexTranslator.ctxRegs + rs);
     final zero = b.c32(0);
     final afterSlot = at + 8;
@@ -146,25 +148,25 @@ final class _Block {
       // JR and JALR take the signed register value in the interpreter.
       // Leave negative destinations to it so their PC representation survives.
       b.exitIf(b.ltS(source, zero), before);
-      if ((word & 63) == 9) {
-        _set(AllegrexTranslator.ctxRegs + (word >>> 11 & 31), b.c32(afterSlot));
+      if ((word.mask6) == 9) {
+        _set(AllegrexTranslator.ctxRegs + ((word >>> 11).mask5), b.c32(afterSlot));
       }
       term = IrJumpDyn(source);
     } else if (op == 2 || op == 3) {
       if (op == 3) _set(AllegrexTranslator.ctxRegs + 31, b.c32(afterSlot));
-      term = IrJump(((at + 4) & 0xf0000000) | ((word & 0x3ffffff) << 2));
+      term = IrJump(((at + 4) & 0xf0000000) | ((word.mask26) << 2));
     } else {
       final other = _get(AllegrexTranslator.ctxRegs + rt);
       final cond = switch (op) {
-        1 => (rt & 1) == 0 ? b.ltS(source, zero) : b.ltS(b.c32(-1), source),
+        1 => !rt.bit0 ? b.ltS(source, zero) : b.ltS(b.c32(-1), source),
         4 || 0x14 => b.eq(source, other),
         5 || 0x15 => b.ne(source, other),
         6 || 0x16 => b.ltS(source, b.c32(1)),
         0x11 => _fpBranchCondition(rt),
         _ => b.ltS(zero, source),
       };
-      final target = at + 4 + ((word & 0xffff).toSigned(16) << 2);
-      final likely = op == 1 || op == 0x11 ? (rt & 2) != 0 : op >= 0x14;
+      final target = at + 4 + (word.rel16 << 2);
+      final likely = op == 1 || op == 0x11 ? rt.bit1 : op >= 0x14;
       if (likely) {
         b.exitIf(
             b.eq(cond, zero),
@@ -189,15 +191,15 @@ final class _Block {
   IrValue _fpBranchCondition(int rt) {
     final mask = 1 << (rt >>> 2);
     return b.eq(b.and(_get(AllegrexTranslator.ctxFcc), b.c32(mask)),
-        b.c32(rt & 1 == 0 ? 0 : mask));
+        b.c32(!rt.bit0 ? 0 : mask));
   }
 
   bool _lower(int word, int at, {IrExit? before}) {
     final op = word >>> 26;
-    final rs = word >>> 21 & 31, rt = word >>> 16 & 31, rd = word >>> 11 & 31;
-    final sa = word >>> 6 & 31, fn = word & 63;
-    final imm = (word & 0xffff).toSigned(16);
-    final uimm = word & 0xffff;
+    final rs = (word >>> 21).mask5, rt = (word >>> 16).mask5, rd = (word >>> 11).mask5;
+    final sa = (word >>> 6).mask5, fn = word.mask6;
+    final imm = word.rel16;
+    final uimm = word.mask16;
     IrValue source() => _get(AllegrexTranslator.ctxRegs + rs);
     IrValue other() => _get(AllegrexTranslator.ctxRegs + rt);
     final IrValue result;
@@ -218,7 +220,7 @@ final class _Block {
             result = b.shl(other(), _shift(source()));
           case 0x06:
             final by = _shift(source());
-            result = (sa & 1) != 0 ? _rotate(other(), by) : b.shrU(other(), by);
+            result = sa.bit0 ? _rotate(other(), by) : b.shrU(other(), by);
           case 0x07:
             result = b.shrS(other(), _shift(source()));
           case 0x0a || 0x0b:
@@ -384,7 +386,7 @@ final class _Block {
     final magnitude = _floatMagnitude(a);
     final zero = b.c32(0), infinity = b.c32(0x7f800000);
     if (fn >= 0x30) {
-      _compareFloat(a, _get(AllegrexTranslator.ctxFpr + ft), fn & 7, fd >>> 2);
+      _compareFloat(a, _get(AllegrexTranslator.ctxFpr + ft), fn.mask3, fd >>> 2);
       return true;
     }
     final replay = before ?? _interpret(at);
@@ -442,13 +444,13 @@ final class _Block {
     final x = _floatMagnitude(a), y = _floatMagnitude(other);
     final unordered = b.or(b.ltU(infinity, x), b.ltU(infinity, y));
     final bothZero = b.eq(b.or(x, y), zero);
-    var result = cond & 1 == 0 ? zero : unordered;
-    if (cond & 2 != 0) {
+    var result = !cond.bit0 ? zero : unordered;
+    if (cond.bit1) {
       final equal =
           b.and(b.eq(unordered, zero), b.or(b.eq(a, other), bothZero));
       result = b.or(result, equal);
     }
-    if (cond & 4 != 0) {
+    if (cond.bit2) {
       final negative = b.ltS(a, zero);
       final sameSign = b.select(negative, b.ltU(y, x), b.ltU(x, y));
       final less = b.select(b.ltS(b.xor(a, other), zero), negative, sameSign);
@@ -465,13 +467,13 @@ final class _Block {
       };
 
   void _memory(int word, IrValue base, int at, IrExit? before) {
-    final op = word >>> 26, rt = word >>> 16 & 31;
+    final op = word >>> 26, rt = (word >>> 16).mask5;
     final size = switch (op) {
       0x20 || 0x24 || 0x28 => 1,
       0x21 || 0x25 || 0x29 => 2,
       _ => 4,
     };
-    final address = b.add(base, b.c32((word & 0xffff).toSigned(16)));
+    final address = b.add(base, b.c32(word.rel16));
     final replay = before ?? _interpret(at);
     if (size > 1) {
       // The interpreter handles the unaligned and region-end cases.
@@ -513,10 +515,10 @@ final class _Block {
     final lanes = PspVfpuExec.operandLanes(operand, size);
     final out = <IrValue>[];
     for (var i = 0; i < count; i++) {
-      final swizzle = prefix >> 2 * i & 3;
-      final abs = prefix >> 8 + i & 1;
+      final swizzle = (prefix >> 2 * i).mask2;
+      final abs = (prefix >> 8 + i).mask1;
       IrValue value;
-      if (prefix >> 12 + i & 1 != 0) {
+      if ((prefix >> 12 + i).bit0) {
         final index = swizzle + abs * 4;
         if (!raw && !PspVfpuExec.prefixConstantExact(index)) return null;
         value = b.c32(PspVfpuExec.prefixConstantBits(index));
@@ -530,7 +532,7 @@ final class _Block {
         }
         if (abs != 0) value = _floatMagnitude(value);
       }
-      if (prefix >> 16 + i & 1 != 0) value = b.xor(value, b.c32(0x80000000));
+      if ((prefix >> 16 + i).bit0) value = b.xor(value, b.c32(0x80000000));
       out.add(value);
     }
     return out;
@@ -540,7 +542,7 @@ final class _Block {
   /// with no saturation, which the interpreter applies.
   bool _plainDestination(int count) {
     for (var i = 0; i < count; i++) {
-      if (_prefixD >> 8 + i & 1 == 0 && _prefixD >> 2 * i & 3 != 0) {
+      if (!(_prefixD >> 8 + i).bit0 && _prefixD >> 2 * i & 3 != 0) {
         return false;
       }
     }
@@ -573,14 +575,14 @@ final class _Block {
       {bool raw = false}) {
     var exit = irregular;
     for (var i = 0; i < results.length; i++) {
-      if (raw || _prefixD >> 8 + i & 1 != 0) continue;
+      if (raw || (_prefixD >> 8 + i).bit0) continue;
       final magnitude = _floatMagnitude(results[i]);
       exit = b.or(exit, b.ltU(b.sub(magnitude, b.c32(1)), b.c32(0x007fffff)));
     }
     b.exitIf(exit, replay);
     final lanes = PspVfpuExec.operandLanes(operand, results.length);
     for (var i = 0; i < results.length; i++) {
-      if (_prefixD >> 8 + i & 1 != 0) continue;
+      if ((_prefixD >> 8 + i).bit0) continue;
       _set(AllegrexTranslator.ctxVfpr + lanes[i], results[i]);
     }
     _consumePrefixes();
@@ -608,15 +610,15 @@ final class _Block {
   /// translated for that immediate value.
   bool _vfpuImmediate(int word, IrExit? before) {
     final value = word & 0xfffff;
-    switch (word >>> 23 & 7) {
+    switch ((word >>> 23).mask3) {
       case 0 || 2 || 4:
         // A prefix in a delay slot would reach the branch target.
         if (before != null) return false;
-        final func = word >>> 23 & 7;
+        final func = (word >>> 23).mask3;
         _setPrefixes(func == 0 ? value : _prefixS,
             func == 2 ? value : _prefixT, func == 4 ? value : _prefixD);
       case 6 || 7:
-        final lane = PspVfpuExec.operandLanes(word >>> 16 & 0x7f, 1)[0];
+        final lane = PspVfpuExec.operandLanes((word >>> 16).mask7, 1)[0];
         _set(
             AllegrexTranslator.ctxVfpr + lane,
             b.c32(word >>> 23 & 7 == 6
@@ -636,7 +638,7 @@ final class _Block {
   /// pending, so no other prefixes reach compiled code.
   bool _vfpu(int word, int at, IrExit? before) {
     final op = word >>> 26;
-    final vd = word & 0x7f, vs = word >>> 8 & 0x7f, vt = word >>> 16 & 0x7f;
+    final vd = word.mask7, vs = (word >>> 8).mask7, vt = (word >>> 16).mask7;
     final n = PspVfpuExec.sizeOfWord(word);
     final zero = b.c32(0);
     final reads = <IrValue>[];
@@ -644,7 +646,7 @@ final class _Block {
       case 0x12:
         return _vfpuTransfer(word);
       case 0x18 || 0x19:
-        final key = op << 4 | (word >>> 23 & 7);
+        final key = op << 4 | ((word >>> 23).mask3);
         if (key != 0x180 &&
             key != 0x181 &&
             key != 0x190 &&
@@ -699,9 +701,9 @@ final class _Block {
         final a = _source(vs, n, _prefixS, n, reads);
         final other = _source(vt, n, _prefixT, n, reads);
         if (a == null || other == null) return false;
-        return _vfpuCompare(word & 0x1f, a, other, reads, at, before);
+        return _vfpuCompare(word.mask5, a, other, reads, at, before);
       case 0x34:
-        final family = word >>> 23 & 7;
+        final family = (word >>> 23).mask3;
         if (family == 0 && vt <= 2) {
           // VMOV, VABS and VNEG move the raw bits.
           if (!_plainDestination(n)) return false;
@@ -729,11 +731,11 @@ final class _Block {
               raw: true);
           return true;
         }
-        if (family == 5 && (word >>> 21 & 3) == 0) {
+        if (family == 5 && ((word >>> 21).mask2) == 0) {
           // VI2F reads the register lanes without the source prefix,
           // exactly in binary64, rounded once.
           if (!_plainDestination(n)) return false;
-          final scale = b.c64Parts(0, (1023 - (word >>> 16 & 31)) << 20);
+          final scale = b.c64Parts(0, (1023 - ((word >>> 16).mask5)) << 20);
           final results = [
             for (final x in _vector(vs, n))
               b.floatConvert(
@@ -744,7 +746,7 @@ final class _Block {
         }
         return false;
       case 0x3c:
-        final func = word >>> 23 & 7;
+        final func = (word >>> 23).mask3;
         if (func < 1 || func > 3) return false;
         // VTFM and VHTFM: lane i is the dot product of the vector with
         // line i of the matrix read transposed.
@@ -785,19 +787,19 @@ final class _Block {
 
   /// MFC2, MTC2, CFC2, MFVC and MTVC (register file).
   bool _vfpuTransfer(int word) {
-    final rs = word >>> 21 & 31, rt = word >>> 16 & 31;
-    final reg = (word >>> 11 & 0x1f) | ((word >>> 6 & 3) << 5);
+    final rs = (word >>> 21).mask5, rt = (word >>> 16).mask5;
+    final reg = ((word >>> 11).mask5) | (((word >>> 6).mask2) << 5);
     final IrValue value;
     switch (rs) {
       case 0:
         value = _get(AllegrexTranslator.ctxVfpr +
             PspVfpuExec.operandLanes(reg, 1)[0]);
       case 2:
-        value = (word >>> 11 & 31) == 31
+        value = ((word >>> 11).mask5) == 31
             ? _get(AllegrexTranslator.ctxVcc)
             : b.c32(0);
       case 3:
-        final index = word & 0xff;
+        final index = word.mask8;
         if (index < 128) {
           value = _get(AllegrexTranslator.ctxVfpr +
               PspVfpuExec.operandLanes(index, 1)[0]);
@@ -818,7 +820,7 @@ final class _Block {
         _set(AllegrexTranslator.ctxVfpuZeroLanes, b.c32(0));
         return true;
       case 7:
-        final index = word & 0xff;
+        final index = word.mask8;
         if (index >= 128) return false;
         _set(
             AllegrexTranslator.ctxVfpr + PspVfpuExec.operandLanes(index, 1)[0],

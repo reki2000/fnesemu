@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../cdrom.dart';
 import '../../util/iso9660.dart';
+import '../../util/bytedata.dart';
 
 /// A GC disc in the drive the app gives the core, read by byte
 /// offset. The image is a plain sequence of 2048-byte sectors (an ISO or a
@@ -25,7 +26,7 @@ class GcDisc {
     final header = await disc.read(0, 0x20);
     if (header.length < 0x20) return null;
     final view = ByteData.sublistView(header);
-    return view.getUint32(0x1c) == magic ? disc : null;
+    return view.getUint32BE(0x1c) == magic ? disc : null;
   }
 
   bool get present => drive.status.discId == _discId && drive.status.isReady;

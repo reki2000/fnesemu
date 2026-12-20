@@ -21,7 +21,7 @@ class MapperMMC2 extends Mapper {
 
   /// The address that a PPU read must match to switch a latch. The MMC2
   /// switches the first latch only at 0x0fd8 and 0x0fe8.
-  int latchAddress(int addr) => addr & 0x1000 == 0 ? addr : addr & 0x1ff8;
+  int latchAddress(int addr) => !addr.bit12 ? addr : addr & 0x1ff8;
 
   @override
   void init() {

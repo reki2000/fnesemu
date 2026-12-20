@@ -12,6 +12,7 @@ import 'serial.dart';
 import 'spu/spu.dart';
 import 'state.dart';
 import 'timer.dart';
+import '../../util/uint32list.dart';
 
 final _log = DebugLog('ps.bus');
 
@@ -229,7 +230,7 @@ class Bus implements BusR3000 {
       if (addr.bit29) return _unimpl(sig, "scratchpad alias", addr);
       if (offset.mask2 == 0) {
         return useScratchPad
-            ? scratchPad32[(offset - _scratchPadStart).shr2]
+            ? scratchPad32.getUint32LE(offset - _scratchPadStart)
             : 0xffffffff;
       }
     }
@@ -255,7 +256,7 @@ class Bus implements BusR3000 {
     if (offset < 0x00800000) {
       // The mask is needed on the Web, where a byte view of a buffer of
       // words stores the value without truncating it to a byte.
-      mem[offset & 0x1fffff] = v & 0xff;
+      mem[offset & 0x1fffff] = v.mask8;
       return;
     }
     _write8Full(addr, offset, v);
@@ -270,7 +271,7 @@ class Bus implements BusR3000 {
       >= _scratchPadStart && < _scratchPadEnd => addr.bit29
           ? _unimpl(sig, "scratchpad alias", addr, value: v)
           : useScratchPad
-              ? scratchPad[offset - _scratchPadStart] = v & 0xff
+              ? scratchPad[offset - _scratchPadStart] = v.mask8
               : 0,
       >= 0x1f801000 && < 0x1f802000 => switch (offset & 0x1ffc) {
           >= 0x1000 && < 0x1040 => 0, // memory control
@@ -298,7 +299,7 @@ class Bus implements BusR3000 {
     // fast paths of the two write8 below for aligned ram and scratchpad
     if (!addr.bit0) {
       if (offset < 0x00800000) {
-        mem16[(addr & 0x1fffff).shr1] = v & 0xffff;
+        mem16[(addr & 0x1fffff).shr1] = v.mask16;
         return;
       }
       if (offset >= _scratchPadStart && offset < _scratchPadEnd) {
@@ -307,7 +308,7 @@ class Bus implements BusR3000 {
           return;
         }
         if (useScratchPad) {
-          scratchPad16[(offset - _scratchPadStart).shr1] = v & 0xffff;
+          scratchPad16[(offset - _scratchPadStart).shr1] = v.mask16;
         }
         return;
       }
@@ -405,7 +406,7 @@ class Bus implements BusR3000 {
       }
       if (offset.mask2 == 0) {
         if (useScratchPad) {
-          scratchPad32[(offset - _scratchPadStart).shr2] = v;
+          scratchPad32.setUint32LE(offset - _scratchPadStart, v);
         }
         return;
       }

@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
+import '../../../util/int.dart';
 import '../../../util/jit_adapter.dart';
 import '../bus.dart';
 import '../r5900/r5900.dart';
@@ -150,10 +151,10 @@ final class Ps2Jit extends JitAdapter {
 
   /// the segments that compiled code reaches without the TLB
   static bool _compiledSegment(int address) =>
-      (0x33 >> ((address & 0xffffffff) >>> 29)) & 1 != 0;
+      (0x33 >> ((address & 0xffffffff) >>> 29)).bit0;
 
   static bool _isScratch(int address) =>
-      (address & 0xffffffff) & ~(Ps2Bus.scratchSize - 1) == Ps2Bus.scratchBase;
+      (address.mask32) & ~(Ps2Bus.scratchSize - 1) == Ps2Bus.scratchBase;
 
   bool _canFetch(int pc) =>
       _compiledSegment(pc) &&
@@ -170,7 +171,7 @@ final class Ps2Jit extends JitAdapter {
   }
 
   bool _outsideRam(int base, int offset) {
-    var address = (cpu.reg(base) + offset) & 0xffffffff;
+    var address = (cpu.reg(base) + offset).mask32;
     if (address >>> 28 == 3 && cpu.bus.tlb!.ucabIdentity) {
       address &= 0x0fffffff;
     }
@@ -180,8 +181,8 @@ final class Ps2Jit extends JitAdapter {
   void _rememberUnmappedLoad(int pc) {
     final word = _fetch(pc);
     if (word == null || word >>> 26 != 35) return; // LW
-    final base = (word >>> 21) & 31;
-    final offset = (word & 0xffff).toSigned(16);
+    final base = (word >>> 21).mask5;
+    final offset = word.rel16;
     if (!_outsideRam(base, offset)) return;
     _unmappedLoadPc = pc;
     _unmappedLoadWord = word;
@@ -203,8 +204,8 @@ final class Ps2Jit extends JitAdapter {
     final status = cpu.cop0[R5900.cop0Status];
     final tlb = cpu.bus.tlb!;
     final cop0Usable =
-        status & (1 << 28) != 0 || status & 0x6 != 0 || status & 0x18 == 0;
-    final tag = (status >> 29 & 1) |
+        status.bit28 || status & 0x6 != 0 || status & 0x18 == 0;
+    final tag = ((status >> 29).mask1) |
         (_vu0 != null && identical(cpu.vu0, _vu0) ? status >> 29 & 2 : 0) |
         (tlb.ucabIdentity ? 4 : 0) |
         (cop0Usable && identical(cpu.cop0, cop0) ? 8 : 0);

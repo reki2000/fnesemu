@@ -1,6 +1,9 @@
 import 'dart:collection';
 import 'dart:typed_data';
 
+import 'util/int.dart';
+import 'util/uint8list.dart';
+
 enum CdromDriveState {
   /// no disc in the drive
   empty,
@@ -213,7 +216,7 @@ int cdromSubcodeCrc16(List<int> data) {
   for (final byte in data) {
     crc ^= byte << 8;
     for (var bit = 0; bit < 8; bit++) {
-      crc = ((crc << 1) ^ (crc & 0x8000 != 0 ? 0x1021 : 0)) & 0xffff;
+      crc = ((crc << 1) ^ (crc & 0x8000 != 0 ? 0x1021 : 0)).mask16;
     }
   }
   return crc;
@@ -239,15 +242,15 @@ class CdromSubcode {
     }
     final raw = Uint8List.fromList(symbols), q = Uint8List(12);
     for (var bit = 0; bit < 96; bit++) {
-      q[bit >> 3] |= ((raw[bit] >> 6) & 1) << (7 - (bit & 7));
+      q[bit >> 3] |= ((raw[bit] >> 6).mask1) << (7 - (bit.mask3));
     }
-    if (((~cdromSubcodeCrc16(Uint8List.sublistView(q, 0, 10))) & 0xffff) !=
-        (q[10] << 8 | q[11])) {
+    if (((~cdromSubcodeCrc16(Uint8List.sublistView(q, 0, 10))).mask16) !=
+        (q.getUint16BE(10))) {
       return CdromSubcode(raw: raw);
     }
-    int? bcd(int value) => value >> 4 > 9 || (value & 15) > 9
+    int? bcd(int value) => value >> 4 > 9 || (value.mask4) > 9
         ? null
-        : (value >> 4) * 10 + (value & 15);
+        : (value >> 4) * 10 + (value.mask4);
     int? frames(int offset) {
       final minute = bcd(q[offset]),
           second = bcd(q[offset + 1]),
@@ -262,7 +265,7 @@ class CdromSubcode {
       return (minute * 60 + second) * 75 + frame;
     }
 
-    switch (q[0] & 15) {
+    switch (q[0].mask4) {
       case 1:
         final track = q[1] == 0xaa ? 0xaa : bcd(q[1]), index = bcd(q[2]);
         final relative = frames(3), absolute = frames(7);
@@ -285,7 +288,7 @@ class CdromSubcode {
       case 2:
         final digits = StringBuffer();
         for (var digit = 0; digit < 13; digit++) {
-          final value = (q[1 + digit ~/ 2] >> (digit.isEven ? 4 : 0)) & 15;
+          final value = (q[1 + digit ~/ 2] >> (digit.isEven ? 4 : 0)).mask4;
           if (value > 9) return CdromSubcode(raw: raw);
           digits.write(value);
         }
@@ -309,7 +312,7 @@ class CdromSubcode {
         int bits(int offset, int count) {
           var result = 0;
           for (var bit = offset; bit < offset + count; bit++) {
-            result = (result << 1) | ((q[1 + bit ~/ 8] >> (7 - bit % 8)) & 1);
+            result = (result << 1) | ((q[1 + bit ~/ 8] >> (7 - bit % 8)).mask1);
           }
           return result;
         }

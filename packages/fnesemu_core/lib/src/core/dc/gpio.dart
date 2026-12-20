@@ -1,5 +1,6 @@
 import '../../state.dart';
 
+import '../../util/int.dart';
 import 'fault.dart';
 
 /// SH7750 general-purpose ports (hardware manual section 18).
@@ -87,15 +88,14 @@ class DcGpio {
   bool get interruptPending =>
       enabled && (_interruptMask & ~_outputMasks[0] & ~_sample[0]) != 0;
 
+  @pragma('vm:prefer-inline')
   void tickBusClocks(int clocks) {
     if (clocks == 0) return;
     // Floating inputs without pull-up resolve low as a deterministic policy.
     _sample[0] =
-        ((drivenValues & drivenMask) | (_pullupMasks[0] & ~drivenMask)) &
-            0xffff;
+        ((drivenValues & drivenMask) | (_pullupMasks[0] & ~drivenMask)).mask16;
     _sample[1] = (((drivenValues & drivenMask) >> 16) |
-            (_pullupMasks[1] & ~(drivenMask >> 16))) &
-        15;
+            (_pullupMasks[1] & ~(drivenMask >> 16))).mask4;
   }
 
   void _validate(int offset, int size) {
@@ -121,7 +121,7 @@ class DcGpio {
   void write(int offset, int size, int value) {
     _validate(offset, size);
     if (offset == 0x48) {
-      _interruptMask = value & 0xffff;
+      _interruptMask = value.mask16;
       return;
     }
     final port = offset >= 0x40 ? 1 : 0;

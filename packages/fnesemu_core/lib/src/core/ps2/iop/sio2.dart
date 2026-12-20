@@ -1,5 +1,6 @@
 import 'dart:collection';
 
+import '../../../util/int.dart';
 import '../state.dart';
 import 'memory_card.dart';
 import 'pad.dart';
@@ -105,7 +106,7 @@ class Sio2 {
   }
 
   /// bytes that the CPU sends are queued here
-  void send(int byte) => _out.add(byte & 0xff);
+  void send(int byte) => _out.add(byte.mask8);
 
   /// a block of DMA channel 11
   void sendBlock(List<int> block) => _blocks.add(block);
@@ -152,7 +153,7 @@ class Sio2 {
       send(value);
     } else if (o == 0x68) {
       control = value & ~1;
-      if (value & 1 != 0) _transfer();
+      if (value.bit0) _transfer();
     } else {
       _regs[address] = value;
     }
@@ -175,8 +176,8 @@ class Sio2 {
     var answered = false;
     for (var k = 0; k < commands; k++) {
       final word = _send3[k];
-      final port = word & 3;
-      final length = (word >> 18) & 0x1ff;
+      final port = word.mask2;
+      final length = (word >> 18).mask9;
       final sent = perBlock
           ? _blocks[k].take(length).toList()
           : [

@@ -4,9 +4,8 @@ import 'int.dart';
 String registerRows(Iterable<(String, int)> registers,
     {int bits = 32, int perLine = 8}) {
   String hex(int value) => bits == 64
-      ? '${(value >>> 32).mask32.toRadixString(16).padLeft(8, "0")}${value.mask32.toRadixString(16).padLeft(8, "0")}'
-      : (value & ((1 << bits) - 1))
-          .toRadixString(16)
+      ? '${(value >>> 32).x8}${value.x8}'
+      : (value & ((1 << bits) - 1)).hex
           .padLeft((bits + 3) ~/ 4, '0');
   final fields =
       registers.map((entry) => '${entry.$1}:${hex(entry.$2)}').toList();

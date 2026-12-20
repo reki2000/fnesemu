@@ -141,11 +141,11 @@ class DcAicaSound {
   }
 
   static bool channelRegister(int offset) =>
-      offset >= 0 && offset < 0x2000 && offset & 0x7f <= 0x44;
+      offset >= 0 && offset < 0x2000 && offset.mask7 <= 0x44;
 
-  int read(int offset) => _slots[offset ~/ 0x80].regs[(offset & 0x7f) ~/ 4];
+  int read(int offset) => _slots[offset ~/ 0x80].regs[(offset.mask7) ~/ 4];
   void write(int offset, int value) {
-    final voice = _slots[offset ~/ 0x80], index = (offset & 0x7f) ~/ 4;
+    final voice = _slots[offset ~/ 0x80], index = (offset.mask7) ~/ 4;
     final mask = switch (index) {
       0 => 0x47ff,
       4 => 0xffdf,
@@ -163,7 +163,7 @@ class DcAicaSound {
     final sourceChanged = index <= 3 &&
         (index == 0
             // LPCTL changes loop policy without replacing the ADPCM source.
-            ? (previous & 0x400 != 0 && voice.noiseSelected
+            ? (previous.bit10 && voice.noiseSelected
                 ? false
                 : (previous ^ voice.regs[0]) & 0x5ff != 0)
             : (index != 1 || !voice.noiseSelected) &&
@@ -175,29 +175,29 @@ class DcAicaSound {
         sourceChanged &&
         (voice.state == 3 ||
             control & 15 == 0 ||
-            (index == 0 && voice.regs[0] & 0x4000 == 0));
+            (index == 0 && !voice.regs[0].bit14));
     try {
       if (voice.active && !retireSource) {
         final wasNoise =
-            index == 0 ? previous & 0x400 != 0 : voice.noiseSelected;
+            index == 0 ? previous.bit10 : voice.noiseSelected;
         final wasAdpcm = !wasNoise &&
             (index == 0
-                ? (previous >> 7) & 3 >= 2
-                : (voice.regs[0] >> 7) & 3 >= 2);
-        final isAdpcm = !voice.noiseSelected && (voice.regs[0] >> 7) & 3 >= 2;
+                ? (previous >> 7).mask2 >= 2
+                : (voice.regs[0] >> 7).mask2 >= 2);
+        final isAdpcm = !voice.noiseSelected && (voice.regs[0] >> 7).mask2 >= 2;
         if ((wasAdpcm || isAdpcm) && sourceChanged) {
           throw DcUnsupported(
               'AICA ADPCM source changes during playback: slot=${voice.slot} '
-              'register=$index previous=${previous.toRadixString(16)} '
-              'value=${voice.regs[index].toRadixString(16)} '
-              'state=${voice.state} control=${voice.regs[0].toRadixString(16)} '
+              'register=$index previous=${previous.hex} '
+              'value=${voice.regs[index].hex} '
+              'state=${voice.state} control=${voice.regs[0].hex} '
               'phase=${voice.phase ~/ fraction}');
         }
         _validate(voice);
       }
-      if (index == 0 && value & 0x8000 != 0) {
+      if (index == 0 && value.bit15) {
         for (final slot in _slots) {
-          if (slot.regs[0] & 0x4000 != 0 &&
+          if (slot.regs[0].bit14 &&
               (slot.state == 3 || (identical(slot, voice) && retireSource))) {
             _validate(slot);
           }
@@ -226,9 +226,9 @@ class DcAicaSound {
       voice.noise = null;
     }
     if (index == 7) voice.lfo.write(_sampleClock, previous, voice.regs[7]);
-    if (index == 0 && value & 0x8000 != 0) {
+    if (index == 0 && value.bit15) {
       for (final slot in _slots) {
-        if (slot.regs[0] & 0x4000 != 0) {
+        if (slot.regs[0].bit14) {
           // A naturally exhausted one-shot retains its last key-on state.
           // Re-arm it through key-off before a later global key-on strobe.
           if (slot.state == 3) {
@@ -244,7 +244,7 @@ class DcAicaSound {
   }
 
   void _validate(_Voice voice) {
-    final regs = voice.regs, format = (regs[0] >> 7) & 3;
+    final regs = voice.regs, format = (regs[0] >> 7).mask2;
     if (voice.noiseSelected) {
       if (regs[2] > regs[3] || (voice.loop && regs[2] == regs[3])) {
         throw const DcUnsupported('AICA invalid loop interval');
@@ -265,9 +265,9 @@ class DcAicaSound {
                     : 0) !=
         0) {
       throw DcUnsupported('AICA source address alignment: slot=${voice.slot} '
-          'format=$format address=${voice.startAddress.toRadixString(16)} '
+          'format=$format address=${voice.startAddress.hex} '
           'active=${voice.active} state=${voice.state} '
-          'control=${regs[0].toRadixString(16)}');
+          'control=${regs[0].hex}');
     }
     if (regs[2] > regs[3] || (voice.loop && regs[2] == regs[3])) {
       throw const DcUnsupported('AICA invalid loop interval');
@@ -286,8 +286,8 @@ class DcAicaSound {
   }
 
   int readMonitor({bool sideEffects = true}) {
-    final voice = _slots[(monitor >> 8) & 63];
-    final value = monitor & 0x4000 != 0
+    final voice = _slots[(monitor >> 8).mask6];
+    final value = monitor.bit14
         ? (voice.feg.state << 13) | voice.feg.level.round().clamp(0, 8191)
         : (voice.looped ? 0x8000 : 0) |
             (voice.state << 13) |
@@ -296,7 +296,7 @@ class DcAicaSound {
     return value;
   }
 
-  int get currentAddress => _slots[(monitor >> 8) & 63].phase ~/ fraction;
+  int get currentAddress => _slots[(monitor >> 8).mask6].phase ~/ fraction;
 
   static final _sends = Float64List.fromList([
     for (var value = 0; value < 16; value++)
@@ -385,20 +385,20 @@ class DcAicaSound {
           final raw =
               a + (b - a) * (voice.phase & (fraction - 1)) * inverseFraction;
           final filtered = diagnosticFilterApproximation
-              ? voice.filter.process(raw, voice.feg.level, regs[10] & 31)
+              ? voice.filter.process(raw, voice.feg.level, regs[10].mask5)
               : raw;
           final source = filtered *
               (1.0 / 32768.0) *
               envelopeGain(voice.attenuation) *
               _level(regs[10] >> 8) *
-              DcAicaLfo.amplitudeGain(regs[7] & 7, amplitudeLfo);
-          _dspMix[regs[8] & 15] += source * _send((regs[8] >> 4) & 15);
-          final value = source * _send((regs[9] >> 8) & 15);
-          final pan = control & 0x8000 != 0 ? 0 : regs[9] & 31;
+              DcAicaLfo.amplitudeGain(regs[7].mask3, amplitudeLfo);
+          _dspMix[regs[8].mask4] += source * _send((regs[8] >> 4).mask4);
+          final value = source * _send((regs[9] >> 8).mask4);
+          final pan = control.bit15 ? 0 : regs[9].mask5;
           left += value * (pan < 16 ? _pan(pan) : 1.0);
-          right += value * (pan >= 16 ? _pan(pan & 15) : 1.0);
+          right += value * (pan >= 16 ? _pan(pan.mask4) : 1.0);
           voice.phase +=
-              DcAicaLfo.pitchStep(regs[6], (regs[7] >> 5) & 7, pitchLfo);
+              DcAicaLfo.pitchStep(regs[6], (regs[7] >> 5).mask3, pitchLfo);
           if (voice.phase >> 18 > regs[3]) {
             if (voice.loop) {
               final period = regs[3] - regs[2];
@@ -424,16 +424,16 @@ class DcAicaSound {
         final settings = _effectControls[effect];
         if (settings & 0xf00 == 0) continue;
         final value =
-            dsp.output(effect) * (1.0 / 32768.0) * _send((settings >> 8) & 15);
-        final pan = control & 0x8000 != 0 ? 0 : settings & 31;
+            dsp.output(effect) * (1.0 / 32768.0) * _send((settings >> 8).mask4);
+        final pan = control.bit15 ? 0 : settings.mask5;
         left += value * (pan < 16 ? _pan(pan) : 1.0);
-        right += value * (pan >= 16 ? _pan(pan & 15) : 1.0);
+        right += value * (pan >= 16 ? _pan(pan.mask4) : 1.0);
       }
       dsp.advanceSamples(1);
       _sampleClock++;
       if (_onAudio != null) {
-        final gain = _send(control & 15);
-        final upper = control & 0x100 != 0 ? 131071 / 131072 : 32767 / 32768;
+        final gain = _send(control.mask4);
+        final upper = control.bit8 ? 131071 / 131072 : 32767 / 32768;
         final outL = left * gain, outR = right * gain;
         _output[_outputPosition++] =
             outL < -1.0 ? -1.0 : (outL > upper ? upper : outL);
@@ -453,7 +453,7 @@ class DcAicaSound {
     if (voice.noise != null) {
       return voice.noise!.sample(voice.streamBase + index);
     }
-    final format = (voice.regs[0] >> 7) & 3, start = voice.startAddress;
+    final format = (voice.regs[0] >> 7).mask2, start = voice.startAddress;
     if (format == 0) return memory.getUint16LE(start + index * 2).rel16;
     if (format == 1) return memory[start + index].rel8 * 256;
     if (format == 3) return voice.stream!.sample(voice.streamBase + index);
@@ -462,12 +462,12 @@ class DcAicaSound {
     while (voice.decodedIndex < index) {
       final position = ++voice.decodedIndex;
       final nibble =
-          (memory[start + position ~/ 2] >> ((position & 1) * 4)) & 15;
-      final delta = ((2 * (nibble & 7) + 1) * voice.quantization) ~/ 8;
-      voice.predictor = (voice.predictor + (nibble & 8 != 0 ? -delta : delta))
+          (memory[start + position ~/ 2] >> ((position & 1) * 4)).mask4;
+      final delta = ((2 * (nibble.mask3) + 1) * voice.quantization) ~/ 8;
+      voice.predictor = (voice.predictor + (nibble.bit3 ? -delta : delta))
           .clamp(-32768, 32767);
       voice.quantization =
-          (voice.quantization * factors[nibble & 7] ~/ 256).clamp(127, 24576);
+          (voice.quantization * factors[nibble.mask3] ~/ 256).clamp(127, 24576);
       decoded[position] = voice.predictor;
     }
     return decoded[index];
@@ -476,15 +476,15 @@ class DcAicaSound {
   void _envelope(_Voice voice) {
     final regs = voice.regs;
     final rate = switch (voice.state) {
-      0 => regs[4] & 31,
-      1 => (regs[4] >> 6) & 31,
-      2 => (regs[4] >> 11) & 31,
-      _ => regs[5] & 31,
+      0 => regs[4].mask5,
+      1 => (regs[4] >> 6).mask5,
+      2 => (regs[4] >> 11).mask5,
+      _ => regs[5].mask5,
     };
-    final krs = (regs[5] >> 10) & 15;
-    final octave = ((regs[6] >> 11) & 15) ^ 8;
+    final krs = (regs[5] >> 10).mask4;
+    final octave = ((regs[6] >> 11).mask4) ^ 8;
     final effective = (rate * 2 +
-            (krs == 15 ? 0 : 2 * (krs + octave - 8) + ((regs[6] >> 9) & 1)))
+            (krs == 15 ? 0 : 2 * (krs + octave - 8) + ((regs[6] >> 9).mask1)))
         .clamp(0, 63);
     final time = (voice.state == 0 ? _attack : _decay)[effective];
     if (voice.state == 0) {
@@ -494,7 +494,7 @@ class DcAicaSound {
         voice.attenuation =
             math.max(0, voice.attenuation - 1023 * 1000 / (time * sampleRate));
       }
-      final linked = regs[5] & 0x4000 != 0;
+      final linked = regs[5].bit14;
       if (voice.attenuation == 0 &&
           (!linked || voice.phase ~/ fraction > regs[2])) {
         voice.state = 1;
@@ -504,7 +504,7 @@ class DcAicaSound {
         voice.attenuation = math.min(
             1023, voice.attenuation + 1023 * 1000 / (time * sampleRate));
       }
-      if (voice.state == 1 && voice.attenuation >= ((regs[5] >> 5) & 31) * 32) {
+      if (voice.state == 1 && voice.attenuation >= ((regs[5] >> 5).mask5) * 32) {
         voice.state = 2;
       }
       if (voice.attenuation >= 1023) voice.active = false;
@@ -648,7 +648,7 @@ class DcAicaSound {
 
 class _Voice {
   _Voice(this.slot)
-      : lfo = DcAicaLfo(seed: (0x6d2b79f5 ^ ((slot + 1) * 40503)) & 0xffffffff);
+      : lfo = DcAicaLfo(seed: (0x6d2b79f5 ^ ((slot + 1) * 40503)).mask32);
   final int slot;
   final DcAicaLfo lfo;
   final feg = DcAicaFeg();
@@ -662,9 +662,9 @@ class _Voice {
   DcAicaNoise? noise;
   int streamBase = 0;
   int decodedIndex = -1, predictor = 0, quantization = 127;
-  bool get loop => regs[0] & 0x200 != 0;
-  bool get noiseSelected => regs[0] & 0x400 != 0;
-  int get startAddress => ((regs[0] & 127) << 16) | regs[1];
+  bool get loop => regs[0].bit9;
+  bool get noiseSelected => regs[0].bit10;
+  int get startAddress => ((regs[0].mask7) << 16) | regs[1];
   void reset() {
     lfo.reset();
     feg.reset();
@@ -714,8 +714,8 @@ class _Voice {
         registers = reader.ints(),
         values = reader.ints();
     final extra = values.length == 7 ? values[6] : 0;
-    final history = extra & 1 != 0 ? reader.floats() : null;
-    final noise = extra & 2 != 0 ? DcAicaNoise.fromState(reader) : null;
+    final history = extra.bit0 ? reader.floats() : null;
+    final noise = extra.bit1 ? DcAicaNoise.fromState(reader) : null;
     final active = reader.boolean(), looped = reader.boolean();
     final attenuation = reader.float64();
     final voice = _Voice(slot);
@@ -754,8 +754,8 @@ class _Voice {
                 decoded.any((value) => value < -32768 || value > 32767)))) {
       throw const StateMismatch('AICA voice decoder state');
     }
-    final format = (registers[0] >> 7) & 3;
-    final noiseSelected = registers[0] & 0x400 != 0;
+    final format = (registers[0] >> 7).mask2;
+    final noiseSelected = registers[0].bit10;
     if ((noise != null &&
             (!noiseSelected || decoded != null || stream != null)) ||
         (active && noiseSelected && noise == null)) {
@@ -768,7 +768,7 @@ class _Voice {
             (format == 3 &&
                 (stream == null ||
                     stream.start !=
-                        ((registers[0] & 127) << 16 | registers[1]) ||
+                        ((registers[0].mask7) << 16 | registers[1]) ||
                     stream.loopStart != registers[2] ||
                     stream.end != registers[3])))) {
       throw const StateMismatch('AICA voice source binding');

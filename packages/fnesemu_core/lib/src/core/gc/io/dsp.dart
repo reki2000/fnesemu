@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../util/crc32.dart';
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 import '../bus.dart';
 import 'dsp_mixer.dart';
@@ -101,9 +102,9 @@ class GcDspMicrocode {
       this.aramAddress, this.entry, this.hash);
 
   @override
-  String toString() => 'microcode ${address.toRadixString(16)}'
-      '+${length.toRadixString(16)} crc ${hash.toRadixString(16)}'
-      ' entry ${entry.toRadixString(16)}';
+  String toString() => 'microcode ${address.hex}'
+      '+${length.hex} crc ${hash.hex}'
+      ' entry ${entry.hex}';
 }
 
 /// The DSP after a reset, before any microcode runs: it takes the task
@@ -168,7 +169,7 @@ class GcDspBootRom extends GcDspProgram {
     final end = (start + _length).clamp(start, ram.length);
     final hash = crc32(Uint8List.sublistView(ram, start, end));
     return GcDspMicrocode(
-        _code, end - start, _dsp & 0xffff, _aram, entry & 0xffff, hash);
+        _code, end - start, _dsp.mask16, _aram, entry.mask16, hash);
   }
 
   @override
@@ -466,7 +467,7 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
   List<int> get mailsToCpu => List.unmodifiable(_toCpu);
 
   @override
-  void send(int mail) => _toCpu.add(mail & 0xffffffff);
+  void send(int mail) => _toCpu.add(mail.mask32);
 
   @override
   void raiseDspInt() {
@@ -504,13 +505,13 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
   void _startArDma() {
     final mm = (_mmH << 16 | _mmL) & 0x03ffffe0;
     final ar = (_arH << 16 | _arL) & (aramSize - 1) & ~31;
-    final length = ((_cntH & 0x7fff) << 16 | _cntL) & ~31;
+    final length = ((_cntH.mask15) << 16 | _cntL) & ~31;
     final ram = bus.ram;
     // copy what fits in both memories; ARAM addresses wrap
     final n = (mm + length).clamp(0, ram.length) - mm.clamp(0, ram.length);
     for (var i = 0; i < n; i++) {
       final a = (ar + i) & (aramSize - 1);
-      if (_cntH & 0x8000 != 0) {
+      if (_cntH.bit15) {
         ram[mm + i] = aram[a];
       } else {
         aram[a] = ram[mm + i];
@@ -522,18 +523,18 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
 
   // audio DMA
 
-  bool get aiDmaEnabled => _aiControl & 0x8000 != 0;
+  bool get aiDmaEnabled => _aiControl.bit15;
 
   void _aiLoad() {
     _aiAddress = (_aiStartH << 16 | _aiStartL) & 0x03ffffe0;
-    _aiBlocksLeft = _aiControl & 0x7fff;
+    _aiBlocksLeft = _aiControl.mask15;
   }
 
   /// The next stereo frame of the audio DMA: the left sample in bits
   /// 16-31, the right one in bits 0-15, both as read from memory
   /// (big-endian). Returns 0 (silence) while the DMA is stopped.
   int pullFrame() {
-    if (_aiControl & 0x8000 == 0) return 0;
+    if (!_aiControl.bit15) return 0;
     if (_aiBlocksLeft == 0) {
       _aiLoad();
       if (_aiBlocksLeft == 0) return 0;
@@ -553,17 +554,17 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
   int readHalf(int offset) {
     switch (offset & 0x3fe) {
       case 0x00:
-        return _toDspHigh & 0x7fff | (_toDsp.isNotEmpty ? 0x8000 : 0);
+        return _toDspHigh.mask15 | (_toDsp.isNotEmpty ? 0x8000 : 0);
       case 0x02:
-        return _toDspLast & 0xffff;
+        return _toDspLast.mask16;
       case 0x04:
         return _toCpu.isNotEmpty
             ? _toCpu.first >> 16 | 0x8000
-            : _toCpuLast >> 16 & 0x7fff;
+            : (_toCpuLast >> 16).mask15;
       case 0x06:
-        if (_toCpu.isEmpty) return _toCpuLast & 0xffff;
+        if (_toCpu.isEmpty) return _toCpuLast.mask16;
         _toCpuLast = _toCpu.removeAt(0);
-        return _toCpuLast & 0xffff;
+        return _toCpuLast.mask16;
       case 0x0a:
         return _csr;
       case 0x12:
@@ -637,7 +638,7 @@ class GcDsp extends GcHalfDevice implements GcDspHost {
       case 0x36:
         final was = _aiControl & 0x8000;
         _aiControl = value;
-        if (value & 0x8000 != 0 && was == 0) _aiLoad();
+        if (value.bit15 && was == 0) _aiLoad();
     }
   }
 

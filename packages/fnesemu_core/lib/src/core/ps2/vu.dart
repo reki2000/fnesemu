@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../util/int.dart';
 import 'jit/vu_context.dart';
 import 'r5900/fpu.dart';
 import 'state.dart';
@@ -359,9 +360,9 @@ class Vu {
 
   /// Executes the instruction word of a COP2 macro instruction.
   void macro(int ir) {
-    final funct = ir & 0x3f;
+    final funct = ir.mask6;
     if (funct == 0x38) {
-      start((ir >> 6) & 0x7fff); // VCALLMS
+      start((ir >> 6).mask15); // VCALLMS
       return;
     }
     if (funct == 0x39) {
@@ -370,8 +371,8 @@ class Vu {
     }
     // VIADD, VISUB, VIADDI, VIAND, VIOR and the lower special2 codes
     if ((funct >= 0x30 && funct < 0x36) ||
-        (funct >= 0x3c && ((ir >> 6) & 31) >= 0x0c)) {
-      _lowerSpecial(ir, (ir >> 21) & 15, (ir >> 16) & 31, (ir >> 11) & 31);
+        (funct >= 0x3c && ((ir >> 6).mask5) >= 0x0c)) {
+      _lowerSpecial(ir, (ir >> 21).mask4, (ir >> 16).mask5, (ir >> 11).mask5);
       vi[0] = 0;
       return;
     }
@@ -399,11 +400,11 @@ class Vu {
       case < 16:
         if (n != 0) vi[n] = value;
       case 16:
-        status = value & 0xfff;
+        status = value.mask12;
       case 17:
-        mac = value & 0xffff;
+        mac = value.mask16;
       case 18:
-        clip = value & 0xffffff;
+        clip = value.mask24;
       case 20:
         r = value;
       case 21:
@@ -412,11 +413,11 @@ class Vu {
         q = value;
         _qBusy = false;
       case 27:
-        cmsar0 = value & 0xffff;
+        cmsar0 = value.mask16;
       case 28:
-        if (value & 2 != 0) reset();
+        if (value.bit1) reset();
       case 31:
-        onCmsar1?.call(value & 0xffff);
+        onCmsar1?.call(value.mask16);
     }
   }
 
@@ -482,7 +483,7 @@ class Vu {
     }
     final issued = cycles++;
 
-    if (highWord & 0x40000000 != 0) _ending = true;
+    if (highWord.bit30) _ending = true;
 
     // the upper instruction reads before the lower one writes
     final hasWrite = _upper(highWord);
@@ -556,8 +557,8 @@ class Vu {
     }
     var t = cycles;
     for (var g = d & stallGroups; g != 0; g >>= 9) {
-      final fields = (g >> 5) & 15;
-      if (fields != 0) t = _readyAt(g & 31, fields, t);
+      final fields = (g >> 5).mask4;
+      if (fields != 0) t = _readyAt(g.mask5, fields, t);
     }
     if (d & stallQ != 0 && _qBusy && _qReady > t) t = _qReady;
     if (d & stallP != 0 && _pBusy && _pReady > t) t = _pReady;
@@ -583,16 +584,16 @@ class Vu {
     }
 
     final fields = _upperReadFields(upper);
-    reads((upper >> 11) & 31, fields & 15);
-    reads((upper >> 16) & 31, fields >> 4);
+    reads((upper >> 11).mask5, fields.mask4);
+    reads((upper >> 16).mask5, fields >> 4);
     final op = lower >>> 25;
-    final mask = (lower >> 21) & 15;
-    final fs = (lower >> 11) & 31, ft = (lower >> 16) & 31;
+    final mask = (lower >> 21).mask4;
+    final fs = (lower >> 11).mask5, ft = (lower >> 16).mask5;
     if (op == 0x01) {
       reads(fs, mask); // SQ
     } else if (op == 0x40 && lower & 0x3c == 0x3c) {
-      final fsf = 8 >> ((lower >> 21) & 3), ftf = 8 >> ((lower >> 23) & 3);
-      final code = ((lower >> 6) & 31) << 2 | (lower & 3);
+      final fsf = 8 >> ((lower >> 21).mask2), ftf = 8 >> ((lower >> 23).mask2);
+      final code = ((lower >> 6).mask5) << 2 | (lower.mask2);
       switch (code) {
         // MOVE, SQI, SQD
         case const (0x0c << 2 | 0) ||
@@ -601,7 +602,7 @@ class Vu {
           reads(fs, mask);
         // MR32 reads the field after each written one
         case const (0x0c << 2 | 1):
-          reads(fs, (mask >> 1 | mask << 3) & 15);
+          reads(fs, (mask >> 1 | mask << 3).mask4);
         // MTIR, RINIT, RXOR
         case const (0x0f << 2 | 0) ||
               const (0x10 << 2 | 2) ||
@@ -641,11 +642,11 @@ class Vu {
   /// the fields of fs (bits 0 to 3) and ft (bits 4 to 7) that the upper
   /// instruction [ir] reads
   static int _upperReadFields(int ir) {
-    final op = ir & 63;
-    final mask = (ir >> 21) & 15;
+    final op = ir.mask6;
+    final mask = (ir >> 21).mask4;
     if (op < 0x1c) {
       // broadcast
-      return _fields(mask, 8 >> (op & 3));
+      return _fields(mask, 8 >> (op.mask2));
     }
     if (op < 0x28) {
       // Q or I
@@ -661,7 +662,7 @@ class Vu {
     if (op < 0x3c) {
       return _fields(0, 0);
     }
-    final sub = (ir >> 6) & 31, col = op & 3;
+    final sub = (ir >> 6).mask5, col = op.mask2;
     switch (sub) {
       case < 4 || 6: // the accumulator forms with a broadcast lane
         return _fields(mask, 8 >> col);
@@ -809,16 +810,16 @@ class Vu {
       if (macBits & 0xf000 != 0) st |= 8 | 0x200; // O
       status = st;
     }
-    if (clipBits >= 0) clip = ((clip << 6) | clipBits) & 0xffffff;
+    if (clipBits >= 0) clip = ((clip << 6) | clipBits).mask24;
   }
 
   /// Executes the upper instruction. The VF result, when there is one, is
   /// left in [_result] for destination [_upperReg] under mask [_upperMask]
   /// and the method returns true.
   bool _upper(int ir) {
-    final mask = (ir >> 21) & 15;
-    final ft = (ir >> 16) & 31, fs = (ir >> 11) & 31, fd = (ir >> 6) & 31;
-    final op = ir & 63;
+    final mask = (ir >> 21).mask4;
+    final ft = (ir >> 16).mask5, fs = (ir >> 11).mask5, fd = (ir >> 6).mask5;
+    final op = ir.mask6;
     _upperReg = fd;
     _upperMask = mask;
     int bsel; // 0..3 broadcast lane, 4 = Q, 5 = I, 6 = full vector
@@ -826,7 +827,7 @@ class Vu {
     var toAcc = false;
     if (op < 0x1c) {
       kind = const [0, 1, 2, 3, 4, 5, 6][op >> 2];
-      bsel = op & 3;
+      bsel = op.mask2;
     } else if (op < 0x28) {
       const table = [
         // kind, bsel for 0x1c..0x27
@@ -910,7 +911,7 @@ class Vu {
     var m = 0;
     final shift = 3 - c;
     if (bits & 0x7fffffff == 0) m |= 1 << shift;
-    if (bits & 0x80000000 != 0) m |= 1 << (4 + shift);
+    if (bits.bit31) m |= 1 << (4 + shift);
     if (flags & R5900Fpu.flagUnderflow != 0) m |= 1 << (8 + shift);
     if (flags & R5900Fpu.flagOverflow != 0) m |= 1 << (12 + shift);
     return m;
@@ -932,7 +933,7 @@ class Vu {
   }
 
   bool _special(int ir, int mask, int ft, int fs, int fd) {
-    final sub = (ir >> 6) & 31, col = ir & 3;
+    final sub = (ir >> 6).mask5, col = ir.mask2;
     if (sub < 4) {
       // ADDA, SUBA, MADDA, MSUBA with a broadcast lane
       _fmac(sub, col, mask, fs, ft, toAcc: true);
@@ -953,7 +954,7 @@ class Vu {
           final v = (_d(_lane(fs, c)) * (1 << n)).truncateToDouble();
           _result[c] = v >= 2147483648.0
               ? 0x7fffffff
-              : (v <= -2147483648.0 ? 0x80000000 : v.toInt() & 0xffffffff);
+              : (v <= -2147483648.0 ? 0x80000000 : v.toInt().mask32);
         }
       }
       _upperMask = mask;
@@ -1048,78 +1049,78 @@ class Vu {
 
   /// the lane selected by a destination mask (x has priority)
   static int _maskLane(int mask) =>
-      mask & 8 != 0 ? 0 : (mask & 4 != 0 ? 1 : (mask & 2 != 0 ? 2 : 3));
+      mask.bit3 ? 0 : (mask.bit2 ? 1 : (mask.bit1 ? 2 : 3));
 
   void _lower(int ir) {
     final op = ir >>> 25;
-    final mask = (ir >> 21) & 15;
-    final it = (ir >> 16) & 31, is_ = (ir >> 11) & 15;
-    final fsReg = (ir >> 11) & 31;
-    final imm11 = (ir & 0x7ff).toSigned(11);
+    final mask = (ir >> 21).mask4;
+    final it = (ir >> 16).mask5, is_ = (ir >> 11).mask4;
+    final fsReg = (ir >> 11).mask5;
+    final imm11 = ir.rel11;
     final isv = vi[is_];
     switch (op) {
       case 0x00: // LQ
-        _loadQuad(it, mask, _qAddress(vi[fsReg & 15], imm11));
+        _loadQuad(it, mask, _qAddress(vi[fsReg.mask4], imm11));
       case 0x01: // SQ
-        _storeQuad(fsReg, mask, _qAddress(vi[it & 15], imm11));
+        _storeQuad(fsReg, mask, _qAddress(vi[it.mask4], imm11));
       case 0x04: // ILW
-        vi[it & 15] =
-            data[_qAddress(isv, imm11) * 4 + _maskLane(mask)] & 0xffff;
+        vi[it.mask4] =
+            data[_qAddress(isv, imm11) * 4 + _maskLane(mask)].mask16;
       case 0x05: // ISW
         final base = _qAddress(isv, imm11) * 4;
         for (var c = 0; c < 4; c++) {
-          if (mask & (8 >> c) != 0) data[base + c] = vi[it & 15];
+          if (mask & (8 >> c) != 0) data[base + c] = vi[it.mask4];
         }
       case 0x08: // IADDIU
-        vi[it & 15] = isv + (((mask << 11) | (ir & 0x7ff)) & 0x7fff);
+        vi[it.mask4] = isv + (((mask << 11) | (ir & 0x7ff)).mask15);
       case 0x09: // ISUBIU
-        vi[it & 15] = isv - (((mask << 11) | (ir & 0x7ff)) & 0x7fff);
+        vi[it.mask4] = isv - (((mask << 11) | (ir & 0x7ff)).mask15);
       case 0x10: // FCEQ
-        vi[1] = (clip & 0xffffff) == (ir & 0xffffff) ? 1 : 0;
+        vi[1] = (clip.mask24) == (ir.mask24) ? 1 : 0;
       case 0x11: // FCSET
-        clip = ir & 0xffffff;
+        clip = ir.mask24;
       case 0x12: // FCAND
         vi[1] = clip & ir & 0xffffff != 0 ? 1 : 0;
       case 0x13: // FCOR
-        vi[1] = ((clip | ir) & 0xffffff) == 0xffffff ? 1 : 0;
+        vi[1] = ((clip | ir).mask24) == 0xffffff ? 1 : 0;
       case 0x14: // FSEQ
-        vi[it & 15] = (status & 0xfff) == _imm12(ir) ? 1 : 0;
+        vi[it.mask4] = (status.mask12) == _imm12(ir) ? 1 : 0;
       case 0x15: // FSSET
-        status = (status & 0x3f) | (_imm12(ir) & 0xfc0);
+        status = (status.mask6) | (_imm12(ir) & 0xfc0);
       case 0x16: // FSAND
-        vi[it & 15] = status & _imm12(ir);
+        vi[it.mask4] = status & _imm12(ir);
       case 0x17: // FSOR
-        vi[it & 15] = status | _imm12(ir);
+        vi[it.mask4] = status | _imm12(ir);
       case 0x18: // FMEQ
-        vi[it & 15] = mac == vi[is_] ? 1 : 0;
+        vi[it.mask4] = mac == vi[is_] ? 1 : 0;
       case 0x1a: // FMAND
-        vi[it & 15] = mac & vi[is_];
+        vi[it.mask4] = mac & vi[is_];
       case 0x1b: // FMOR
-        vi[it & 15] = mac | vi[is_];
+        vi[it.mask4] = mac | vi[is_];
       case 0x1c: // FCGET
-        vi[it & 15] = clip & 0xfff;
+        vi[it.mask4] = clip.mask12;
       case 0x20: // B
         _pending = _target(pc + 1 + imm11);
       case 0x21: // BAL
-        vi[it & 15] = pc + 2;
+        vi[it.mask4] = pc + 2;
         _pending = _target(pc + 1 + imm11);
       case 0x24: // JR
         _pending = _target(isv);
       case 0x25: // JALR
-        vi[it & 15] = pc + 2;
+        vi[it.mask4] = pc + 2;
         _pending = _target(isv);
       case 0x28:
-        if (vi[it & 15] == isv) _pending = _target(pc + 1 + imm11);
+        if (vi[it.mask4] == isv) _pending = _target(pc + 1 + imm11);
       case 0x29:
-        if (vi[it & 15] != isv) _pending = _target(pc + 1 + imm11);
+        if (vi[it.mask4] != isv) _pending = _target(pc + 1 + imm11);
       case 0x2c:
-        if (isv.toSigned(16) < 0) _pending = _target(pc + 1 + imm11);
+        if (isv.rel16 < 0) _pending = _target(pc + 1 + imm11);
       case 0x2d:
-        if (isv.toSigned(16) > 0) _pending = _target(pc + 1 + imm11);
+        if (isv.rel16 > 0) _pending = _target(pc + 1 + imm11);
       case 0x2e:
-        if (isv.toSigned(16) <= 0) _pending = _target(pc + 1 + imm11);
+        if (isv.rel16 <= 0) _pending = _target(pc + 1 + imm11);
       case 0x2f:
-        if (isv.toSigned(16) >= 0) _pending = _target(pc + 1 + imm11);
+        if (isv.rel16 >= 0) _pending = _target(pc + 1 + imm11);
       case 0x40:
         _lowerSpecial(ir, mask, it, fsReg);
     }
@@ -1127,33 +1128,33 @@ class Vu {
 
   int _target(int pair) => pair & (microWords ~/ 2 - 1);
 
-  int _imm12(int ir) => ((ir >> 10) & 0x800) | (ir & 0x7ff);
+  int _imm12(int ir) => ((ir >> 10) & 0x800) | (ir.mask11);
 
   void _lowerSpecial(int ir, int mask, int it, int fs) {
-    final funct = ir & 0x3f;
-    final id = (ir >> 6) & 15;
-    final isIdx = fs & 15;
+    final funct = ir.mask6;
+    final id = (ir >> 6).mask4;
+    final isIdx = fs.mask4;
     switch (funct) {
       case 0x30:
-        vi[id] = vi[isIdx] + vi[it & 15];
+        vi[id] = vi[isIdx] + vi[it.mask4];
         return;
       case 0x31:
-        vi[id] = vi[isIdx] - vi[it & 15];
+        vi[id] = vi[isIdx] - vi[it.mask4];
         return;
       case 0x32:
-        vi[it & 15] = vi[isIdx] + ((ir >> 6) & 31).toSigned(5);
+        vi[it.mask4] = vi[isIdx] + ((ir >> 6).mask5).toSigned(5);
         return;
       case 0x34:
-        vi[id] = vi[isIdx] & vi[it & 15];
+        vi[id] = vi[isIdx] & vi[it.mask4];
         return;
       case 0x35:
-        vi[id] = vi[isIdx] | vi[it & 15];
+        vi[id] = vi[isIdx] | vi[it.mask4];
         return;
     }
     if (funct < 0x3c) return;
-    final sub = (ir >> 6) & 31;
-    final col = funct & 3;
-    final fsf = (ir >> 21) & 3, ftf = (ir >> 23) & 3;
+    final sub = (ir >> 6).mask5;
+    final col = funct.mask2;
+    final fsf = (ir >> 21).mask2, ftf = (ir >> 23).mask2;
     switch ((sub << 2) | col) {
       case const (0x0c << 2 | 0): // MOVE
         _loweredVf(it, mask);
@@ -1166,7 +1167,7 @@ class Vu {
       case const (0x0e << 2 | 0): // DIV
         _div(_d(_lane(fs, fsf)), _d(_lane(it, ftf)));
       case const (0x0f << 2 | 0): // MTIR
-        vi[it & 15] = _lane(fs, fsf) & 0xffff;
+        vi[it.mask4] = _lane(fs, fsf).mask16;
       case const (0x0c << 2 | 1): // MR32
         _loweredVf(it, mask);
         // x is read before it is written when it is fs
@@ -1177,15 +1178,15 @@ class Vu {
           }
         }
       case const (0x0d << 2 | 1): // SQI
-        _storeQuad(fs, mask, vi[it & 15] & (dataQuads - 1));
-        vi[it & 15] = vi[it & 15] + 1;
+        _storeQuad(fs, mask, vi[it.mask4] & (dataQuads - 1));
+        vi[it.mask4] = vi[it.mask4] + 1;
       case const (0x0e << 2 | 1): // SQRT
         _sqrt(_d(_lane(it, ftf)));
       case const (0x0f << 2 | 1): // MFIR
         if (it != 0) {
           for (var c = 0; c < 4; c++) {
             if (mask & (8 >> c) != 0) {
-              vf[it * 4 + c] = vi[isIdx].toSigned(16) & 0xffffffff;
+              vf[it * 4 + c] = vi[isIdx].toSigned(16).mask32;
             }
           }
         }
@@ -1195,17 +1196,17 @@ class Vu {
       case const (0x0e << 2 | 2): // RSQRT
         _rsqrt(_d(_lane(fs, fsf)), _d(_lane(it, ftf)));
       case const (0x0f << 2 | 2): // ILWR
-        vi[it & 15] =
-            data[(vi[isIdx] & (dataQuads - 1)) * 4 + _maskLane(mask)] & 0xffff;
+        vi[it.mask4] =
+            data[(vi[isIdx] & (dataQuads - 1)) * 4 + _maskLane(mask)].mask16;
       case const (0x0d << 2 | 3): // SQD
-        vi[it & 15] = vi[it & 15] - 1;
-        _storeQuad(fs, mask, vi[it & 15] & (dataQuads - 1));
+        vi[it.mask4] = vi[it.mask4] - 1;
+        _storeQuad(fs, mask, vi[it.mask4] & (dataQuads - 1));
       case const (0x0e << 2 | 3): // WAITQ
         break; // [_stall] waited for Q
       case const (0x0f << 2 | 3): // ISWR
         final base = (vi[isIdx] & (dataQuads - 1)) * 4;
         for (var c = 0; c < 4; c++) {
-          if (mask & (8 >> c) != 0) data[base + c] = vi[it & 15];
+          if (mask & (8 >> c) != 0) data[base + c] = vi[it.mask4];
         }
       case const (0x10 << 2 | 0): // RNEXT
         _nextR();
@@ -1223,9 +1224,9 @@ class Vu {
       case >= 0x70: // sub-opcode 0x1c and above
         _efu((sub << 2) | col, fs, fsf);
       case const (0x1a << 2 | 0): // XTOP
-        vi[it & 15] = top();
+        vi[it.mask4] = top();
       case const (0x1a << 2 | 1): // XITOP
-        vi[it & 15] = itop() & 0x3ff;
+        vi[it.mask4] = (itop()).mask10;
       case const (0x1b << 2 | 0): // XGKICK
         _sendKick();
         _kick = vi[isIdx] & (dataQuads - 1);
@@ -1241,7 +1242,7 @@ class Vu {
   }
 
   void _nextR() {
-    final bit = ((r >> 4) ^ (r >> 22)) & 1;
+    final bit = ((r >> 4) ^ (r >> 22)).mask1;
     r = 0x3f800000 | (((r << 1) | bit) & 0x7fffff);
   }
 

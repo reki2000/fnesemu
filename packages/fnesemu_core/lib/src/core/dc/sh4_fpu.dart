@@ -11,7 +11,7 @@ extension _Sh4Fpu on Sh4 {
     final top = op >> 12;
     if (top == 15) return true;
     if (top != 0 && top != 4) return false;
-    final mid = (op >> 4) & 15;
+    final mid = (op >> 4).mask4;
     return (mid == 5 || mid == 6) && op & 3 == 2;
   }
 
@@ -21,12 +21,12 @@ extension _Sh4Fpu on Sh4 {
   static final _doubleData = ByteData(8);
 
   static double _toSingle(int bits) {
-    _singleData.setUint32(0, bits);
-    return _singleData.getFloat32(0);
+    _singleData.setUint32BE(0, bits);
+    return _singleData.getFloat32BE(0);
   }
 
   static bool _normalSingle(int bits) {
-    final field = (bits >> 23) & 255;
+    final field = (bits >> 23).mask8;
     return field != 0 && field != 255;
   }
 
@@ -37,16 +37,16 @@ extension _Sh4Fpu on Sh4 {
   /// back when that overshoots the magnitude. Returns -1 when the result is
   /// neither normal nor an exact zero.
   int _roundSingle(double value, double error, bool overshoot) {
-    _singleData.setFloat32(0, value);
-    var bits = _singleData.getUint32(0);
+    _singleData.setFloat32BE(0, value);
+    var bits = _singleData.getUint32BE(0);
     if (value == 0 && error == 0 && !overshoot) {
       _setFloatFlags(0);
       return bits;
     }
     if (!_normalSingle(bits)) return -1;
-    final rounded = _singleData.getFloat32(0);
+    final rounded = _singleData.getFloat32BE(0);
     final inexact = error != 0 || overshoot || rounded != value;
-    if (fpscr & 1 != 0) {
+    if (fpscr.bit0) {
       final beyond = overshoot ||
           (value > 0
               ? rounded > value || (rounded == value && error < 0)
@@ -56,8 +56,8 @@ extension _Sh4Fpu on Sh4 {
         if (!_normalSingle(bits)) return -1;
       }
     } else if (error != 0) {
-      _doubleData.setFloat64(0, value);
-      if (_doubleData.getUint64(0) & 0x1fffffff == 0x10000000) {
+      _doubleData.setFloat64BE(0, value);
+      if (_doubleData.getUint64BE(0) & 0x1fffffff == 0x10000000) {
         final away = (error > 0) == (value > 0);
         if (away != (rounded.abs() > value.abs())) {
           bits += away ? 1 : -1;
@@ -84,12 +84,12 @@ extension _Sh4Fpu on Sh4 {
     var allNegativeZero = true, nonzero = false;
     for (var i = 0; i < 4; i++) {
       final a = fr[left + i], b = right[start + i * stride];
-      final fa = (a >> 23) & 255, fb = (b >> 23) & 255;
+      final fa = (a >> 23).mask8, fb = (b >> 23).mask8;
       if (fa == 255 || fb == 255) return -1;
       final zero =
           (fa == 0 && a & 0x7fffff == 0) || (fb == 0 && b & 0x7fffff == 0);
       if (!zero && (fa == 0 || fb == 0)) return -1;
-      allNegativeZero &= (a ^ b) & 0x80000000 != 0 && zero;
+      allNegativeZero &= (a ^ b).bit31 && zero;
       if (zero) continue;
       nonzero = true;
       final exponent = fa + fb;
@@ -104,10 +104,10 @@ extension _Sh4Fpu on Sh4 {
     var sum = 0, dropped = 0;
     for (var i = 0; i < 4; i++) {
       final a = fr[left + i], b = right[start + i * stride];
-      final fa = (a >> 23) & 255, fb = (b >> 23) & 255;
+      final fa = (a >> 23).mask8, fb = (b >> 23).mask8;
       if (fa == 0 || fb == 0) continue;
       final product = ((a & 0x7fffff) | 0x800000) * ((b & 0x7fffff) | 0x800000);
-      final term = (a ^ b) & 0x80000000 != 0 ? -product : product;
+      final term = (a ^ b).bit31 ? -product : product;
       final shift = fa + fb - base;
       if (shift >= 0) {
         sum += term << shift;
@@ -143,7 +143,7 @@ extension _Sh4Fpu on Sh4 {
       }
       up = (low >> (shift - 1)).isOdd;
     }
-    if (up && fpscr & 1 == 0) {
+    if (up && !fpscr.bit0) {
       mantissa++;
       if (mantissa == 0x1000000) {
         mantissa >>= 1;
@@ -178,11 +178,11 @@ extension _Sh4Fpu on Sh4 {
           fr[n] = (a ^ b) & 0x80000000;
           return true;
         }
-        _singleData.setFloat32(0, x / y);
-        bits = _singleData.getUint32(0);
+        _singleData.setFloat32BE(0, x / y);
+        bits = _singleData.getUint32BE(0);
         if (!_normalSingle(bits)) return false;
-        final product = _singleData.getFloat32(0) * y;
-        if (fpscr & 1 != 0 && product.abs() > x.abs()) {
+        final product = _singleData.getFloat32BE(0) * y;
+        if (fpscr.bit0 && product.abs() > x.abs()) {
           bits--;
           if (!_normalSingle(bits)) return false;
         }
@@ -204,15 +204,15 @@ extension _Sh4Fpu on Sh4 {
 
   /// The double in the register pair at [register], an even number.
   double _toDouble(int register) {
-    _doubleData.setUint32(0, fr[register]);
-    _doubleData.setUint32(4, fr[register + 1]);
-    return _doubleData.getFloat64(0);
+    _doubleData.setUint32BE(0, fr[register]);
+    _doubleData.setUint32BE(4, fr[register + 1]);
+    return _doubleData.getFloat64BE(0);
   }
 
   /// Whether the double whose upper word is [high] is normal, with an
   /// exponent within 2^±400, or zero, given its lower word [low].
   static bool _moderateDouble(int high, int low) {
-    final field = (high >> 20) & 0x7ff;
+    final field = (high >> 20).mask11;
     if (field == 0) return high & 0xfffff == 0 && low == 0;
     return field > 1023 - 400 && field < 1023 + 400;
   }
@@ -264,9 +264,9 @@ extension _Sh4Fpu on Sh4 {
         final p = result * y;
         inexact = x - p != _productError(result, y, p);
     }
-    _doubleData.setFloat64(0, result);
-    final high = _doubleData.getUint32(0), lowWord = _doubleData.getUint32(4);
-    final field = (high >> 20) & 0x7ff;
+    _doubleData.setFloat64BE(0, result);
+    final high = _doubleData.getUint32BE(0), lowWord = _doubleData.getUint32BE(4);
+    final field = (high >> 20).mask11;
     if (field == 0x7ff || (field == 0 && (high & 0xfffff != 0 || lowWord != 0))) {
       return false;
     }
@@ -285,19 +285,19 @@ extension _Sh4Fpu on Sh4 {
   /// selected and the nearest result overshoots.
   bool _fastRoot(int n, bool reciprocal) {
     final bits = fr[n];
-    if (bits & 0x80000000 != 0 || !_normalSingle(bits)) return false;
+    if (bits.bit31 || !_normalSingle(bits)) return false;
     final x = _toSingle(bits);
-    _singleData.setFloat32(0, math.sqrt(x));
-    var result = _singleData.getUint32(0);
-    final root = _singleData.getFloat32(0);
+    _singleData.setFloat32BE(0, math.sqrt(x));
+    var result = _singleData.getUint32BE(0);
+    final root = _singleData.getFloat32BE(0);
     if (reciprocal) {
-      _singleData.setFloat32(0, 1.0 / root);
-      fr[n] = _singleData.getUint32(0);
+      _singleData.setFloat32BE(0, 1.0 / root);
+      fr[n] = _singleData.getUint32BE(0);
       _setFloatFlags(DcFloat.inexact);
       return true;
     }
     final square = root * root;
-    if (fpscr & 1 != 0 && square > x) result--;
+    if (fpscr.bit0 && square > x) result--;
     fr[n] = result;
     _setFloatFlags(square == x ? 0 : DcFloat.inexact);
     return true;
@@ -327,11 +327,11 @@ extension _Sh4Fpu on Sh4 {
   }
 
   BigInt _finishFloat(DcFloatResult result, {int possible = 7}) {
-    final enables = (fpscr >> 7) & 31;
+    final enables = (fpscr >> 7).mask5;
     // Exception status cannot change FR or select another register bank.
     _fpscr = ((fpscr & ~0x3f000) |
             (result.flags << 12) |
-            ((result.flags & 31) << 2)) &
+            ((result.flags.mask5) << 2)) &
         0x003fffff;
     if (result.flags & DcFloat.error != 0 ||
         result.flags & enables != 0 ||
@@ -381,7 +381,7 @@ extension _Sh4Fpu on Sh4 {
       }
       return true;
     }
-    final low = op & 15;
+    final low = op.mask4;
     if (low >= 6 && low <= 12) {
       _floatingMove(op, n, m);
       return true;
@@ -410,16 +410,16 @@ extension _Sh4Fpu on Sh4 {
       fr[n] = code == 0xf04d ? fr[n] ^ 0x80000000 : fr[n] & 0x7fffffff;
       return true;
     }
-    if (fpscr & 3 > 1 || (fpscr.bit19 && fpscr.bit20)) {
+    if (fpscr.mask2 > 1 || (fpscr.bit19 && fpscr.bit20)) {
       throw const DcUnsupported('reserved FPSCR arithmetic mode');
     }
     final format = _floatFormat;
     if (code == 0xf0ed || op & 0xf3ff == 0xf1fd) {
       if (fpscr.bit19) _illegal();
-      final destination = (op >> 10 & 3) * 4;
+      final destination = ((op >> 10).mask2) * 4;
       if (fpscr & 0xf80 == 0) {
         if (code == 0xf0ed) {
-          final bits = _fastInnerProduct(destination, fr, (op >> 8 & 3) * 4, 1);
+          final bits = _fastInnerProduct(destination, fr, ((op >> 8).mask2) * 4, 1);
           if (bits >= 0) {
             _setFloatFlags(DcFloat.inexact);
             fr[destination + 3] = bits;
@@ -444,7 +444,7 @@ extension _Sh4Fpu on Sh4 {
         for (var i = 0; i < 4; i++) BigInt.from(fr[destination + i])
       ];
       if (code == 0xf0ed) {
-        final source = (op >> 8 & 3) * 4;
+        final source = ((op >> 8).mask2) * 4;
         final result = DcFloat.single.innerProduct(vector,
             [for (var i = 0; i < 4; i++) BigInt.from(fr[source + i])], fpscr);
         fr[destination + 3] = _finishFloat(result).toInt();
@@ -470,7 +470,7 @@ extension _Sh4Fpu on Sh4 {
     }
     if (op & 0xf1ff == 0xf0fd) {
       if (fpscr.bit19) _illegal();
-      final phase = fpul & 0xffff;
+      final phase = fpul.mask16;
       final angle = phase * math.pi / 32768;
       // Quadrant endpoints avoid host transcendental residuals around zero.
       final sine = phase % 0x4000 == 0
@@ -479,22 +479,22 @@ extension _Sh4Fpu on Sh4 {
       final cosine = phase % 0x4000 == 0
           ? const [1.0, 0.0, -1.0, 0.0][phase ~/ 0x4000]
           : math.cos(angle);
-      if (fpscr & 0x80 == 0) {
+      if (!fpscr.bit7) {
         // The inexact flag without the inexact exception enabled.
         _setFloatFlags(DcFloat.inexact);
       } else {
         _finishFloat(DcFloatResult(BigInt.zero, DcFloat.inexact, normal: true),
             possible: 1);
       }
-      _singleData.setFloat32(0, sine);
-      fr[n] = _singleData.getUint32(0);
-      _singleData.setFloat32(0, cosine);
-      fr[n + 1] = _singleData.getUint32(0);
+      _singleData.setFloat32BE(0, sine);
+      fr[n] = _singleData.getUint32BE(0);
+      _singleData.setFloat32BE(0, cosine);
+      fr[n + 1] = _singleData.getUint32BE(0);
       return true;
     }
     if (low <= 3 && _fastSingle(low, n, m)) return true;
     if (low <= 5 && fpscr.bit19 && _fastDouble(low, n, m)) return true;
-    if ((low == 4 || low == 5) && fpscr & 0x80000 == 0) {
+    if ((low == 4 || low == 5) && !fpscr.bit19) {
       final a = fr[n], b = fr[m];
       if ((_normalSingle(a) || a & 0x7fffffff == 0) &&
           (_normalSingle(b) || b & 0x7fffffff == 0)) {
@@ -544,10 +544,10 @@ extension _Sh4Fpu on Sh4 {
                 possible: fpscr.bit19 ? 0 : 1));
       case 0xf03d: // FTRC.
         if (!fpscr.bit19) {
-          final bits = fr[n], field = (bits >> 23) & 255;
+          final bits = fr[n], field = (bits >> 23).mask8;
           if (field < 158) {
             // Below 2^31 in magnitude, including zero and denormals.
-            fpul = (field == 0 ? 0 : _toSingle(bits).toInt()) & 0xffffffff;
+            fpul = (field == 0 ? 0 : _toSingle(bits).toInt()).mask32;
             _setFloatFlags(0);
             return true;
           }
@@ -575,9 +575,9 @@ extension _Sh4Fpu on Sh4 {
         _doubleRegister(n);
         if (_normalOrZero(fpul)) {
           // Every normal single or zero is exact in a double.
-          _doubleData.setFloat64(0, _toSingle(fpul));
-          fr[n] = _doubleData.getUint32(0);
-          fr[n + 1] = _doubleData.getUint32(4);
+          _doubleData.setFloat64BE(0, _toSingle(fpul));
+          fr[n] = _doubleData.getUint32BE(0);
+          fr[n + 1] = _doubleData.getUint32BE(4);
           _setFloatFlags(0);
           return true;
         }
@@ -607,7 +607,7 @@ extension _Sh4Fpu on Sh4 {
 
   void _floatingMove(int op, int n, int m) {
     final size = fpscr.bit20 ? 8 : 4;
-    final low = op & 15;
+    final low = op.mask4;
     if (low == 12) {
       if (size == 4) {
         fr[n] = fr[m];

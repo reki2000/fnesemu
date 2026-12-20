@@ -1,3 +1,4 @@
+import '../../../util/int.dart';
 import '../../../video_debug.dart';
 import 'vdc.dart';
 import 'vdc_render.dart';
@@ -5,13 +6,13 @@ import 'vdc_render.dart';
 extension VdcVideoDebug on Vdc {
   int get _background => rgba[colorTable[0]];
   int _byte(int address) =>
-      (vram[(address >> 1) & 0xffff] >> ((address & 1) * 8)) & 255;
+      (vram[(address >> 1) & 0xffff] >> ((address & 1) * 8)).mask8;
   int _bgPixel(int n, int x, int y) =>
       debugPlanarPixel(_byte, n * 32, x, y, const [0, 1, 16, 17]);
   int _objPixel(int n, int x, int y) {
     var pixel = 0;
     for (var p = 0; p < 4; p++) {
-      pixel |= ((vram[(n * 64 + p * 16 + y) & 0xffff] >> (15 - x)) & 1) << p;
+      pixel |= ((vram[(n * 64 + p * 16 + y) & 0xffff] >> (15 - x)).mask1) << p;
     }
     return pixel;
   }
@@ -53,11 +54,11 @@ extension VdcVideoDebug on Vdc {
     final canvas = DebugCanvas(columns * 8, rows * 8);
     for (var y = 0; y < rows; y++) {
       for (var x = 0; x < columns; x++) {
-        final entry = vram[(y * columns + x) & 0xffff];
-        final number = entry & 0xfff, palette = entry >> 12;
+        final entry = vram[(y * columns + x).mask16];
+        final number = entry.mask12, palette = entry >> 12;
         canvas.tile(number, x * 8, y * 8, 8, 8, (px, py) {
           var c = _bgPixel(number, px, py);
-          if (vramDotWidth == 3) c = bgTreatPlane23Zero ? c & 3 : (c & 3) << 2;
+          if (vramDotWidth == 3) c = bgTreatPlane23Zero ? c.mask2 : (c.mask2) << 2;
           return c == 0 ? 0 : rgba[colorTable[palette * 16 + c]];
         });
       }
@@ -101,9 +102,9 @@ extension VdcVideoDebug on Vdc {
               var c = _objPixel(number, x, y);
               if (vramDotWidth == 3) {
                 final tile = sprite.patternNo + tx + ty * (sprite.width ~/ 16);
-                final address = (tile * 32 + y) & 0xffff;
-                c = ((vram[address] >> (15 - x)) & 1) |
-                    ((vram[(address + 16) & 0xffff] >> (15 - x)) & 1) << 1;
+                final address = (tile * 32 + y).mask16;
+                c = ((vram[address] >> (15 - x)).mask1) |
+                    ((vram[(address + 16) & 0xffff] >> (15 - x)).mask1) << 1;
                 if (sprite.cgModeTreal01Zero) c <<= 2;
               }
               return c == 0 ? 0 : rgba[colorTable[sprite.paletteNo + c]];

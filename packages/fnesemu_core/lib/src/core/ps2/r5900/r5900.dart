@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../bus.dart';
 import '../state.dart';
 import '../vu.dart';
@@ -195,7 +196,7 @@ class R5900 {
         at & 3 == 0 &&
         _codeEpoch == bus.fetchEpoch &&
         (at & ~0xfff) == _codePageAddr) {
-      return page[_codePageBase + ((at & 0xfff) >> 2)];
+      return page[_codePageBase + ((at.mask12) >> 2)];
     }
     final resolved = bus.fetchPage(at);
     if (resolved == null) return bus.read32(at);
@@ -203,7 +204,7 @@ class R5900 {
     _codePageBase = resolved.$2;
     _codePageAddr = at & ~0xfff;
     _codeEpoch = bus.fetchEpoch;
-    return resolved.$1[resolved.$2 + ((at & 0xfff) >> 2)];
+    return resolved.$1[resolved.$2 + ((at.mask12) >> 2)];
   }
 
   int _faultPc = 0;
@@ -214,7 +215,7 @@ class R5900 {
     final at = _faultPc;
     cop0[cop0BadVAddr] = fault.address;
     cop0[cop0EntryHi] =
-        (cop0[cop0EntryHi] & 0xff) | (fault.address & 0xffffe000);
+        (cop0[cop0EntryHi].mask8) | (fault.address & 0xffffe000);
     cop0[cop0Context] = (cop0[cop0Context] & 0xff800000) |
         (((fault.address >> 13) & 0x7ffff) << 4);
     final exl = cop0[cop0Status] & _statusExl != 0;
@@ -257,7 +258,7 @@ class R5900 {
   /// the instructions left before Count reaches Compare, or 0 when that is
   /// a full turn of the counter away
   int get instructionsUntilCompare =>
-      (cop0[cop0Compare] - cop0[cop0Count]) & 0xffffffff;
+      (cop0[cop0Compare] - cop0[cop0Count]).mask32;
 
   /// Accounts [spent] instructions that compiled code ran, and continues at
   /// [address].
@@ -267,7 +268,7 @@ class R5900 {
     cop0[cop0Count] += spent;
     if (until != 0 && spent >= until) cop0[cop0Cause] |= ipTimer;
     pc = address;
-    nextPc = (address + 4) & 0xffffffff;
+    nextPc = (address + 4).mask32;
   }
 
   /// Accounts [spent] instructions of a loop that the core skips. The
@@ -310,7 +311,7 @@ class R5900 {
 
   void _branch(bool taken, int at, int imm) {
     _branchPending = true;
-    if (taken) nextPc = (at + 4 + (imm.toSigned(16) << 2)) & 0xffffffff;
+    if (taken) nextPc = (at + 4 + (imm.toSigned(16) << 2)).mask32;
   }
 
   /// branch likely: a not-taken branch skips its delay slot
@@ -328,7 +329,7 @@ class R5900 {
     final address = reg(rs) + offset;
     if (address & mask != 0) {
       throw Ps2Fault(store ? Ps2Fault.addressStore : Ps2Fault.addressLoad,
-          address & 0xffffffff);
+          address.mask32);
     }
     return address;
   }
@@ -362,9 +363,9 @@ class R5900 {
 
   bool _execute(int ir, int at) {
     final op = ir >>> 26;
-    final rs = (ir >>> 21) & 31, rt = (ir >>> 16) & 31, rd = (ir >>> 11) & 31;
-    final imm = ir & 0xffff;
-    final simm = imm.toSigned(16);
+    final rs = (ir >>> 21).mask5, rt = (ir >>> 16).mask5, rd = (ir >>> 11).mask5;
+    final imm = ir.mask16;
+    final simm = imm.rel16;
     switch (op) {
       case 0:
         return _special(ir, at, rs, rt, rd);
@@ -372,11 +373,11 @@ class R5900 {
         return _regimm(at, rs, rt, imm);
       case 2:
         _branchPending = true;
-        nextPc = (at & 0xf0000000) | ((ir & 0x3ffffff) << 2);
+        nextPc = (at & 0xf0000000) | ((ir.mask26) << 2);
       case 3:
         setReg(31, _signExtend32(at + 8));
         _branchPending = true;
-        nextPc = (at & 0xf0000000) | ((ir & 0x3ffffff) << 2);
+        nextPc = (at & 0xf0000000) | ((ir.mask26) << 2);
       case 4:
         _branch(reg(rs) == reg(rt), at, imm);
       case 5:
@@ -483,9 +484,9 @@ class R5900 {
       case 27:
         setReg(rt, _loadLeftRight(reg(rs) + simm, 8, false, reg(rt)));
       case 32:
-        setReg(rt, bus.read8(reg(rs) + simm).toSigned(8));
+        setReg(rt, bus.read8(reg(rs) + simm).rel8);
       case 33:
-        setReg(rt, bus.read16(_ea(rs, simm, 1, false)).toSigned(16));
+        setReg(rt, bus.read16(_ea(rs, simm, 1, false)).rel16);
       case 34:
         setReg(rt,
             _signExtend32(_loadLeftRight(reg(rs) + simm, 4, true, reg(rt))));
@@ -502,7 +503,7 @@ class R5900 {
             rt,
             addr & 3 == 0
                 ? _signExtend32(v)
-                : (reg(rt) & ~0xffffffff) | (v & 0xffffffff));
+                : (reg(rt) & ~0xffffffff) | (v.mask32));
       case 39:
         setReg(rt, bus.read32(_ea(rs, simm, 3, false)));
       case 40:
@@ -542,27 +543,27 @@ class R5900 {
   }
 
   bool _special(int ir, int at, int rs, int rt, int rd) {
-    final fn = ir & 63;
-    final shift = (ir >>> 6) & 31;
+    final fn = ir.mask6;
+    final shift = (ir >>> 6).mask5;
     final a = reg(rs), b = reg(rt);
     switch (fn) {
       case 0:
         setReg(rd, _signExtend32(b << shift));
       case 2:
-        setReg(rd, _signExtend32((b & 0xffffffff) >>> shift));
+        setReg(rd, _signExtend32((b.mask32) >>> shift));
       case 3:
         setReg(rd, _signExtend32(b) >> shift);
       case 4:
-        setReg(rd, _signExtend32(b << (a & 31)));
+        setReg(rd, _signExtend32(b << (a.mask5)));
       case 6:
-        setReg(rd, _signExtend32((b & 0xffffffff) >>> (a & 31)));
+        setReg(rd, _signExtend32((b.mask32) >>> (a.mask5)));
       case 7:
-        setReg(rd, _signExtend32(b) >> (a & 31));
+        setReg(rd, _signExtend32(b) >> (a.mask5));
       case 8:
         _branchPending = true;
-        nextPc = a & 0xffffffff;
+        nextPc = a.mask32;
       case 9:
-        final target = a & 0xffffffff;
+        final target = a.mask32;
         setReg(rd, _signExtend32(at + 8));
         _branchPending = true;
         nextPc = target;
@@ -585,18 +586,18 @@ class R5900 {
       case 19:
         lo = a;
       case 20:
-        setReg(rd, b << (a & 63));
+        setReg(rd, b << (a.mask6));
       case 22:
-        setReg(rd, b >>> (a & 63));
+        setReg(rd, b >>> (a.mask6));
       case 23:
-        setReg(rd, b >> (a & 63));
+        setReg(rd, b >> (a.mask6));
       case 24: // MULT; the R5900 also writes the low word to rd
         final p = _signExtend32(a) * _signExtend32(b);
         lo = _signExtend32(p);
         hi = p >> 32;
         setReg(rd, lo);
       case 25: // MULTU
-        final p = (a & 0xffffffff) * (b & 0xffffffff);
+        final p = (a.mask32) * (b.mask32);
         lo = _signExtend32(p);
         hi = _signExtend32(p >> 32);
         setReg(rd, lo);
@@ -633,7 +634,7 @@ class R5900 {
       case 40: // MFSA
         setReg(rd, sa);
       case 41: // MTSA
-        sa = a & 15;
+        sa = a.mask4;
       case 42:
         setReg(rd, a < b ? 1 : 0);
       case 43:
@@ -701,7 +702,7 @@ class R5900 {
   }
 
   void _divideUnsigned(int a, int b) {
-    final n = a & 0xffffffff, d = b & 0xffffffff;
+    final n = a.mask32, d = b.mask32;
     if (d == 0) {
       lo = -1;
       hi = _signExtend32(n);
@@ -713,7 +714,7 @@ class R5900 {
 
   bool _regimm(int at, int rs, int rt, int imm) {
     final a = reg(rs);
-    final simm = imm.toSigned(16);
+    final simm = imm.rel16;
     switch (rt) {
       case 8:
         _trap(a >= simm, at);
@@ -748,9 +749,9 @@ class R5900 {
         setReg(31, _signExtend32(at + 8));
         _branchLikely(a >= 0, at, imm);
       case 24: // MTSAB: SA in bytes, as MTSA stores it
-        sa = (a ^ imm) & 15;
+        sa = (a ^ imm).mask4;
       case 25: // MTSAH: a halfword count
-        sa = ((a ^ imm) & 7) * 2;
+        sa = ((a ^ imm).mask3) * 2;
       default:
         return false;
     }
@@ -765,7 +766,7 @@ class R5900 {
         _writeCop0(rd, reg(rt));
       case 8:
         final c = cpCond0?.call() ?? true;
-        final imm = ir & 0xffff;
+        final imm = ir.mask16;
         switch (rt) {
           case 0:
             _branch(!c, at, imm);
@@ -779,7 +780,7 @@ class R5900 {
             return false;
         }
       case 16:
-        switch (ir & 63) {
+        switch (ir.mask6) {
           case 0x18: // ERET
             final status = cop0[cop0Status];
             if (status & _statusErl != 0) {
@@ -796,7 +797,7 @@ class R5900 {
             cop0[cop0EntryLo0] = (e.lo0 & ~1) | (e.global ? 1 : 0);
             cop0[cop0EntryLo1] = (e.lo1 & ~1) | (e.global ? 1 : 0);
           case 0x02: // TLBWI
-            _writeTlb(cop0[cop0Index] & 0x3f);
+            _writeTlb(cop0[cop0Index].mask6);
           case 0x06: // TLBWR
             _writeTlb(_readCop0(cop0Random));
           case 0x08: // TLBP
@@ -834,7 +835,7 @@ class R5900 {
       case cop0Index:
         cop0[rd] = value & 0x8000003f;
       case cop0Wired:
-        cop0[rd] = value & 0x3f;
+        cop0[rd] = value.mask6;
       case cop0PageMask:
         cop0[rd] = value & 0x1ffe000;
       case cop0EntryHi:

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
+
 /// Pixel storage formats of the GS (PSM values).
 class GsPsm {
   static const ct32 = 0x00, ct24 = 0x01, ct16 = 0x02, ct16s = 0x0a;
@@ -26,7 +28,7 @@ class GsPsm {
   /// The color format with the bits of [psm]. A Z format used as a frame
   /// buffer or a texture holds its value in the bits of the color format of
   /// the same size; only the page layout differs.
-  static int colorFormat(int psm) => psm >= z32 ? psm & 0xf : psm;
+  static int colorFormat(int psm) => psm >= z32 ? psm.mask4 : psm;
 
   static bool isValid(int psm) =>
       psm == ct32 ||
@@ -129,11 +131,11 @@ class GsMemory {
   }
 
   /// the layout of format [psm]
-  GsLayout layout(int psm) => _layouts[psm & 63];
+  GsLayout layout(int psm) => _layouts[psm.mask6];
 
   /// [unitIndex] through the page tables
   int index(int psm, int bp, int bw, int x, int y) {
-    final layout = _layouts[psm & 63];
+    final layout = _layouts[psm.mask6];
     return layout.index(bp, layout.pagesInRow(bw), x, y);
   }
 
@@ -185,39 +187,39 @@ class GsMemory {
         final page = (y >> 6) * bw + (x >> 6);
         var block = (psm == GsPsm.ct16s || psm == GsPsm.z16s
             ? _blk16s
-            : _blk16)[((y >> 3) & 7) * 4 + ((x >> 4) & 3)];
+            : _blk16)[((y >> 3).mask3) * 4 + ((x >> 4).mask2)];
         if (_isZ(psm)) block ^= 24;
         final word = bp * 64 + page * 2048 + block * 64;
-        return word * 2 + ((y >> 1) & 3) * 32 + _col16[(y & 1) * 16 + (x & 15)];
+        return word * 2 + ((y >> 1).mask2) * 32 + _col16[(y.mask1) * 16 + (x.mask4)];
       case GsPsm.t8:
         final page = (y >> 6) * ((bw + 1) >> 1) + (x >> 7);
-        final block = _blk32[((y >> 4) & 3) * 8 + ((x >> 4) & 7)];
-        final column = (y >> 2) & 3;
-        final cx = column & 1 == 0 ? x & 15 : (x & 15) ^ 4;
+        final block = _blk32[((y >> 4).mask2) * 8 + ((x >> 4).mask3)];
+        final column = (y >> 2).mask2;
+        final cx = !column.bit0 ? x.mask4 : (x.mask4) ^ 4;
         final word = bp * 64 + page * 2048 + block * 64;
-        return word * 4 + column * 64 + _col8[(y & 3) * 16 + cx];
+        return word * 4 + column * 64 + _col8[(y.mask2) * 16 + cx];
       case GsPsm.t4:
         // a 128x128 page of 4-bit pixels covers a 64x32 page of 32-bit
         // pixels: a block of 32x16 pixels takes the 8x8 block of the 32-bit
         // page with its x and y swapped, and a pixel takes a nibble of a
         // byte of a 32-bit pixel of that block
         final page = (y >> 7) * ((bw + 1) >> 1) + (x >> 7);
-        final lx = x & 127, ly = y & 127;
-        final swap = ((ly + 2) >> 2) & 1 == 0 ? 0 : 4;
-        final cx = (ly & ~15) >> 1 | ((lx + swap) & 7);
-        final cy = (lx & ~31) >> 2 | ((((ly & ~3) >> 1) + (ly & 1)) & 7);
+        final lx = x.mask7, ly = y.mask7;
+        final swap = !(ly + 2).bit2 ? 0 : 4;
+        final cx = (ly & ~15) >> 1 | ((lx + swap).mask3);
+        final cy = (lx & ~31) >> 2 | ((((ly & ~3) >> 1) + (ly & 1)).mask3);
         final word =
             bp * 64 + page * 2048 + unitIndex(GsPsm.ct32, 0, 1, cx, cy);
-        return (word * 4 + ((lx >> 3) & 3)) * 2 + ((ly >> 1) & 1);
+        return (word * 4 + ((lx >> 3).mask2)) * 2 + ((ly >> 1).mask1);
       default:
         final page = (y >> 5) * bw + (x >> 6);
-        var block = _blk32[((y >> 3) & 3) * 8 + ((x >> 3) & 7)];
+        var block = _blk32[((y >> 3).mask2) * 8 + ((x >> 3).mask3)];
         if (_isZ(psm)) block ^= 24;
         return bp * 64 +
             page * 2048 +
             block * 64 +
-            ((y >> 1) & 3) * 16 +
-            _col32[(y & 1) * 8 + (x & 7)];
+            ((y >> 1).mask2) * 16 +
+            _col32[(y.mask1) * 8 + (x.mask3)];
     }
   }
 
@@ -240,18 +242,18 @@ class GsMemory {
       case GsPsm.ct32 || GsPsm.z32:
         return word(i);
       case GsPsm.ct24 || GsPsm.z24:
-        return word(i) & 0xffffff;
+        return word(i).mask24;
       case GsPsm.t8h:
         return word(i) >>> 24;
       case GsPsm.t4hl:
-        return (word(i) >>> 24) & 15;
+        return (word(i) >>> 24).mask4;
       case GsPsm.t4hh:
         return word(i) >>> 28;
       case GsPsm.t8:
         return bytes[i & (size - 1)];
       case GsPsm.t4:
         final b = bytes[(i >> 1) & (size - 1)];
-        return i & 1 == 0 ? b & 15 : b >> 4;
+        return !i.bit0 ? b.mask4 : b >> 4;
       default:
         return _half(i);
     }
@@ -266,20 +268,20 @@ class GsMemory {
       case GsPsm.ct32 || GsPsm.z32:
         setWord(i, value);
       case GsPsm.ct24 || GsPsm.z24:
-        setWord(i, (word(i) & 0xff000000) | (value & 0xffffff));
+        setWord(i, (word(i) & 0xff000000) | (value.mask24));
       case GsPsm.t8h:
-        setWord(i, (word(i) & 0xffffff) | ((value & 0xff) << 24));
+        setWord(i, (word(i).mask24) | ((value.mask8) << 24));
       case GsPsm.t4hl:
-        setWord(i, (word(i) & 0xf0ffffff) | ((value & 15) << 24));
+        setWord(i, (word(i) & 0xf0ffffff) | ((value.mask4) << 24));
       case GsPsm.t4hh:
-        setWord(i, (word(i) & 0x0fffffff) | ((value & 15) << 28));
+        setWord(i, (word(i) & 0x0fffffff) | ((value.mask4) << 28));
       case GsPsm.t8:
         bytes[i & (size - 1)] = value;
       case GsPsm.t4:
         final a = (i >> 1) & (size - 1), b = bytes[a];
-        bytes[a] = i & 1 == 0
-            ? (b & 0xf0) | (value & 15)
-            : (b & 15) | ((value & 15) << 4);
+        bytes[a] = !i.bit0
+            ? (b & 0xf0) | (value.mask4)
+            : (b.mask4) | ((value.mask4) << 4);
       default:
         _setHalf(i, value);
     }

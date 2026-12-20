@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../components/z80/bus.dart';
 import '../../components/z80/z80.dart';
+import '../../util/int.dart';
 import '../../util/state.dart';
 import 'ym2610.dart';
 
@@ -44,7 +45,7 @@ class NgZ80Bus implements Z80Bus {
 
   /// Sends a sound command byte from the 68000 and asserts NMI if enabled.
   void writeCommandFromM68(int value) {
-    soundCommand = value & 0xff;
+    soundCommand = value.mask8;
     if (nmiEnabled) {
       cpu?.triggerNmi();
     }
@@ -55,9 +56,9 @@ class NgZ80Bus implements Z80Bus {
 
   @override
   int read(int addr) {
-    final a = addr & 0xffff;
+    final a = addr.mask16;
     if (a >= 0xf800) {
-      return ram[a & 0x7ff];
+      return ram[a.mask11];
     }
     final rom = _activeRom;
     if (rom.isEmpty) return 0xff;
@@ -66,29 +67,29 @@ class NgZ80Bus implements Z80Bus {
     if (a < 0x8000) {
       romOffset = a;
     } else if (a < 0xc000) {
-      romOffset = (banks[3] << 14) | (a & 0x3fff);
+      romOffset = (banks[3] << 14) | (a.mask14);
     } else if (a < 0xe000) {
-      romOffset = (banks[2] << 13) | (a & 0x1fff);
+      romOffset = (banks[2] << 13) | (a.mask13);
     } else if (a < 0xf000) {
-      romOffset = (banks[1] << 12) | (a & 0x0fff);
+      romOffset = (banks[1] << 12) | (a.mask12);
     } else {
-      romOffset = (banks[0] << 11) | (a & 0x07ff);
+      romOffset = (banks[0] << 11) | (a.mask11);
     }
     return rom[romOffset % rom.length];
   }
 
   @override
   void write(int addr, int data) {
-    final a = addr & 0xffff;
+    final a = addr.mask16;
     if (a >= 0xf800) {
-      ram[a & 0x7ff] = data & 0xff;
+      ram[a.mask11] = data.mask8;
     }
   }
 
   @override
   int input(int port) {
-    final low = port & 0xff;
-    final high = (port >> 8) & 0xff;
+    final low = port.mask8;
+    final high = (port >> 8).mask8;
 
     switch (low & 0x1c) {
       case 0x00:
@@ -96,16 +97,16 @@ class NgZ80Bus implements Z80Bus {
         return soundCommand;
       case 0x04:
         // Ports $04-$07: YM2610 read.
-        return ym2610?.read(low & 0x03) ?? 0xff;
+        return ym2610?.read(low.mask2) ?? 0xff;
       case 0x08:
         // Ports $08-$0B: ZMC bank switch + enable NMI.
         nmiEnabled = true;
-        banks[low & 0x03] = high;
+        banks[low.mask2] = high;
         return 0;
       case 0x18:
         // Ports $18-$1B: ZMC bank switch + disable NMI.
         nmiEnabled = false;
-        banks[low & 0x03] = high;
+        banks[low.mask2] = high;
         return 0;
       default:
         return 0xff;
@@ -114,8 +115,8 @@ class NgZ80Bus implements Z80Bus {
 
   @override
   void output(int port, int data) {
-    final low = port & 0xff;
-    final value = data & 0xff;
+    final low = port.mask8;
+    final value = data.mask8;
 
     switch (low & 0x1c) {
       case 0x00:
@@ -123,7 +124,7 @@ class NgZ80Bus implements Z80Bus {
         soundCommand = 0;
       case 0x04:
         // Ports $04-$07: YM2610 write.
-        ym2610?.write(low & 0x03, value);
+        ym2610?.write(low.mask2, value);
       case 0x08:
         nmiEnabled = true;
       case 0x0c:

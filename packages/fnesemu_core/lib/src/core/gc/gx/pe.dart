@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 import '../bus.dart';
 import '../io/pi.dart';
@@ -57,14 +58,14 @@ class GcPe extends GcHalfDevice {
 
   /// The PE_TOKEN_INT command (BP 0x48).
   void tokenInterrupt(int value) {
-    token = value & 0xffff;
+    token = value.mask16;
     _tokenStatus = true;
     _update();
   }
 
   void _update() {
-    pi.set(GcIrq.peToken, _tokenStatus && _enable & 1 != 0);
-    pi.set(GcIrq.peFinish, _finishStatus && _enable & 2 != 0);
+    pi.set(GcIrq.peToken, _tokenStatus && _enable.bit0);
+    pi.set(GcIrq.peFinish, _finishStatus && _enable.bit1);
   }
 
   @override
@@ -75,7 +76,7 @@ class GcPe extends GcHalfDevice {
       case 0x0e:
         return token;
       default:
-        return _regs[(offset & 0xfe) >> 1];
+        return _regs[(offset >> 1).mask7];
     }
   }
 
@@ -83,14 +84,14 @@ class GcPe extends GcHalfDevice {
   void writeHalf(int offset, int value) {
     switch (offset & 0xfe) {
       case 0x0a:
-        _enable = value & 3;
-        if (value & 4 != 0) _tokenStatus = false;
-        if (value & 8 != 0) _finishStatus = false;
+        _enable = value.mask2;
+        if (value.bit2) _tokenStatus = false;
+        if (value.bit3) _finishStatus = false;
         _update();
       case 0x0e:
-        token = value & 0xffff;
+        token = value.mask16;
       default:
-        _regs[(offset & 0xfe) >> 1] = value;
+        _regs[(offset >> 1).mask7] = value;
     }
   }
 }

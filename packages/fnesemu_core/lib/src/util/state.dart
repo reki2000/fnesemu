@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'bytedata.dart';
 
 /// A saved core state does not match the running core, its media or its
 /// format version.
@@ -74,19 +75,19 @@ class StateWriter {
 
   void int32(int value) {
     _reserve(4);
-    _data.setInt32(_length, value.toSigned(32), Endian.little);
+    _data.setInt32LE(_length, value.toSigned(32));
     _length += 4;
   }
 
   void int64(int value) {
     _reserve(8);
-    _data.setInt64(_length, value, Endian.little);
+    _data.setInt64LE(_length, value);
     _length += 8;
   }
 
   void float64(double value) {
     _reserve(8);
-    _data.setFloat64(_length, value, Endian.little);
+    _data.setFloat64LE(_length, value);
     _length += 8;
   }
 
@@ -191,21 +192,21 @@ class StateReader {
 
   int int32() {
     _need(4);
-    final v = _data.getInt32(_at, Endian.little);
+    final v = _data.getInt32LE(_at);
     _at += 4;
     return v;
   }
 
   int int64() {
     _need(8);
-    final v = _data.getInt64(_at, Endian.little);
+    final v = _data.getInt64LE(_at);
     _at += 8;
     return v;
   }
 
   double float64() {
     _need(8);
-    final v = _data.getFloat64(_at, Endian.little);
+    final v = _data.getFloat64LE(_at);
     _at += 8;
     return v;
   }

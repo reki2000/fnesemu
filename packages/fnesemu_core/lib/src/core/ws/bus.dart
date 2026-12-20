@@ -9,6 +9,7 @@ import 'display.dart';
 import 'io_masks.dart';
 import 'sound.dart';
 import 'v30mz/v30mz.dart';
+import '../../util/uint8list.dart';
 
 /// the cartridge header at the last 16 bytes of the ROM
 class Header {
@@ -75,11 +76,11 @@ class Eeprom {
       case 0:
         data = data & 0xff00 | value;
       case 1:
-        data = data & 0xff | value.shl8;
+        data = data.mask8 | value.shl8;
       case 2:
         address = address & 0xff00 | value;
       case 3:
-        address = address & 0xff | value.shl8;
+        address = address.mask8 | value.shl8;
       default:
         if (size == 0) return;
         final addr = (address << 1) & (size - 1);
@@ -199,9 +200,9 @@ class Pad {
   int read(int select) {
     final held = _held();
     return select & 0x70 |
-        (select.bit4 ? held >> 4 & 0xf : 0) |
-        (select.bit5 ? held & 0xf : 0) |
-        (select.bit6 ? held >> 8 & 0xf : 0);
+        (select.bit4 ? (held >> 4).mask4 : 0) |
+        (select.bit5 ? held.mask4 : 0) |
+        (select.bit6 ? (held >> 8).mask4 : 0);
   }
 }
 
@@ -425,12 +426,12 @@ class Bus implements V30Bus {
       case 0xa4:
       case 0xa5:
         io[port] = data;
-        _hblankCounter = io[0xa4] | io[0xa5].shl8;
+        _hblankCounter = io.getUint16LE(164);
         return;
       case 0xa6:
       case 0xa7:
         io[port] = data;
-        _vblankCounter = io[0xa6] | io[0xa7].shl8;
+        _vblankCounter = io.getUint16LE(166);
         return;
       case 0xb2: // latched causes stay when they are disabled
         io[port] = data;
@@ -455,7 +456,7 @@ class Bus implements V30Bus {
         ? 0
         : ioMask(port, colorMode: _colorRam);
     io[port] = switch (port) {
-      0x91 => io[0x91] & 0x80 | data & 0x0f,
+      0x91 => io[0x91] & 0x80 | data.mask4,
       // other ports of the SoC hold nothing; the cartridge ports pass
       _ => mask == null ? (port < 0xb8 ? 0 : data) : data & mask,
     };
@@ -508,7 +509,7 @@ class Bus implements V30Bus {
         _vblankCounter--;
         if (_vblankCounter == 0) {
           interrupt(intVblankTimer);
-          if (io[0xa2].bit3) _vblankCounter = io[0xa6] | io[0xa7].shl8;
+          if (io[0xa2].bit3) _vblankCounter = io.getUint16LE(166);
         }
       }
       frameEnd = true;
@@ -520,7 +521,7 @@ class Bus implements V30Bus {
       _hblankCounter--;
       if (_hblankCounter == 0) {
         interrupt(intHblankTimer);
-        if (io[0xa2].bit1) _hblankCounter = io[0xa4] | io[0xa5].shl8;
+        if (io[0xa2].bit1) _hblankCounter = io.getUint16LE(164);
       }
     }
 
@@ -534,9 +535,9 @@ class Bus implements V30Bus {
   // DMA
 
   void _generalDma() {
-    var src = io[0x40] | io[0x41].shl8 | io[0x42].mask4.shl16;
-    var dst = io[0x44] | io[0x45].shl8;
-    var length = io[0x46] | io[0x47].shl8;
+    var src = io.getUint16LE(64) | io[0x42].mask4.shl16;
+    var dst = io.getUint16LE(68);
+    var length = io.getUint16LE(70);
     final step = io[0x48].bit6 ? -2 : 2;
     while (length > 0) {
       write8(dst, read8(src));
@@ -566,8 +567,8 @@ class Bus implements V30Bus {
     final period = _soundDmaPeriods[ctrl.mask2];
     while (_soundDmaClocks >= period) {
       _soundDmaClocks -= period;
-      var src = io[0x4a] | io[0x4b].shl8 | io[0x4c].mask4.shl16;
-      var length = io[0x4e] | io[0x4f].shl8 | io[0x50].mask4.shl16;
+      var src = io.getUint16LE(74) | io[0x4c].mask4.shl16;
+      var length = io.getUint16LE(78) | io[0x50].mask4.shl16;
       if (length == 0) {
         io[0x52] &= 0x7f;
         return;

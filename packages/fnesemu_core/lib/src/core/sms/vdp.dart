@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import '../../types.dart';
 import '../../util/int.dart';
 import '../../util/state.dart';
+import '../../util/uint8list.dart';
 
 /// The video display processor of the sms core: the TMS9918 modes, the mode
 /// 4 and the portable console's 12-bit colors. Renders one scanline at a
@@ -313,9 +314,9 @@ class Vdp {
         for (var sy = y0; sy < y1; sy++) {
           for (var sx = x0; sx < x1; sx++) {
             final c = _front[sy * width + sx];
-            r += c & 0xff;
-            g += c >> 8 & 0xff;
-            b += c >> 16 & 0xff;
+            r += c.mask8;
+            g += (c >> 8).mask8;
+            b += (c >> 16).mask8;
           }
         }
         final n = (y1 - y0) * (x1 - x0);
@@ -332,7 +333,7 @@ class Vdp {
 
   void _updatePalette(int index) {
     if (_colors12) {
-      final value = cram[index * 2] | cram[index * 2 + 1].shl8;
+      final value = cram.getUint16LE(index * 2);
       _palette[index] =
           _rgba(value.mask4 * 17, value.shr4.mask4 * 17, value.shr8.mask4 * 17);
     } else {
@@ -378,9 +379,9 @@ class Vdp {
       for (var x = 0; x < width; x++) {
         final sprite = _spriteLine[x];
         final bg = _bgLine[x];
-        final color = sprite != 0 && (bg & 0x20 == 0 || bg & 0x0f == 0)
+        final color = sprite != 0 && (!bg.bit5 || bg & 0x0f == 0)
             ? sprite
-            : bg & 0x1f;
+            : bg.mask5;
         _back[out + x] = _palette[color];
       }
       if (reg[0].bit5) {
@@ -521,16 +522,16 @@ class Vdp {
       if (m3) {
         // multicolor: 4x4 blocks
         final addr =
-            reg[4].mask3.shl11 + name * 8 + (row & 3) * 2 + y.shr2.mask1;
+            reg[4].mask3.shl11 + name * 8 + (row.mask2) * 2 + y.shr2.mask1;
         final value = vram[addr.mask14];
         bits = 0xf0;
         colors = value;
       } else if (m2) {
         final index = (row.shr3.shl8 | name).shl3 | y.mask3;
         final patternAddr =
-            (reg[4] & 4).shl11 | index & ((reg[4] & 3).shl11 | 0x7ff);
+            (reg[4] & 4).shl11 | index & ((reg[4].mask2).shl11 | 0x7ff);
         final colorAddr =
-            (reg[3] & 0x80).shl6 | index & ((reg[3] & 0x7f).shl6 | 0x3f);
+            (reg[3] & 0x80).shl6 | index & ((reg[3].mask7).shl6 | 0x3f);
         bits = vram[patternAddr.mask14];
         colors = vram[colorAddr.mask14];
       } else {

@@ -223,7 +223,7 @@ class Bus {
   @pragma('vm:prefer-inline')
   int _wramIndex(int addr) {
     final offset = addr.mask13;
-    return offset < 0x1000 ? offset : (_wramBank << 12) | (offset & 0xfff);
+    return offset < 0x1000 ? offset : (_wramBank << 12) | (offset.mask12);
   }
 
   int read(int addr) {

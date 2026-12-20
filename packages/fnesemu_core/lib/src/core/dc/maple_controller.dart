@@ -3,9 +3,11 @@ import 'dart:typed_data';
 import '../../pad_button.dart';
 import '../../pad_source.dart';
 import '../../state.dart';
+import '../../util/int.dart';
 import 'fault.dart';
 import 'maple_device.dart';
 import 'memory_card.dart';
+import '../../util/bytedata.dart';
 
 // device information text, as character codes
 const dcControllerProductName = '\x44\x72\x65\x61\x6d\x63\x61\x73\x74\x20\x43'
@@ -129,8 +131,8 @@ class DcMapleController implements DcMapleDevice {
     data.setAll(18, dcControllerProductName.codeUnits);
     data.setAll(48, dcPeripheralLicense.codeUnits);
     // Power fields are little endian within the otherwise mixed-order structure.
-    ByteData.sublistView(data).setUint16(108, 430, Endian.little);
-    ByteData.sublistView(data).setUint16(110, 500, Endian.little);
+    ByteData.sublistView(data).setUint16LE(108, 430);
+    ByteData.sublistView(data).setUint16LE(110, 500);
     return data;
   }
 
@@ -177,7 +179,7 @@ class DcMapleController implements DcMapleDevice {
       case 9:
         if (!_identified) return null;
         if (request.length != 8) return null;
-        if (ByteData.sublistView(request).getUint32(4) != 1) return reply(0xfe);
+        if (ByteData.sublistView(request).getUint32BE(4) != 1) return reply(0xfe);
         // The condition is sampled where the hardware samples it: the
         // buttons are active low, the triggers report their digital
         // endpoints, and the host's left stick drives the analog stick.
@@ -193,7 +195,7 @@ class DcMapleController implements DcMapleDevice {
           0,
           0,
           1,
-          keys & 255,
+          keys.mask8,
           keys >> 8,
           source.isPressed(port, rightTrigger) ? 255 : 0,
           source.isPressed(port, leftTrigger) ? 255 : 0,

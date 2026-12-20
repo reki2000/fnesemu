@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../state.dart';
 
+import '../../util/int.dart';
 import 'fault.dart';
 
 /// SH7750 TMU channels 0-2, driven explicitly in peripheral-clock units.
@@ -42,7 +43,7 @@ class DcTmu {
         [...constant, ...counter]
             .any((value) => value < 0 || value > 0xffffffff) ||
         control.any(
-            (value) => value < 0 || value & ~0x13f != 0 || value & 7 >= 5) ||
+            (value) => value < 0 || value & ~0x13f != 0 || value.mask3 >= 5) ||
         values.length != 3 ||
         values[0] < 0 ||
         values[0] > 1 ||
@@ -77,11 +78,11 @@ class DcTmu {
 
   void write(int offset, int size, int value) {
     if (offset == 0 && size == 1) {
-      _output = value & 1;
+      _output = value.mask1;
       return;
     }
     if (offset == 4 && size == 1) {
-      _start = value & 7;
+      _start = value.mask3;
       return;
     }
     for (var channel = 0; channel < 3; channel++) {
@@ -95,13 +96,13 @@ class DcTmu {
         return;
       }
       if (offset == base + 8 && size == 2) {
-        if (value & 7 >= 5 || (channel == 2 && value & 0xc0 != 0)) {
+        if (value.mask3 >= 5 || (channel == 2 && value & 0xc0 != 0)) {
           throw DcUnsupported(
               'TMU external clocks and capture are unimplemented');
         }
         // Hardware flags can be cleared by software, but cannot be set.
         _control[channel] =
-            (value & 0x3f) | (_control[channel] & value & 0x100);
+            (value.mask6) | (_control[channel] & value & 0x100);
         return;
       }
     }
@@ -112,7 +113,7 @@ class DcTmu {
     const divisors = [4, 16, 64, 256, 1024];
     for (var channel = 0; channel < 3; channel++) {
       if (_start & (1 << channel) == 0) continue;
-      final divisor = divisors[_control[channel] & 7];
+      final divisor = divisors[_control[channel].mask3];
       final ticks = (_phase + clocks) ~/ divisor - _phase ~/ divisor;
       if (ticks <= _counter[channel]) {
         _counter[channel] -= ticks;

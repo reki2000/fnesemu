@@ -139,7 +139,7 @@ final class ArmTranslator {
   final _values = <int, IrValue>{};
   int _spent = 0;
 
-  IrValue c(int x) => b.c32(x & 0xffffffff);
+  IrValue c(int x) => b.c32(x.mask32);
   IrValue _get(int word) => _values[word] ??= b.ctxLoad(word);
   void _put(int word, IrValue value) => _values[word] = value;
   IrValue _r(int n, int at, {int ahead = 8}) =>
@@ -190,7 +190,7 @@ final class ArmTranslator {
         _flush();
         return b.finish(IrJumpDyn(jump, tag: tag), cost: _spent);
       }
-      at = (at + 4) & 0xffffffff;
+      at = (at + 4).mask32;
     }
     if (_spent == 0) return null;
     _flush();
@@ -200,16 +200,16 @@ final class ArmTranslator {
 
   IrBlock _branch(int op, int at, int condition) {
     final target =
-        (at + 8 + (((op & 0xffffff) ^ 0x800000) - 0x800000) * 4) & 0xffffffff;
+        (at + 8 + (((op & 0xffffff) ^ 0x800000) - 0x800000) * 4).mask32;
     final passes = condition == 14 ? null : _condition(condition);
-    if (op & 0x01000000 != 0) {
+    if (op.bit24) {
       final link = c(at + 4);
       _put(regs + 14,
           passes == null ? link : b.select(passes, link, _get(regs + 14)));
     }
     _spent += 3;
     _flush();
-    final next = (at + 4) & 0xffffffff;
+    final next = (at + 4).mask32;
     return b.finish(
         passes == null ? IrJump(target) : IrBranch(passes, target, next),
         cost: _spent);
@@ -220,10 +220,10 @@ final class ArmTranslator {
     if (op & 0x0c000000 == 0) {
       // Data processing space, plus the multiply/swap/halfword space
       // inside its register form.
-      if (op & 0x02000000 == 0 && (op & 0x90) == 0x90) {
+      if (!op.bit25 && (op & 0x90) == 0x90) {
         if ((op & 0x60) == 0) {
-          if (op & 0x01000000 != 0) return policy.swap ? 4 : null;
-          if (op & 0x00800000 != 0) {
+          if (op.bit24) return policy.swap ? 4 : null;
+          if (op.bit23) {
             // A long multiply into PC reads its accumulate input from
             // the fetch pointer mid-block; leave it to the interpreter.
             if ((op >> 12) & 15 == 15 || (op >> 16) & 15 == 15) return null;
@@ -231,12 +231,12 @@ final class ArmTranslator {
           }
           return policy.multiply ? 4 : null;
         }
-        return policy.halfTransfers ? (op & 0x100000 != 0 ? 3 : 2) : null;
+        return policy.halfTransfers ? (op.bit20 ? 3 : 2) : null;
       }
       if (_statusTransfer(op, condition)) return 1;
       if (!policy.registerShift && (op & 0x02000010) == 0x10) return null;
-      final code = (op >> 21) & 15, rd = (op >> 12) & 15;
-      final set = op & 0x100000 != 0, test = code >= 8 && code <= 11;
+      final code = (op >> 21).mask4, rd = (op >> 12).mask4;
+      final set = op.bit20, test = code >= 8 && code <= 11;
       if (test && (!set || rd == 15)) return null;
       if (!test && rd == 15 && set) return null;
       final regShift = (op & 0x02000010) == 0x10;
@@ -247,20 +247,20 @@ final class ArmTranslator {
       if (!policy.lenientTransfers && (op & 0x02000010) == 0x02000010) {
         return null;
       }
-      final rn = (op >> 16) & 15, rd = (op >> 12) & 15;
-      final pre = op & 0x1000000 != 0, load = op & 0x100000 != 0;
-      final byte = op & 0x400000 != 0;
-      final back = !pre || op & 0x200000 != 0;
+      final rn = (op >> 16).mask4, rd = (op >> 12).mask4;
+      final pre = op.bit24, load = op.bit20;
+      final byte = op.bit22;
+      final back = !pre || op.bit21;
       // User-mode transfers (post-indexed with W) are left to the
       // interpreter on the DI core; the TDMI interpreter treats them
       // as plain post-indexed transfers.
-      if (!policy.lenientTransfers && !pre && op & 0x200000 != 0) {
+      if (!policy.lenientTransfers && !pre && op.bit21) {
         return null;
       }
       if (!policy.lenientTransfers) {
         if (rn == 15 && back) return null;
         if (byte && rd == 15) return null;
-        if (op & 0x2000000 != 0 && (op & 15 == 15 || (!pre && op & 15 == rn))) {
+        if (op.bit25 && (op & 15 == 15 || (!pre && op & 15 == rn))) {
           return null;
         }
         if (load && back && rn == rd) return null;
@@ -270,15 +270,15 @@ final class ArmTranslator {
     if (op & 0x0e000000 == 0x08000000) {
       if (!policy.blockTransfers) return null;
       if (condition != 14) return null;
-      if (op & 0x400000 != 0) return null; // the S bit stays interpreted
+      if (op.bit22) return null; // the S bit stays interpreted
       if (policy.strictBlockTransfers && (op >> 16) & 15 == 15) return null;
       var count = 0;
       for (var i = 0; i < 16; i++) {
         if (op & (1 << i) != 0) count++;
       }
       if (count == 0) return null;
-      if (op & 0x100000 == 0) return count + 1;
-      return count + 2 + (op & 0x8000 != 0 ? policy.blockLoadToPcCycles : 0);
+      if (!op.bit20) return count + 1;
+      return count + 2 + (op.bit15 ? policy.blockLoadToPcCycles : 0);
     }
     return null;
   }
@@ -347,10 +347,10 @@ final class ArmTranslator {
   /// Operand 2 and its shifter carry; the carry is built only if
   /// [carry]. Immediate and immediately shifted register forms.
   (IrValue, IrValue?) _operand(int op, int at, bool carry) {
-    if (op & 0x02000000 != 0) {
-      final rotate = ((op >> 8) & 15) * 2;
+    if (op.bit25) {
+      final rotate = ((op >> 8).mask4) * 2;
       final value =
-          ((op & 255) >>> rotate | (op & 255) << (32 - rotate)) & 0xffffffff;
+          ((op & 255) >>> rotate | (op & 255) << (32 - rotate)).mask32;
       return (
         c(value),
         !carry
@@ -360,8 +360,8 @@ final class ArmTranslator {
                 : c(value >>> 31)
       );
     }
-    final rm = _r(op & 15, at);
-    final type = (op >> 5) & 3, amount = (op >> 7) & 31;
+    final rm = _r(op.mask4, at);
+    final type = (op >> 5).mask2, amount = (op >> 7).mask5;
     IrValue? out;
     switch (type) {
       case 0:
@@ -457,9 +457,9 @@ final class ArmTranslator {
 
   /// Operand 2 in register-shifted form and its shifter carry.
   (IrValue, IrValue?) _operandRegShift(int op, int at, bool carry) {
-    final rm = _r(op & 15, at, ahead: 12);
-    final amount = _r((op >> 8) & 15, at);
-    return _shiftByRegister((op >> 5) & 3, rm, amount, carry);
+    final rm = _r(op.mask4, at, ahead: 12);
+    final amount = _r((op >> 8).mask4, at);
+    return _shiftByRegister((op >> 5).mask2, rm, amount, carry);
   }
 
   /// Emits a non-branch instruction; returns the jump target when it
@@ -479,18 +479,18 @@ final class ArmTranslator {
   /// outside user mode also the control bits.
   void _emitStatus(int op, int at) {
     final flags = _get(cpsr);
-    if (op & 0x00200000 == 0) {
-      _put(regs + ((op >> 12) & 15), flags);
+    if (!op.bit21) {
+      _put(regs + ((op >> 12).mask4), flags);
       return;
     }
     final IrValue value;
-    if (op & 0x02000000 != 0) {
-      final imm = op & 255, rot = ((op >> 8) & 15) * 2;
+    if (op.bit25) {
+      final imm = op.mask8, rot = ((op >> 8).mask4) * 2;
       value = c(rot == 0 ? imm : (imm >>> rot | imm << (32 - rot)));
     } else {
-      value = _get(regs + (op & 15));
+      value = _get(regs + (op.mask4));
     }
-    if (op & 0x10000 == 0) {
+    if (!op.bit16) {
       _put(cpsr,
           b.or(b.and(flags, c(0x0fffffff)), b.and(value, c(0xf0000000))));
       return;
@@ -508,7 +508,7 @@ final class ArmTranslator {
         b.and(b.and(flags, b.xor(next, c(0xffffffff))), _get(pending));
     b.exitIf(
         b.ne(enables, c(0)),
-        IrExit(interpret, (at + 4) & 0xffffffff,
+        IrExit(interpret, (at + 4).mask32,
             spent: _spent + 1,
             stores: [for (final e in _values.entries) (e.key, e.value)]));
   }
@@ -520,9 +520,9 @@ final class ArmTranslator {
     }
     if (op & 0x0c000000 == 0x04000000) return _transfer(op, at);
     if (op & 0x0e000000 == 0x08000000) return _emitBlock(op, at);
-    if (op & 0x02000000 == 0 && (op & 0x90) == 0x90) {
+    if (!op.bit25 && (op & 0x90) == 0x90) {
       if ((op & 0x60) == 0) {
-        return op & 0x01000000 != 0
+        return op.bit24
             ? _emitSwap(op, at, condition)
             : _emitMultiply(op, at, condition);
       }
@@ -533,11 +533,11 @@ final class ArmTranslator {
 
   IrValue? _emitDataProc(int op, int at, int condition) {
     final passes = condition == 14 ? null : _condition(condition);
-    final code = (op >> 21) & 15, rd = (op >> 12) & 15;
-    final set = op & 0x100000 != 0, test = code >= 8 && code <= 11;
-    final arithmetic = (0xcfc >> code) & 1 != 0;
+    final code = (op >> 21).mask4, rd = (op >> 12).mask4;
+    final set = op.bit20, test = code >= 8 && code <= 11;
+    final arithmetic = (0xcfc >> code).bit0;
     final regShift = (op & 0x02000010) == 0x10;
-    final a = _r((op >> 16) & 15, at, ahead: regShift ? 12 : 8);
+    final a = _r((op >> 16).mask4, at, ahead: regShift ? 12 : 8);
     final (operand, shifterCarry) = regShift
         ? _operandRegShift(op, at, set && !arithmetic)
         : _operand(op, at, set && !arithmetic);
@@ -591,17 +591,17 @@ final class ArmTranslator {
   }
 
   IrValue? _transfer(int op, int at) {
-    final rn = (op >> 16) & 15, rd = (op >> 12) & 15;
-    final pre = op & 0x1000000 != 0, up = op & 0x800000 != 0;
-    final load = op & 0x100000 != 0, byte = op & 0x400000 != 0;
-    final back = !pre || op & 0x200000 != 0;
+    final rn = (op >> 16).mask4, rd = (op >> 12).mask4;
+    final pre = op.bit24, up = op.bit23;
+    final load = op.bit20, byte = op.bit22;
+    final back = !pre || op.bit21;
     final exit = _snapshot(at);
     final base = _r(rn, at);
     IrValue offset;
-    if (op & 0x2000000 != 0) {
+    if (op.bit25) {
       offset = _operand(op & ~0x02000000 & ~0x10, at, false).$1;
     } else {
-      offset = c(op & 0xfff);
+      offset = c(op.mask12);
     }
     final modified = up ? b.add(base, offset) : b.sub(base, offset);
     final address = pre ? modified : base;
@@ -644,14 +644,14 @@ final class ArmTranslator {
 
   IrValue? _emitMultiply(int op, int at, int condition) {
     final passes = condition == 14 ? null : _condition(condition);
-    final set = op & 0x100000 != 0;
+    final set = op.bit20;
     final flags = _get(cpsr);
     if (!op.bit23) {
       // Short multiply (MUL/MLA).
-      final rd = (op >> 16) & 15, rn = (op >> 12) & 15;
-      final a = _r(op & 15, at), multiplicand = _r((op >> 8) & 15, at);
+      final rd = (op >> 16).mask4, rn = (op >> 12).mask4;
+      final a = _r(op.mask4, at), multiplicand = _r((op >> 8).mask4, at);
       var result = b.mul(a, multiplicand);
-      if (op & 0x200000 != 0) result = b.add(result, _r(rn, at));
+      if (op.bit21) result = b.add(result, _r(rn, at));
       if (set) {
         final newFlags = _flagsMultiply(flags, result);
         _put(cpsr, passes == null ? newFlags : b.select(passes, newFlags, flags));
@@ -662,11 +662,11 @@ final class ArmTranslator {
     }
     // Long multiply: the low half is a plain multiply, the high half
     // comes from the widening multiply operations.
-    final rdHi = (op >> 16) & 15, rdLo = (op >> 12) & 15;
-    final a = _r(op & 15, at), multiplicand = _r((op >> 8) & 15, at);
+    final rdHi = (op >> 16).mask4, rdLo = (op >> 12).mask4;
+    final a = _r(op.mask4, at), multiplicand = _r((op >> 8).mask4, at);
     var lo = b.mul(a, multiplicand);
     var hi = op.bit22 ? b.mulHiS(a, multiplicand) : b.mulHiU(a, multiplicand);
-    if (op & 0x200000 != 0) {
+    if (op.bit21) {
       final oldLo = _get(regs + rdLo), oldHi = _get(regs + rdHi);
       final sumLo = b.add(lo, oldLo);
       hi = b.add(b.add(hi, oldHi), b.ltU(sumLo, lo));
@@ -687,10 +687,10 @@ final class ArmTranslator {
   }
 
   IrValue? _emitSwap(int op, int at, int condition) {
-    final rn = (op >> 16) & 15, rd = (op >> 12) & 15, rm = op & 15;
+    final rn = (op >> 16).mask4, rd = (op >> 12).mask4, rm = op.mask4;
     final exit = _snapshot(at);
     final address = _r(rn, at);
-    final byte = op & 0x400000 != 0;
+    final byte = op.bit22;
     final value =
         byte ? b.load(1, address, unmapped: exit) : _loadWordRotated(address, exit);
     if (byte) {
@@ -705,12 +705,12 @@ final class ArmTranslator {
 
   IrValue? _emitHalf(int op, int at) {
     final pre = op.bit24, up = op.bit23, wb = op.bit21, load = op.bit20;
-    final rn = (op >> 16) & 15, rd = (op >> 12) & 15;
-    final sh = (op >> 5) & 3; // 01=H 10=SB 11=SH (0 decodes as SH too)
+    final rn = (op >> 16).mask4, rd = (op >> 12).mask4;
+    final sh = (op >> 5).mask2; // 01=H 10=SB 11=SH (0 decodes as SH too)
     final exit = _snapshot(at);
     final offset = op.bit22
-        ? c(((op >> 8) & 15) << 4 | (op & 15))
-        : _r(op & 15, at);
+        ? c(((op >> 8).mask4) << 4 | (op.mask4))
+        : _r(op.mask4, at);
     final base = _r(rn, at);
     final modified = up ? b.add(base, offset) : b.sub(base, offset);
     final address = pre ? modified : base;
@@ -746,7 +746,7 @@ final class ArmTranslator {
 
   IrValue? _emitBlock(int op, int at) {
     final pre = op.bit24, up = op.bit23, wb = op.bit21, load = op.bit20;
-    final rn = (op >> 16) & 15;
+    final rn = (op >> 16).mask4;
     final list = <int>[
       for (var i = 0; i < 16; i++)
         if (op & (1 << i) != 0) i,
@@ -760,7 +760,7 @@ final class ArmTranslator {
         up ? b.add(base, c(count * 4)) : b.sub(base, c(count * 4));
     final startOffset = up ? (pre ? 4 : 0) : (-count * 4 + (pre ? 0 : 4));
     var address =
-        startOffset == 0 ? base : b.add(base, c(startOffset & 0xffffffff));
+        startOffset == 0 ? base : b.add(base, c(startOffset.mask32));
     IrValue? jump;
     if (load) {
       for (final index in list) {
@@ -827,7 +827,7 @@ final class ArmTranslator {
         _flush();
         return b.finish(IrJumpDyn(jump as IrValue, tag: tag), cost: _spent);
       }
-      at = (at + 2) & 0xffffffff;
+      at = (at + 2).mask32;
     }
     if (_spent == 0) return null;
     _flush();
@@ -845,8 +845,8 @@ final class ArmTranslator {
 
   int _thumbBlTarget(int high, int low, int at) =>
       (at + 4 +
-              (((high & 0x7ff) ^ 0x400) - 0x400) * 4096 +
-              (low & 0x7ff) * 2) &
+              (((high.mask11) ^ 0x400) - 0x400) * 4096 +
+              (low.mask11) * 2) &
           0xfffffffe;
 
   void _thumbBlPair(int at) {
@@ -866,9 +866,9 @@ final class ArmTranslator {
         if (op.bit10) {
           // Hi-register operations: BX leaves the block, a write to
           // PC charges the branch cost.
-          final code = (op >> 8) & 3;
+          final code = (op >> 8).mask2;
           if (code == 3) return null;
-          final rd = (op & 7) | ((op >> 4) & 8);
+          final rd = (op.mask3) | ((op >> 4) & 8);
           return rd == 15 ? 3 : 1;
         }
         return 1; // ALU
@@ -941,7 +941,7 @@ final class ArmTranslator {
 
   // A BL first half on its own: sets LR for the second half.
   Object? _thBlHigh(int op, int at) {
-    final offset = (((op & 0x7ff) ^ 0x400) - 0x400) * 4096;
+    final offset = (((op.mask11) ^ 0x400) - 0x400) * 4096;
     _put(regs + 14, c(at + 4 + offset));
     return null;
   }
@@ -949,7 +949,7 @@ final class ArmTranslator {
   // A BL second half on its own: branches through the prepared LR.
   Object? _thBlLow(int op, int at) {
     final target =
-        b.and(b.add(_get(regs + 14), c((op & 0x7ff) * 2)), c(0xfffffffe));
+        b.and(b.add(_get(regs + 14), c((op.mask11) * 2)), c(0xfffffffe));
     _put(regs + 14, c((at + 2) | 1));
     return target;
   }
@@ -958,10 +958,10 @@ final class ArmTranslator {
 
   // Format 1: move shifted register.
   Object? _thShift(int op, int at) {
-    final type = (op >> 11) & 3;
-    final offset = (op >> 6) & 31;
-    final res = _shiftConst(type, _get(regs + ((op >> 3) & 7)), offset);
-    _put(regs + (op & 7), res.$1);
+    final type = (op >> 11).mask2;
+    final offset = (op >> 6).mask5;
+    final res = _shiftConst(type, _get(regs + ((op >> 3).mask3)), offset);
+    _put(regs + (op.mask3), res.$1);
     _putCpsrThumb(_flagsLogical(_get(cpsr), res.$1, res.$2!));
     return null;
   }
@@ -969,19 +969,19 @@ final class ArmTranslator {
   // Format 2: add/subtract.
   Object? _thAddSub(int op, int at) {
     final sub = op.bit9;
-    final b = op.bit10 ? c((op >> 6) & 7) : _get(regs + ((op >> 6) & 7));
-    final a = _get(regs + ((op >> 3) & 7));
+    final b = op.bit10 ? c((op >> 6).mask3) : _get(regs + ((op >> 6).mask3));
+    final a = _get(regs + ((op >> 3).mask3));
     final (result, newFlags) = _thumbAddSub(a, b, sub, false);
-    _put(regs + (op & 7), result);
+    _put(regs + (op.mask3), result);
     _putCpsrThumb(newFlags);
     return null;
   }
 
   // Format 3: move/compare/add/subtract immediate.
   Object? _thMovCmpImm(int op, int at) {
-    final kind = (op >> 11) & 3;
-    final rd = (op >> 8) & 7;
-    final imm = c(op & 0xff);
+    final kind = (op >> 11).mask2;
+    final rd = (op >> 8).mask3;
+    final imm = c(op.mask8);
     switch (kind) {
       case 0: // MOV
         _put(regs + rd, imm);
@@ -1048,8 +1048,8 @@ final class ArmTranslator {
 
   // Format 4: ALU operations.
   Object? _thAlu(int op, int at) {
-    final code = (op >> 6) & 15;
-    final rs = (op >> 3) & 7, rd = op & 7;
+    final code = (op >> 6).mask4;
+    final rs = (op >> 3).mask3, rd = op.mask3;
     final a = _get(regs + rd);
     final operand = _get(regs + rs);
     final flags = _get(cpsr);
@@ -1112,9 +1112,9 @@ final class ArmTranslator {
 
   // Format 5: hi register operations (BX is left to the interpreter).
   Object? _thHiReg(int op, int at) {
-    final code = (op >> 8) & 3;
-    final rd = (op & 7) | ((op >> 4) & 8);
-    final rs = ((op >> 3) & 7) | ((op >> 3) & 8);
+    final code = (op >> 8).mask2;
+    final rd = (op.mask3) | ((op >> 4) & 8);
+    final rs = ((op >> 3).mask3) | ((op >> 3) & 8);
     final a = _thr(rd, at);
     final operand = _thr(rs, at);
     switch (code) {
@@ -1135,9 +1135,9 @@ final class ArmTranslator {
 
   // Format 6: PC-relative load.
   Object? _thLdrPc(int op, int at) {
-    final address = c(((at + 4) & ~2) + (op & 0xff) * 4);
+    final address = c(((at + 4) & ~2) + (op.mask8) * 4);
     final exit = _snapshot(at, tag: 1);
-    _put(regs + ((op >> 8) & 7), b.load(4, address, unmapped: exit));
+    _put(regs + ((op >> 8).mask3), b.load(4, address, unmapped: exit));
     return null;
   }
 
@@ -1145,8 +1145,8 @@ final class ArmTranslator {
   Object? _thLdStReg(int op, int at) {
     final exit = _snapshot(at, tag: 1);
     final address =
-        b.add(_get(regs + ((op >> 3) & 7)), _get(regs + ((op >> 6) & 7)));
-    final rd = op & 7;
+        b.add(_get(regs + ((op >> 3).mask3)), _get(regs + ((op >> 6).mask3)));
+    final rd = op.mask3;
     if (op.bit11) {
       _put(regs + rd,
           op.bit10 ? b.load(1, address, unmapped: exit) : _loadWordRotated(address, exit));
@@ -1165,8 +1165,8 @@ final class ArmTranslator {
   Object? _thLdStSign(int op, int at) {
     final exit = _snapshot(at, tag: 1);
     final address =
-        b.add(_get(regs + ((op >> 3) & 7)), _get(regs + ((op >> 6) & 7)));
-    final rd = op & 7;
+        b.add(_get(regs + ((op >> 3).mask3)), _get(regs + ((op >> 6).mask3)));
+    final rd = op.mask3;
     final h = op.bit11, s = op.bit10;
     if (!s && !h) {
       b.store(2, b.and(address, c(0xfffffffe)), _get(regs + rd),
@@ -1192,10 +1192,10 @@ final class ArmTranslator {
   Object? _thLdStImm(int op, int at) {
     final exit = _snapshot(at, tag: 1);
     final byte = op.bit12;
-    final offset = (op >> 6) & 31;
+    final offset = (op >> 6).mask5;
     final address = b.add(
-        _get(regs + ((op >> 3) & 7)), c(byte ? offset : offset * 4));
-    final rd = op & 7;
+        _get(regs + ((op >> 3).mask3)), c(byte ? offset : offset * 4));
+    final rd = op.mask3;
     if (op.bit11) {
       _put(regs + rd,
           byte ? b.load(1, address, unmapped: exit) : _loadWordRotated(address, exit));
@@ -1214,8 +1214,8 @@ final class ArmTranslator {
   Object? _thLdStHalf(int op, int at) {
     final exit = _snapshot(at, tag: 1);
     final address =
-        b.add(_get(regs + ((op >> 3) & 7)), c(((op >> 6) & 31) * 2));
-    final rd = op & 7;
+        b.add(_get(regs + ((op >> 3).mask3)), c(((op >> 6).mask5) * 2));
+    final rd = op.mask3;
     if (op.bit11) {
       final raw = b.load(2, b.and(address, c(0xfffffffe)), unmapped: exit);
       final rotated = b.or(b.shrU(raw, c(8)), b.shl(raw, c(24)));
@@ -1230,8 +1230,8 @@ final class ArmTranslator {
   // Format 11: SP-relative load/store.
   Object? _thLdStSp(int op, int at) {
     final exit = _snapshot(at, tag: 1);
-    final address = b.add(_get(regs + 13), c((op & 0xff) * 4));
-    final rd = (op >> 8) & 7;
+    final address = b.add(_get(regs + 13), c((op.mask8) * 4));
+    final rd = (op >> 8).mask3;
     if (op.bit11) {
       _put(regs + rd, _loadWordRotated(address, exit));
     } else {
@@ -1244,13 +1244,13 @@ final class ArmTranslator {
   // Format 12: load address.
   Object? _thLoadAddr(int op, int at) {
     final base = op.bit11 ? _get(regs + 13) : c((at + 4) & ~2);
-    _put(regs + ((op >> 8) & 7), b.add(base, c((op & 0xff) * 4)));
+    _put(regs + ((op >> 8).mask3), b.add(base, c((op.mask8) * 4)));
     return null;
   }
 
   // Format 13: add offset to stack pointer.
   Object? _thAddSp(int op, int at) {
-    final imm = (op & 0x7f) * 4;
+    final imm = (op.mask7) * 4;
     final sp = _get(regs + 13);
     _put(regs + 13, op.bit7 ? b.sub(sp, c(imm)) : b.add(sp, c(imm)));
     return null;
@@ -1301,7 +1301,7 @@ final class ArmTranslator {
   // Format 15: multiple load/store.
   Object? _thBlock(int op, int at) {
     final load = op.bit11;
-    final rb = (op >> 8) & 7;
+    final rb = (op >> 8).mask3;
     final list = <int>[
       for (var i = 0; i < 8; i++)
         if (op & (1 << i) != 0) i,
@@ -1334,15 +1334,15 @@ final class ArmTranslator {
   // Format 16: conditional branch. Condition 14 branches always; the
   // interpreter sends it down the same path as an unconditional one.
   Object? _thCondBranch(int op, int at) {
-    final cond = (op >> 8) & 15;
+    final cond = (op >> 8).mask4;
     final target =
-        (at + 4 + (((op & 0xff) ^ 0x80) - 0x80) * 2) & 0xffffffff;
+        (at + 4 + (((op & 0xff) ^ 0x80) - 0x80) * 2).mask32;
     _spent += 3;
     _flush();
     if (cond == 14) return b.finish(IrJump(target, tag: 1), cost: _spent);
     final passes = _condition(cond);
     final block = b.finish(
-        IrBranch(passes, target, (at + 2) & 0xffffffff,
+        IrBranch(passes, target, (at + 2).mask32,
             tagTrue: 1, tagFalse: 1),
         cost: _spent);
     return block;
@@ -1351,7 +1351,7 @@ final class ArmTranslator {
   // Format 18: unconditional branch.
   Object? _thBranch(int op, int at) {
     final target =
-        (at + 4 + (((op & 0x7ff) ^ 0x400) - 0x400) * 2) & 0xffffffff;
+        (at + 4 + (((op & 0x7ff) ^ 0x400) - 0x400) * 2).mask32;
     _spent += 3;
     _flush();
     return b.finish(IrJump(target, tag: 1), cost: _spent);

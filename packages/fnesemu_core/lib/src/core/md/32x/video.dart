@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../../util/int.dart';
 import '../../../util/state.dart';
+import '../../../util/uint8list.dart';
 
 /// MD 32x double-buffered bitmap VDP. All bus storage is big-endian.
 class ExpansionVideo {
@@ -122,7 +123,7 @@ class ExpansionVideo {
       int line, Uint32List mdPixels, Uint8List mdOpaque, int mdWidth) {
     if (line < 0 || line >= 224) return;
     final frame = frames[displayBank];
-    final linePointer = (frame[line * 2].shl8 | frame[line * 2 + 1]) * 2;
+    final linePointer = (frame.getUint16BE(line * 2)) * 2;
     final bitmapMode = mode.mask2;
     int source = linePointer, run = 0, index = 0;
     for (int x = 0; x < 320; x++) {
@@ -136,7 +137,7 @@ class ExpansionVideo {
           visible = true;
         case 2:
           source = (linePointer + x * 2) & 0x1fffe;
-          pixel = frame[source].shl8 | frame[source + 1];
+          pixel = frame.getUint16BE(source);
           visible = true;
         case 3:
           if (run == 0) {

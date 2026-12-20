@@ -1,3 +1,5 @@
+import '../../util/int.dart';
+
 /// The five IEEE exception bits use the order of FPSCR's flag field.
 class DcFloatResult {
   const DcFloatResult(this.bits, this.flags, {this.normal = false});
@@ -67,7 +69,7 @@ class DcFloat {
 
   DcFloatResult binary(
       String operation, BigInt left, BigInt right, int control) {
-    final flush = control & 0x40000 != 0;
+    final flush = control.bit18;
     final a = _decode(left, flush), b = _decode(right, flush);
     final special = _special([a, b]);
     if (special != null) return special;
@@ -143,13 +145,13 @@ class DcFloat {
     }
     if (quantum + fractionBits > maxExponent) {
       return DcFloatResult(
-          (control & 1 == 0 ? infinity : infinity - BigInt.one) |
+          (!control.bit0 ? infinity : infinity - BigInt.one) |
               signedZero(sign),
           overflow | inexact,
           normal: normal);
     }
     if (mantissa < hidden) {
-      if (control & 0x40000 != 0 && mantissa != BigInt.zero) {
+      if (control.bit18 && mantissa != BigInt.zero) {
         mantissa = BigInt.zero;
         flags |= inexact;
       }
@@ -169,7 +171,7 @@ class DcFloat {
       _round(value < 0, BigInt.from(value).abs(), BigInt.one, 0, control);
 
   DcFloatResult convert(DcFloat source, BigInt bits, int control) {
-    final v = source._decode(bits, control & 0x40000 != 0);
+    final v = source._decode(bits, control.bit18);
     if (v.kind >= 4) return DcFloatResult(quietNaN, v.kind == 5 ? invalid : 0);
     if (v.kind == 2) return DcFloatResult(BigInt.zero, error);
     if (v.kind == 3) return DcFloatResult(signedInfinity(v.sign), 0);
@@ -177,7 +179,7 @@ class DcFloat {
   }
 
   DcFloatResult toInteger(BigInt bits, int control) {
-    final v = _decode(bits, control & 0x40000 != 0);
+    final v = _decode(bits, control.bit18);
     if (v.kind >= 3) {
       return DcFloatResult(
           BigInt.from(v.kind >= 4 || v.sign ? 0x80000000 : 0x7fffffff),
@@ -197,8 +199,8 @@ class DcFloat {
 
   DcFloatResult compare(BigInt left, BigInt right, int control,
       {required bool greater}) {
-    final a = _decode(left, control & 0x40000 != 0),
-        b = _decode(right, control & 0x40000 != 0);
+    final a = _decode(left, control.bit18),
+        b = _decode(right, control.bit18);
     if (a.kind >= 4 || b.kind >= 4) {
       return DcFloatResult(
           BigInt.zero, greater || a.kind == 5 || b.kind == 5 ? invalid : 0);
@@ -218,14 +220,14 @@ class DcFloat {
   }
 
   DcFloatResult squareRoot(BigInt bits, int control) {
-    final v = _decode(bits, control & 0x40000 != 0);
+    final v = _decode(bits, control.bit18);
     if (v.kind >= 4) return DcFloatResult(quietNaN, v.kind == 5 ? invalid : 0);
     if (v.kind == 0) return DcFloatResult(v.bits, 0);
     if (v.sign) return DcFloatResult(quietNaN, invalid);
     if (v.kind == 2) return DcFloatResult(BigInt.zero, error);
     if (v.kind == 3) return DcFloatResult(v.bits, 0);
     final log = v.significand.bitLength - 1 + v.exponent;
-    final rootPower = (log - (log & 1)) ~/ 2;
+    final rootPower = (log - (log.mask1)) ~/ 2;
     final quantum = rootPower - fractionBits;
     final shift = v.exponent - 2 * quantum;
     final n = shift >= 0 ? v.significand << shift : v.significand;
@@ -250,7 +252,7 @@ class DcFloat {
 
   DcFloatResult multiplyAdd(
       BigInt left, BigInt right, BigInt addend, int control) {
-    final flush = control & 0x40000 != 0;
+    final flush = control.bit18;
     final a = _decode(left, flush),
         b = _decode(right, flush),
         c = _decode(addend, flush);
@@ -294,8 +296,8 @@ class DcFloat {
   /// This does not reproduce the SH7091's intermediate truncation bits.
   DcFloatResult innerProduct(
       List<BigInt> left, List<BigInt> right, int control) {
-    final a = left.map((v) => _decode(v, control & 0x40000 != 0)).toList();
-    final b = right.map((v) => _decode(v, control & 0x40000 != 0)).toList();
+    final a = left.map((v) => _decode(v, control.bit18)).toList();
+    final b = right.map((v) => _decode(v, control.bit18)).toList();
     if ([...a, ...b].any((v) => v.kind == 5)) {
       return DcFloatResult(quietNaN, invalid);
     }
@@ -343,7 +345,7 @@ class DcFloat {
   }
 
   DcFloatResult reciprocalRoot(BigInt bits, int control) {
-    final v = _decode(bits, control & 0x40000 != 0);
+    final v = _decode(bits, control.bit18);
     if (v.kind >= 4) return DcFloatResult(quietNaN, v.kind == 5 ? invalid : 0);
     if (v.kind == 0) return DcFloatResult(signedInfinity(v.sign), zeroDivide);
     if (v.sign) return DcFloatResult(quietNaN, invalid);

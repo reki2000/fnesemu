@@ -18,6 +18,7 @@
 import 'dart:typed_data';
 
 import '../../compute_sink.dart';
+import '../../util/int.dart';
 import 'ge_compute_shader.dart';
 import 'memory.dart';
 
@@ -389,14 +390,14 @@ class GeCompute implements PspVramGuard {
   bool target(int fb, int fbWidth, int format, int z, int zWidth, int maxY) {
     final fbAt = _vramOffset(fb);
     if (fbAt < 0 || fbAt & 3 != 0) return false;
-    if (fbWidth <= 0 || fbWidth & 1 != 0 || fbWidth > _tilesX * 16) {
+    if (fbWidth <= 0 || fbWidth.bit0 || fbWidth > _tilesX * 16) {
       return false;
     }
     if (maxY <= 0 || maxY > _tilesY * 16) return false;
     var zAt = 0;
     if (zWidth > 0) {
       zAt = _vramOffset(z);
-      if (zAt < 0 || zAt & 3 != 0 || zWidth & 1 != 0) return false;
+      if (zAt < 0 || zAt & 3 != 0 || zWidth.bit0) return false;
     }
     if (!_hasTarget ||
         _fbAt != fbAt ||
@@ -509,7 +510,7 @@ class GeCompute implements PspVramGuard {
     final key = phys << 24 | bytes;
     final at = _textures[key];
     if (at != null) {
-      if (_textureChecked[key] == _generation) return at * 4 + (phys & 3);
+      if (_textureChecked[key] == _generation) return at * 4 + (phys.mask2);
       final ram = Uint32List.sublistView(mem.ram, start, start + words * 4);
       var same = true;
       for (var i = 0; i < words; i++) {
@@ -520,7 +521,7 @@ class GeCompute implements PspVramGuard {
       }
       if (same) {
         _textureChecked[key] = _generation;
-        return at * 4 + (phys & 3);
+        return at * 4 + (phys.mask2);
       }
     }
     final copy = _dataLength;
@@ -530,7 +531,7 @@ class GeCompute implements PspVramGuard {
     uploadedBytes += words * 4;
     _textures[key] = copy;
     _textureChecked[key] = _generation;
-    return copy * 4 + (phys & 3);
+    return copy * 4 + (phys.mask2);
   }
 
   bool _meets(Uint32List marks, int at, int bytes) {

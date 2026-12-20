@@ -1,5 +1,6 @@
 import '../../state.dart';
 
+import '../../util/int.dart';
 import 'fault.dart';
 
 /// SH7750 SCI asynchronous and synchronous communication (hardware manual §15).
@@ -23,33 +24,34 @@ class DcSci {
     _clockEnabled = value;
   }
 
-  bool get synchronous => _mode & 0x80 != 0;
-  bool get multiprocessor => !synchronous && _mode & 4 != 0;
-  bool get externalClock => _control & 2 != 0;
+  bool get synchronous => _mode.bit7;
+  bool get multiprocessor => !synchronous && _mode.bit2;
+  bool get externalClock => _control.bit1;
   int get bitClocks =>
-      (synchronous ? 4 : 32) * (_baud + 1) * (1 << (2 * (_mode & 3)));
+      (synchronous ? 4 : 32) * (_baud + 1) * (1 << (2 * (_mode.mask2)));
   int get _transferBitClocks =>
       externalClock ? (synchronous ? 1 : 16) : bitClocks;
   bool get _blocked => synchronous && _status & 0x38 != 0;
-  int get _dataMask => synchronous || _mode & 0x40 == 0 ? 255 : 127;
+  int get _dataMask => synchronous || !_mode.bit6 ? 255 : 127;
   int get frameBits => synchronous
       ? 8
       : 1 +
-          (_mode & 0x40 == 0 ? 8 : 7) +
-          (multiprocessor || _mode & 0x20 != 0 ? 1 : 0) +
-          (_mode & 8 == 0 ? 1 : 2);
+          (!_mode.bit6 ? 8 : 7) +
+          (multiprocessor || _mode.bit5 ? 1 : 0) +
+          (!_mode.bit3 ? 1 : 2);
   bool get transmitRequest =>
-      _clockEnabled && _control & 0x20 != 0 && _status & 0x80 != 0;
-  bool get receiveRequest => _clockEnabled && _status & 0x40 != 0;
+      _clockEnabled && _control.bit5 && _status.bit7;
+  bool get receiveRequest => _clockEnabled && _status.bit6;
 
+  @pragma('vm:prefer-inline')
   int get interruptEvent {
     if (!_clockEnabled) return 0;
-    if (_control & 0x40 != 0) {
+    if (_control.bit6) {
       if (_status & 0x38 != 0) return 0x4e0;
-      if (_status & 0x40 != 0 && _port & 0x80 == 0) return 0x500;
+      if (_status.bit6 && !_port.bit7) return 0x500;
     }
-    if (_control & 0x80 != 0 && _status & 0x80 != 0) return 0x520;
-    if (_control & 4 != 0 && _status & 4 != 0) return 0x540;
+    if (_control.bit7 && _status.bit7) return 0x520;
+    if (_control.bit2 && _status.bit2) return 0x540;
     return 0;
   }
 
@@ -169,7 +171,7 @@ class DcSci {
         _baud = value;
       case 8:
         _control = value;
-        if (value & 0x20 == 0) {
+        if (!value.bit5) {
           _shift = _preload = null;
           _transmittedMpBit = -1;
           _setStatus(0x84);
@@ -178,10 +180,10 @@ class DcSci {
         _transmit = value;
       case 16:
         final cleared = _observed & ~value & 0xf8;
-        _status = (_status & ~cleared & ~1) | (value & 1);
+        _status = (_status & ~cleared & ~1) | (value.mask1);
         _observed &= ~cleared;
-        if (cleared & 0x80 != 0 && _control & 0x20 != 0) _status &= ~4;
-        if (_control & 0x20 == 0) _setStatus(0x84);
+        if (cleared.bit7 && _control.bit5) _status &= ~4;
+        if (!_control.bit5) _setStatus(0x84);
       case 28:
         _port = value & 0x8f;
       default:
@@ -193,14 +195,14 @@ class DcSci {
   void _startIfIdle() {
     if (!_clockEnabled ||
         _blocked ||
-        _control & 0x20 == 0 ||
+        !_control.bit5 ||
         _shift != null ||
-        _status & 0x80 != 0) {
+        _status.bit7) {
       return;
     }
     _shift = _takeTransmit();
     _remaining = frameBits * _transferBitClocks;
-    _stopClocks = (synchronous || _mode & 8 == 0 ? 1 : 2) * _transferBitClocks;
+    _stopClocks = (synchronous || !_mode.bit3 ? 1 : 2) * _transferBitClocks;
     _stopPrepared = false;
     _transmittedMpBit = -1;
   }
@@ -215,31 +217,31 @@ class DcSci {
       {bool parityError = false,
       bool framingError = false,
       bool multiprocessorBit = false}) {
-    if (!_clockEnabled || _control & 0x10 == 0 || _status & 0x38 != 0) return;
+    if (!_clockEnabled || !_control.bit4 || _status & 0x38 != 0) return;
     if (multiprocessor) {
       if (multiprocessorBit) _control &= ~8;
-      if (_control & 8 != 0) return;
+      if (_control.bit3) return;
       // SCSSR.MPB is undefined on this LSI (manual section 15.2.7).
       // Retain its deterministic reset value instead of exposing the input bit.
     }
-    if (_status & 0x40 != 0) {
+    if (_status.bit6) {
       _setStatus(0x20);
       return;
     }
     _receive = byte & _dataMask;
     final errors = synchronous
         ? 0
-        : (parityError && !multiprocessor && _mode & 0x20 != 0 ? 8 : 0) |
+        : (parityError && !multiprocessor && _mode.bit5 ? 8 : 0) |
             (framingError ? 0x10 : 0);
     _setStatus(errors == 0 ? 0x40 : errors);
   }
 
   void dmaWrite(int byte) {
     if (!_clockEnabled) return;
-    _transmit = byte & 255;
+    _transmit = byte.mask8;
     _status &= ~0x84;
     _observed &= ~0x80;
-    if (_control & 0x20 == 0) _setStatus(0x84);
+    if (!_control.bit5) _setStatus(0x84);
     _startIfIdle();
   }
 
@@ -277,11 +279,11 @@ class DcSci {
       clocks -= elapsed;
       _remaining -= elapsed;
       if (sampleMp && _remaining == _stopClocks + _transferBitClocks) {
-        _transmittedMpBit = _status & 1;
+        _transmittedMpBit = _status.mask1;
       }
       if (!_stopPrepared && _remaining == _stopClocks) {
         _stopPrepared = true;
-        if (_status & 0x80 == 0) {
+        if (!_status.bit7) {
           _preload = _takeTransmit();
         } else {
           _setStatus(4);

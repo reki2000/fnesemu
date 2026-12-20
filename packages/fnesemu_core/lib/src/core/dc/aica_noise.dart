@@ -1,11 +1,12 @@
 import '../../state.dart';
+import '../../util/int.dart';
 import 'fault.dart';
 
 /// Continuous noise input for SSCTL, independent of wave RAM and the LFO.
 /// The xorshift sequence and per-slot seed are provisional, not measured AICA circuitry.
 class DcAicaNoise {
   DcAicaNoise(int slot)
-      : _random = ((0x6d2b79f5 ^ ((slot + 1) * 40503)) & 0xffffffff) | 1;
+      : _random = ((0x6d2b79f5 ^ ((slot + 1) * 40503)).mask32) | 1;
 
   int _random, _position = -1, _previous = 0, _current = 0;
 
@@ -16,11 +17,11 @@ class DcAicaNoise {
     }
     while (_position < position) {
       var value = _random;
-      value = (value ^ (value << 13)) & 0xffffffff;
+      value = (value ^ (value << 13)).mask32;
       value ^= value >> 17;
-      _random = (value ^ (value << 5)) & 0xffffffff;
+      _random = (value ^ (value << 5)).mask32;
       _previous = _current;
-      _current = (_random >> 16).toSigned(16);
+      _current = (_random >> 16).rel16;
       _position++;
     }
     return _current;

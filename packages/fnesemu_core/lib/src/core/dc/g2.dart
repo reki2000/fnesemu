@@ -1,9 +1,11 @@
 import 'dart:typed_data';
 
 import '../../state.dart';
+import '../../util/int.dart';
 import '../../util/uint8list.dart';
 import 'dmac.dart';
 import 'fault.dart';
+import '../../util/uint32list.dart';
 
 /// HOLLY G2-DMA, System Architecture §2.6.6, §4.1.3 and §8.4.1.4.
 /// One longword takes two nominal 25 MHz data cycles; protocol waits are pending.
@@ -63,10 +65,11 @@ class DcG2 {
           (address >= 0x03000000 && address < 0x04000000) ||
           (address >= 0x14000000 && address < 0x18000000);
 
+  @pragma('vm:prefer-inline')
   bool _canTransfer(_Channel c) =>
       c.started ||
-      (!(c.suspend && c.program[4] & 4 != 0) &&
-          (c.program[4] & 1 == 0 || c.request));
+      (!(c.suspend && c.program[4].bit2) &&
+          (!c.program[4].bit0 || c.request));
   bool _validBlock(int index) {
     final c = _channels[index];
     return _rootRange(c.root) &&
@@ -298,9 +301,9 @@ class DcG2 {
   void _start(int index) {
     final c = _channels[index];
     if (!c.enable || c.busy) return;
-    final trigger = c.program[4], repeat = c.program[2] & 0x80000000 == 0;
-    if (trigger & 4 == 0 &&
-        ((repeat && trigger & 1 != 0) || trigger & 3 == 3)) {
+    final trigger = c.program[4], repeat = !c.program[2].bit31;
+    if (!trigger.bit2 &&
+        ((repeat && trigger.bit0) || trigger & 3 == 3)) {
       throw const DcUnsupported(
           'prohibited G2 DMA trigger/restart combination');
     }
@@ -324,7 +327,7 @@ class DcG2 {
   /// Normal interrupt pulses and rising external levels initiate armed channels.
   void trigger() {
     for (var i = 0; i < 4; i++) {
-      if (_channels[i].program[4] & 2 != 0) _start(i);
+      if (_channels[i].program[4].bit1) _start(i);
     }
   }
 
@@ -339,21 +342,21 @@ class DcG2 {
       throw const DcUnsupported('G2 requires aligned longword registers');
     }
     if (offset < 0x80) {
-      final c = _channels[offset ~/ 0x20], register = offset & 31;
-      if (register < 0x14) return c.regs[register ~/ 4];
+      final c = _channels[offset ~/ 0x20], register = offset.mask5;
+      if (register < 0x14) return c.regs.getUint32LE(register);
       return switch (register) {
         0x14 => c.enable ? 1 : 0,
         0x18 => c.busy ? 1 : 0,
-        0x1c => c.program[4] & 4 == 0
+        0x1c => !c.program[4].bit2
             ? 0
             : (c.request ? 0x20 : 0) |
                 (!c.busy || (!c.started && !_canTransfer(c)) ? 0x10 : 0),
         _ => throw const DcUnsupported('unimplemented G2 DMA register'),
       };
     }
-    if (offset >= 0xc0 && offset <= 0xf8 && offset & 15 <= 8) {
+    if (offset >= 0xc0 && offset <= 0xf8 && offset.mask4 <= 8) {
       final c = _channels[(offset - 0xc0) ~/ 16];
-      return switch (offset & 15) {
+      return switch (offset.mask4) {
         0 => c.debugDevice & 0x1fffffe0,
         4 => c.debugRoot & 0x1fffffe0,
         _ => (c.busy ? c.remaining : c.program[2]) & 0x1ffffe0,
@@ -378,7 +381,7 @@ class DcG2 {
     }
     if (offset < 0x80) {
       final index = offset ~/ 0x20, c = _channels[offset ~/ 0x20];
-      final register = offset & 31;
+      final register = offset.mask5;
       if (register < 0x14) {
         final field = register ~/ 4;
         c.regs[field] =
@@ -392,8 +395,8 @@ class DcG2 {
       }
       switch (register) {
         case 0x14:
-          c.enable = value & 1 != 0;
-          if (c.enable && c.program[4] & 2 != 0) {
+          c.enable = value.bit0;
+          if (c.enable && c.program[4].bit1) {
             _hardwareMask |= 1 << index;
           } else {
             _hardwareMask &= ~(1 << index);
@@ -404,20 +407,20 @@ class DcG2 {
           } else if (!_deviceRange(index, c.program[0]) ||
               !_rootRange(c.program[1])) {
             _error(index, 15);
-          } else if ((c.program[4] & 2 != 0 && hardwareRequest()) ||
+          } else if ((c.program[4].bit1 && hardwareRequest()) ||
               (c.program[4] & 3 == 1 && c.request)) {
             _start(index);
           }
         case 0x18:
           // The retail BIOS writes zero here during initialization.
           // Treat it as inert despite the manual marking zero prohibited.
-          if (value & 1 == 0) return;
+          if (!value.bit0) return;
           // A disabled channel cannot start a transfer, including a trailing
           // start write after an automatically initiated short DMA completes.
           if (!c.enable) return;
-          if (c.program[4] & 2 == 0) _start(index);
+          if (!c.program[4].bit1) _start(index);
         case 0x1c:
-          c.suspend = c.program[4] & 4 != 0 && value & 1 != 0;
+          c.suspend = c.program[4].bit2 && value.bit0;
         default:
           throw const DcUnsupported('unimplemented G2 DMA register');
       }
@@ -436,23 +439,23 @@ class DcG2 {
         }
         return; // Retail BIOS clears these undocumented registers.
       case 0x90:
-        _dsTimeout = value & 0xfff;
+        _dsTimeout = value.mask12;
       case 0x94:
-        _trTimeout = value & 0xfff;
+        _trTimeout = value.mask12;
       case 0x98:
         if (value & 255 != 0 && value & 255 != 255) {
           throw const DcUnsupported('prohibited G2 modem timeout');
         }
-        _modemTimeout = value & 255;
+        _modemTimeout = value.mask8;
       case 0x9c:
-        if (value & 255 > 0x17) {
+        if (value.mask8 > 0x17) {
           throw const DcUnsupported('prohibited G2 modem wait');
         }
-        _modemWait = value & 255;
+        _modemWait = value.mask8;
       case 0xbc:
         if ((value >> 16) & 0xffff == 0x4659) {
-          _top = 0x08000000 | (((value >> 8) & 127) << 20);
-          _bottom = 0x080fffff | ((value & 127) << 20);
+          _top = 0x08000000 | (((value >> 8).mask7) << 20);
+          _bottom = 0x080fffff | ((value.mask7) << 20);
         }
       default:
         throw DcUnsupported('unimplemented/read-only G2 write: $offset');
@@ -463,7 +466,7 @@ class DcG2 {
     if (_busyMask == 0) return;
     final firstRoot = _nextRoot;
     for (var step = 0; step < 4; step++) {
-      final i = (firstRoot + step) & 3, c = _channels[i];
+      final i = (firstRoot + step).mask2, c = _channels[i];
       if (!c.busy || (c.stage != 1 && c.stage != 4)) continue;
       if (c.queued && !dma.ownsDdtRequest(c)) c.queued = false;
       if (!_canTransfer(c)) {
@@ -482,12 +485,12 @@ class DcG2 {
             transfer: (address, write) {
           return _ddtTransfer(i);
         });
-        if (c.queued) _nextRoot = (i + 1) & 3;
+        if (c.queued) _nextRoot = (i + 1).mask2;
       }
     }
     if (_serial != null) return;
     for (var step = 0; step < 4; step++) {
-      final i = (_nextSerial + step) & 3, c = _channels[i];
+      final i = (_nextSerial + step).mask2, c = _channels[i];
       if (!c.busy || (c.stage != 2 && c.stage != 3) || !_canTransfer(c)) {
         continue;
       }
@@ -524,7 +527,7 @@ class DcG2 {
   void tickRootUnits(int units, {int eligibleMask = 15}) {
     if (units == 0 || _busyMask == 0) return;
     for (var step = 0; step < 4; step++) {
-      final i = (_nextRoot + step) & 3, c = _channels[i];
+      final i = (_nextRoot + step).mask2, c = _channels[i];
       if (eligibleMask & (1 << i) == 0 ||
           !c.busy ||
           _ram(c.root) ||
@@ -537,7 +540,7 @@ class DcG2 {
         return;
       }
       _rootTransfer(i);
-      _nextRoot = (i + 1) & 3;
+      _nextRoot = (i + 1).mask2;
       return;
     }
   }
@@ -568,7 +571,7 @@ class DcG2 {
     c.debugDevice = c.device + 32;
     _serial = null;
     _epoch++;
-    _nextSerial = (index + 1) & 3;
+    _nextSerial = (index + 1).mask2;
     if (c.stage == 2) {
       _commit(index);
     } else {
@@ -589,7 +592,7 @@ class DcG2 {
     c.busy = false;
     _busyMask &= ~(1 << index);
     c.stage = 0;
-    if (c.program[2] & 0x80000000 != 0) {
+    if (c.program[2].bit31) {
       c.enable = false;
       _hardwareMask &= ~(1 << index);
       c.program.setAll(0, c.regs);

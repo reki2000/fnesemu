@@ -12,6 +12,7 @@ import '../../trace_flow.dart';
 import '../../types.dart';
 import '../../util/debug.dart';
 import '../../util/disasm.dart';
+import '../../util/int.dart';
 import '../../util/jit_adapter.dart';
 import '../../util/state.dart';
 import 'allegrex.dart';
@@ -23,6 +24,7 @@ import 'kernel.dart';
 import 'memory.dart';
 import 'memstick.dart';
 import 'psp_jit.dart';
+import '../../util/uint32list.dart';
 
 final _log = DebugLog('psp');
 
@@ -140,8 +142,7 @@ class Psp extends Core {
   @override
   int read(int cpuNo, int addr) => mem.read8(addr);
 
-  static String _hex8(int value) =>
-      (value & 0xffffffff).toRadixString(16).padLeft(8, '0');
+  static String _hex8(int value) => value.x8;
   @override
   int get cpuClocks => cpu.clocks;
 
@@ -180,7 +181,7 @@ class Psp extends Core {
   static int _mediaIdOf(Uint8List body) {
     var hash = 0x811c9dc5;
     for (final byte in body) {
-      hash = ((hash ^ byte) * 0x01000193) & 0xffffffff;
+      hash = ((hash ^ byte) * 0x01000193).mask32;
     }
     return hash;
   }
@@ -367,13 +368,13 @@ class Psp extends Core {
             final srcWord = rowBytes >> 2;
             for (var x = 0; x < 480; x += 2) {
               final w = copy[srcWord + (x >> 1)];
-              final v0 = w & 0xffff, v1 = w >>> 16;
-              final r0 = v0 & 0x1f, g0 = (v0 >> 5) & 0x3f, b0 = (v0 >> 11) & 0x1f;
+              final v0 = w.mask16, v1 = w >>> 16;
+              final r0 = v0.mask5, g0 = (v0 >> 5).mask6, b0 = (v0 >> 11).mask5;
               pixels[dstRow + x] = 0xff000000 |
                   ((r0 << 3) | (r0 >> 2)) |
                   (((g0 << 2) | (g0 >> 4)) << 8) |
                   (((b0 << 3) | (b0 >> 2)) << 16);
-              final r1 = v1 & 0x1f, g1 = (v1 >> 5) & 0x3f, b1 = (v1 >> 11) & 0x1f;
+              final r1 = v1.mask5, g1 = (v1 >> 5).mask6, b1 = (v1 >> 11).mask5;
               pixels[dstRow + x + 1] = 0xff000000 |
                   ((r1 << 3) | (r1 >> 2)) |
                   (((g1 << 2) | (g1 >> 4)) << 8) |
@@ -382,7 +383,7 @@ class Psp extends Core {
           } else {
             for (var x = 0; x < 480; x++) {
               final at = rowBytes + (x << 1);
-              final v = (copy[at >> 2] >> ((at & 2) * 8)) & 0xffff;
+              final v = (copy.getUint32LE(at) >> ((at & 2) * 8)).mask16;
               pixels[dstRow + x] = _color(v, 0);
             }
           }
@@ -392,7 +393,7 @@ class Psp extends Core {
           final rowBytes = y * stride * 2, dstRow = y * 480;
           for (var x = 0; x < 480; x++) {
             final at = rowBytes + (x << 1);
-            final v = (copy[at >> 2] >> ((at & 2) * 8)) & 0xffff;
+            final v = (copy.getUint32LE(at) >> ((at & 2) * 8)).mask16;
             pixels[dstRow + x] = _color(v, format);
           }
         }
@@ -418,20 +419,20 @@ class Psp extends Core {
   static int _color(int v, int format) {
     switch (format) {
       case 0: // 5 bits red, 6 green, 5 blue
-        final r5 = v & 0x1f, g6 = (v >> 5) & 0x3f, b5 = (v >> 11) & 0x1f;
+        final r5 = v.mask5, g6 = (v >> 5).mask6, b5 = (v >> 11).mask5;
         final r = (r5 << 3) | (r5 >> 2);
         final g = (g6 << 2) | (g6 >> 4);
         final b = (b5 << 3) | (b5 >> 2);
         return 0xff000000 | r | g << 8 | b << 16;
       case 1: // 5 bits per channel and one alpha bit
-        final r = (v & 0x1f) << 3 | (v & 0x1f) >> 2;
-        final g = (v >> 5 & 0x1f) << 3 | (v >> 5 & 0x1f) >> 2;
-        final b = (v >> 10 & 0x1f) << 3 | (v >> 10 & 0x1f) >> 2;
+        final r = (v.mask5) << 3 | (v.mask5) >> 2;
+        final g = ((v >> 5).mask5) << 3 | ((v >> 5).mask5) >> 2;
+        final b = ((v >> 10).mask5) << 3 | ((v >> 10).mask5) >> 2;
         return 0xff000000 | r | g << 8 | b << 16;
       case 2: // 4 bits per channel
-        final r = (v & 0xf) << 4 | v & 0xf;
-        final g = (v >> 4 & 0xf) << 4 | (v >> 4 & 0xf);
-        final b = (v >> 8 & 0xf) << 4 | (v >> 8 & 0xf);
+        final r = (v.mask4) << 4 | v.mask4;
+        final g = ((v >> 4).mask4) << 4 | ((v >> 4).mask4);
+        final b = ((v >> 8).mask4) << 4 | ((v >> 8).mask4);
         return 0xff000000 | r | g << 8 | b << 16;
       default: // 8 bits per channel, stored red first
         return 0xff000000 | v;
@@ -494,14 +495,14 @@ class Psp extends Core {
     final thread = kernel.current;
     final failed = cpu.failedAt < 0
         ? ''
-        : 'failed at 0x${cpu.failedAt.toRadixString(16)} word '
-            '0x${cpu.failedWord.toRadixString(16).padLeft(8, '0')}\n';
-    return 'pc 0x${cpu.pc.toRadixString(16)} thread ${thread?.name ?? '-'} '
+        : 'failed at 0x${cpu.failedAt.hex} word '
+            '0x${cpu.failedWord.hex.padLeft(8, '0')}\n';
+    return 'pc 0x${cpu.pc.hex} thread ${thread?.name ?? '-'} '
         'vcount ${kernel.vcount} unknown ${kernel.unknownCalls.length}\n'
         '$failed'
         '${kernel.threads.values.map((t) => '  thread ${t.id} ${t.name} '
-            'prio 0x${t.priority.toRadixString(16)} status ${t.status} pc 0x${t.state.pc.toRadixString(16)} '
-            'ra 0x${t.state.r[31].toRadixString(16)}'
+            'prio 0x${t.priority.hex} status ${t.status} pc 0x${t.state.pc.hex} '
+            'ra 0x${t.state.r[31].hex}'
             '${_waitDetail(t)}\n').join()}'
         '${kernel.unknownCallLines.map((line) => '  $line\n').join()}'
         '${kernel.log.toString()}';
@@ -511,13 +512,13 @@ class Psp extends Core {
   static String _waitDetail(PspThread t) {
     final wait = switch (t.status) {
       PspThreadStatus.waitEvent => ' event ${t.waitEvent} '
-          'bits 0x${t.waitBits.toRadixString(16)} mode ${t.waitMode}',
+          'bits 0x${t.waitBits.hex} mode ${t.waitMode}',
       PspThreadStatus.waitSema => ' sema ${t.waitSema}',
       _ => '',
     };
     final call = t.lastCall;
     return call == null
         ? wait
-        : '$wait last ${call.library} 0x${call.nid.toRadixString(16)}';
+        : '$wait last ${call.library} 0x${call.nid.hex}';
   }
 }

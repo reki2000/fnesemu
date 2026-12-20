@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import '../../../util/int.dart';
+import '../../../util/uint8list.dart';
 
 /// fwNES .fds images omit physical gaps, sync marks and CRCs.
 class FdsImage {
@@ -52,7 +53,7 @@ class FdsImage {
             throw const FormatException('Truncated FDS block');
           }
           if (type == 3) {
-            fileLength = side[position + 13] | side[position + 14].shl8;
+            fileLength = side.getUint16LE(position + 13);
           }
           if (position != 0) out.addAll(List.filled(122, 0));
           out.add(0x80);

@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import '../state.dart';
+import '../../../util/bytedata.dart';
 
 /// The SIO2 card has 16384 pages of 512 data bytes and 16 ECC bytes, erased
 /// in blocks of 16 pages. Commands contain 0x81, a command byte and
@@ -72,24 +74,24 @@ class Ps2MemoryCard {
     ascii(0x00, 'Sony PS2 Memory Card Format ');
     ascii(0x1c, '1.2.0.0');
     view
-      ..setUint16(0x28, pageSize, Endian.little)
-      ..setUint16(0x2a, clusterPages, Endian.little)
-      ..setUint16(0x2c, pagesPerBlock, Endian.little)
-      ..setUint16(0x2e, 0xff00, Endian.little)
-      ..setUint32(0x30, clusters, Endian.little)
-      ..setUint32(0x34, allocOffset, Endian.little)
-      ..setUint32(0x38, allocEnd, Endian.little)
-      ..setUint32(0x3c, 0, Endian.little) // root directory cluster
-      ..setUint32(0x40, backup1, Endian.little)
-      ..setUint32(0x44, backup2, Endian.little)
-      ..setUint32(0x50, ifc, Endian.little);
+      ..setUint16LE(0x28, pageSize)
+      ..setUint16LE(0x2a, clusterPages)
+      ..setUint16LE(0x2c, pagesPerBlock)
+      ..setUint16LE(0x2e, 0xff00)
+      ..setUint32LE(0x30, clusters)
+      ..setUint32LE(0x34, allocOffset)
+      ..setUint32LE(0x38, allocEnd)
+      ..setUint32LE(0x3c, 0) // root directory cluster
+      ..setUint32LE(0x40, backup1)
+      ..setUint32LE(0x44, backup2)
+      ..setUint32LE(0x50, ifc);
     cluster.fillRange(0xd0, 0x150, 0xff); // no bad blocks
     cluster[0x150] = 2; // PS2 card
     cluster[0x151] = _flags;
     store(0);
 
     for (var i = 0; i < fatClusters; i++) {
-      view.setUint32(i * 4, fatFirst + i, Endian.little);
+      view.setUint32LE(i * 4, fatFirst + i);
     }
     store(ifc);
 
@@ -97,16 +99,16 @@ class Ps2MemoryCard {
     for (var i = 0; i < fatClusters; i++) {
       for (var e = 0; e < clusterSize ~/ 4; e++) {
         final n = i * clusterSize ~/ 4 + e;
-        view.setUint32(e * 4, n == 0 ? 0xffffffff : 0x7fffffff, Endian.little);
+        view.setUint32LE(e * 4, n == 0 ? 0xffffffff : 0x7fffffff);
       }
       store(fatFirst + i);
     }
 
     // the root directory: "." and ".."
     view
-      ..setUint16(0x000, 0x8427, Endian.little) // directory, rwx
-      ..setUint32(0x004, 2, Endian.little) // entries
-      ..setUint16(0x200, 0xa426, Endian.little); // hidden directory, rw
+      ..setUint16LE(0x000, 0x8427) // directory, rwx
+      ..setUint32LE(0x004, 2) // entries
+      ..setUint16LE(0x200, 0xa426); // hidden directory, rw
     ascii(0x040, '.');
     ascii(0x240, '..');
     store(allocOffset);
@@ -133,7 +135,7 @@ class Ps2MemoryCard {
       v ^= v >> 4;
       v ^= v >> 2;
       v ^= v >> 1;
-      return v & 1;
+      return v.mask1;
     }
 
     var column = 0x77, line0 = 0x7f, line1 = 0x7f;
@@ -147,7 +149,7 @@ class Ps2MemoryCard {
         line1 ^= i;
       }
     }
-    return [column, line0 & 0x7f, line1];
+    return [column, line0.mask7, line1];
   }
 
   /// Saves the position of the card and its contents.
@@ -204,12 +206,12 @@ class Ps2MemoryCard {
         ack(length - 2);
       case 0x26: // spec: page size, block size, page count, checksum
         final spec = [
-          pageSize & 0xff,
+          pageSize.mask8,
           pageSize >> 8,
           pagesPerBlock,
           0,
-          pages & 0xff,
-          (pages >> 8) & 0xff,
+          pages.mask8,
+          (pages >> 8).mask8,
           0,
           0,
         ];

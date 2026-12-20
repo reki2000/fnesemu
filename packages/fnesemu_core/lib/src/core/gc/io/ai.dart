@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../types.dart';
+import '../../../util/int.dart';
 import '../../../util/state.dart';
 import '../bus.dart';
 import 'dsp.dart';
@@ -138,8 +139,8 @@ class GcAi extends GcWordDevice {
       if (_streamPhase >= cpuClock) {
         final n = _streamPhase ~/ cpuClock;
         _streamPhase -= n * cpuClock;
-        final distance = (_timing - _count) & 0xffffffff;
-        _count = (_count + n) & 0xffffffff;
+        final distance = (_timing - _count).mask32;
+        _count = (_count + n).mask32;
         if (distance >= 1 && distance <= n && _control & _intValid == 0) {
           _control |= _aiInt;
           _update();
@@ -158,8 +159,8 @@ class GcAi extends GcWordDevice {
     }
     final b = _block;
     // The first halfword is the right sample (see dsp.dart).
-    b[_filled] = frame.toSigned(16) / 32768;
-    b[_filled + 1] = (frame >> 16).toSigned(16) / 32768;
+    b[_filled] = frame.rel16 / 32768;
+    b[_filled + 1] = (frame >> 16).rel16 / 32768;
     _filled += 2;
     if (_filled == b.length) _flush();
   }
@@ -201,9 +202,9 @@ class GcAi extends GcWordDevice {
         _control = _control & _aiInt & ~(value & _aiInt) | value & kept;
         _update();
       case 0x04:
-        _volume = value & 0xffff;
+        _volume = value.mask16;
       case 0x0c:
-        _timing = value & 0xffffffff;
+        _timing = value.mask32;
     }
   }
 }

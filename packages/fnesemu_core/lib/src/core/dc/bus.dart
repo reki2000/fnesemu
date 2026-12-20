@@ -29,6 +29,8 @@ import 'sci.dart';
 import 'scif.dart';
 import 'system_bus.dart';
 import 'tmu.dart';
+import '../../util/bytedata.dart';
+import '../../util/uint32list.dart';
 
 /// Little-endian physical bus with explicit CPU translation and cache access.
 /// Unimplemented devices stop explicitly.
@@ -365,9 +367,9 @@ class DcBus {
       final hit = cache.instructionHit(address);
       if (hit >= 0) return hit;
       if (_ordinaryRam(address) &&
-          (address >= 0xa0000000 || cache.ccr & 0x100 == 0 || cache.coherent)) {
+          (address >= 0xa0000000 || !cache.ccr.bit8 || cache.coherent)) {
         final offset = address & (ramSize - 1);
-        return ram[offset] | (ram[offset + 1] << 8);
+        return ram.getUint16LE(offset);
       }
     }
     return cpuRead(address, 2, privileged: privileged, instruction: true);
@@ -381,15 +383,12 @@ class DcBus {
         _directRam(address)) {
       final hit = cache.operandHit(address, size);
       if (hit >= 0) return hit;
-      if (address >= 0xa0000000 || cache.ccr & 1 == 0 || cache.coherent) {
+      if (address >= 0xa0000000 || !cache.ccr.bit0 || cache.coherent) {
         final offset = address & (ramSize - 1);
         return switch (size) {
           1 => ram[offset],
-          2 => ram[offset] | (ram[offset + 1] << 8),
-          _ => ram[offset] |
-              (ram[offset + 1] << 8) |
-              (ram[offset + 2] << 16) |
-              (ram[offset + 3] << 24),
+          2 => ram.getUint16LE(offset),
+          _ => ram.getUint32LE(offset),
         };
       }
     }
@@ -415,7 +414,7 @@ class DcBus {
       {bool privileged = true, bool allocate = false}) {
     if (!allocate && address & (size - 1) == 0 && _directRam(address)) {
       if (cache.operandWriteHit(address, size, value)) return;
-      if (address >= 0xa0000000 || cache.ccr & 1 == 0 || cache.coherent) {
+      if (address >= 0xa0000000 || !cache.ccr.bit0 || cache.coherent) {
         final offset = address & (ramSize - 1);
         for (var i = 0; i < size; i++) {
           ram[offset + i] = value >> (i * 8);
@@ -485,7 +484,7 @@ class DcBus {
   DcCpuException? tryTransferStoreQueue(int address,
       {bool privileged = true}) {
     address = address.mask32;
-    final queue = (address >> 5) & 1;
+    final queue = (address >> 5).mask1;
     final physical =
         mmu.tryTranslateStoreQueue(address, privileged: privileged);
     if (physical == -2) return mmu.storeQueueFault;
@@ -525,9 +524,9 @@ class DcBus {
     tmu.reset();
     intc.reset();
     sci.reset();
-    sci.clockEnabled = cpg.standby & 1 == 0;
+    sci.clockEnabled = !cpg.standby.bit0;
     scif.reset();
-    scif.clockEnabled = cpg.standby & 8 == 0;
+    scif.clockEnabled = !cpg.standby.bit3;
     dma.reset();
   }
 
@@ -609,7 +608,7 @@ class DcBus {
     } else if (toRoot) {
       final bytes = ByteData(32);
       for (var i = 0; i < 32; i += 4) {
-        bytes.setUint32(i, gpu.read(register + i, 4), Endian.little);
+        bytes.setUint32LE(i, gpu.read(register + i, 4));
       }
       _validateExternalWrite(root, 32);
       _writeExternal(root, bytes.buffer.asUint8List());
@@ -617,7 +616,7 @@ class DcBus {
       final (bytes, offset) = _readExternal(root, 32, true);
       final values = ByteData.sublistView(bytes, offset, offset + 32);
       for (var i = 0; i < 32; i += 4) {
-        gpu.write(register + i, 4, values.getUint32(i, Endian.little));
+        gpu.write(register + i, 4, values.getUint32LE(i));
       }
     }
     return true;
@@ -641,7 +640,7 @@ class DcBus {
       final interleave = g1.hasDirectRootRequest ||
           g2.hasDirectRootRequest ||
           (!cpg.deepSleeping &&
-              cpg.standby & 0x10 == 0 &&
+              !cpg.standby.bit4 &&
               (systemBus.c2DmaActive ||
                   dma.hasDdtTransfers ||
                   dma.hasPeripheralTransfers ||
@@ -706,15 +705,15 @@ class DcBus {
     gpu.render.tickMasterClocks(clocks);
     final (peripheralClocks, busClocks) = cpg.advance(clocks);
     if (busClocks != 0) bsc.tickBusClocks(busClocks);
-    gpio.enabled = bsc.read(4, 2) & 1 != 0;
+    gpio.enabled = bsc.read(4, 2).bit0;
     if (busClocks != 0) gpio.tickBusClocks(busClocks);
     // SCI/SCIF can start queued transfers even with zero elapsed clocks.
-    if (cpg.standby & 1 == 0) sci.tickPeripheralClocks(peripheralClocks);
-    if (peripheralClocks != 0 && cpg.standby & 4 == 0) {
+    if (!cpg.standby.bit0) sci.tickPeripheralClocks(peripheralClocks);
+    if (peripheralClocks != 0 && !cpg.standby.bit2) {
       tmu.tickPeripheralClocks(peripheralClocks);
     }
-    if (cpg.standby & 8 == 0) scif.tickPeripheralClocks(peripheralClocks);
-    if (!cpg.deepSleeping && cpg.standby & 0x10 == 0) {
+    if (!cpg.standby.bit3) scif.tickPeripheralClocks(peripheralClocks);
+    if (!cpg.deepSleeping && !cpg.standby.bit4) {
       dma.tickTransferUnits(busClocks);
     }
     g1.tickRootUnits(busClocks);
@@ -726,8 +725,8 @@ class DcBus {
 
   void _writeCpg(int offset, int size, int value) {
     cpg.write(offset, size, value);
-    sci.clockEnabled = cpg.standby & 1 == 0;
-    scif.clockEnabled = cpg.standby & 8 == 0;
+    sci.clockEnabled = !cpg.standby.bit0;
+    scif.clockEnabled = !cpg.standby.bit3;
   }
 
   int? _cpgOffset(int address) {
@@ -798,7 +797,7 @@ class DcBus {
   }
 
   bool _flashCached(int address, bool? cacheable) =>
-      (cacheable ?? address < 0xa0000000) && cache.ccr & 1 != 0;
+      (cacheable ?? address < 0xa0000000) && cache.ccr.bit0;
 
   (Uint8List, int) _readInstructionExternal(
       int address, int size, bool sideEffects) {
@@ -922,7 +921,7 @@ class DcBus {
     address = address.mask32;
     if (address >= 0xc0000000 && address < 0xe0000000) return null;
     final physical = address & 0x1fffffff;
-    return physical >= 0x1fd00000 && physical <= 0x1fd0000e && physical & 1 == 0
+    return physical >= 0x1fd00000 && physical <= 0x1fd0000e && !physical.bit0
         ? physical - 0x1fd00000
         : null;
   }
@@ -936,6 +935,7 @@ class DcBus {
         : null;
   }
 
+  @pragma('vm:prefer-inline')
   int? _cpuRegister(int address) {
     address = address.mask32;
     // P4 and direct area-7 aliases only; P3 remains unsupported.
@@ -956,7 +956,7 @@ class DcBus {
       0x1f000034 ||
       0x1f000038 ||
       0x1f00003c =>
-        physical & 255,
+        physical.mask8,
       _ => null,
     };
   }
@@ -978,7 +978,7 @@ class DcBus {
       throw DcUnsupported('unaligned $size-byte access at ${address.x8}');
     }
     if (write && (size == 4 || size == 8) && isStoreQueue(address)) {
-      return (_storeQueues, address & 63);
+      return (_storeQueues, address.mask6);
     }
     // P0/P1/P2 are direct-mapped while the MMU is disabled. P3 and P4
     // must never silently alias ordinary physical memory.
@@ -1171,7 +1171,7 @@ class DcBus {
           privileged: privileged, instruction: true, peek: true);
     } on DcCpuException catch (error) {
       throw DcUnsupported(
-          'instruction translation fault ${error.event.toRadixString(16)}');
+          'instruction translation fault ${error.event.hex}');
     }
   }
 
@@ -1180,7 +1180,7 @@ class DcBus {
       return cpuRead(address, 1, privileged: privileged, peek: true);
     } on DcCpuException catch (error) {
       throw DcUnsupported(
-          'data translation fault ${error.event.toRadixString(16)}');
+          'data translation fault ${error.event.hex}');
     }
   }
 
@@ -1249,7 +1249,7 @@ class DcBus {
         32 => tra,
         36 => expevt,
         40 => intevt,
-        _ => _qacr[(register - 56) ~/ 4],
+        _ => _qacr.getUint32LE(register - 56),
       };
     }
     final (bytes, offset) = cache.readLocation(address, 4,
@@ -1282,7 +1282,7 @@ class DcBus {
   Uint8List _valueBytes(int size, int value) {
     final bytes = Uint8List(size);
     for (var index = 0; index < size; index++) {
-      bytes[index] = (value >> (index * 8)) & 255;
+      bytes[index] = (value >> (index * 8)).mask8;
     }
     return bytes;
   }
@@ -1335,7 +1335,7 @@ class DcBus {
     final busControl = DcBsc.offset(decoded);
     if (busControl != null) {
       bsc.write(busControl, 1, value);
-      gpio.enabled = bsc.read(4, 2) & 1 != 0;
+      gpio.enabled = bsc.read(4, 2).bit0;
       return;
     }
     final port = DcGpio.offset(decoded);
@@ -1404,7 +1404,7 @@ class DcBus {
     final busControl = DcBsc.offset(decoded);
     if (busControl != null) {
       bsc.write(busControl, 2, value);
-      gpio.enabled = bsc.read(4, 2) & 1 != 0;
+      gpio.enabled = bsc.read(4, 2).bit0;
       return;
     }
     final port = DcGpio.offset(decoded);
@@ -1469,7 +1469,7 @@ class DcBus {
     final busControl = DcBsc.offset(decoded);
     if (busControl != null) {
       bsc.write(busControl, 4, value);
-      gpio.enabled = bsc.read(4, 2) & 1 != 0;
+      gpio.enabled = bsc.read(4, 2).bit0;
       return;
     }
     final port = DcGpio.offset(decoded);
@@ -1486,9 +1486,9 @@ class DcBus {
     if (DcCache.isArray(decoded)) {
       if (mmu.enabled && decoded & 0x01000008 == 8) {
         final translated = mmu.associative(value & 0xfffffc00,
-            instruction: decoded & 0x04000000 == 0);
+            instruction: !decoded.bit26);
         if (translated == null) return;
-        value = (translated.physical & 0x1ffffc00) | (value & 3);
+        value = (translated.physical & 0x1ffffc00) | (value.mask2);
       }
       return cache.writeArray(decoded, value);
     }
@@ -1507,7 +1507,7 @@ class DcBus {
         case 8:
           mmu.ttb = value.mask32;
         case 52:
-          mmu.ptea = value & 15;
+          mmu.ptea = value.mask4;
         case 12:
           tea = value.mask32;
         case 16:
@@ -1517,12 +1517,12 @@ class DcBus {
         case 32:
           tra = value & 0x3fc;
         case 36:
-          expevt = value & 0xfff;
+          expevt = value.mask12;
         case 40:
-          intevt = value & 0xfff;
+          intevt = value.mask12;
         case 56:
         case 60:
-          _qacr[(register - 56) ~/ 4] = value & 0x1c;
+          _qacr.setUint32LE(register - 56, value & 0x1c);
       }
       return;
     }

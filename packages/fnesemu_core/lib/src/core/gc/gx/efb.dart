@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/int.dart';
 import 'sink.dart';
 
 /// The embedded framebuffer of the CPU renderer: 640x528 colors (RGBA, R in
@@ -32,12 +33,12 @@ class GcEfb {
 
   void bind(GxDrawState s) {
     final z = s.zMode;
-    _zEnable = z & 1 != 0;
-    _zFunc = z >> 1 & 7;
-    _zUpdate = z & 0x10 != 0;
+    _zEnable = z.bit0;
+    _zFunc = (z >> 1).mask3;
+    _zUpdate = z.bit4;
     _cmode0 = s.colorMode;
     _cmode1 = s.alphaMode;
-    _format = s.control & 7;
+    _format = s.control.mask3;
   }
 
   /// Whether the depth test passes at pixel [i] for depth [z]; updates the
@@ -73,20 +74,20 @@ class GcEfb {
   /// Blends the color [r], [g], [b], [a] into pixel [i] (PE_CMODE0/1).
   void put(int i, int r, int g, int b, int a) {
     final cm = _cmode0;
-    final colorMask = cm & 8 != 0, alphaMask = cm & 0x10 != 0;
+    final colorMask = cm.bit3, alphaMask = cm.bit4;
     if (!colorMask && !alphaMask) return;
     final dst = color[i];
-    final dr = dst & 0xff, dg = dst >> 8 & 0xff, db = dst >> 16 & 0xff;
+    final dr = dst.mask8, dg = (dst >> 8).mask8, db = (dst >> 16).mask8;
     final da = dst >> 24;
     var nr = r, ng = g, nb = b, na = a;
-    if (cm & 0x800 != 0) {
+    if (cm.bit11) {
       // subtract: destination - source
       nr = _sat(dr - r);
       ng = _sat(dg - g);
       nb = _sat(db - b);
       na = _sat(da - a);
-    } else if (cm & 1 != 0) {
-      final sf = cm >> 8 & 7, df = cm >> 5 & 7;
+    } else if (cm.bit0) {
+      final sf = (cm >> 8).mask3, df = (cm >> 5).mask3;
       nr = _sat(
           (r * _factor(sf, dr, a, da) + dr * _factor(df, r, a, da) + 127) ~/
               255);
@@ -99,14 +100,14 @@ class GcEfb {
       na = _sat(
           (a * _factor(sf, da, a, da) + da * _factor(df, a, a, da) + 127) ~/
               255);
-    } else if (cm & 2 != 0) {
-      final op = cm >> 12 & 15;
+    } else if (cm.bit1) {
+      final op = (cm >> 12).mask4;
       nr = _logic(op, r, dr);
       ng = _logic(op, g, dg);
       nb = _logic(op, b, db);
       na = _logic(op, a, da);
     }
-    if (_cmode1 & 0x100 != 0) na = _cmode1 & 0xff;
+    if (_cmode1.bit8) na = _cmode1.mask8;
     switch (_format) {
       case 1: // RGBA6
         nr = nr & 0xfc | nr >> 6;
@@ -165,11 +166,11 @@ class GcEfb {
       case 1:
         return s & d;
       case 2:
-        return s & ~d & 0xff;
+        return (s & ~d).mask8;
       case 3:
         return s;
       case 4:
-        return ~s & d & 0xff;
+        return (~s & d).mask8;
       case 5:
         return d;
       case 6:
@@ -177,19 +178,19 @@ class GcEfb {
       case 7:
         return s | d;
       case 8:
-        return ~(s | d) & 0xff;
+        return (~(s | d)).mask8;
       case 9:
-        return ~(s ^ d) & 0xff;
+        return (~(s ^ d)).mask8;
       case 10:
-        return ~d & 0xff;
+        return (~d).mask8;
       case 11:
-        return (s | ~d) & 0xff;
+        return (s | ~d).mask8;
       case 12:
-        return ~s & 0xff;
+        return (~s).mask8;
       case 13:
-        return (~s | d) & 0xff;
+        return (~s | d).mask8;
       case 14:
-        return ~(s & d) & 0xff;
+        return (~(s & d)).mask8;
       default:
         return 0xff;
     }
@@ -212,7 +213,7 @@ class GcEfb {
   void poke(int x, int y, bool z, int value) {
     if (x < 0 || y < 0 || x >= width || y >= height) return;
     if (z) {
-      depth[y * width + x] = value & 0xffffff;
+      depth[y * width + x] = value.mask24;
     } else {
       color[y * width + x] = value;
     }
@@ -247,8 +248,8 @@ class GcEfb {
       for (var x = 0; x < c.width; x += 2, out += 4) {
         if (out < 0 || out + 4 > ram.length) continue;
         final p1 = _pixel(c.x + x, sy), p2 = _pixel(c.x + x + 1, sy);
-        final r1 = p1 & 0xff, g1 = p1 >> 8 & 0xff, b1 = p1 >> 16 & 0xff;
-        final r2 = p2 & 0xff, g2 = p2 >> 8 & 0xff, b2 = p2 >> 16 & 0xff;
+        final r1 = p1.mask8, g1 = (p1 >> 8).mask8, b1 = (p1 >> 16).mask8;
+        final r2 = p2.mask8, g2 = (p2 >> 8).mask8, b2 = (p2 >> 16).mask8;
         final r = (r1 + r2) >> 1, g = (g1 + g2) >> 1, b = (b1 + b2) >> 1;
         ram[out] = (77 * r1 + 150 * g1 + 29 * b1) >> 8;
         ram[out + 1] = _sat(((-44 * r - 87 * g + 131 * b) >> 8) + 128);
@@ -304,23 +305,23 @@ class GcEfb {
           final sx = c.x + u * 2, sy = c.y + v * 2;
           final p0 = _pixel(sx, sy), p1 = _pixel(sx + 1, sy);
           final p2 = _pixel(sx, sy + 1), p3 = _pixel(sx + 1, sy + 1);
-          r = ((p0 & 0xff) + (p1 & 0xff) + (p2 & 0xff) + (p3 & 0xff)) >> 2;
-          g = ((p0 >> 8 & 0xff) +
-                  (p1 >> 8 & 0xff) +
-                  (p2 >> 8 & 0xff) +
-                  (p3 >> 8 & 0xff)) >>
+          r = ((p0.mask8) + (p1.mask8) + (p2.mask8) + (p3.mask8)) >> 2;
+          g = (((p0 >> 8).mask8) +
+                  ((p1 >> 8).mask8) +
+                  ((p2 >> 8).mask8) +
+                  ((p3 >> 8).mask8)) >>
               2;
-          b = ((p0 >> 16 & 0xff) +
-                  (p1 >> 16 & 0xff) +
-                  (p2 >> 16 & 0xff) +
-                  (p3 >> 16 & 0xff)) >>
+          b = (((p0 >> 16).mask8) +
+                  ((p1 >> 16).mask8) +
+                  ((p2 >> 16).mask8) +
+                  ((p3 >> 16).mask8)) >>
               2;
           a = ((p0 >> 24) + (p1 >> 24) + (p2 >> 24) + (p3 >> 24)) >> 2;
         } else {
           final p = _pixel(c.x + u, c.y + v);
-          r = p & 0xff;
-          g = p >> 8 & 0xff;
-          b = p >> 16 & 0xff;
+          r = p.mask8;
+          g = (p >> 8).mask8;
+          b = (p >> 16).mask8;
           a = p >> 24;
         }
         final i = c.intensity ? (77 * r + 150 * g + 29 * b) >> 8 : r;
@@ -332,7 +333,7 @@ class GcEfb {
             if (o >= ram.length) continue;
             final nib = i >> 4;
             ram[o] =
-                lu & 1 == 0 ? ram[o] & 0x0f | nib << 4 : ram[o] & 0xf0 | nib;
+                !lu.bit0 ? ram[o].mask4 | nib << 4 : ram[o] & 0xf0 | nib;
           case 1:
             final o = tile + lv * 8 + lu;
             if (o >= ram.length) continue;
@@ -367,7 +368,7 @@ class GcEfb {
                 value = a << 8 | i;
             }
             ram[o] = value >> 8;
-            ram[o + 1] = value & 0xff;
+            ram[o + 1] = value.mask8;
           default:
             final o = tile + (lv * 4 + lu) * 2;
             if (o + 33 >= ram.length) continue;

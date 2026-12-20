@@ -1,5 +1,8 @@
 import 'dart:typed_data';
 
+import '../../util/int.dart';
+import '../../util/bytedata.dart';
+
 /// Owns the video memory while the GPU draws into it: a CPU read of a
 /// [gpuNewer] page, and a CPU write to a page that is not [cpuDirty], go to
 /// [access] before they take place.
@@ -95,45 +98,45 @@ class PspMemory {
     final phys = physical(addr);
     final offset = phys - ramAt;
     if (offset >= 0 && offset < ramSize - 1) {
-      return _ramData.getUint16(offset, Endian.little);
+      return _ramData.getUint16LE(offset);
     }
     final (data, at) = _region(phys);
     if (at < 0 || at + 1 >= data.lengthInBytes) return 0;
-    return data.getUint16(at, Endian.little);
+    return data.getUint16LE(at);
   }
 
   int read32(int addr) {
     final phys = physical(addr);
     final offset = phys - ramAt;
     if (offset >= 0 && offset < ramSize - 3) {
-      return _ramData.getUint32(offset, Endian.little);
+      return _ramData.getUint32LE(offset);
     }
     final (data, at) = _region(phys);
     if (at < 0 || at + 3 >= data.lengthInBytes) return 0;
-    return data.getUint32(at, Endian.little);
+    return data.getUint32LE(at);
   }
 
   void write8(int addr, int value) {
     final phys = physical(addr);
     final offset = phys - ramAt;
     if (offset >= 0 && offset < ramSize) {
-      _ramData.setUint8(offset, value & 0xff);
+      _ramData.setUint8(offset, value.mask8);
       return;
     }
     final (data, at) = _region(phys, true);
-    if (at >= 0) data.setUint8(at, value & 0xff);
+    if (at >= 0) data.setUint8(at, value.mask8);
   }
 
   void write16(int addr, int value) {
     final phys = physical(addr);
     final offset = phys - ramAt;
     if (offset >= 0 && offset < ramSize - 1) {
-      _ramData.setUint16(offset, value & 0xffff, Endian.little);
+      _ramData.setUint16LE(offset, value.mask16);
       return;
     }
     final (data, at) = _region(phys, true);
     if (at >= 0 && at + 1 < data.lengthInBytes) {
-      data.setUint16(at, value & 0xffff, Endian.little);
+      data.setUint16LE(at, value.mask16);
     }
   }
 
@@ -141,12 +144,12 @@ class PspMemory {
     final phys = physical(addr);
     final offset = phys - ramAt;
     if (offset >= 0 && offset < ramSize - 3) {
-      _ramData.setUint32(offset, value, Endian.little);
+      _ramData.setUint32LE(offset, value);
       return;
     }
     final (data, at) = _region(phys, true);
     if (at >= 0 && at + 3 < data.lengthInBytes) {
-      data.setUint32(at, value, Endian.little);
+      data.setUint32LE(at, value);
     }
   }
 
@@ -163,7 +166,7 @@ class PspMemory {
       return Uint8List.sublistView(
           scratch, phys - scratchAt, phys - scratchAt + length);
     }
-    throw ArgumentError('no region at 0x${phys.toRadixString(16)}');
+    throw ArgumentError('no region at 0x${phys.hex}');
   }
 
   /// Copies guest bytes out for the loader and state code; unmapped parts

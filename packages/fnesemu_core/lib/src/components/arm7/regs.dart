@@ -108,7 +108,7 @@ class Arm7Regs {
   /// Maps a processor mode to its bank index: usr/sys 0, fiq 1, irq 2,
   /// svc 3, abt 4, und 5. In strict mode any other mode, including
   /// system mode, faults instead of mapping to bank 0.
-  int bankIndex(int mode) => switch (mode & 31) {
+  int bankIndex(int mode) => switch (mode.mask5) {
         CpuMode.usr => 0,
         CpuMode.fiq => 1,
         CpuMode.irq => 2,
@@ -117,7 +117,7 @@ class Arm7Regs {
         CpuMode.und => 5,
         _ => strictModes
             ? onFault(
-                'ARM7DI unsupported processor mode: ${mode & 31}')
+                'ARM7DI unsupported processor mode: ${mode.mask5}')
             : 0,
       };
 

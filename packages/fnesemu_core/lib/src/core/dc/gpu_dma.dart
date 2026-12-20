@@ -1,8 +1,10 @@
 import 'dart:typed_data';
 
 import '../../state.dart';
+import '../../util/int.dart';
 import 'dmac.dart';
 import 'fault.dart';
+import '../../util/uint32list.dart';
 
 /// GPU interface DMA, System Architecture sections 2.6.9 and 8.4.1.5.
 /// Transfers use channel-0 DDT arbitration; physical GPU bus latency is pending.
@@ -98,11 +100,11 @@ class DcGpuDma {
   static bool _rootAddress(int address) =>
       address >= 0x0c000000 && address <= 0x0fffffe0;
   bool _protected(int address, int bytes) =>
-      address >= (0x08000000 | ((_registers[7] >> 8) & 127) << 20) &&
-      address + bytes - 1 <= (0x080fffff | (_registers[7] & 127) << 20);
+      address >= (0x08000000 | ((_registers[7] >> 8).mask7) << 20) &&
+      address + bytes - 1 <= (0x080fffff | (_registers[7].mask7) << 20);
 
   int read(int offset) => switch (offset) {
-        >= 0 && <= 0x18 when offset & 3 == 0 => _registers[offset ~/ 4],
+        >= 0 && <= 0x18 when offset & 3 == 0 => _registers.getUint32LE(offset),
         0xf0 => _target,
         0xf4 => _root,
         0xf8 => _remaining,
@@ -119,7 +121,7 @@ class DcGpuDma {
     }
     final index = offset ~/ 4;
     if (index == 6) {
-      if (value & 1 != 0 && _registers[4] == 0) _start();
+      if (value.bit0 && _registers[4] == 0) _start();
       return;
     }
     _registers[index] = value &

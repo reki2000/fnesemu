@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../state.dart';
 
+import '../../util/int.dart';
 import 'fault.dart';
 
 /// SH7750 bus configuration and functional refresh counters (hardware manual 13.2).
@@ -109,8 +110,8 @@ class DcBsc {
         throw const StateMismatch('SH4 bus control register');
       }
     }
-    final divisor = _divisors[(values[7] >> 3) & 7];
-    if (values[0] & 0x80000000 == 0 ||
+    final divisor = _divisors[(values[7] >> 3).mask3];
+    if (!values[0].bit31 ||
         values[1] >> 14 != area0Width ||
         phase < 0 ||
         (divisor == 0 ? phase != 0 : phase >= divisor)) {
@@ -158,41 +159,42 @@ class DcBsc {
             : value & _masks[index];
   }
 
+  @pragma('vm:prefer-inline')
   void writeMode(int area, int address, int size) {
     if (size != 1) throw const DcUnsupported('SDRAM mode requires byte writes');
-    final width = (_values[1] >> (area == 0 ? 4 : 6)) & 3;
+    final width = (_values[1] >> (area == 0 ? 4 : 6)).mask2;
     if (width != 0 && width != 3) {
       throw const DcUnsupported('SDRAM mode requires a 32-bit or 64-bit bus');
     }
-    if (_values[5] & 0x40000000 == 0) {
+    if (!_values[5].bit30) {
       precharges[area]++;
       return;
     }
     // SH-4 A2 (32-bit bus) or A3 (64-bit bus) drives SDRAM A0.
     final shift = width == 0 ? 3 : 2;
-    if (address & 0x1fff > (0x3ff << shift)) {
+    if (address.mask13 > (0x3ff << shift)) {
       throw const DcUnsupported('SDRAM mode address exceeds ten mode bits');
     }
-    mode[area] = (address & 0x1fff) >> shift;
+    mode[area] = (address.mask13) >> shift;
   }
 
   void tickBusClocks(int clocks) {
-    final divisor = _divisors[(_values[7] >> 3) & 7];
+    final divisor = _divisors[(_values[7] >> 3).mask3];
     if (divisor == 0) return;
     final elapsed = _phase + clocks, ticks = elapsed ~/ divisor;
     _phase = elapsed % divisor;
     if (ticks == 0) return;
-    var first = (_values[9] - _values[8]) & 255;
+    var first = (_values[9] - _values[8]).mask8;
     if (first == 0) first = 256;
     if (ticks < first) {
-      _values[8] = (_values[8] + ticks) & 255;
+      _values[8] = (_values[8] + ticks).mask8;
       return;
     }
     final period = _values[9] == 0 ? 256 : _values[9];
     final matches = 1 + (ticks - first) ~/ period;
     _values[8] = (ticks - first) % period;
     _values[7] |= 0x80;
-    final limit = _values[7] & 1 != 0 ? 512 : 1024;
+    final limit = _values[7].bit0 ? 512 : 1024;
     final count = _values[10] + matches;
     if (count >= limit) _values[7] |= 4;
     _values[10] = count % limit;

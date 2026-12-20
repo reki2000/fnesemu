@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
+import '../../../util/int.dart';
 import '../vu.dart';
 import 'vu_context.dart';
 
@@ -174,13 +175,13 @@ final class VuTranslator {
       final next = (at + 1) & (pairCount - 1);
       final (nlo, nhi) = _words(next);
       final branch = _isBranch(lo, hi);
-      final ending = hi & 0x40000000 != 0;
+      final ending = hi.bit30;
       if (branch || ending || _isKick(lo, hi)) {
         // the next pair belongs to this block
         if (_p + 1 >= maxPairs ||
             !_supported(nlo, nhi) ||
             _isBranch(nlo, nhi) ||
-            nhi & 0x40000000 != 0) {
+            nhi.bit30) {
           break;
         }
         if (branch && (ending || _isKick(nlo, nhi))) break;
@@ -284,7 +285,7 @@ final class VuTranslator {
           }
           next = pcTrue;
         } else if (traceStaticBranches) {
-          next = lower & 0x400 != 0 ? pcTrue : pcFalse;
+          next = lower.bit10 ? pcTrue : pcFalse;
         } else if (pcTrue > at) {
           next = pcFalse;
         } else {
@@ -308,6 +309,7 @@ final class VuTranslator {
     b.guard(microBase + pc * 8 + 4, hi);
   }
 
+  @pragma('vm:prefer-inline')
   static bool _isBranch(int lo, int hi) {
     if (hi >>> 31 != 0) return false;
     final op = lo >>> 25;
@@ -318,7 +320,7 @@ final class VuTranslator {
       hi >>> 31 == 0 && lo >>> 25 == 0x40 && lo & 0x7ff == 0x6fc;
 
   bool _supported(int lo, int hi) {
-    final op = hi & 63;
+    final op = hi.mask6;
     if (op >= 0x30 && op < 0x3c) return false;
     if (hi >>> 31 != 0) return true;
     return _lowerSupported(lo);
@@ -336,9 +338,9 @@ final class VuTranslator {
       case 0x28 || 0x29 || >= 0x2c && <= 0x2f:
         return true;
       case 0x40:
-        final funct = ir & 0x3f;
+        final funct = ir.mask6;
         if (funct < 0x3c) return true;
-        final code = ((ir >> 6) & 31) << 2 | (funct & 3);
+        final code = ((ir >> 6).mask5) << 2 | (funct.mask2);
         return switch (code) {
           >= 0x30 && < 0x40 => true, // 0x0c..0x0f
           >= 0x40 && < 0x44 => true, // RNEXT, RGET, RINIT, RXOR
@@ -362,7 +364,7 @@ final class VuTranslator {
     final stall = Vu.decodeStall(hi, lo);
     var t = _cycles;
     for (var g = stall & Vu.stallGroups; g != 0; g >>= 9) {
-      final reg = g & 31, fields = (g >> 5) & 15;
+      final reg = g.mask5, fields = (g >> 5).mask4;
       for (var c = 0; c < 4; c++) {
         if (fields & (8 >> c) == 0) continue;
         final k = reg * 4 + c;
@@ -663,13 +665,13 @@ final class VuTranslator {
   /// known), or null.
   (int, int, List<IrValue?>, List<IrValue?>)? _upper(int ir) {
     _upperMac = _upperClip = _upperVector = null;
-    final mask = (ir >> 21) & 15;
-    final ft = (ir >> 16) & 31, fs = (ir >> 11) & 31, fd = (ir >> 6) & 31;
-    final op = ir & 63;
+    final mask = (ir >> 21).mask4;
+    final ft = (ir >> 16).mask5, fs = (ir >> 11).mask5, fd = (ir >> 6).mask5;
+    final op = ir.mask6;
     int kind, bsel;
     if (op < 0x1c) {
       kind = const [0, 1, 2, 3, 4, 5, 6][op >> 2];
-      bsel = op & 3;
+      bsel = op.mask2;
     } else if (op < 0x28) {
       const table = [
         (6, 4), (4, 5), (6, 5), (5, 5), //
@@ -765,7 +767,7 @@ final class VuTranslator {
   }
 
   static int _lanesOf(int mask) =>
-      (mask & 1) + (mask >> 1 & 1) + (mask >> 2 & 1) + (mask >> 3 & 1);
+      (mask.mask1) + ((mask >> 1).mask1) + ((mask >> 2).mask1) + ((mask >> 3).mask1);
 
   /// [_fmac] of the kinds other than MAX and MINI on vectors
   (int, int, List<IrValue?>, List<IrValue?>)? _fmacVector(int kind, int bsel,
@@ -835,7 +837,7 @@ final class VuTranslator {
 
   (int, int, List<IrValue?>, List<IrValue?>)? _special(
       int ir, int mask, int ft, int fs) {
-    final sub = (ir >> 6) & 31, col = ir & 3;
+    final sub = (ir >> 6).mask5, col = ir.mask2;
     if (sub < 4) return _fmac(sub, col, mask, fs, ft, 0, toAcc: true);
     if (sub == 6) return _fmac(6, col, mask, fs, ft, 0, toAcc: true);
     if (sub == 4 || sub == 5) return _convert(sub == 4, col, mask, fs, ft);
@@ -990,18 +992,18 @@ final class VuTranslator {
   }
 
   static int _maskLane(int mask) =>
-      mask & 8 != 0 ? 0 : (mask & 4 != 0 ? 1 : (mask & 2 != 0 ? 2 : 3));
+      mask.bit3 ? 0 : (mask.bit2 ? 1 : (mask.bit1 ? 2 : 3));
 
   int _target(int pair) => pair & (pairCount - 1);
 
-  static int _imm12(int ir) => ((ir >> 10) & 0x800) | (ir & 0x7ff);
+  static int _imm12(int ir) => ((ir >> 10) & 0x800) | (ir.mask11);
 
   /// The term of the branch at [pc], with its link write. The branch
   /// reads its registers before the delay slot.
   IrTerm _branch(int pc, int ir) {
     final op = ir >>> 25;
-    final it = (ir >> 16) & 15, is_ = (ir >> 11) & 15;
-    final imm11 = (ir & 0x7ff).toSigned(11);
+    final it = (ir >> 16).mask4, is_ = (ir >> 11).mask4;
+    final imm11 = ir.rel11;
     final target = _target(pc + 1 + imm11);
     final next = _target(pc + 2);
     final isv = _getVi(is_);
@@ -1048,49 +1050,49 @@ final class VuTranslator {
       return;
     }
     final op = ir >>> 25;
-    final mask = (ir >> 21) & 15;
-    final it = (ir >> 16) & 31, is_ = (ir >> 11) & 15;
-    final fsReg = (ir >> 11) & 31;
-    final imm11 = (ir & 0x7ff).toSigned(11);
+    final mask = (ir >> 21).mask4;
+    final it = (ir >> 16).mask5, is_ = (ir >> 11).mask4;
+    final fsReg = (ir >> 11).mask5;
+    final imm11 = ir.rel11;
     switch (op) {
       case 0x00: // LQ
-        _loadQuad(it, mask, b.add(_getVi(fsReg & 15), _c(imm11)));
+        _loadQuad(it, mask, b.add(_getVi(fsReg.mask4), _c(imm11)));
       case 0x01: // SQ
-        _storeQuad(fsReg, mask, b.add(_getVi(it & 15), _c(imm11)));
+        _storeQuad(fsReg, mask, b.add(_getVi(it.mask4), _c(imm11)));
       case 0x04: // ILW
         final quad = b.add(_getVi(is_), _c(imm11));
-        _setVi(it & 15,
+        _setVi(it.mask4,
             b.load(4, _laneAddress(quad, _maskLane(mask)), local: true));
       case 0x05: // ISW
         final quad = b.add(_getVi(is_), _c(imm11));
-        final value = _getVi(it & 15);
+        final value = _getVi(it.mask4);
         for (var c = 0; c < 4; c++) {
           if (mask & (8 >> c) != 0) {
             b.store(4, _laneAddress(quad, c), value, local: true);
           }
         }
       case 0x08: // IADDIU
-        _setVi(it & 15,
-            b.add(_getVi(is_), _c(((mask << 11) | (ir & 0x7ff)) & 0x7fff)));
+        _setVi(it.mask4,
+            b.add(_getVi(is_), _c(((mask << 11) | (ir & 0x7ff)).mask15)));
       case 0x09: // ISUBIU
-        _setVi(it & 15,
-            b.sub(_getVi(is_), _c(((mask << 11) | (ir & 0x7ff)) & 0x7fff)));
+        _setVi(it.mask4,
+            b.sub(_getVi(is_), _c(((mask << 11) | (ir & 0x7ff)).mask15)));
       case 0x10: // FCEQ
         _commitFlags();
-        _setVi(1, b.eq(_clipValue(), _c(ir & 0xffffff)));
+        _setVi(1, b.eq(_clipValue(), _c(ir.mask24)));
       case 0x11: // FCSET
         _commitFlags();
-        _clip = _c(ir & 0xffffff);
+        _clip = _c(ir.mask24);
         _flagsDirty = true;
       case 0x12: // FCAND
         _commitFlags();
-        _setVi(1, b.ne(b.and(_clipValue(), _c(ir & 0xffffff)), _c(0)));
+        _setVi(1, b.ne(b.and(_clipValue(), _c(ir.mask24)), _c(0)));
       case 0x13: // FCOR
         _commitFlags();
-        _setVi(1, b.eq(b.or(_clipValue(), _c(ir & 0xffffff)), _c(0xffffff)));
+        _setVi(1, b.eq(b.or(_clipValue(), _c(ir.mask24)), _c(0xffffff)));
       case 0x14: // FSEQ
         _commitFlags();
-        _setVi(it & 15, b.eq(b.and(_statusValue(), _c(0xfff)), _c(_imm12(ir))));
+        _setVi(it.mask4, b.eq(b.and(_statusValue(), _c(0xfff)), _c(_imm12(ir))));
       case 0x15: // FSSET
         _commitFlags();
         _status = b.or(b.and(_statusValue(), _c(0x3f)), _c(_imm12(ir) & 0xfc0));
@@ -1099,52 +1101,52 @@ final class VuTranslator {
         _flagsDirty = true;
       case 0x16: // FSAND
         _commitFlags();
-        _setVi(it & 15, b.and(_statusValue(), _c(_imm12(ir))));
+        _setVi(it.mask4, b.and(_statusValue(), _c(_imm12(ir))));
       case 0x17: // FSOR
         _commitFlags();
-        _setVi(it & 15, b.or(_statusValue(), _c(_imm12(ir))));
+        _setVi(it.mask4, b.or(_statusValue(), _c(_imm12(ir))));
       case 0x18: // FMEQ
         _commitFlags();
-        _setVi(it & 15, b.eq(_macValue(), _getVi(is_)));
+        _setVi(it.mask4, b.eq(_macValue(), _getVi(is_)));
       case 0x1a: // FMAND
         _commitFlags();
-        _setVi(it & 15, b.and(_macValue(), _getVi(is_)));
+        _setVi(it.mask4, b.and(_macValue(), _getVi(is_)));
       case 0x1b: // FMOR
         _commitFlags();
-        _setVi(it & 15, b.or(_macValue(), _getVi(is_)));
+        _setVi(it.mask4, b.or(_macValue(), _getVi(is_)));
       case 0x1c: // FCGET
         _commitFlags();
-        _setVi(it & 15, b.and(_clipValue(), _c(0xfff)));
+        _setVi(it.mask4, b.and(_clipValue(), _c(0xfff)));
       case 0x40:
         _lowerSpecial(ir, mask, it, fsReg);
     }
   }
 
   void _lowerSpecial(int ir, int mask, int it, int fs) {
-    final funct = ir & 0x3f;
-    final id = (ir >> 6) & 15;
-    final isIdx = fs & 15;
+    final funct = ir.mask6;
+    final id = (ir >> 6).mask4;
+    final isIdx = fs.mask4;
     switch (funct) {
       case 0x30:
-        _setVi(id, b.add(_getVi(isIdx), _getVi(it & 15)));
+        _setVi(id, b.add(_getVi(isIdx), _getVi(it.mask4)));
         return;
       case 0x31:
-        _setVi(id, b.sub(_getVi(isIdx), _getVi(it & 15)));
+        _setVi(id, b.sub(_getVi(isIdx), _getVi(it.mask4)));
         return;
       case 0x32:
-        _setVi(it & 15, b.add(_getVi(isIdx), _c(((ir >> 6) & 31).toSigned(5))));
+        _setVi(it.mask4, b.add(_getVi(isIdx), _c(((ir >> 6).mask5).toSigned(5))));
         return;
       case 0x34:
-        _setVi(id, b.and(_getVi(isIdx), _getVi(it & 15)));
+        _setVi(id, b.and(_getVi(isIdx), _getVi(it.mask4)));
         return;
       case 0x35:
-        _setVi(id, b.or(_getVi(isIdx), _getVi(it & 15)));
+        _setVi(id, b.or(_getVi(isIdx), _getVi(it.mask4)));
         return;
     }
     if (funct < 0x3c) return;
-    final sub = (ir >> 6) & 31;
-    final col = funct & 3;
-    final fsf = (ir >> 21) & 3, ftf = (ir >> 23) & 3;
+    final sub = (ir >> 6).mask5;
+    final col = funct.mask2;
+    final fsf = (ir >> 21).mask2, ftf = (ir >> 23).mask2;
     switch ((sub << 2) | col) {
       case const (0x0c << 2 | 0): // MOVE
         if (it == 0) return;
@@ -1165,7 +1167,7 @@ final class VuTranslator {
       case const (0x0e << 2 | 0): // DIV
         _divide(fs, fsf, it, ftf, root: false);
       case const (0x0f << 2 | 0): // MTIR
-        _setVi(it & 15, _lane(fs, fsf));
+        _setVi(it.mask4, _lane(fs, fsf));
       case const (0x0c << 2 | 1): // MR32
         if (it == 0) return;
         _setReady(it, mask);
@@ -1178,9 +1180,9 @@ final class VuTranslator {
           if (mask & (8 >> c) != 0) _setLane(it, c, source[c]);
         }
       case const (0x0d << 2 | 1): // SQI
-        final base = _getVi(it & 15);
+        final base = _getVi(it.mask4);
         _storeQuad(fs, mask, base);
-        _setVi(it & 15, b.add(base, _c(1)));
+        _setVi(it.mask4, b.add(base, _c(1)));
       case const (0x0e << 2 | 1): // SQRT
         final value = _laneDecoded(it, ftf);
         final negative = b.ltS(b.trunc32(b.shrU(value, _c(32))), _c(0));
@@ -1201,17 +1203,17 @@ final class VuTranslator {
         _divide(fs, fsf, it, ftf, root: true);
       case const (0x0f << 2 | 2): // ILWR
         final quad = _getVi(isIdx);
-        _setVi(it & 15,
+        _setVi(it.mask4,
             b.load(4, _laneAddress(quad, _maskLane(mask)), local: true));
       case const (0x0d << 2 | 3): // SQD
-        final base = b.sub(_getVi(it & 15), _c(1));
-        _setVi(it & 15, base);
+        final base = b.sub(_getVi(it.mask4), _c(1));
+        _setVi(it.mask4, base);
         _storeQuad(fs, mask, base);
       case const (0x0e << 2 | 3): // WAITQ
         break;
       case const (0x0f << 2 | 3): // ISWR
         final quad = _getVi(isIdx);
-        final value = _getVi(it & 15);
+        final value = _getVi(it.mask4);
         for (var c = 0; c < 4; c++) {
           if (mask & (8 >> c) != 0) {
             b.store(4, _laneAddress(quad, c), value, local: true);
@@ -1235,9 +1237,9 @@ final class VuTranslator {
       case >= 0x70: // the EFU
         _efu((sub << 2) | col, fs, fsf);
       case const (0x1a << 2 | 0): // XTOP
-        _setVi(it & 15, b.call(topHelper));
+        _setVi(it.mask4, b.call(topHelper));
       case const (0x1a << 2 | 1): // XITOP
-        _setVi(it & 15, b.and(b.call(itopHelper), _c(0x3ff)));
+        _setVi(it.mask4, b.and(b.call(itopHelper), _c(0x3ff)));
       case const (0x1b << 2 | 0): // XGKICK
         _kick = b.and(_getVi(isIdx), _c(dataQuads - 1));
     }
