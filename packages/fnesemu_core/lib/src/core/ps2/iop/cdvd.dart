@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../../../cdrom_drive.dart';
 import '../../../util/int.dart';
+import '../../../util/uint8list.dart';
 import '../state.dart';
 
 /// N commands complete asynchronously through I_STAT and the CDVD interrupt;
@@ -471,10 +472,7 @@ class Cdvd {
     final sector = (second ? _lba - layer0Sectors : _lba) + 0x30000;
     final offset = raw[15] == 2 ? 24 : 16;
     return Uint8List(_dvdBlockSize)
-      ..[0] = second ? 0x21 : 0x20
-      ..[1] = sector >> 16
-      ..[2] = sector >> 8
-      ..[3] = sector
+      ..setUint32BE(0, (second ? 0x21 : 0x20) << 24 | sector)
       ..setRange(12, 12 + 2048, raw, offset);
   }
 
@@ -500,13 +498,9 @@ class Cdvd {
       ..[14] = layer0 < sectors
           ? 0x21 // two layers, parallel track paths, embossed
           : 0x01 // one layer, parallel track path, embossed
-      ..[17] = 0x03 // first data sector 0x030000
-      ..[21] = last >> 16
-      ..[22] = last >> 8
-      ..[23] = last
-      ..[25] = last >> 16
-      ..[26] = last >> 8
-      ..[27] = last;
+      ..setUint32BE(16, 0x30000) // first data sector
+      ..setUint32BE(20, last) // last data sector
+      ..setUint32BE(24, last); // last sector of the first layer
   }
 
   /// takes up to [count] bytes of sector data

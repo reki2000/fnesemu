@@ -5,6 +5,7 @@ import 'package:fnesemu_core/src/cdrom_drive.dart';
 import 'package:fnesemu_core/src/core/ps2/iop/cdvd.dart';
 import 'package:fnesemu_core/src/core/ps2/iso9660.dart';
 import 'package:fnesemu_core/src/core/ps2/ps2.dart';
+import 'package:fnesemu_core/src/util/uint8list.dart';
 import 'package:test/test.dart';
 
 import '../../support/aggregated_cases.dart';
@@ -196,8 +197,8 @@ void main() {
     final sectors = List.generate(40, (_) => _sector(0));
     final pvd = Uint8List(2048)
       ..[0] = 1
-      ..setRange(1, 6, ascii.encode('CD001'));
-    ByteData.sublistView(pvd).setUint32(80, 32, Endian.little);
+      ..setRange(1, 6, ascii.encode('CD001'))
+      ..setUint32LE(80, 32);
     sectors[16].setAll(16, pvd);
     expect(await dvdLayer0Sectors(FakeCdromDrive(sectors)), 0);
     sectors[32].setAll(16, pvd);
