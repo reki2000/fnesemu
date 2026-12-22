@@ -376,7 +376,7 @@ void main() {
             ...end,
           ];
       check([
-        for (var n = 0; n < 40; n++)
+        for (var n = 0; n < 100; n++)
           program([
             (_lowerNop, addY),
             nop,
