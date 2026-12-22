@@ -195,6 +195,15 @@ final class _Program {
   }
 }
 
+/// whether the micro memory of [vu] holds an instruction that reads the
+/// status flag; without one, compiled VU1 code keeps no sticky FMAC bits
+bool _readsStatus(Vu vu) {
+  for (var w = 0; w < vu.microWords; w += 2) {
+    if (VuTranslator.readsStatus(vu.readMicro(w), vu.readMicro(w + 1))) return true;
+  }
+  return false;
+}
+
 /// the observable state of [vu] after a program, with the XGKICKs, by
 /// name
 Map<String, Object> _state(Vu vu, List<String> kicks) => {
@@ -205,7 +214,8 @@ Map<String, Object> _state(Vu vu, List<String> kicks) => {
       'p': vu.p,
       'r': vu.r,
       'mac': vu.mac,
-      'status': vu.status,
+      'status':
+          vu.index == 0 || _readsStatus(vu) ? vu.status : vu.status & ~0x3c0,
       'clip': vu.clip,
       for (var n = 0; n < 128; n++) 'vf${n >> 2}.${'xyzw'[n & 3]}': vu.vf[n],
       for (var n = 0; n < 16; n++) 'vi$n': vu.vi[n],
@@ -291,6 +301,10 @@ void _compare(int seed, {required bool native, int index = 1}) {
   }
   // Another program over the first keeps its first pair, so only the
   // guards of the changed pairs catch it.
+  if (index == 1 && !_readsStatus(compiled)) {
+    reference.status &= ~0x3c0;
+    compiled.status &= ~0x3c0;
+  }
   final other = _Program(rnd)..build(4 + rnd.nextInt(24));
   _load(reference, other, data, vf, vi, referenceKicks, clear: false);
   _load(compiled, other, data, vf, vi, compiledKicks, clear: false);

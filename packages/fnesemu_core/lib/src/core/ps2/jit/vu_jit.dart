@@ -118,13 +118,18 @@ final class VuJit extends JitAdapter implements VuCompiler {
   @override
   void codeChanged() => _changed = true;
 
-  /// the tag of the current contents of micro memory
+  /// The tag of the current contents of micro memory. It tells whether they
+  /// read the status flag. The EE can read the one of VU0 between programs.
   int _currentTag() {
     if (!_changed) return _tag;
     _changed = false;
     var h = 0;
-    for (var w = 0; w < micro.length; w++) {
-      h = (h * 0x1000193 ^ micro[w]) & 0xffffffffffff;
+    var status = _index == 0;
+    for (var w = 0; w < micro.length; w += 2) {
+      final lo = micro[w], hi = micro[w + 1];
+      h = (h * 0x1000193 ^ lo) & 0xffffffffffff;
+      h = (h * 0x1000193 ^ hi) & 0xffffffffffff;
+      if (VuTranslator.readsStatus(lo, hi)) status = true;
     }
     var tag = _tags.remove(h);
     if (tag == null) {
@@ -137,7 +142,7 @@ final class VuJit extends JitAdapter implements VuCompiler {
       }
     }
     _tags[h] = tag;
-    return _tag = tag;
+    return _tag = status ? tag | VuTranslator.statusTag : tag;
   }
 
   @override
