@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/app_api.dart';
@@ -9,6 +10,7 @@ import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs_compute.dart' show primWords;
 import 'package:fnesemu_core/src/core/ps2/gs/gs_memory.dart';
 import 'package:fnesemu_core/src/field_output.dart' show FieldOutput;
+import 'package:fnesemu_core/src/util/int.dart';
 import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
@@ -35,6 +37,28 @@ class _Program implements ComputeProgram {
   final rasterBins = <int>[];
   bool disposed = false;
 
+  /// When set, gets the CLUT that each rastered primitive reads: for each
+  /// entry its descriptor, and the primitives rastered before the group that
+  /// loaded it, in the bits from 32 on.
+  List<Int64List>? cluts;
+  final _clutSlots = <int, Int64List>{};
+  int _rastered = 0;
+
+  void _loadCluts(Uint32List data, int op) {
+    final loaded = [
+      for (var v = 0; v < data[op + 3]; v++)
+        Int64List.fromList([
+          for (var e = 0; e < 512; e++)
+            data[data[op + 4] + v * 512 + e] != 0
+                ? data[data[op + 4] + v * 512 + e] | _rastered << 32
+                : _clutSlots[data[op + 5]]?[e] ?? 0,
+        ]),
+    ];
+    for (final (v, clut) in loaded.indexed) {
+      _clutSlots[(data[op + 2] + v) & 2047] = clut;
+    }
+  }
+
   /// the prefetches on a sink that does not wait, until they come
   Completer<void>? arriving;
   final fetched = <int>{};
@@ -59,6 +83,12 @@ class _Program implements ComputeProgram {
       if (entry == 1) {
         _buffer(0)[0] = marker;
         rasterBins.add(params[k * 64 + 14]);
+        final first = params[k * 64], prims = params[k * 64 + 1];
+        cluts?.addAll([
+          for (var n = first; n < first + prims; n++)
+            _clutSlots[_buffer(2)[n * primWords + 2]] ?? Int64List(512),
+        ]);
+        _rastered += prims;
       }
       if (entry == 4) {
         final at = params[k * 64], batches = params[k * 64 + 1];
@@ -85,6 +115,7 @@ class _Program implements ComputeProgram {
         for (var n = 0; n < ops; n++) {
           final op = table + n * 10;
           if (data[op + 1] != 1) continue;
+          if (cluts != null) _loadCluts(data, op);
           final at = data[op + 4], versions = data[op + 3];
           clutVersions.addAll([
             for (var v = 0; v < versions; v++)
@@ -526,7 +557,7 @@ void main() {
     expect(a.mem.words.any((w) => w != 0), isTrue);
   });
 
-  test('the packed setters give the state of the register writes', () {
+  test('a packed run gives the state of the register writes', () {
     final a = _gs(), b = _gs();
     const d = [0x3f800000, 0xc0490fdb, 0x40000000, 0x12345678];
     a.writeRegister(2, d[0] | d[1] << 32);
@@ -534,9 +565,14 @@ void main() {
     a.writeRegister(3, (d[3] & 0x3fff) | (d[0] & 0x3fff) << 16);
     a.writeRegister(
         1, 0x11 | 0x22 << 8 | 0x33 << 16 | 0x44 << 24 | a.qBits << 32);
-    b.packedSt(d[0], d[1], d[2], d[3]);
-    b.packedUv(d[3], d[0]);
-    b.packedRgbaq(0x11, 0x22, 0x33, 0x44);
+    b.packedRun(
+        Uint32List.fromList(
+            [...d, d[3], d[0], 0, 0, 0x11, 0x22, 0x33, 0x44]),
+        0,
+        3,
+        0x132,
+        3,
+        0);
     expect(b.qBits, a.qBits);
     expect(b.qBits, d[2]);
     List<int> saved(Gs g) {
@@ -1348,22 +1384,30 @@ void main() {
       const qBits = 0x40000000; // 2.0
       const qBits2 = 0x3f000000; // 0.5
 
+      // ST, RGBAQ and the two vertices of a sprite
+      void packed(Gs gs, int q, int color) => gs.packedRun(
+          Uint32List.fromList([
+            sBits, tBits, q, 0, //
+            color, color + 0x11, color + 0x22, color + 0x33, //
+            0, 0, 0, 0, //
+            16 * 16, 16 * 16, 0, 0,
+          ]),
+          0,
+          4,
+          0x5d12,
+          4,
+          0);
+
       void emitWithSignal(Gs gs, {required bool stopOnSecondSignal}) {
         gs.writeRegister(0x00, Gs.primSprite | 1 << 4);
-        gs.packedSt(sBits, tBits, qBits, 0);
-        gs.packedRgbaq(0x11, 0x22, 0x33, 0x44);
-        gs.packedVertex(0, 0, 0, 0, false, false);
-        gs.packedVertex(16 * 16, 16 * 16, 0, 0, false, true);
+        packed(gs, qBits, 0x11);
         if (stopOnSecondSignal) {
           // Two SIGNAL writes stop the GS; subsequent ST -> RGBAQ -> vertex
           // writes are held with a different Q until CSR.SIGNAL is cleared.
           gs.writeRegister(0x60, 1);
           gs.writeRegister(0x60, 2);
         }
-        gs.packedSt(sBits, tBits, qBits2, 0);
-        gs.packedRgbaq(0x55, 0x66, 0x77, 0x88);
-        gs.packedVertex(0, 0, 0, 0, false, false);
-        gs.packedVertex(16 * 16, 16 * 16, 0, 0, false, true);
+        packed(gs, qBits2, 0x55);
       }
 
       // Reference: continuous execution without SIGNAL stop.
@@ -1574,6 +1618,125 @@ void main() {
       gs.vblank();
       expect(gs.compute!.stepCounts['raster'], 2);
     });
+  });
+
+  test('a block load that meets the open batch acts as its single loads', () {
+    // a load is pending when a block whose last page is the frame buffer
+    // comes; the sprite after it takes both
+    _Program run(bool block) {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      _sprite(gs);
+      final table = GsClutTable()..key = 1;
+      for (var i = 0; i < 256; i++) {
+        table.index[i] = i < 255 ? 5 * 2048 + i : i;
+      }
+      table
+        ..pageCount = 2
+        ..pages[0] = 5
+        ..pages[1] = 0;
+      final compute = gs.compute!..loadClut(300, 0, 7 * 2048);
+      if (block) {
+        compute.loadClutBlock(0, 256, 0, table);
+      } else {
+        for (var i = 0; i < 256; i++) {
+          compute.loadClut(i, 0, table.index[i]);
+        }
+      }
+      _sprite(gs);
+      gs.vblank();
+      return sink.made!;
+    }
+
+    final blocks = run(true), singles = run(false);
+    expect(blocks.entries, singles.entries);
+    expect(blocks.preOps, singles.preOps);
+    expect(blocks.clutVersions, singles.clutVersions);
+    expect(blocks.clutVersions.last[255], 0x80000000 | 255);
+    expect(blocks.clutVersions.last[300], 0x80000000 | 7 * 2048);
+  });
+
+  test('each primitive reads the CLUT of the loads before it', () {
+    final random = Random(7);
+    final sink = _Sink();
+    final gs = _gs()..computeSink = sink;
+    final program = sink.made!..cluts = [];
+    // the source of table 0 is the frame buffer page, which each sprite
+    // writes, and those of the others are the pages 4 and on
+    final tables = [
+      for (var t = 0; t < 12; t++)
+        () {
+          final table = GsClutTable()
+            ..key = t
+            ..pageCount = 1
+            ..pages[0] = t == 0 ? 0 : 3 + t;
+          for (var i = 0; i < 256; i++) {
+            table.index[i] = table.pages[0] * 2048 + i;
+          }
+          return table;
+        }(),
+    ];
+    final compute = gs.compute!;
+    final now = Int64List(512), expected = <Int64List>[];
+    void loaded(int entry, int index) =>
+        now[entry] = 0x80000000 | index | expected.length << 32;
+    for (var step = 0; step < 20000; step++) {
+      // without the table that meets the batch, one group fills the ring
+      final alone = step < 12000;
+      final table = tables[alone
+          ? 1 + random.nextInt(tables.length - 1)
+          : random.nextInt(tables.length)];
+      switch (random.nextInt(40)) {
+        case < 20:
+          _sprite(gs);
+          expected.add(Int64List.fromList(now));
+        case < 37:
+          compute.loadClutBlock(0, 256, 0, table);
+          for (var i = 0; i < 256; i++) {
+            loaded(i, table.index[i]);
+          }
+        case 37:
+          final start = random.nextInt(32) * 16;
+          compute.loadClutBlock(start, 16, 0, table);
+          for (var i = 0; i < 16; i++) {
+            loaded(start + i, table.index[i]);
+          }
+        case 38:
+          final entry = random.nextInt(512);
+          compute.loadClut(entry, 0, table.index[entry & 255]);
+          loaded(entry, table.index[entry & 255]);
+        default:
+          if (!alone && random.nextInt(8) == 0) gs.vblank();
+      }
+    }
+    gs.vblank();
+    final versions = program.clutVersions.length;
+    expect(program.cluts!.length, expected.length);
+    int seen(int entry) =>
+        // only the frame buffer page changes, so only its loads need a time
+        entry.mask32 & 0xffffff < 2048 ? entry : entry.mask32;
+    for (var k = 0; k < expected.length; k++) {
+      expect(program.cluts![k].map(seen).toList(),
+          expected[k].map(seen).toList(),
+          reason: 'primitive $k');
+    }
+    // the ring wrapped, and loads took versions that were there
+    expect(versions, greaterThan(2048));
+    expect(versions, lessThan(expected.length * 0.7));
+  });
+
+  test('a new sink takes no CLUT version of the last one', () {
+    // an 8-bit texture with the CLUT at block 64
+    const tex0 = 1 << 14 | 0x13 << 20 | 6 << 26 | 6 << 30 | 64 << 37 | 1 << 61;
+    final gs = _gs()..computeSink = _Sink();
+    gs.writeRegister(0x06, tex0);
+    _sprite(gs);
+    final sink = _Sink();
+    gs.computeSink = sink;
+    gs.writeRegister(0x06, tex0);
+    _sprite(gs);
+    gs.vblank();
+    expect(sink.made!.clutVersions.length, 1);
   });
 
   test('a CLUT loaded after a group is closed starts the next group', () {

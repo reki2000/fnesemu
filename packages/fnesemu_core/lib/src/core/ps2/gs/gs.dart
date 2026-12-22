@@ -68,6 +68,10 @@ final class GsClutTable {
   final pages = Uint16List(256);
   int pageCount = 0;
   int key = -1;
+
+  /// the CLUT version that the resident sink made of the table last, and the
+  /// state of the other entries then
+  int version = 0, versionRest = -1;
 }
 
 final _log = DebugLog('ps2 gs');
@@ -333,34 +337,41 @@ class Gs {
     w.ints(_serializedHeld());
   }
 
-  /// Expands any held bulk image runs back into [_heldHostQuad] triples so
-  /// saved states keep the same layout as scalar writes.
+  /// The held writes after the Q value of the paths. The runs go out as the
+  /// single writes that they stand for, so saved states keep one layout.
   List<int> _serializedHeld() {
     final held = _held, end = _heldEnd;
-    var hasRuns = false;
-    for (var k = _heldNext; k < end; k += 3) {
-      if (held[k] == _heldImageRun) {
-        hasRuns = true;
-        break;
-      }
-    }
-    if (!hasRuns) return [_heldQ, ...held.sublist(_heldNext, end)];
     final out = <int>[_heldQ];
     final img = _heldImage;
+    void add(int kind, int a, int b) => out
+      ..add(kind)
+      ..add(a)
+      ..add(b);
+    // the Q value at each write, which a held RGBAQ carries
+    var q = _qBits;
     for (var k = _heldNext; k < end; k += 3) {
       final kind = held[k], a = held[k + 1], b = held[k + 2];
-      if (kind == _heldImageRun) {
-        for (var i = a, endImg = a + b; i < endImg; i += 4) {
-          out
-            ..add(_heldHostQuad)
-            ..add(img[i] | (img[i + 1] << 32))
-            ..add(img[i + 2] | (img[i + 3] << 32));
-        }
-      } else {
-        out
-          ..add(kind)
-          ..add(a)
-          ..add(b);
+      switch (kind) {
+        case _heldImageRun:
+          for (var i = a, endImg = a + b; i < endImg; i += 4) {
+            add(_heldHostQuad, img[i] | (img[i + 1] << 32),
+                img[i + 2] | (img[i + 3] << 32));
+          }
+        case _heldPackedRun:
+          q = _expandRun(
+              img,
+              a + 4,
+              b,
+              img[a] | (img[a + 1] << 32),
+              img[a + 2],
+              img[a + 3],
+              q,
+              (reg, data) => add(_heldRegister, reg, data),
+              (bits) => add(_heldSetQ, 0, bits));
+        default:
+          if (kind == _heldRegister && a == 1) q = b >>> 32;
+          if (kind == _heldSetQ) q = b.mask32;
+          add(kind, a, b);
       }
     }
     return out;
@@ -657,60 +668,108 @@ class Gs {
   // The packed formats of the paths set the registers directly. While the
   // writes are held or recorded they take the general route.
 
-  /// the packed RGBAQ quadword, as its four words
-  void packedRgbaq(int d0, int d1, int d2, int d3) {
-    if (_stopped || gsCommandRecorder != null) {
-      writeRegister(
-          1,
-          (d0.mask8) |
-              ((d1.mask8) << 8) |
-              ((d2.mask8) << 16) |
-              ((d3.mask8) << 24) |
-              (qBits << 32));
-      return;
+  /// Whether every register of a PACKED tag with the descriptors [regs] is
+  /// one that [packedRun] takes: RGBAQ, ST, UV, the vertices and NOP.
+  static bool takesRun(int regs, int nreg) {
+    for (var i = 0; i < nreg; i++) {
+      final desc = (regs >> (i * 4)).mask4;
+      if (desc == 0 || desc > 5 && desc != 12 && desc != 13 && desc != 15) {
+        return false;
+      }
     }
-    _r = d0.mask8;
-    _g = d1.mask8;
-    _b = d2.mask8;
-    _a = d3.mask8;
+    return true;
   }
 
-  /// the packed ST quadword: S and T in the first two words, Q in the third
-  void packedSt(int d0, int d1, int d2, int d3) {
-    if (_stopped || gsCommandRecorder != null) {
-      writeRegister(2, d0 | (d1 << 32));
-      setQ(d2 | (d3 << 32));
-      return;
+  /// Takes [quads] quadwords of a PACKED tag from [src] at word [start] at
+  /// once. [regs] holds the [nreg] descriptors of the tag, for which
+  /// [takesRun] holds, and [index] is that of the first quadword.
+  void packedRun(
+      Uint32List src, int start, int quads, int regs, int nreg, int index) {
+    if (gsCommandRecorder != null) {
+      _expandRun(src, start, quads, regs, nreg, index, qBits, writeRegister,
+          setQ);
+    } else if (_stopped) {
+      _holdRun(src, start, quads, regs, nreg, index);
+    } else {
+      _applyRun(src, start, quads, regs, nreg, index);
     }
-    _sBits = d0.mask32;
-    _tBits = d1.mask32;
-    _qBits = d2.mask32;
   }
 
-  /// the packed UV quadword
-  void packedUv(int d0, int d1) {
-    if (_stopped || gsCommandRecorder != null) {
-      writeRegister(3, (d0.mask14) | ((d1.mask14) << 16));
-      return;
+  void _applyRun(
+      Uint32List src, int start, int quads, int regs, int nreg, int index) {
+    for (var w = start, end = start + quads * 4; w < end; w += 4) {
+      final desc = (regs >> (index * 4)).mask4;
+      if (++index == nreg) index = 0;
+      switch (desc) {
+        case 1:
+          _r = src[w].mask8;
+          _g = src[w + 1].mask8;
+          _b = src[w + 2].mask8;
+          _a = src[w + 3].mask8;
+        case 2:
+          _sBits = src[w];
+          _tBits = src[w + 1];
+          _qBits = src[w + 2];
+        case 3:
+          _u = src[w].mask14;
+          _v = src[w + 1].mask14;
+        case 15:
+          break;
+        default:
+          final fog = desc == 4 || desc == 12;
+          _vertex(_packedXyz(src, w, fog), fog, desc < 6 && !src[w + 3].bit15);
+      }
     }
-    _u = d0.mask14;
-    _v = d1.mask14;
   }
 
-  /// A packed XYZ2 or XYZF2 quadword. [kick] is false for the form that
-  /// does not draw (the ADC bit or the XYZ3 and XYZF3 descriptors).
-  void packedVertex(int d0, int d1, int d2, int d3, bool fog, bool kick) {
-    final data = fog
-        ? (d0.mask16) |
-            ((d1.mask16) << 16) |
-            (((d2 >> 4).mask24) << 32) |
-            (((d3 >> 4).mask8) << 56)
-        : (d0.mask16) | ((d1.mask16) << 16) | (d2 << 32);
-    if (_stopped || gsCommandRecorder != null) {
-      writeRegister(fog ? (kick ? 0x04 : 0x0c) : (kick ? 0x05 : 0x0d), data);
-      return;
+  /// the XYZF2 or XYZ2 value of a packed vertex at word [w]
+  static int _packedXyz(Uint32List src, int w, bool fog) => fog
+      ? (src[w].mask16) |
+          ((src[w + 1].mask16) << 16) |
+          (((src[w + 2] >> 4).mask24) << 32) |
+          (((src[w + 3] >> 4).mask8) << 56)
+      : (src[w].mask16) | ((src[w + 1].mask16) << 16) | (src[w + 2] << 32);
+
+  /// Gives the quadwords of a run as single writes to [write] and [writeQ].
+  /// [q] is the Q value before the run. Returns the one after it.
+  static int _expandRun(
+      Uint32List src,
+      int start,
+      int quads,
+      int regs,
+      int nreg,
+      int index,
+      int q,
+      void Function(int reg, int data) write,
+      void Function(int bits) writeQ) {
+    for (var w = start, end = start + quads * 4; w < end; w += 4) {
+      final desc = (regs >> (index * 4)).mask4;
+      if (++index == nreg) index = 0;
+      switch (desc) {
+        case 1:
+          write(
+              1,
+              (src[w].mask8) |
+                  ((src[w + 1].mask8) << 8) |
+                  ((src[w + 2].mask8) << 16) |
+                  ((src[w + 3].mask8) << 24) |
+                  (q << 32));
+        case 2:
+          write(2, src[w] | (src[w + 1] << 32));
+          q = src[w + 2];
+          writeQ(q | (src[w + 3] << 32));
+        case 3:
+          write(3, (src[w].mask14) | ((src[w + 1].mask14) << 16));
+        case 15:
+          break;
+        default:
+          // the registers of the vertices without a kick are 8 above
+          final fog = desc == 4 || desc == 12;
+          final kick = desc < 6 && !src[w + 3].bit15;
+          write((fog ? 4 : 5) + (kick ? 0 : 8), _packedXyz(src, w, fog));
+      }
     }
-    _vertex(data, fog, kick);
+    return q;
   }
 
   void setQ(int bits) {
@@ -747,6 +806,11 @@ class Gs {
   static const _heldRegister = 0, _heldSetQ = 1, _heldHostQuad = 2;
   static const _heldImageRun = 3;
 
+  /// a run of [packedRun]: its first word in [_heldImage], where 4 words with
+  /// the descriptors, their number and the first index come before the data,
+  /// and its quadwords
+  static const _heldPackedRun = 4;
+
   void _hold(int kind, int a, int b) {
     var held = _held;
     if (_heldEnd + 3 > held.length) {
@@ -756,6 +820,40 @@ class Gs {
     held[_heldEnd + 1] = a;
     held[_heldEnd + 2] = b;
     _heldEnd += 3;
+  }
+
+  /// Makes room for [words] more words in [_heldImage] and returns the first.
+  int _heldRoom(int words) {
+    final at = _heldImageEnd, end = at + words;
+    final img = _heldImage;
+    if (end > img.length) {
+      var length = img.length;
+      while (length < end) {
+        length *= 2;
+      }
+      _heldImage = Uint32List(length)..setRange(0, at, img);
+    }
+    _heldImageEnd = end;
+    return at;
+  }
+
+  void _holdRun(
+      Uint32List src, int start, int quads, int regs, int nreg, int index) {
+    final at = _heldRoom(4 + quads * 4);
+    _heldImage
+      ..[at] = regs
+      ..[at + 1] = regs >>> 32
+      ..[at + 2] = nreg
+      ..[at + 3] = index
+      ..setRange(at + 4, at + 4 + quads * 4, src, start);
+    _hold(_heldPackedRun, at, quads);
+    // the Q value after the run is that of its last ST
+    for (var k = quads - 1; k >= 0 && k >= quads - nreg; k--) {
+      if ((regs >> ((index + k) % nreg * 4)).mask4 == 2) {
+        _heldQ = src[start + k * 4 + 2];
+        break;
+      }
+    }
   }
 
   /// applies the held writes up to the next stop
@@ -771,6 +869,18 @@ class Gs {
         continue;
       }
       if (kind == _heldRegister && a == 0x60 && csr & csrSignal != 0) break;
+      if (kind == _heldPackedRun) {
+        final img = _heldImage;
+        final regs = img[a] | (img[a + 1] << 32);
+        if (gsCommandRecorder != null) {
+          _expandRun(img, a + 4, b, regs, img[a + 2], img[a + 3], _qBits,
+              _writeRegister, _setQ);
+        } else {
+          _applyRun(img, a + 4, b, regs, img[a + 2], img[a + 3]);
+        }
+        k += 3;
+        continue;
+      }
       final resident = residentSink;
       if (kind == _heldImageRun) {
         if (resident != null &&
@@ -1146,18 +1256,8 @@ class Gs {
     if (_stopped) {
       if (quads <= 0) return true;
       final words = quads * 4;
-      var img = _heldImage;
-      final imgStart = _heldImageEnd;
-      final imgEnd = imgStart + words;
-      if (imgEnd > img.length) {
-        var length = img.length;
-        while (length < imgEnd) {
-          length *= 2;
-        }
-        _heldImage = img = Uint32List(length)..setRange(0, imgStart, img);
-      }
-      img.setRange(imgStart, imgEnd, src, start);
-      _heldImageEnd = imgEnd;
+      final imgStart = _heldRoom(words);
+      _heldImage.setRange(imgStart, imgStart + words, src, start);
       if (_heldEnd > _heldNext &&
           _held[_heldEnd - 3] == _heldImageRun &&
           _held[_heldEnd - 2] + _held[_heldEnd - 1] == imgStart) {
