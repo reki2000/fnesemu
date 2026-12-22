@@ -195,6 +195,15 @@ final class _Program {
   }
 }
 
+/// whether the micro memory of [vu] holds an instruction that reads the
+/// status flag; without one, compiled VU1 code keeps no sticky FMAC bits
+bool _readsStatus(Vu vu) {
+  for (var w = 0; w < vu.microWords; w += 2) {
+    if (VuTranslator.readsStatus(vu.readMicro(w), vu.readMicro(w + 1))) return true;
+  }
+  return false;
+}
+
 /// the observable state of [vu] after a program, with the XGKICKs, by
 /// name
 Map<String, Object> _state(Vu vu, List<String> kicks) => {
@@ -205,7 +214,8 @@ Map<String, Object> _state(Vu vu, List<String> kicks) => {
       'p': vu.p,
       'r': vu.r,
       'mac': vu.mac,
-      'status': vu.status,
+      'status':
+          vu.index == 0 || _readsStatus(vu) ? vu.status : vu.status & ~0x3c0,
       'clip': vu.clip,
       for (var n = 0; n < 128; n++) 'vf${n >> 2}.${'xyzw'[n & 3]}': vu.vf[n],
       for (var n = 0; n < 16; n++) 'vi$n': vu.vi[n],
@@ -213,6 +223,11 @@ Map<String, Object> _state(Vu vu, List<String> kicks) => {
       for (var n = 0; n < vu.data.length; n++) 'data$n': vu.data[n],
       'kicks': kicks.join(','),
     };
+
+/// The [ready] cycles that a next pair of [vu] can wait for, as compiled
+/// code does not keep those that have passed.
+List<int> _waiting(Vu vu, List<int> ready) =>
+    [for (final cycle in ready) max(cycle, vu.cycles)];
 
 /// the entries of [got] that differ from [expected]
 List<String> _differences(
@@ -291,6 +306,10 @@ void _compare(int seed, {required bool native, int index = 1}) {
   }
   // Another program over the first keeps its first pair, so only the
   // guards of the changed pairs catch it.
+  if (index == 1 && !_readsStatus(compiled)) {
+    reference.status &= ~0x3c0;
+    compiled.status &= ~0x3c0;
+  }
   final other = _Program(rnd)..build(4 + rnd.nextInt(24));
   _load(reference, other, data, vf, vi, referenceKicks, clear: false);
   _load(compiled, other, data, vf, vi, compiledKicks, clear: false);
@@ -312,6 +331,117 @@ void _writePairs(Vu vu, List<(int, int)> pairs) {
 }
 
 void main() {
+  group('the state that an exit leaves out', () {
+    const addX = 8 << 21 | 2 << 16 | 1 << 11 | 1 << 6 | 0x28; // vf1.x
+    const readX = 8 << 21 | 1 << 11 | 3 << 6 | 0x28; // vf3.x = vf1.x + 0
+    const addY = 4 << 21 | 2 << 16 | 2 << 11 | 4 << 6 | 0x28; // vf4.y
+    const nop = (_lowerNop, _upperNop);
+    const end = [(_lowerNop, _upperNop | 1 << 30), nop];
+    (int, int) fmor(int vi) => (0x1b << 25 | vi << 16, _upperNop);
+    (int, int) branch(int offset, {int op = 0x20, int upper = _upperNop}) =>
+        (op << 25 | (offset & 0x7ff), upper);
+
+    /// Runs the [programs] one after another, each from [starts], on the
+    /// interpreter and compiled, and compares them after each.
+    void check(List<List<(int, int)>> programs, [List<int>? starts]) {
+      final jit = VuJit.create(compileThreshold: 1);
+      if (jit == null) {
+        markTestSkipped('no recompiler on this host');
+        return;
+      }
+      addTearDown(jit.dispose);
+      final reference = Vu(1), compiled = jit.newVu();
+      for (final vu in [reference, compiled]) {
+        vu.vf.setAll(4, [0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000]);
+        vu.vf.setAll(8, [0xbf800000, 0x40000000, 0, 0]);
+      }
+      for (final (n, pairs) in programs.indexed) {
+        for (final vu in [reference, compiled]) {
+          _writePairs(vu, pairs);
+          vu.start(starts?[n] ?? 0);
+        }
+        expect(_differences(_state(compiled, []), _state(reference, [])),
+            isEmpty,
+            reason: 'program $n');
+      }
+    }
+
+    test('is there after the micro memory changed many times', () {
+      // the first block ends at a pair that is left to the interpreter, and
+      // stays while the pairs after that one change
+      List<(int, int)> program(List<(int, int)> after) => [
+            (_lowerNop, addX),
+            (_lowerNop, 0x30),
+            ...after,
+            ...end,
+          ];
+      check([
+        for (var n = 0; n < 100; n++)
+          program([
+            (_lowerNop, addY),
+            nop,
+            nop,
+            nop,
+            (0x08 << 25 | 2 << 16 | n, _upperNop), // IADDIU vi2, vi0, n
+          ]),
+        program([nop, nop, nop, fmor(1), nop]),
+        program([(_lowerNop, readX), nop, fmor(1), nop, nop]),
+      ]);
+    });
+
+    test('is there after a branch with the end bit', () {
+      check([
+        [
+          branch(1),
+          (_lowerNop, addX),
+          branch(8, upper: _upperNop | 1 << 30),
+          nop,
+          for (var n = 0; n < 12; n++) nop,
+          (_lowerNop, readX),
+          ...end,
+        ],
+        [],
+      ], [0, 16]);
+    });
+
+    test('is there for a branch in a delay slot', () {
+      check([
+        [
+          branch(1),
+          (_lowerNop, addX),
+          branch(3), // to 6
+          branch(6), // to 10
+          nop,
+          nop,
+          nop, // 6
+          (_lowerNop, addY),
+          nop,
+          nop,
+          nop, // 10
+          fmor(1),
+          (_lowerNop, readX),
+          ...end,
+        ],
+      ]);
+    });
+
+    test('is there after a reserved branch code', () {
+      check([
+        [
+          branch(1),
+          (_lowerNop, addX),
+          branch(20, op: 0x22),
+          nop,
+          (_lowerNop, readX),
+          fmor(1),
+          ...end,
+          for (var n = 0; n < 15; n++) (_lowerNop, addY),
+          ...end,
+        ],
+      ]);
+    });
+  });
+
   for (final native in [false, true]) {
     test('static branches carry link and delay slot values ($native)', () {
       final jit = VuJit.create(native: native, compileThreshold: 1);
@@ -444,7 +574,7 @@ void main() {
         expect(_differences(_state(compiled, []), _state(reference, [])),
             isEmpty, reason: 'iterations $iterations, limit $limit');
         expect(compiled.running, reference.running);
-        expect(jit.ready, orderedEquals(ready));
+        expect(_waiting(compiled, jit.ready), _waiting(reference, ready));
         if (limit < 1 + 9 * iterations + 2) {
           expect(jit.lastPairs, limit);
         } else {
@@ -651,7 +781,7 @@ void main() {
       expect(compiled.data.sublist(4, 8),
           [images[1], images[1], images[3], images[0]]);
       expect(_differences(_state(compiled, []), _state(reference, [])), isEmpty);
-      expect(jit.ready, orderedEquals(ready));
+      expect(_waiting(compiled, jit.ready), _waiting(reference, ready));
     });
 
     for (final index in [0, 1]) {
@@ -710,7 +840,7 @@ void main() {
             _differences(_state(compiled, compiledKicks),
                 _state(reference, referenceKicks)),
             isEmpty);
-        expect(jit.ready, orderedEquals(ready));
+        expect(_waiting(compiled, jit.ready), _waiting(reference, ready));
       });
     }
   }

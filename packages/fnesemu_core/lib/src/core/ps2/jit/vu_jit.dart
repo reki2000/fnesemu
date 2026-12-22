@@ -108,36 +108,34 @@ final class VuJit extends JitAdapter implements VuCompiler {
   /// the pairs that the last [run] took, for checks
   int lastPairs = 0;
 
-  /// the tags of the latest contents of micro memory by their hashes, the
-  /// least recently used first
-  static const _tagLimit = 16;
+  /// The tags of the latest contents of micro memory by their hashes, the
+  /// least recently used first. Contents that come back after they left take
+  /// a new tag, as a block depends on more pairs than its guards cover.
+  static const _tagLimit = 64;
   final _tags = <int, int>{};
-  int _tag = 0;
+  int _tag = 0, _tagCount = 0;
   bool _changed = true;
 
   @override
   void codeChanged() => _changed = true;
 
-  /// the tag of the current contents of micro memory
+  /// The tag of the current contents of micro memory. It tells whether they
+  /// read the status flag. The EE can read the one of VU0 between programs.
   int _currentTag() {
     if (!_changed) return _tag;
     _changed = false;
     var h = 0;
-    for (var w = 0; w < micro.length; w++) {
-      h = (h * 0x1000193 ^ micro[w]) & 0xffffffffffff;
+    var status = _index == 0;
+    for (var w = 0; w < micro.length; w += 2) {
+      final lo = micro[w], hi = micro[w + 1];
+      h = (h * 0x1000193 ^ lo) & 0xffffffffffff;
+      h = (h * 0x1000193 ^ hi) & 0xffffffffffff;
+      if (VuTranslator.readsStatus(lo, hi)) status = true;
     }
-    var tag = _tags.remove(h);
-    if (tag == null) {
-      if (_tags.length < _tagLimit) {
-        tag = _tags.length;
-      } else {
-        // the tag used least recently goes to the new contents; the code
-        // guards catch its blocks
-        tag = _tags.remove(_tags.keys.first)!;
-      }
-    }
-    _tags[h] = tag;
-    return _tag = tag;
+    final tag = _tags.remove(h) ??
+        _tagCount++ << 1 | (status ? VuTranslator.statusTag : 0);
+    if (_tags.length == _tagLimit) _tags.remove(_tags.keys.first);
+    return _tag = _tags[h] = tag;
   }
 
   @override
