@@ -1629,7 +1629,7 @@ void main() {
       _sprite(gs);
       final table = GsClutTable()..key = 1;
       for (var i = 0; i < 256; i++) {
-        table.index[i] = i < 255 ? 5 * 2048 + i : i;
+        table.setEntry(i, 0, i < 255 ? 5 * 2048 + i : i);
       }
       table
         ..pageCount = 2
@@ -1671,7 +1671,7 @@ void main() {
             ..pageCount = 1
             ..pages[0] = t == 0 ? 0 : 3 + t;
           for (var i = 0; i < 256; i++) {
-            table.index[i] = table.pages[0] * 2048 + i;
+            table.setEntry(i, 0, table.pages[0] * 2048 + i);
           }
           return table;
         }(),

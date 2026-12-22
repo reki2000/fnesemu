@@ -922,7 +922,7 @@ class GsRaster {
       final x = csm2 ? cou + i : eight ? (i.mask3) | (i & 0x10) >> 1 : i.mask3;
       final y = csm2 ? cov : eight ? (i & 0xe0) >> 4 | (i >> 3).mask1 : i >> 3;
       final index = layout.index(cbp, pages, x, y);
-      table.index[i] = index;
+      table.setEntry(i, cpsm, index);
       final page = (index >> shift).mask9;
       if (seen[page >> 5] & (1 << (page.mask5)) == 0) {
         seen[page >> 5] |= 1 << (page.mask5);

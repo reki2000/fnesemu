@@ -66,6 +66,18 @@ abstract interface class GsResidentSink {
 final class GsClutTable {
   final index = Int32List(256);
   final pages = Uint16List(256);
+
+  /// the 256 entries as the descriptors of the resident sink
+  final descriptors = Uint32List(256);
+
+  /// an entry that comes from the unit [index] of the format [psm]
+  static int descriptor(int psm, int index) => 0x80000000 | psm << 24 | index;
+
+  /// Sets entry [i] to come from the unit [unit] of the format [psm].
+  void setEntry(int i, int psm, int unit) {
+    index[i] = unit;
+    descriptors[i] = descriptor(psm, unit);
+  }
   int pageCount = 0;
   int key = -1;
 
