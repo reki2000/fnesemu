@@ -1,9 +1,11 @@
+import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/dc/aica.dart';
 import 'package:fnesemu_core/src/core/dc/bus.dart';
 import 'package:fnesemu_core/src/core/dc/dc.dart';
 import 'package:fnesemu_core/src/core/dc/fault.dart';
 import 'package:fnesemu_core/src/core/dc/sh4.dart';
+import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -78,6 +80,46 @@ void main() {
 
 
 
+
+  test('playing sound with device steps over samples matches single clocks', () {
+    final batch = DcBus(), single = DcBus();
+    for (final bus in [batch, single]) {
+      for (var i = 0; i < 0x400; i += 4) {
+        bus.write32(wave + i, i * 0x01234567 & 0xffffffff);
+      }
+      bus.write32(registers + 0x0c, 0x100); // loop end
+      bus.write32(registers + 0x10, 0x1f); // attack rate
+      bus.write32(registers, 0xc200); // key on, 16-bit loop
+      bus.write32(registers + 0x2890, 250);
+      bus.write32(registers + 0x289c, 0x440);
+      bus.tickMasterClocks(10000);
+      expect(bus.aica.needsSampleClock, isTrue);
+      expect(bus.aica.clocksToHostEvent, isNull);
+    }
+    Uint8List state(DcBus bus) {
+      final writer = StateWriter('t', 1, 0);
+      bus.saveState(writer);
+      return writer.take();
+    }
+
+    for (final (clocks, enable) in [(8192, 0), (30001, 0), (30000, 0x40)]) {
+      for (final bus in [batch, single]) {
+        bus.write32(registers + 0x28b4, enable);
+      }
+      batch.tickMasterClocks(clocks);
+      for (var i = 0; i < clocks; i++) {
+        single.tickMasterClocks(1);
+      }
+      final a = state(batch), b = state(single);
+      expect(a.length, b.length);
+      var different = -1;
+      for (var i = 0; i < a.length && different < 0; i++) {
+        if (a[i] != b[i]) different = i;
+      }
+      expect(different, -1);
+    }
+    expect(batch.systemBus.externalStatus & 2, 2);
+  });
 
   test('manual CPU reset retains AICA, full reset clears RAM but retains RTC',
       () {
