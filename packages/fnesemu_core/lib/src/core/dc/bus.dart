@@ -688,7 +688,13 @@ class DcBus {
       if (renderEvent != null && renderEvent < quantum) quantum = renderEvent;
       final stripEvent = gpu.clocksToStripScan;
       if (stripEvent != null && stripEvent < quantum) quantum = stripEvent;
-      final soundEvent = aica.clocksToHostEvent;
+      // A DMA that reads sound memory or waits for a request of the sound CPU
+      // keeps its order with that CPU at each sample.
+      final soundEvent = systemBus.c2DmaActive ||
+              g2.needsHardwareTrigger ||
+              systemBus.gpuDma.needsHardwareTrigger
+          ? aica.clocksToDeviceEvent
+          : aica.clocksToHostEvent;
       if (soundEvent != null && soundEvent < quantum) quantum = soundEvent;
       if (maple.hardwareEnabled) {
         final edge = gpu.spg.clocksToVerticalBlankOut;
