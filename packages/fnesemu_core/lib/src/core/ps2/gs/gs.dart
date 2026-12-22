@@ -68,6 +68,10 @@ final class GsClutTable {
   final pages = Uint16List(256);
   int pageCount = 0;
   int key = -1;
+
+  /// the CLUT version that the resident sink made of the table last, and the
+  /// state of the other entries then
+  int version = 0, versionRest = -1;
 }
 
 final _log = DebugLog('ps2 gs');
@@ -665,11 +669,13 @@ class Gs {
   // writes are held or recorded they take the general route.
 
   /// Whether every register of a PACKED tag with the descriptors [regs] is
-  /// one that [packedRun] takes: RGBAQ, ST, UV and the vertices.
+  /// one that [packedRun] takes: RGBAQ, ST, UV, the vertices and NOP.
   static bool takesRun(int regs, int nreg) {
     for (var i = 0; i < nreg; i++) {
       final desc = (regs >> (i * 4)).mask4;
-      if (desc == 0 || desc > 5 && desc != 12 && desc != 13) return false;
+      if (desc == 0 || desc > 5 && desc != 12 && desc != 13 && desc != 15) {
+        return false;
+      }
     }
     return true;
   }
@@ -707,6 +713,8 @@ class Gs {
         case 3:
           _u = src[w].mask14;
           _v = src[w + 1].mask14;
+        case 15:
+          break;
         default:
           final fog = desc == 4 || desc == 12;
           _vertex(_packedXyz(src, w, fog), fog, desc < 6 && !src[w + 3].bit15);
@@ -752,6 +760,8 @@ class Gs {
           writeQ(q);
         case 3:
           write(3, (src[w].mask14) | ((src[w + 1].mask14) << 16));
+        case 15:
+          break;
         default:
           // the registers of the vertices without a kick are 8 above
           final fog = desc == 4 || desc == 12;

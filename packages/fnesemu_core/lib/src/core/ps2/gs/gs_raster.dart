@@ -892,7 +892,8 @@ class GsRaster {
     final slot = (key ^ key >> 13 ^ key >> 27) & (_clutTables.length - 1);
     var table = _clutTables[slot];
     if (table == null || table.key != key) {
-      table = _clutTables[slot] ??= GsClutTable();
+      // the resident sink keeps tables, so one does not change after this
+      table = _clutTables[slot] = GsClutTable();
       _buildClutTable(table, key, layout, cpsm, cbp, pages, csm2, eight, cou,
           cov);
     }

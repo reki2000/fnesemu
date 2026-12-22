@@ -719,18 +719,19 @@ void main() {
         quad(head, first + 2 + k * 3, [k * 40, 200 - k * 40, 7, 128]);
         quad(head, first + 3 + k * 3, vertex(k, k == 3 ? 1 : 0));
       }
-      // the same with UV and a vertex that does not draw
+      // NOP, RGBAQ, UV, a vertex that does not draw and one that does
       quad(tail, 0, [
         2 | 1 << 15,
-        1 << 14 | (Gs.primSprite << 15) | 4 << 28,
-        0x5d31,
+        1 << 14 | (Gs.primSprite << 15) | 5 << 28,
+        0x5d31f,
         0
       ]);
       for (var k = 0; k < 2; k++) {
-        quad(tail, 1 + k * 4, [50 + k, 60, 70, 128]);
-        quad(tail, 2 + k * 4, [k * 16, 32, 0, 0]);
-        quad(tail, 3 + k * 4, [_offset + 512 + k * 160, _offset, 0, 0]);
-        quad(tail, 4 + k * 4, [_offset + 576 + k * 160, _offset + 96, 0, 0]);
+        quad(tail, 1 + k * 5, [1, 2, 3, 4]);
+        quad(tail, 2 + k * 5, [50 + k, 60, 70, 128]);
+        quad(tail, 3 + k * 5, [k * 16, 32, 0, 0]);
+        quad(tail, 4 + k * 5, [_offset + 512 + k * 160, _offset, 0, 0]);
+        quad(tail, 5 + k * 5, [_offset + 576 + k * 160, _offset + 96, 0, 0]);
       }
 
       void send(GifPath path, Uint32List m, int from, bool runs) {
