@@ -292,6 +292,23 @@ void main() {
     expect(slept, lessThan(50));
   });
 
+  agg.add('a reverb does not sleep while its filters still sound', () {
+    final s = _playing(3);
+    _echo(s, esa: 0x1ff00);
+    s.advance(Spu2.clocksPerSample * 700);
+    _w(s, 0x2e0, 2); // ESA above EEA
+    _w(s, 0x188, 0);
+    _w(s, 0x18c, 0); // no input
+    expect(s.cores[0].reverb.asleep(s.cores[1].reverb), isFalse);
+    // new addresses of one core also wake the other
+    final idle = Spu2();
+    _echo(idle, esa: 0x1ff00);
+    idle.advance(Spu2.clocksPerSample * 700);
+    expect(idle.cores[0].reverb.asleep(idle.cores[1].reverb), isTrue);
+    _w(idle, _core1 + 0x33c, 2);
+    expect(idle.cores[0].reverb.asleep(idle.cores[1].reverb), isFalse);
+  });
+
   agg.add('a voice at volume 0 keeps its position and its pitch modulation',
       () {
     Spu2 start(int volume) {

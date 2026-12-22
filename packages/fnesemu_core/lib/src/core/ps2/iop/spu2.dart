@@ -266,7 +266,11 @@ class Spu2 {
       case 0x342:
         core.endx = 0; // unverified
       default:
-        if (r >= 0x2e0 && r < 0x340) core.reverb.writeRegister(r, core.regs);
+        if (r >= 0x2e0 && r < 0x340) {
+          core.reverb.writeRegister(r, core.regs);
+          // the work areas may have met before the change
+          cores[core.index ^ 1].reverb.wake();
+        }
     }
   }
 
@@ -1042,6 +1046,7 @@ class Spu2Reverb {
   /// Whether [render] would give 0 for an input of 0 and change nothing but
   /// the buffer address. The [other] reverb may write to a common area.
   bool asleep(Spu2Reverb other) =>
+      eea >= esa &&
       _silentSamples > (eea - esa + 1) * 2 + FirFilter.bufferSize &&
       (other.esa > eea ||
           other.eea < esa ||
@@ -1052,6 +1057,8 @@ class Spu2Reverb {
     if (!_renderL && eea >= esa) work = _wrap(1);
     _renderL = !_renderL;
   }
+
+  void wake() => _silentSamples = 0;
 
   /// Notes a write to the halfwords from [start] to [end] of the sound RAM.
   void wakeFor(int start, int end) {
@@ -1096,7 +1103,7 @@ class Spu2Reverb {
   /// [regs]
   void writeRegister(int r, Uint16List regs) {
     final pair = (regs[r >> 1 & ~1].mask4) << 16 | regs[r >> 1 | 1];
-    _silentSamples = 0;
+    wake();
     if (r < 0x2e4) {
       // a write to ESA also sets the buffer address, as on the PS1 SPU
       esa = work = pair;
