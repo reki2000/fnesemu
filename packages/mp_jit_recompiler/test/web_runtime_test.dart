@@ -333,6 +333,29 @@ void main() {
     expect(rt.contains(0x1010, 0), isFalse);
   });
 
+  test('a block queued again replaces the one that was invalidated', () async {
+    for (var i = 0; i < 8; i++) {
+      final w = IrBuilder(0x3000 + 4 * i);
+      rt.install(w.finish(
+          IrExitTerm(IrExit(JitReason.user, 0x3004 + 4 * i)),
+          cost: 1));
+    }
+    // the same key before and after the invalidation, in one batch
+    rt.enqueueInstall(IrBuilder(0x1000).finish(
+        const IrExitTerm(IrExit(JitReason.user, 0x2000)),
+        cost: 1));
+    rt.invalidate(0x1000, 0);
+    rt.enqueueInstall(IrBuilder(0x1000).finish(
+        const IrExitTerm(IrExit(JitReason.user, 0x2004)),
+        cost: 1));
+    for (var i = 0; i < 50 && rt.isPending(0x1000, 0); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    rt.ctx[JitCtx.budget] = 10;
+    expect(rt.run(0x1000, 0), JitReason.user);
+    expect(rt.exitPc, 0x2004);
+  });
+
   test('virtual PC pending suppression and unmapped guard publish work',
       () async {
     for (var i = 0; i < 8; i++) {

@@ -704,7 +704,12 @@ final class _WasmRuntime extends JitRuntime
     _checkAlive();
     _invalidations++;
     final key = jitKey(pc, tag);
-    _untrackPending(key);
+    if (!retain) _retired.remove(key);
+    if (_pending.containsKey(key)) {
+      // a block queued again must not take this one's place in the batch
+      _queue.removeWhere((b) => jitKey(b.pc, b.tag) == key);
+      _untrackPending(key);
+    }
     final slot = _blocks.get(key);
     if (slot == IntMap.absent) return;
     _blocks.remove(key);

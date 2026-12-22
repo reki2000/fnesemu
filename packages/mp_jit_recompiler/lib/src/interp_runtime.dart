@@ -75,6 +75,7 @@ final class IrInterpreterRuntime extends JitRuntime {
 
   @override
   void invalidate(int pc, int tag, {bool retain = false}) {
+    if (!retain) _retired.remove((pc, tag));
     final block = _blocks.remove((pc, tag));
     if (block == null) return;
     if (retain && block.guards.isNotEmpty) {

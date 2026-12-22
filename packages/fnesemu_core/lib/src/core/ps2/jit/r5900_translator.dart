@@ -41,15 +41,6 @@ final class R5900Translator {
   static const interpret = JitReason.user;
   static const storeExit = JitReason.user + 1;
 
-  /// where the adapter maps the scratchpad in the address space of
-  /// compiled code, outside main memory
-  static const scratchAlias = 0x02000000;
-
-  /// Bits that must be zero in a mapped main-RAM address: bit 30 (segments
-  /// outside 0, 1, 4, 5) and bits 28..25 (offsets at or above [Ps2Bus.ramSize]).
-  static const _ramCheckMask =
-      0x40000000 | (0x1fffffff & ~(Ps2Bus.ramSize - 1));
-
   /// FCR31 cause bits I, D, O, U (bits 17..14), as the interpreter's FPU
   /// extension lays them out.
   static const _flagI = 1 << 17, _flagD = 1 << 16;
@@ -66,8 +57,9 @@ final class R5900Translator {
   final _wideRegs = List<IrValue?>.filled(32, null);
   final _isWord = List<bool>.filled(32, false);
   final _const32 = List<int?>.filled(32, null);
-  final _baseCache = List<_BaseAddr?>.filled(32, null);
-  final _quadBaseCache = List<_BaseAddr?>.filled(32, null);
+
+  /// an offset from each base register that was tested for an alignment
+  final _baseAlign = List<(int, int)?>.filled(32, null);
   final _dirty = <int>{};
   final _fregs = List<IrValue?>.filled(32, null);
   final _fdecoded = List<IrValue?>.filled(32, null);
@@ -143,8 +135,7 @@ final class R5900Translator {
     _lowRegs[r] = null;
     _isWord[r] = false;
     _const32[r] = null;
-    _baseCache[r] = null;
-    _quadBaseCache[r] = null;
+    _baseAlign[r] = null;
     _dirty.add(r);
   }
 
@@ -352,8 +343,7 @@ final class R5900Translator {
     _isWord[0] = true;
     _const32.fillRange(0, 32, null);
     _const32[0] = 0;
-    _baseCache.fillRange(0, 32, null);
-    _quadBaseCache.fillRange(0, 32, null);
+    _baseAlign.fillRange(0, 32, null);
     _dirty.clear();
     _fregs.fillRange(0, 32, null);
     _fdecoded.fillRange(0, 32, null);
@@ -593,17 +583,9 @@ final class R5900Translator {
           _word(t, _c(val));
           if (t != 0) _const32[t] = val;
         } else {
-          final savedBase = s != 0 && s == t ? _baseCache[s] : null;
-          final savedQuad = s != 0 && s == t ? _quadBaseCache[s] : null;
+          final aligned = s != 0 && s == t ? _baseAlign[s] : null;
           _word(t, b.add(_low(s), _c(imm)));
-          if (savedBase != null) {
-            savedBase.imm -= imm;
-            _baseCache[s] = savedBase;
-          }
-          if (savedQuad != null) {
-            savedQuad.imm -= imm;
-            _quadBaseCache[s] = savedQuad;
-          }
+          if (aligned != null) _baseAlign[s] = (aligned.$1 - imm, aligned.$2);
         }
       case 10:
         _word(
@@ -743,7 +725,7 @@ final class R5900Translator {
                 _wideRegs[d] = _lowRegs[d] = null;
                 _isWord[d] = false;
                 _const32[d] = null;
-                _baseCache[d] = _quadBaseCache[d] = null;
+                _baseAlign[d] = null;
                 _dirty.remove(d);
                 return;
               }
@@ -753,7 +735,7 @@ final class R5900Translator {
                 _wideRegs[d] = _lowRegs[d] = null;
                 _isWord[d] = false;
                 _const32[d] = null;
-                _baseCache[d] = _quadBaseCache[d] = null;
+                _baseAlign[d] = null;
                 _dirty.remove(d);
                 return;
               }
@@ -767,79 +749,41 @@ final class R5900Translator {
     }
   }
 
-  /// Returns `(mapped, scratch)` for [address], and exits unless it is aligned
-  /// to [size] and in main memory or the scratchpad. In blocks compiled with
-  /// [_ucab], user addresses from 0x30000000 reach main memory at the address
-  /// less 0x30000000. The scratchpad is moved to [scratchAlias].
-  (IrValue, IrValue) _checkAddressFull(IrValue address, int size, IrExit exit) {
-    final scratch = b.eq(
-        b.and(address, _c(~(Ps2Bus.scratchSize - 1) | (size - 1))),
-        _c(Ps2Bus.scratchBase));
-    var mapped = address;
-    if (_ucab) {
-      final ucab = b.eq(b.shrU(address, _c(28)), _c(3));
-      mapped = b.select(ucab, b.and(address, _c(0x0fffffff)), mapped);
-    }
-    final ramOk = b.eq(b.and(mapped, _c(_ramCheckMask | (size - 1))), _c(0));
-    b.exitIf(b.eq(b.or(ramOk, scratch), _c(0)), exit);
-    return (
-      b.select(
-          scratch, b.xor(address, _c(Ps2Bus.scratchBase ^ scratchAlias)), mapped),
-      scratch,
-    );
+  /// Leaves the block when [address] is in the UCAB segment and this block
+  /// was not compiled for the identity mapping of it. The page tables of the
+  /// runtime map main memory in each segment and the scratchpad, so that an
+  /// access to anything else leaves through its own page lookup.
+  void _checkSegment(IrValue address, IrExit exit) {
+    if (_ucab) return;
+    b.exitIf(b.eq(b.shrU(address, _c(28)), _c(3)), exit);
   }
 
-  IrValue _checkAddress(IrValue address, int size, IrExit exit) =>
-      _checkAddressFull(address, size, exit).$1;
-
-  /// Validates and maps `reg[s] + imm` (or `(reg[s] + imm) & ~15` when
-  /// [aligned16] is set), reusing a prior check on the same unmodified base
-  /// register when the offset stays within one scratchpad span of the first
-  /// access.
+  /// The address `reg[s] + imm`, or `(reg[s] + imm) & ~15` when [aligned16]
+  /// is set. Exits unless it is aligned to [size]. A test of the same
+  /// unmodified base register covers the offsets that keep its alignment.
   IrValue _checkBase(int s, int imm, int size, IrExit exit,
       {bool aligned16 = false}) {
     final known = _const32[s];
     if (known != null) {
-      var addr = (known + imm).mask32;
-      if (aligned16) addr &= ~15;
-      if (addr & (~(Ps2Bus.scratchSize - 1) | (size - 1)) ==
-          Ps2Bus.scratchBase) {
-        return _c(addr ^ (Ps2Bus.scratchBase ^ scratchAlias));
-      }
-      var mapped = addr;
-      if (_ucab && (addr >>> 28) == 3) mapped &= 0x0fffffff;
-      if (mapped & (_ramCheckMask | (size - 1)) == 0) {
-        return _c(mapped);
-      }
-    }
-    final table = aligned16 ? _quadBaseCache : _baseCache;
-    var cached = table[s];
-    if (cached == null && aligned16) {
-      final normal = _baseCache[s];
-      if (normal != null && normal.align >= 16) cached = normal;
-    }
-    if (cached != null) {
-      final delta = imm - cached.imm;
-      if (delta.abs() < Ps2Bus.scratchSize && (!aligned16 || delta & 15 == 0)) {
-        final alignMask =
-            size <= cached.align && delta & (size - 1) == 0 ? 0 : size - 1;
-        if (delta == 0 && alignMask == 0) return cached.mapped;
-        final mask = cached.mask ??= b.select(cached.scratch,
-            _c(~(Ps2Bus.scratchSize - 1)), _c(_ramCheckMask));
-        final expect = cached.expect ??=
-            b.select(cached.scratch, _c(scratchAlias), _c(0));
-        final mapped = delta == 0 ? cached.mapped : b.add(cached.mapped, _c(delta));
-        final checkMask = alignMask == 0 ? mask : b.or(mask, _c(alignMask));
-        b.exitIf(b.ne(b.and(mapped, checkMask), expect), exit);
-        if (delta == 0 && size > cached.align) cached.align = size;
-        return mapped;
+      var address = (known + imm).mask32;
+      if (aligned16) address &= ~15;
+      if (address & (size - 1) == 0 && (_ucab || address >>> 28 != 3)) {
+        return _c(address);
       }
     }
     var address = imm == 0 ? _low(s) : b.add(_low(s), _c(imm));
     if (aligned16) address = b.and(address, _c(~15));
-    final (mapped, scratch) = _checkAddressFull(address, size, exit);
-    table[s] ??= _BaseAddr(imm, size, mapped, scratch);
-    return mapped;
+    _checkSegment(address, exit);
+    if (size > 1) {
+      final cached = _baseAlign[s];
+      if (cached == null ||
+          cached.$2 < size ||
+          (imm - cached.$1) & (size - 1) != 0) {
+        b.exitIf(b.ne(b.and(address, _c(size - 1)), _c(0)), exit);
+        if (cached == null || cached.$2 < size) _baseAlign[s] = (imm, size);
+      }
+    }
+    return address;
   }
 
   void _access(int code, int s, int t, int imm, IrExit exit,
@@ -893,7 +837,7 @@ final class R5900Translator {
       _wideRegs[t] = _lowRegs[t] = null;
       _isWord[t] = false;
       _const32[t] = null;
-      _baseCache[t] = _quadBaseCache[t] = null;
+      _baseAlign[t] = null;
       _dirty.remove(t);
       return;
     }
@@ -915,7 +859,8 @@ final class R5900Translator {
     final wide = size == 8;
     IrValue c(int v) => wide ? _c64(v) : _c(v);
     final ea = b.add(_low(s), _c(imm));
-    final address = _checkAddress(b.and(ea, _c(~(size - 1))), 1, exit);
+    final address = b.and(ea, _c(~(size - 1)));
+    _checkSegment(address, exit);
     final offset = b.and(ea, _c(size - 1));
     // the bits below the merged bytes of a left access, and the bits of
     // the offset of a right access
@@ -977,7 +922,7 @@ final class R5900Translator {
         _wideRegs[t] = _lowRegs[t] = null;
         _isWord[t] = false;
         _const32[t] = null;
-        _baseCache[t] = _quadBaseCache[t] = null;
+        _baseAlign[t] = null;
         _dirty.remove(t);
       case 5: // QMTC2
         if (_dirty.contains(t)) b.ctxStore(_ctxLow(t), _wideRegs[t]!);
@@ -1287,15 +1232,4 @@ final class R5900Translator {
             b.eq(b.ltU(_forderKey(_fget(ft)), _forderKey(_fget(fs))), _c(0)));
     }
   }
-}
-
-final class _BaseAddr {
-  int imm;
-  int align;
-  final IrValue mapped;
-  final IrValue scratch;
-  IrValue? mask;
-  IrValue? expect;
-
-  _BaseAddr(this.imm, this.align, this.mapped, this.scratch);
 }

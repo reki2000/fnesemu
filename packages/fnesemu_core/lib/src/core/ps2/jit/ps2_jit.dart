@@ -11,11 +11,10 @@ import 'r5900_translator.dart';
 import 'vu_jit.dart';
 
 /// [R5900Translator] blocks share RAM, general registers and scratchpad with
-/// the interpreter. RAM is mapped at zero with the top three address bits
-/// masked; scratchpad uses [R5900Translator.scratchAlias]. Entry requires
-/// identity-mapped user addresses ([Tlb.userIdentity]). The translator checks
-/// address segments, and accesses outside RAM and scratchpad return to the
-/// interpreter before their effects.
+/// the interpreter. The page tables cover the whole address space and map
+/// RAM in each of its segments and the scratchpad at its address, so an
+/// access to anything else returns to the interpreter before its effects.
+/// Entry requires identity-mapped user addresses ([Tlb.userIdentity]).
 final class Ps2Jit extends JitAdapter {
   late final diagnostics =
       JitDiagnostics(rt, instructionBytes: 4, byteOrder: Endian.little)
@@ -97,6 +96,10 @@ final class Ps2Jit extends JitAdapter {
   @override
   JitDriver get driver => _driver;
 
+  /// pages of 16 KiB, the size of the scratchpad, which keep the tables of
+  /// the whole address space small
+  static const _pageShift = 14;
+
   static Ps2Jit? create({bool native = true, int? compileThreshold}) {
     if (Endian.host != Endian.little) return null;
     if (native) JitRuntime.resetPool();
@@ -106,12 +109,14 @@ final class Ps2Jit extends JitAdapter {
     final runtime = native
         ? JitRuntime.native(
             ctxWords: R5900Translator.ctxWords,
-            addrMask: 0x1fffffff,
+            addrMask: 0xffffffff,
+            pageShift: _pageShift,
             read: read,
             write: write)
         : JitRuntime.interpreter(
             ctxWords: R5900Translator.ctxWords,
-            addrMask: 0x1fffffff,
+            addrMask: 0xffffffff,
+            pageShift: _pageShift,
             read: read,
             write: write);
     if (runtime == null) return null;
@@ -131,11 +136,19 @@ final class Ps2Jit extends JitAdapter {
     return Ps2Jit._(runtime, native, compileThreshold, ram, scratch);
   }
 
+  /// where compiled code finds main memory: the user segment and its uncached
+  /// and UCAB views, and the two kernel segments
+  static const _ramBases = [
+    0, 0x20000000, 0x30000000, 0x80000000, 0xa0000000, //
+  ];
+
   void attach(R5900 cpu) {
     this.cpu = cpu;
-    _code.map(0, ram.length, ram);
+    for (final base in _ramBases) {
+      _code.map(base, ram.length, ram);
+    }
     // The scratchpad holds no compiled code, so it needs no protection.
-    rt.mapPages(R5900Translator.scratchAlias, scratch.length, scratch);
+    rt.mapPages(Ps2Bus.scratchBase, scratch.length, scratch);
     _translator = R5900Translator(
         fetch: _fetch,
         protect: (at) => _code.protect(at, block: _translating),
@@ -175,7 +188,8 @@ final class Ps2Jit extends JitAdapter {
     if (address >>> 28 == 3 && cpu.bus.tlb!.ucabIdentity) {
       address &= 0x0fffffff;
     }
-    return !_isScratch(address) && (address & 0x1fffffff) >= ram.length;
+    return !_isScratch(address) &&
+        (!_compiledSegment(address) || (address & 0x1fffffff) >= ram.length);
   }
 
   void _rememberUnmappedLoad(int pc) {

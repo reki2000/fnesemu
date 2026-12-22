@@ -535,24 +535,24 @@ void main() {
     final jit = Ps2Jit.create(compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
-    // Page B starts at _base + 0x1000. First release page B by repeated stores,
-    // then run code at the end of protected page A (_base + 0xff8) whose store
-    // patches the first instruction of page B (_base + 0x1000).
-    const pageB = _base + 0x1000;
+    // Page B starts at _base + 0x4000. First release page B by repeated stores,
+    // then run code at the end of protected page A (_base + 0x3ff8) whose store
+    // patches the first instruction of page B (_base + 0x4000).
+    const pageB = _base + 0x4000;
     final (cpu, bus) = _load(jit, [
       _i(9, 1, 1, 1), // ADDIU r1, r1, 1
       _i(43, 4, 1, 0x100), // SW r1, 0x100(r4) -- writes page B
       _i(5, 1, 5, -3), // BNE r1, r5, loop
       0, // NOP
-      2 << 26 | ((_base + 0xff8) >> 2), // J pageA_tail
+      2 << 26 | ((_base + 0x3ff8) >> 2), // J pageA_tail
       0, // NOP
     ]);
     // Put a warm block in page B so page B starts protected, then gets released.
     bus.write32(pageB, _i(9, 2, 2, 1)); // ADDIU r2, r2, 1 (to be patched to +9)
     bus.write32(pageB + 4, _i(9, 0, 3, 1)); // ADDIU r3, r0, 1 (done)
     // Put the cross-page store at the end of protected page A.
-    bus.write32(_base + 0xff8, _i(43, 4, 6, 0)); // SW r6, 0(r4) -> patches pageB
-    bus.write32(_base + 0xffc, 0); // NOP (still in page A)
+    bus.write32(_base + 0x3ff8, _i(43, 4, 6, 0)); // SW r6, 0(r4) -> patches pageB
+    bus.write32(_base + 0x3ffc, 0); // NOP (still in page A)
 
     // Warm page B first so it is protected.
     cpu.jumpTo(pageB);
@@ -918,20 +918,21 @@ void main() {
     expect(cpu.reg(2), 0);
   });
 
-  agg.add('compiled code shares the scratchpad but not its alias', () {
+  agg.add('compiled code shares the scratchpad at its address only', () {
     final jit = Ps2Jit.create(native: false, compileThreshold: 1)!;
     addTearDown(jit.dispose);
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
     final cpu = R5900(bus,
         gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
     jit.attach(cpu);
-    const alias = 0x80000000 | R5900Translator.scratchAlias;
+    // the end of main memory in kseg0
+    const outside = 0x80000000 + Ps2Bus.ramSize;
     final program = [
       _i(15, 0, 1, 0x7000), // lui r1, 0x7000
       _i(9, 0, 2, 0x1234), // addiu r2, zero, 0x1234
       _i(43, 1, 2, 0x10), // sw r2, 0x10(r1)
       _i(35, 1, 3, 0x10), // lw r3, 0x10(r1)
-      _i(15, 0, 4, alias >>> 16), // lui r4, the alias in kseg0
+      _i(15, 0, 4, outside >>> 16), // lui r4
       _i(35, 4, 5, 0x10), // lw r5, 0x10(r4): not the scratchpad
     ];
     for (var i = 0; i < program.length; i++) {
@@ -957,12 +958,12 @@ void main() {
           gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
       jit.attach(cpu);
 
-      // RAM end to scratchAlias: lw at 0x01fffffc succeeds, lw at +4 must exit.
+      // RAM end: lw at 0x01fffffc succeeds, lw at +4 must exit.
       bus.write32(Ps2Bus.ramSize - 4, 0x11223344);
       bus.write32(Ps2Bus.scratchBase, 0xdeadbeef);
       final ramEdge = [
         _i(35, 1, 2, 0), // lw r2, 0(r1) -> 0x01fffffc
-        _i(35, 1, 3, 4), // lw r3, 4(r1) -> 0x02000000 (scratchAlias: must exit)
+        _i(35, 1, 3, 4), // lw r3, 4(r1) -> 0x02000000 (must exit)
       ];
       for (var i = 0; i < ramEdge.length; i++) {
         bus.write32(_base + i * 4, ramEdge[i]);
@@ -1009,7 +1010,7 @@ void main() {
         _i(15, 0, 8, (Ps2Bus.ramSize - 4) >>> 16), // lui r8, 0x01ff
         _i(13, 8, 8, (Ps2Bus.ramSize - 4) & 0xffff), // ori r8, r8, 0xfffc
         _i(35, 8, 9, 0), // lw r9, 0(r8) -> 0x01fffffc (folded const)
-        _i(35, 8, 10, 4), // lw r10, 4(r8) -> 0x02000000 (scratchAlias: must exit)
+        _i(35, 8, 10, 4), // lw r10, 4(r8) -> 0x02000000 (must exit)
       ];
       for (var i = 0; i < constEdge.length; i++) {
         bus.write32(_base + 0xc0 + i * 4, constEdge[i]);
@@ -1020,6 +1021,68 @@ void main() {
       expect(cpu.reg(9), 0x11223344);
       cpu.step();
       expect(cpu.reg(10), 0);
+    }
+  });
+
+  agg.add('compiled code finds main memory in each segment', () {
+    for (final native in [false, true]) {
+      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      if (jit == null) continue;
+      addTearDown(jit.dispose);
+      final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
+      final cpu = R5900(bus,
+          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+      jit.attach(cpu);
+
+      // lw r2, 8(r1) and addiu r3, r2, 1
+      bus.write32(_base, _i(35, 1, 2, 8));
+      bus.write32(_base + 4, _i(9, 2, 3, 1));
+      bus.write32(_data + 8, 41);
+      for (final (segment, mapped) in [
+        (0, true),
+        (0x20000000, true),
+        (0x80000000, true),
+        (0xa0000000, true),
+        // without the entries of the TLB for it
+        (0x30000000, false),
+        (0x10000000, false),
+        (0x40000000, false),
+        (0xc0000000, false),
+        (0xf0000000, false),
+      ]) {
+        cpu
+          ..setReg(1, segment + (_data & 0x1fffffff))
+          ..setReg(3, 0)
+          ..jumpTo(_base);
+        expect(jit.run(2), mapped, reason: segment.toRadixString(16));
+        expect(cpu.reg(3), mapped ? 42 : 0, reason: segment.toRadixString(16));
+      }
+    }
+  });
+
+  agg.add('a store through another segment leaves the block of its code', () {
+    for (final native in [false, true]) {
+      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      if (jit == null) continue;
+      addTearDown(jit.dispose);
+      final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
+      final cpu = R5900(bus,
+          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+      jit.attach(cpu);
+      for (final segment in [0, 0x80000000, 0xa0000000]) {
+        // the store changes the addiu after it
+        bus.write32(_base, _i(43, 1, 2, 4)); // sw r2, 4(r1)
+        bus.write32(_base + 4, _i(9, 0, 3, 1)); // addiu r3, zero, 1
+        cpu
+          ..setReg(1, segment + (_base & 0x1fffffff))
+          ..setReg(2, _i(9, 0, 3, 2))
+          ..setReg(3, 0)
+          ..jumpTo(_base);
+        while (cpu.pc < _base + 8) {
+          if (!jit.run(2)) cpu.step();
+        }
+        expect(cpu.reg(3), 2, reason: segment.toRadixString(16));
+      }
     }
   });
 
