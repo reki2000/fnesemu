@@ -29,6 +29,30 @@ Uint8List _loopElf() {
 }
 
 void main() {
+  test('a GIF transfer ends when its time has passed', () {
+    final ps2 = Ps2()..setRom(_loopElf());
+    addTearDown(ps2.dispose);
+    final bus = ps2.bus;
+    bus.write32(0x1000e000, 1); // D_CTRL: DMAE
+    for (final quads in [100, 700, 3000]) {
+      for (var i = 0; i < quads; i++) {
+        // a tag without data
+        bus.write64(0x2000 + i * 16, 1 << 15 | 1 << 60);
+        bus.write64(0x2008 + i * 16, 0xe);
+      }
+      bus.write32(0x1000a010, 0x2000);
+      bus.write32(0x1000a020, quads);
+      final start = ps2.cpu.clocks;
+      bus.write32(0x1000a000, 0x100);
+      expect(ps2.io.dmac.path3Busy, isTrue);
+      while (ps2.io.dmac.path3Busy) {
+        ps2.exec(false);
+      }
+      // a quadword for each bus clock, at the pace of the device steps
+      expect(ps2.cpu.clocks - start, inInclusiveRange(quads * 2, quads * 2 + 130));
+    }
+  });
+
   test('an ELF program draws a sprite that shows up in the image buffer', () {
     final ps2 = Ps2()..setRom(_loopElf());
     addTearDown(ps2.dispose);

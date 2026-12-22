@@ -498,15 +498,18 @@ class Ps2 extends Core {
   /// advances the timers by the CPU clocks since the last call; the bus runs
   /// at half the CPU clock
   void _advanceDevices() {
-    final elapsed = cpu.clocks - _lastDeviceClock + _busRemainder;
+    final clocks = cpu.clocks - _lastDeviceClock;
+    // first, as the end of a transfer can lead to a write that asks for the
+    // devices again
+    _lastDeviceClock = cpu.clocks;
+    final elapsed = clocks + _busRemainder;
     _busRemainder = elapsed.mask1;
     io.timers.advance(elapsed >> 1);
     io.dmac
       ..advance(elapsed >> 1)
       ..service();
     io.ipu.service();
-    if (biosLoaded) _advanceIop(cpu.clocks - _lastDeviceClock);
-    _lastDeviceClock = cpu.clocks;
+    if (biosLoaded) _advanceIop(clocks);
     _nextDeviceClock = cpu.clocks + _nextDeviceQuantum();
   }
 
