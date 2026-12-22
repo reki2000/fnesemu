@@ -18,10 +18,15 @@ final class Sh4Translator {
   static const sr = regs + 16, gbr = sr + 1, pr = sr + 2;
   static const mach = sr + 3, macl = sr + 4, fpul = sr + 5, fpscr = sr + 6;
   static const fr = sr + 7, xf = fr + 16;
+  static const vbr = xf + 16, ssr = vbr + 1, spc = vbr + 2;
+  static const sgr = vbr + 3, dbr = vbr + 4;
+
+  /// The registers R0 to R7 of the bank that SR does not select.
+  static const bank = vbr + 5;
 
   /// The priority of the highest pending interrupt, 16 for NMI, which the
   /// host writes before a run; it does not change while compiled code runs.
-  static const pendingLevel = xf + 16, ctxWords = pendingLevel + 1;
+  static const pendingLevel = bank + 8, ctxWords = pendingLevel + 1;
   static const interpret = JitReason.user;
 
   /// Exits at a load or a store whose page has no slot, with the address
@@ -355,6 +360,23 @@ final class Sh4Translator {
         op & 0xf1ff == 0xf0fd;
   }
 
+  /// The context word of the privileged control register other than SR that
+  /// the LDC or STC [op] accesses, or -1 for any other instruction.
+  static int _privilegedControl(int op) {
+    final top = op >>> 12, low = op.mask4, index = (op >>> 4).mask4;
+    if (top == 0 && low == 10 || top == 4 && (low == 2 || low == 6 || low == 10)) {
+      if (index == 15) return dbr;
+      // SGR has no load.
+      return index == 3 && (top == 0 || low == 2) ? sgr : -1;
+    }
+    if (top == 0 && low == 2 ||
+        top == 4 && (low == 3 || low == 7 || low == 14)) {
+      if (index >= 8) return bank + index - 8;
+      return index >= 2 && index <= 4 ? vbr + index - 2 : -1;
+    }
+    return -1;
+  }
+
   /// Whether [op] translates. A delay [slot] excludes PC-relative operands
   /// and helper calls, whose exits could not restore the branch state.
   static bool supported(int op, int tag, {bool slot = false}) {
@@ -387,6 +409,7 @@ final class Sh4Translator {
           !double &&
           (!slot || op == 0xf3fd);
     }
+    if (_privilegedControl(op) >= 0) return tag & tagUser == 0;
     // STC SR,Rn and STC.L SR,@-Rn are privileged.
     if (tag & tagUser != 0 &&
         (op & 0xf0ff == 0x0002 || op & 0xf0ff == 0x4003)) {
@@ -752,7 +775,7 @@ final class Sh4Translator {
         0x002a => pr,
         0x005a => fpul,
         0x006a => fpscr,
-        _ => -1
+        _ => _privilegedControl(op)
       };
       if (source >= 0) {
         setR(n, get(source));
@@ -792,6 +815,8 @@ final class Sh4Translator {
         case 0x0058:
           put(sr, b.or(get(sr), c(2)));
         case 0x0038:
+          // The helper reads SSR.
+          flush();
           b.call(loadTlbHelper);
       }
       return;
@@ -845,7 +870,7 @@ final class Sh4Translator {
         0x62 => fpscr,
         0x13 || 0x17 || 0x1e => gbr,
         0x03 => sr,
-        _ => -1
+        _ => _privilegedControl(op)
       };
       if (special >= 0) {
         final pointer = r(n);

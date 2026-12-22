@@ -44,4 +44,16 @@ void main() {
     expect((block.term as IrJump).pc, 0x102);
     expect(translator.translate(0x100, tag: Sh4Translator.tagUser), isNull);
   });
+
+  test('privileged control register transfers leave user mode to the CPU', () {
+    // LDC Rm,VBR; LDC.L; STC.L; LDC Rm,R0_BANK; LDC Rm,DBR; STC of the same
+    for (final code in [
+      0x412e, 0x4127, 0x4123, 0x418e, 0x41fa, 0x0122, 0x0182, 0x01fa, 0x013a //
+    ]) {
+      expect(Sh4Translator.supported(code, 0), isTrue);
+      expect(Sh4Translator.supported(code, Sh4Translator.tagUser), isFalse);
+    }
+    // GBR stays available to user mode.
+    expect(Sh4Translator.supported(0x411e, Sh4Translator.tagUser), isTrue);
+  });
 }

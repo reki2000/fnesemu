@@ -175,8 +175,8 @@ final class Sh4Jit extends JitAdapter {
     return page == null ? null : _fetch(page | (pc.mask12));
   }
 
-  Uint32List _view(int word) =>
-      Uint32List.view(rt.ctx.buffer, rt.ctx.offsetInBytes + word * 4, 16);
+  Uint32List _view(int word, [int length = 16]) =>
+      Uint32List.view(rt.ctx.buffer, rt.ctx.offsetInBytes + word * 4, length);
 
   int get _tag {
     final cpu = _cpu, mmu = cpu.bus.mmu;
