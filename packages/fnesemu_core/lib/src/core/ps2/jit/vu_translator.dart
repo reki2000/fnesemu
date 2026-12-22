@@ -40,7 +40,7 @@ final class VuTranslator {
 
   /// the tag bit of a program that reads the status flag; without it the
   /// sticky bits of the FMAC results are not kept
-  static const statusTag = 1 << 8;
+  static const statusTag = 1;
 
   final int pairCount;
   final int dataQuads;
@@ -1367,6 +1367,13 @@ final class VuTranslator {
     };
   }
 
+  /// Whether the branch [ir] goes to a target in its word. The others are
+  /// JR, JALR and the reserved codes.
+  static bool _hasTarget(int ir) => switch (ir >>> 25) {
+        0x20 || 0x21 || 0x28 || 0x29 => true,
+        final op => op >= 0x2c,
+      };
+
   // what [_readsMac] visited, as pairs and distances, and the pairs left
   final _macSeen = <int>{};
   int _macBudget = 0;
@@ -1401,12 +1408,13 @@ final class VuTranslator {
         at = (at + 1) & (pairCount - 1);
         continue;
       }
-      if (op == 0x24 || op == 0x25) return true; // JR, JALR
+      if (!_hasTarget(lo)) return true;
       // the delay slot
       final (slotLo, slotHi) = _words((at + 1) & (pairCount - 1));
       final slotOp = slotHi >>> 31 == 0 ? slotLo >>> 25 : 0;
       if (since < _latency && slotOp >= 0x14 && slotOp <= 0x1b ||
-          slotHi.bit30) {
+          slotHi.bit30 ||
+          _isBranch(slotLo, slotHi)) {
         return true;
       }
       if (since >= 0) {
@@ -1628,24 +1636,23 @@ final class VuTranslator {
     if (age <= 0) return;
     final (lo, hi) = _words(pc & (pairCount - 1));
     _markPairWaits(lo, hi, age);
+    // The pairs of the next program are not known.
+    if (hi.bit30) {
+      _allWait(age - 1);
+      return;
+    }
     if (!_isBranch(lo, hi)) {
-      // past the end bit too, as the next program is not known
-      if (hi.bit30) {
-        _allWait(age - 1);
-      } else {
-        _markWaitsFrom(pc + 1, age - 1);
-      }
+      _markWaitsFrom(pc + 1, age - 1);
       return;
     }
     final (slotLo, slotHi) = _words((pc + 1) & (pairCount - 1));
-    _markPairWaits(slotLo, slotHi, age - 1);
-    final op = lo >>> 25;
-    if (op == 0x24 || op == 0x25) {
-      _allWait(age - 2); // JR, JALR
+    if (!_hasTarget(lo) || slotHi.bit30 || _isBranch(slotLo, slotHi)) {
+      _allWait(age - 1);
       return;
     }
+    _markPairWaits(slotLo, slotHi, age - 1);
     _markWaitsFrom(pc + 1 + lo.rel11, age - 2);
-    if (op >= 0x28) _markWaitsFrom(pc + 2, age - 2);
+    if (lo >>> 25 >= 0x28) _markWaitsFrom(pc + 2, age - 2);
   }
 
   void _markPairWaits(int lo, int hi, int age) {
