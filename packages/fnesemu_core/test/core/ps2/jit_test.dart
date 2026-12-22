@@ -572,6 +572,9 @@ void main() {
       // only the page that was written is released
       expect(bus.codePages[_base >> Ps2Bus.codePageShift], 0);
       expect(bus.codePages[other >> Ps2Bus.codePageShift], 1);
+      // a write over the boundary changes the first byte of the other page
+      bus.write16(other - 1, 11 << 8);
+      expect(run(other, 4), 11);
       jit.reset();
       expect(bus.codePages.every((p) => p == 0), isTrue);
     }

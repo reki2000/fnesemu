@@ -131,10 +131,15 @@ class Ps2Bus {
     if (codePages[offset >> codePageShift] != 0) onCodeWrite?.call(offset);
   }
 
-  /// The memory that a write to [vaddr] refers to, as [_region].
-  ByteData? _writeRegion(int vaddr) {
+  /// The memory that a write of [size] bytes to [vaddr] refers to, as
+  /// [_region]. One that is not aligned can reach the next page.
+  ByteData? _writeRegion(int vaddr, int size) {
     final r = _region(vaddr, true);
-    if (identical(r, _ram)) _noteRamWrite(_offset);
+    if (identical(r, _ram)) {
+      final last = _offset + size - 1;
+      _noteRamWrite(_offset);
+      if (last < ramSize) _noteRamWrite(last);
+    }
     return r;
   }
 
@@ -391,7 +396,7 @@ class Ps2Bus {
       }
       return;
     }
-    final r = _writeRegion(addr);
+    final r = _writeRegion(addr, 1);
     r == null ? _writeIo(1, value.mask8) : r.setUint8(_offset, value);
   }
 
@@ -408,7 +413,7 @@ class Ps2Bus {
       }
       return;
     }
-    final r = _writeRegion(addr);
+    final r = _writeRegion(addr, 2);
     r == null
         ? _writeIo(2, value.mask16)
         : r.setUint16LE(_offset, value);
@@ -427,7 +432,7 @@ class Ps2Bus {
       }
       return;
     }
-    final r = _writeRegion(addr);
+    final r = _writeRegion(addr, 4);
     r == null
         ? _writeIo(4, value.mask32)
         : r.setUint32LE(_offset, value);
@@ -446,7 +451,7 @@ class Ps2Bus {
       }
       return;
     }
-    final r = _writeRegion(addr);
+    final r = _writeRegion(addr, 8);
     r == null ? _writeIo(8, value) : r.setInt64LE(_offset, value);
   }
 }

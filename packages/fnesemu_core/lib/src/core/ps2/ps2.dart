@@ -240,7 +240,6 @@ class Ps2 extends Core {
   void setRom(Uint8List body) {
     final elf = Elf.parse(body);
     final ram = bus.ram;
-    ram.fillRange(0, ram.length, 0);
     for (final segment in elf.segments) {
       final start = segment.address & (ram.length - 1);
       if (segment.address >= ram.length ||
@@ -248,7 +247,10 @@ class Ps2 extends Core {
         throw RangeError('ELF segment at 0x${segment.address.hex}'
             ' is outside main memory');
       }
-      ram.setAll(start, segment.data);
+    }
+    ram.fillRange(0, ram.length, 0);
+    for (final segment in elf.segments) {
+      ram.setAll(segment.address, segment.data);
     }
     entry = elf.entry;
     reset();
