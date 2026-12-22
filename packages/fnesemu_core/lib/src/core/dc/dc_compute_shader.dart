@@ -43,7 +43,8 @@ struct Params {
 @group(0) @binding(1) var<storage, read> rec: array<u32>;
 @group(0) @binding(2) var<storage, read> mods: array<u32>;
 @group(0) @binding(3) var<storage, read> tab: array<u32>;
-// the tiles of the slots, and then the error code of each entry
+// the tiles of the slots, then the error code of each entry, and then the
+// tiles of the slots in 16-bit pixels if the pack entry point ran
 @group(0) @binding(4) var<storage, read_write> outc: array<u32>;
 @group(0) @binding(5) var<uniform> P: Params;
 
@@ -1197,5 +1198,46 @@ fn tile(@builtin(workgroup_id) wg: vec3u,
   for (var k = 0u; k < count; k++) {
     runEntry(first + k, pixel);
   }
+}
+
+// A color in the 16-bit format of the framebuffer, as _writeRow16 of
+// DcGpuRender packs it. The mode, dither, K value and alpha threshold are
+// those of FB_W_CTRL.
+fn pack16(c: u32, x: u32, y: u32) -> u32 {
+  let control = P.a.w;
+  let mode = control & 7u;
+  var rgb = vec3u(channel(c, 16u), channel(c, 8u), channel(c, 0u));
+  if ((control & 8u) != 0u) {
+    // the ranks 0 8 2 10, 12 4 14 6, 3 11 1 9, 15 7 13 5
+    let ranks = vec4u(0xa280u, 0x6e4cu, 0x91b3u, 0x5d7fu);
+    let rank = (ranks[y & 3u] >> ((x & 3u) * 4u)) & 15u;
+    let s = select(3u, 4u, mode == 2u);
+    let g = select(s, 2u, mode == 1u);
+    rgb = min(rgb + ((vec3u(rank) << vec3u(s, g, s)) >> vec3u(4u)),
+        vec3u(255u));
+  }
+  if (mode == 1u) {
+    return ((rgb.x >> 3u) << 11u) | ((rgb.y >> 2u) << 5u) | (rgb.z >> 3u);
+  }
+  if (mode == 2u) {
+    return ((c >> 28u) << 12u) | ((rgb.x >> 4u) << 8u) |
+        ((rgb.y >> 4u) << 4u) | (rgb.z >> 4u);
+  }
+  let top = select((control >> 15u) & 1u,
+      select(0u, 1u, (c >> 24u) >= ((control >> 16u) & 255u)), mode == 3u);
+  return (top << 15u) | ((rgb.x >> 3u) << 10u) | ((rgb.y >> 3u) << 5u) |
+      (rgb.z >> 3u);
+}
+
+// Packs the tile of slot y, two pixels in each word.
+@compute @workgroup_size(64)
+fn pack(@builtin(workgroup_id) wg: vec3u,
+    @builtin(local_invocation_id) lid: vec3u) {
+  let at = wg.x * 64u + lid.x;
+  let source = wg.y * 1024u + at * 2u;
+  let x = (at * 2u) & 31u;
+  let y = at >> 4u;
+  outc[P.a.z + wg.y * 512u + at] =
+      pack16(outc[source], x, y) | (pack16(outc[source + 1u], x + 1u, y) << 16u);
 }
 ''';

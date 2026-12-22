@@ -9,8 +9,10 @@ import 'package:fnesemu_core/src/field_output.dart';
 import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
+import '../../../tool/headless/gpu_sink.dart';
+
 /// A program that keeps its buffers on the host and, instead of shading,
-/// fills the tile of each slot with [color].
+/// fills the tile of each slot with [color], and numbers its packed pixels.
 class _Program implements ComputeProgram {
   _Program(this.bindings, {required this.waits});
 
@@ -42,6 +44,11 @@ class _Program implements ComputeProgram {
       {bool wait = true}) {
     runs++;
     _buffer(4).fillRange(0, params[1] * 1024, color);
+    if (count == 2) {
+      for (var i = 0; i < params[1] * 512; i++) {
+        _buffer(4)[params[66] + i] = (i * 2 + 1) << 16 | i * 2;
+      }
+    }
   }
 
   @override
@@ -103,14 +110,18 @@ void main() {
 
   /// Renders one tile of a flat background into a 32-bit framebuffer at
   /// [frame], and ticks the render to its end.
-  void render() {
-    final words = [0, 0x20800000, 0];
+  void render(
+      {int control = 6,
+      int xClip = 31 << 16,
+      int yClip = 31 << 16,
+      List<int> colors = const [0xffffffff, 0xffffffff, 0xffffffff]}) {
+    final words = [1 << 23, 0x20800000, 0]; // Gouraud shading
     for (var i = 0; i < 3; i++) {
       words.addAll([
         bits(i == 1 ? 32.0 : 0.0),
         bits(i == 2 ? 32.0 : 0.0),
         bits(1),
-        0xffffffff
+        colors[i]
       ]);
     }
     put(0x8000, words);
@@ -119,11 +130,11 @@ void main() {
     put(0x9000, [0x80000000, ...List.filled(4, 0x80000000)]);
     for (final (offset, value) in [
       (0x2c, 0x9000),
-      (0x48, 6),
+      (0x48, control),
       (0x4c, 16),
       (0x60, frame),
-      (0x68, 31 << 16),
-      (0x6c, 31 << 16)
+      (0x68, xClip),
+      (0x6c, yClip)
     ]) {
       bus.write32(reg + offset, value);
     }
@@ -209,6 +220,50 @@ void main() {
     bus.gpu.saveState(StateWriter('dc', 0, 0));
     expect(bus.gpu.render.deferred, isFalse);
     expect(stored(0, 0), _Program.color);
+  });
+
+  test('tiles packed by the program keep the clip of the framebuffer', () {
+    render(control: 1, xClip: 3 | 20 << 16, yClip: 2 | 30 << 16);
+    bus.gpu.render.flushTiles();
+    for (var y = 0; y < 32; y++) {
+      for (var x = 0; x < 32; x++) {
+        final inside = x >= 3 && x <= 20 && y >= 2 && y <= 30;
+        expect(bus.gpu.vram.getUint16LE(frame + y * 128 + x * 2),
+            inside ? y * 32 + x : 0);
+      }
+    }
+  });
+
+  test('the program packs colors as the CPU does', () {
+    final device = WgpuComputeSink.open();
+    if (device == null) {
+      markTestSkipped('no GPU');
+      return;
+    }
+    addTearDown(device.close);
+    for (var mode = 0; mode < 4; mode++) {
+      for (final option in [0, 8, 0x8000, 0x700008]) {
+        final frames = <Uint8List>[];
+        for (final defer in [true, false]) {
+          bus = DcBus();
+          bus.write32(reg + 8, 0);
+          bus.write32(reg + 0x80, 0);
+          final compute = DcCompute(device, bus.gpu.render.memory);
+          bus.gpu.render
+            ..compute = compute
+            ..deferTiles = defer;
+          render(
+              control: mode | option,
+              colors: const [0x00ff2010, 0xff08f0c0, 0x80307fff]);
+          expect(compute.packed, defer);
+          bus.gpu.render.flushTiles();
+          frames.add(bus.gpu.vram.sublist(frame, frame + 4096));
+          compute.dispose();
+        }
+        expect(frames[0].toSet().length, greaterThan(4));
+        expect(frames[0], frames[1], reason: 'mode $mode option $option');
+      }
+    }
   });
 
   test('a write elsewhere in VRAM leaves the tiles waiting', () {

@@ -717,8 +717,8 @@ class DcGpuRender {
           final program = computing;
           metrics.measure('recordRender', () => _recordRender(program));
         }
-        computing.submit();
         _deferRender(computing);
+        computing.submit(packControl: _packControl);
       }
       final index = _computeIndex++;
       if (_deferring) {
@@ -3561,6 +3561,19 @@ class DcGpuRender {
     }
   }
 
+  /// FB_W_CTRL if the program can pack the deferred tiles: into a 16-bit
+  /// format at full width and in one bank.
+  int? get _packControl {
+    final control = _deferredRegisters[0], start = _deferredRegisters[2];
+    return _deferring &&
+            control.mask3 <= 3 &&
+            start & 0x01000001 == 0 &&
+            !_deferredRegisters[6].bit16 &&
+            Endian.host == Endian.little
+        ? control
+        : null;
+  }
+
   void _deferTile(int tile) {
     if (_deferred.isEmpty) _watchTiles();
     _deferred.add(tile);
@@ -3619,6 +3632,11 @@ class DcGpuRender {
       final out = compute.output;
       for (final tile in _deferred) {
         final slot = compute.entrySlot(tile.mask16);
+        if (compute.packed && slot >= 0) {
+          _writePackedTile(((tile >> 16).mask6) * 32, (tile >> 24) * 32,
+              compute.output16, compute.packedBase(slot));
+          continue;
+        }
         _writeTile(((tile >> 16).mask6) * 32, (tile >> 24) * 32,
             pixels: slot >= 0 ? out : _colors,
             pixelBase: slot >= 0 ? slot * 1024 : 0);
@@ -3691,6 +3709,33 @@ class DcGpuRender {
     return metrics.measure('writeTile', () => _writeTilePixels(originX, originY,
         scaledFirst: scaledFirst, scaledEnd: scaledEnd, pixels: pixels,
         pixelBase: pixelBase));
+  }
+
+  /// Writes a tile of 16-bit [pixels] from [base] to the framebuffer, as
+  /// [_writeTilePixels] writes one of colors.
+  void _writePackedTile(int originX, int originY, Uint16List pixels, int base) {
+    final xClip = _tileRegister(0x68), yClip = _tileRegister(0x6c);
+    final stride = _tileRegister(0x4c) * 8;
+    if (stride == 0) throw const DcUnsupported('CORE zero framebuffer stride');
+    final start = _tileRegister(0x60) & 0x7fffff;
+    var left = xClip.mask11 - originX, right = (xClip >> 16) + 1 - originX;
+    var top = yClip.mask10 - originY, bottom = (yClip >> 16) + 1 - originY;
+    if (left < 0) left = 0;
+    if (right > 32) right = 32;
+    if (top < 0) top = 0;
+    if (bottom > 32) bottom = 32;
+    if (left >= right) return;
+    final halves = _vramHalves;
+    for (var y = top; y < bottom; y++) {
+      final row = (start + (originY + y) * stride + originX * 2) >> 1;
+      final first = row + left, end = row + right;
+      if (end > halves.length) {
+        throw const DcUnsupported('CORE framebuffer write outside retail VRAM');
+      }
+      _pages.mark(first * 2);
+      _pages.mark(end * 2 - 1);
+      halves.setRange(first, end, pixels, base + y * 32 + left);
+    }
   }
 
   void _writeTilePixels(int originX, int originY,

@@ -43,6 +43,7 @@ const _vramBinding = 0,
     _tableBinding = 3,
     _outputBinding = 4;
 const _vramBytes = 8 << 20;
+const _outputWords = maxEntries * (1025 + 512);
 const _bindings = [
   ComputeBinding(ComputeBindingKind.readOnlyStorage, _vramBytes),
   ComputeBinding(
@@ -50,8 +51,9 @@ const _bindings = [
   ComputeBinding(
       ComputeBindingKind.readOnlyStorage, maxModifiers * modifierWords * 4),
   ComputeBinding(ComputeBindingKind.readOnlyStorage, tableWords * 4),
-  // the tiles of the slots, and then the error codes of the entries
-  ComputeBinding(ComputeBindingKind.storage, maxEntries * 1025 * 4),
+  // the tiles of the slots, then the error codes of the entries, and then
+  // the tiles in 16-bit pixels
+  ComputeBinding(ComputeBindingKind.storage, _outputWords * 4),
   ComputeBinding(ComputeBindingKind.params, 16),
 ];
 
@@ -389,8 +391,8 @@ class DcComputeFrame {
 /// The program and the buffers that renders on one GPU share.
 class _Program {
   factory _Program(ComputeSink sink) {
-    final program = sink.program(dcComputeShader, const ['tile'], _bindings,
-        paramStride: 256, maxDispatches: 1);
+    final program = sink.program(dcComputeShader, const ['tile', 'pack'], _bindings,
+        paramStride: 256, maxDispatches: 2);
     final timer =
         sink is ComputeMetricsSource && (sink as ComputeMetricsSource).metricsEnabled
             ? (Stopwatch()..start())
@@ -406,11 +408,13 @@ class _Program {
   final ComputeProgram program;
   final bool waits;
   final frame = DcComputeFrame();
-  // The tiles of the slots and the error codes, as in the output binding.
-  final output = Uint32List(maxEntries * 1025);
+  // The tiles of the slots, the error codes and the packed tiles, as in the
+  // output binding. Only the parts that a render reads are up to date.
+  final output = Uint32List(_outputWords);
+  late final output16 = Uint16List.view(output.buffer);
   final zeros = Uint32List(maxEntries);
-  final dispatch = Uint32List(4);
-  final params = Uint32List(64);
+  final dispatch = Uint32List(8);
+  final params = Uint32List(128);
 
   /// The VRAM that the program holds, and the stamps of its pages when they
   /// were copied.
@@ -504,8 +508,15 @@ class DcCompute {
         jobOffset + f.jobCount * 2);
   }
 
-  /// Runs the program on the recorded frame without waiting.
-  void submit() {
+  /// Whether the last [submit] packed the tiles into 16-bit pixels.
+  bool get packed => _packed;
+  bool _packed = false;
+
+  /// Runs the program on the recorded frame without waiting. With
+  /// [packControl], an FB_W_CTRL value of a 16-bit format, the program also
+  /// packs the tiles, and only the packed ones come back.
+  void submit({int? packControl}) {
+    _packed = packControl != null;
     final f = frame, shared = _shared;
     final codes = f.slotCount * 1024;
     if (f.jobCount == 0) {
@@ -527,14 +538,28 @@ class DcCompute {
       ..[0] = 0
       ..[1] = 16
       ..[2] = f.jobCount
-      ..[3] = 1;
+      ..[3] = 1
+      ..[4] = 1
+      ..[5] = 8
+      ..[6] = f.slotCount
+      ..[7] = 1;
     shared.params
       ..[0] = f.jobCount
-      ..[1] = f.slotCount;
+      ..[1] = f.slotCount
+      ..[66] = codes + f.entryCount
+      ..[67] = packControl ?? 0;
+    final (start, end) = _results;
     _program
-      ..run(shared.dispatch, 1, shared.params, wait: false)
-      ..prefetch(_outputBinding, 0, (codes + f.entryCount) * 4);
+      ..run(shared.dispatch, _packed && f.slotCount > 0 ? 2 : 1, shared.params,
+          wait: false)
+      ..prefetch(_outputBinding, start * 4, (end - start) * 4);
     _pending = true;
+  }
+
+  /// The words of the output that the last [submit] brings to the host.
+  (int, int) get _results {
+    final codes = frame.slotCount * 1024, end = codes + frame.entryCount;
+    return _packed ? (codes, end + frame.slotCount * 512) : (0, end);
   }
 
   /// The results of the last [submit] while they are not on the host, on a
@@ -552,12 +577,9 @@ class DcCompute {
 
   void _readOutput() {
     _pending = false;
-    final f = frame;
-    _program.read(
-        _outputBinding,
-        0,
-        Uint32List.sublistView(
-            _shared.output, 0, f.slotCount * 1024 + f.entryCount));
+    final (start, end) = _results;
+    _program.read(_outputBinding, start * 4,
+        Uint32List.sublistView(_shared.output, start, end));
   }
 
   /// Throws the error that the recording of entry [index] met, if any.
@@ -571,6 +593,12 @@ class DcCompute {
 
   /// The output buffer of the last completed render.
   Uint32List get output => _shared.output;
+
+  /// The 16-bit pixels of the last completed render that was [packed], and
+  /// the index of the first pixel of [slot].
+  Uint16List get output16 => _shared.output16;
+  int packedBase(int slot) =>
+      (frame.slotCount * 1024 + frame.entryCount + slot * 512) * 2;
 
   /// Waits for entry [index] and returns its output slot, or -1 if it does
   /// not write its tile.
