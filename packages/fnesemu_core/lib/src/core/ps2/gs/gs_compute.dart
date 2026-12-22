@@ -728,12 +728,9 @@ class GsCompute implements GsResidentSink {
     final pages = table.pages, pageCount = table.pageCount;
     for (var k = 0; k < pageCount; k++) {
       if (_batchWrites.has(pages[k])) {
-        // a load that meets the open batch closes it at its entry
-        final index = table.index;
-        for (var i = 0; i < count; i++) {
-          loadClut((start + i).mask9, psm, index[i]);
-        }
-        return;
+        // the load reads what the open batch writes, so the batch goes first
+        _close(materialize: false);
+        break;
       }
     }
     final index = table.index;

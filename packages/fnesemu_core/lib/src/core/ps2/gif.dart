@@ -128,40 +128,44 @@ class GifPath extends DmaEndpoint {
 
   /// Sends the quadwords of a PATH1 packet from the data memory [data] of
   /// VU1, which holds [quads] quadwords, from quadword [quad] on, until the
-  /// packet ends or the memory has been wrapped once. The data of a PACKED
-  /// tag goes in from the 32-bit words without forming the 64-bit halves.
+  /// packet ends or the memory has been wrapped once. The vertex data of a
+  /// PACKED tag goes in as a run.
   void kick(Uint32List data, int quad, int quads) {
     final mask = quads - 1;
     var q = quad;
-    for (var n = 0; n < quads; n++) {
-      final w = q * 4;
-      final d0 = data[w], d1 = data[w + 1], d2 = data[w + 2], d3 = data[w + 3];
-      final desc = (_regs >> (_index * 4)).mask4;
-      if (_dataLeft > 0 &&
-          _flg == _packed &&
-          (desc >= 1 && desc <= 5 || desc == 12 || desc == 13)) {
-        if (++_index == _nreg) _index = 0;
-        _dataLeft--;
-        switch (desc) {
-          case 1:
-            gs.packedRgbaq(d0, d1, d2, d3);
-          case 2:
-            gs.packedSt(d0, d1, d2, d3);
-          case 3:
-            gs.packedUv(d0, d1);
-          case 4 || 12:
-            gs.packedVertex(
-                d0, d1, d2, d3, true, desc == 4 && !d3.bit15);
-          default:
-            gs.packedVertex(
-                d0, d1, d2, d3, false, desc == 5 && !d3.bit15);
-        }
+    for (var n = 0; n < quads;) {
+      if (_dataLeft > 0 && _flg == _packed && _takesRun()) {
+        // the rest of the tag, up to the end of the memory
+        var run = _dataLeft;
+        if (run > quads - n) run = quads - n;
+        if (run > quads - q) run = quads - q;
+        gs.packedRun(data, q * 4, run, _regs, _nreg, _index);
+        _index = (_index + run) % _nreg;
+        _dataLeft -= run;
+        n += run;
+        q = (q + run) & mask;
       } else {
-        put(d0 | (d1 << 32), d2 | (d3 << 32));
+        final w = q * 4;
+        put(data[w] | (data[w + 1] << 32), data[w + 2] | (data[w + 3] << 32));
+        n++;
+        q = (q + 1) & mask;
       }
-      q = (q + 1) & mask;
       if (!busy && lastEop) break;
     }
+  }
+
+  // the descriptors that [_takesRun] looked at last, and its answer
+  int _runRegs = 0, _runNreg = 0;
+  bool _runTaken = false;
+
+  /// whether [Gs.packedRun] takes the data of the PACKED tag in progress
+  bool _takesRun() {
+    if (_regs != _runRegs || _nreg != _runNreg) {
+      _runRegs = _regs;
+      _runNreg = _nreg;
+      _runTaken = Gs.takesRun(_regs, _nreg);
+    }
+    return _runTaken;
   }
 
   void _packedQuad(int low, int high) {

@@ -526,7 +526,7 @@ void main() {
     expect(a.mem.words.any((w) => w != 0), isTrue);
   });
 
-  test('the packed setters give the state of the register writes', () {
+  test('a packed run gives the state of the register writes', () {
     final a = _gs(), b = _gs();
     const d = [0x3f800000, 0xc0490fdb, 0x40000000, 0x12345678];
     a.writeRegister(2, d[0] | d[1] << 32);
@@ -534,9 +534,14 @@ void main() {
     a.writeRegister(3, (d[3] & 0x3fff) | (d[0] & 0x3fff) << 16);
     a.writeRegister(
         1, 0x11 | 0x22 << 8 | 0x33 << 16 | 0x44 << 24 | a.qBits << 32);
-    b.packedSt(d[0], d[1], d[2], d[3]);
-    b.packedUv(d[3], d[0]);
-    b.packedRgbaq(0x11, 0x22, 0x33, 0x44);
+    b.packedRun(
+        Uint32List.fromList(
+            [...d, d[3], d[0], 0, 0, 0x11, 0x22, 0x33, 0x44]),
+        0,
+        3,
+        0x132,
+        3,
+        0);
     expect(b.qBits, a.qBits);
     expect(b.qBits, d[2]);
     List<int> saved(Gs g) {
@@ -1348,22 +1353,30 @@ void main() {
       const qBits = 0x40000000; // 2.0
       const qBits2 = 0x3f000000; // 0.5
 
+      // ST, RGBAQ and the two vertices of a sprite
+      void packed(Gs gs, int q, int color) => gs.packedRun(
+          Uint32List.fromList([
+            sBits, tBits, q, 0, //
+            color, color + 0x11, color + 0x22, color + 0x33, //
+            0, 0, 0, 0, //
+            16 * 16, 16 * 16, 0, 0,
+          ]),
+          0,
+          4,
+          0x5d12,
+          4,
+          0);
+
       void emitWithSignal(Gs gs, {required bool stopOnSecondSignal}) {
         gs.writeRegister(0x00, Gs.primSprite | 1 << 4);
-        gs.packedSt(sBits, tBits, qBits, 0);
-        gs.packedRgbaq(0x11, 0x22, 0x33, 0x44);
-        gs.packedVertex(0, 0, 0, 0, false, false);
-        gs.packedVertex(16 * 16, 16 * 16, 0, 0, false, true);
+        packed(gs, qBits, 0x11);
         if (stopOnSecondSignal) {
           // Two SIGNAL writes stop the GS; subsequent ST -> RGBAQ -> vertex
           // writes are held with a different Q until CSR.SIGNAL is cleared.
           gs.writeRegister(0x60, 1);
           gs.writeRegister(0x60, 2);
         }
-        gs.packedSt(sBits, tBits, qBits2, 0);
-        gs.packedRgbaq(0x55, 0x66, 0x77, 0x88);
-        gs.packedVertex(0, 0, 0, 0, false, false);
-        gs.packedVertex(16 * 16, 16 * 16, 0, 0, false, true);
+        packed(gs, qBits2, 0x55);
       }
 
       // Reference: continuous execution without SIGNAL stop.
@@ -1574,6 +1587,42 @@ void main() {
       gs.vblank();
       expect(gs.compute!.stepCounts['raster'], 2);
     });
+  });
+
+  test('a block load that meets the open batch acts as its single loads', () {
+    // a load is pending when a block whose last page is the frame buffer
+    // comes; the sprite after it takes both
+    _Program run(bool block) {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      _sprite(gs);
+      final table = GsClutTable()..key = 1;
+      for (var i = 0; i < 256; i++) {
+        table.index[i] = i < 255 ? 5 * 2048 + i : i;
+      }
+      table
+        ..pageCount = 2
+        ..pages[0] = 5
+        ..pages[1] = 0;
+      final compute = gs.compute!..loadClut(300, 0, 7 * 2048);
+      if (block) {
+        compute.loadClutBlock(0, 256, 0, table);
+      } else {
+        for (var i = 0; i < 256; i++) {
+          compute.loadClut(i, 0, table.index[i]);
+        }
+      }
+      _sprite(gs);
+      gs.vblank();
+      return sink.made!;
+    }
+
+    final blocks = run(true), singles = run(false);
+    expect(blocks.entries, singles.entries);
+    expect(blocks.preOps, singles.preOps);
+    expect(blocks.clutVersions, singles.clutVersions);
+    expect(blocks.clutVersions.last[255], 0x80000000 | 255);
+    expect(blocks.clutVersions.last[300], 0x80000000 | 7 * 2048);
   });
 
   test('a CLUT loaded after a group is closed starts the next group', () {

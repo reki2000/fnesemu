@@ -4,6 +4,7 @@ import 'package:fnesemu_core/src/core/ps2/gif.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs_memory.dart';
 import 'package:fnesemu_core/src/field_output.dart';
+import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
 import '../../support/aggregated_cases.dart';
@@ -693,6 +694,103 @@ void main() {
       expect(held.mem.read(GsPsm.ct32, 0, 1, 16, 0), _rgba(1, 2, 3));
       expect(held.mem.read(GsPsm.ct32, 0, 1, 0, 31), 0x11111111);
       expect(held.mem.read(GsPsm.ct32, 0, 1, 0, 32), 0x55555555);
+    });
+
+    agg.add('a run of packed vertices acts as its single quadwords', () {
+      // PATH1 sends flat triangles of a strip around the wrap of its memory,
+      // PATH2 an RGBAQ that takes the Q of PATH1 and a SIGNAL, and PATH1 the
+      // rest of its tag
+      const memory = 16;
+      final head = Uint32List(memory * 4), tail = Uint32List(memory * 4);
+      void quad(Uint32List m, int q, List<int> words) =>
+          m.setAll((q & (memory - 1)) * 4, words);
+      List<int> vertex(int k, [int adc = 0]) =>
+          [_offset + (k >> 1) * 256, _offset + (k & 1) * 256, k, adc << 15];
+      // NLOOP 5 with EOP, PRIM strip, 3 registers: ST, RGBAQ, XYZ2
+      const first = 12;
+      quad(head, first, [
+        5 | 1 << 15,
+        1 << 14 | (Gs.primTriangleStrip << 15) | 3 << 28,
+        0x512,
+        0
+      ]);
+      for (var k = 0; k < 5; k++) {
+        quad(head, first + 1 + k * 3, [k, k + 1, 0x3f800000 + k, 0]);
+        quad(head, first + 2 + k * 3, [k * 40, 200 - k * 40, 7, 128]);
+        quad(head, first + 3 + k * 3, vertex(k, k == 3 ? 1 : 0));
+      }
+      // the same with UV and a vertex that does not draw
+      quad(tail, 0, [
+        2 | 1 << 15,
+        1 << 14 | (Gs.primSprite << 15) | 4 << 28,
+        0x5d31,
+        0
+      ]);
+      for (var k = 0; k < 2; k++) {
+        quad(tail, 1 + k * 4, [50 + k, 60, 70, 128]);
+        quad(tail, 2 + k * 4, [k * 16, 32, 0, 0]);
+        quad(tail, 3 + k * 4, [_offset + 512 + k * 160, _offset, 0, 0]);
+        quad(tail, 4 + k * 4, [_offset + 576 + k * 160, _offset + 96, 0, 0]);
+      }
+
+      void send(GifPath path, Uint32List m, int from, bool runs) {
+        if (runs) {
+          path.kick(m, from, memory);
+          return;
+        }
+        for (var n = 0; n < memory; n++) {
+          final w = ((from + n) & (memory - 1)) * 4;
+          path.put(m[w] | m[w + 1] << 32, m[w + 2] | m[w + 3] << 32);
+          if (!path.busy && path.lastEop) break;
+        }
+      }
+
+      Uint8List state(Gs gs) {
+        final w = StateWriter('t', 1, 0);
+        gs.saveState(w);
+        return w.take();
+      }
+
+      (List<int>, List<int>, List<int>) result(bool runs, bool restore) {
+        var gs = _gs()..writePrivileged(0x12001010, 0);
+        gs
+          ..writeRegister(0x60, 0)
+          ..writeRegister(0x60, 0); // the GS stops
+        final path1 = GifPath(gs), path2 = GifPath(gs);
+        send(path1, head, first, runs);
+        path2
+          ..put(3 | 1 << 15 | 1 << 60, 0xe)
+          ..put(1 | 2 << 8 | gs.qBits << 32, 0x01)
+          ..put(0, 0x60)
+          ..put(0, 0x3f);
+        send(path1, tail, 0, runs);
+        final stopped = state(gs);
+        if (restore) {
+          gs = _gs()..loadState(StateReader(stopped, 't', 1, 0));
+        }
+        gs.writePrivileged(0x12001000, 1); // up to the next SIGNAL
+        final again = state(gs);
+        if (restore) {
+          gs = _gs()..loadState(StateReader(again, 't', 1, 0));
+        }
+        gs.writePrivileged(0x12001000, 1);
+        return (stopped, again, state(gs));
+      }
+
+      final single = result(false, false);
+      for (final restore in [false, true]) {
+        final runs = result(true, restore);
+        expect(runs.$1, single.$1);
+        expect(runs.$2, single.$2);
+        expect(runs.$3, single.$3);
+      }
+      // the direct route draws the same
+      final gs = _gs();
+      send(GifPath(gs), head, first, true);
+      final other = _gs();
+      send(GifPath(other), head, first, false);
+      expect(state(gs), state(other));
+      expect(gs.mem.bytes.any((b) => b != 0), isTrue);
     });
 
     agg.add('a read before a completed field shows the raw picture', () {

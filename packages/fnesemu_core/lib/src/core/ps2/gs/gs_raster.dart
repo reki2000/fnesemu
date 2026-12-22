@@ -906,7 +906,9 @@ class GsRaster {
     }
   }
 
-  final _clutTables = List<GsClutTable?>.filled(64, null);
+  /// The tables of the CLUTs seen lately, by a hash of the key. A frame can
+  /// load several hundred CLUTs, so a small cache would build them again.
+  final _clutTables = List<GsClutTable?>.filled(1024, null);
 
   static void _buildClutTable(GsClutTable table, int key, GsLayout layout,
       int cpsm, int cbp, int pages, bool csm2, bool eight, int cou, int cov) {
