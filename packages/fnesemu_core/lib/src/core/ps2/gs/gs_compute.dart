@@ -1185,35 +1185,30 @@ class GsCompute implements GsResidentSink {
     s[at + 47] = (t1 >> 19).mask2;
     _dataFloats[at + 48] = (t1 >> 32).rel12 / 16;
     final layout = mem.layout(tpsm);
-    final tbps = [tbp],
-        pages = [layout.pagesInRow(tbw)],
-        tws = [tw],
-        ths = [th];
-    if (mipmap && mxl > 0) {
-      final auto = t1.bit9;
-      var w = tbw;
-      for (var n = 1; n <= mxl; n++) {
-        tws.add(tws[n - 1] - 1 > 0 ? tws[n - 1] - 1 : 0);
-        ths.add(ths[n - 1] - 1 > 0 ? ths[n - 1] - 1 : 0);
-        if (auto && n <= 3) {
-          final words =
-              ((1 << tws[n - 1]) * (1 << ths[n - 1]) * GsPsm.bits(tpsm)) >> 5;
-          tbps.add((tbps[n - 1] + (words >> 6)).mask14);
-          w = w >> 1 > 1 ? w >> 1 : 1;
-        } else {
-          final reg = n <= 3 ? c.miptbp1 : c.miptbp2;
-          final f = reg >> (((n - 1) % 3) * 20);
-          tbps.add(f.mask14);
-          w = (f >> 14).mask6;
-        }
-        pages.add(layout.pagesInRow(w));
+    s[at + 49] = tbp;
+    s[at + 56] = layout.pagesInRow(tbw);
+    s[at + 63] = tw;
+    s[at + 70] = th;
+    if (!mipmap || mxl == 0) return;
+    // the base, the pages in a row and the size of each level
+    final auto = t1.bit9;
+    var bp = tbp, w = tbw, lw = tw, lh = th;
+    for (var n = 1; n <= mxl; n++) {
+      if (auto && n <= 3) {
+        final words = ((1 << lw) * (1 << lh) * GsPsm.bits(tpsm)) >> 5;
+        bp = (bp + (words >> 6)).mask14;
+        w = w >> 1 > 1 ? w >> 1 : 1;
+      } else {
+        final f = (n <= 3 ? c.miptbp1 : c.miptbp2) >> (((n - 1) % 3) * 20);
+        bp = f.mask14;
+        w = (f >> 14).mask6;
       }
-    }
-    for (var n = 0; n < tbps.length; n++) {
-      s[at + 49 + n] = tbps[n];
-      s[at + 56 + n] = pages[n];
-      s[at + 63 + n] = tws[n];
-      s[at + 70 + n] = ths[n];
+      if (lw > 0) lw--;
+      if (lh > 0) lh--;
+      s[at + 49 + n] = bp;
+      s[at + 56 + n] = layout.pagesInRow(w);
+      s[at + 63 + n] = lw;
+      s[at + 70 + n] = lh;
     }
   }
 
@@ -2303,8 +2298,10 @@ class GsCompute implements GsResidentSink {
   void _beforeWrite(_Pages writes, _Pages? reads) {
     _dirty.addAll(writes);
     _nextWrite();
-    for (final page in writes.pages) {
-      _pageWrite[page] = _memoryWrites;
+    for (var i = 0; i < 16; i++) {
+      for (var w = writes.bits[i]; w != 0; w &= w - 1) {
+        _pageWrite[i * 32 + (w & -w).bitLength - 1] = _memoryWrites;
+      }
     }
     if (writes.meets(_batchReads) ||
         writes.meets(_batchWrites) ||
