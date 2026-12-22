@@ -241,6 +241,12 @@ void main() {
       return;
     }
     addTearDown(device.close);
+    // The software adapter of Windows crashes in the shading program, which
+    // is too large for it, after minutes.
+    if (device.name.contains('Direct3D 12, CPU')) {
+      markTestSkipped('${device.name} cannot run the program');
+      return;
+    }
     for (var mode = 0; mode < 4; mode++) {
       for (final option in [0, 8, 0x8000, 0x700008]) {
         final frames = <Uint8List>[];
