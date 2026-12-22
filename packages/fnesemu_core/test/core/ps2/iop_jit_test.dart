@@ -206,7 +206,7 @@ void main() {
       IopJit.create(compileThreshold: 1),
       IopJit.create(native: false, compileThreshold: 1),
     ]) {
-      if (jit == null) return;
+      if (jit == null) continue;
       addTearDown(jit.dispose);
       const target = _base + 0x40;
       final words = List.filled(20, 0);
