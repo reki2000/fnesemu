@@ -19,7 +19,7 @@ import 'vu_context.dart';
 /// reads select completed division results lazily. Flags stay queued until
 /// read or retired from the pipeline; [VuCtx] defines their slots between
 /// blocks. An exit leaves out the MAC flags that the program sets again
-/// before it reads them.
+/// before it reads them, and the ready cycles that no pair can wait for.
 ///
 /// Floating point images decode exactly to binary64 and truncate back. MAX,
 /// MINI and CLIP compare ordered integer images. EATANxy, EATANxz, ESIN,
@@ -223,11 +223,10 @@ final class VuTranslator {
           at = follow;
           continue;
         }
-        _flush(macNeeded: switch (term) {
-          IrJump(:final pc) => _readsMac(pc),
-          IrBranch(:final pcTrue, :final pcFalse) =>
-            _readsMac(pcTrue) || _readsMac(pcFalse),
-          _ => true,
+        _flush(switch (term) {
+          IrJump(:final pc) => [pc],
+          IrBranch(:final pcTrue, :final pcFalse) => [pcTrue, pcFalse],
+          _ => null,
         });
         return b.finish(term, cost: _p);
       }
@@ -235,7 +234,7 @@ final class VuTranslator {
       if (ending) {
         _guard(next, nlo, nhi);
         _pair(next, nlo, nhi);
-        _flush();
+        _flush(null);
         if (_kickPrevious != null) b.ctxStore(VuCtx.kick, _kickPrevious!);
         final after = (next + 1) & (pairCount - 1);
         return b.finish(IrExitTerm(IrExit(reasonEnd, after, tag: tag)),
@@ -244,7 +243,7 @@ final class VuTranslator {
       at = next;
     }
     if (_p == 0) return null;
-    _flush(macNeeded: _readsMac(at));
+    _flush([at]);
     return b.finish(IrJump(at, tag: tag), cost: _p);
   }
 
@@ -1607,6 +1606,64 @@ final class VuTranslator {
     }
   }
 
+  /// for each field, the age of a write up to which a pair that follows an
+  /// exit can wait for it
+  final _waits = Int8List(128);
+
+  /// Sets [_waits] for an exit to the pairs [next], or to any for null.
+  void _markWaits(List<int>? next) {
+    if (next == null) {
+      _waits.fillRange(0, 128, _latency);
+      return;
+    }
+    _waits.fillRange(0, 128, 0);
+    for (final pc in next) {
+      _markWaitsFrom(pc, _latency - 1);
+    }
+  }
+
+  /// Marks the fields that the pairs from [pc] wait for when they are
+  /// written up to [age] pairs before it.
+  void _markWaitsFrom(int pc, int age) {
+    if (age <= 0) return;
+    final (lo, hi) = _words(pc & (pairCount - 1));
+    _markPairWaits(lo, hi, age);
+    if (!_isBranch(lo, hi)) {
+      // past the end bit too, as the next program is not known
+      if (hi.bit30) {
+        _allWait(age - 1);
+      } else {
+        _markWaitsFrom(pc + 1, age - 1);
+      }
+      return;
+    }
+    final (slotLo, slotHi) = _words((pc + 1) & (pairCount - 1));
+    _markPairWaits(slotLo, slotHi, age - 1);
+    final op = lo >>> 25;
+    if (op == 0x24 || op == 0x25) {
+      _allWait(age - 2); // JR, JALR
+      return;
+    }
+    _markWaitsFrom(pc + 1 + lo.rel11, age - 2);
+    if (op >= 0x28) _markWaitsFrom(pc + 2, age - 2);
+  }
+
+  void _markPairWaits(int lo, int hi, int age) {
+    for (var g = Vu.decodeStall(hi, lo) & Vu.stallGroups; g != 0; g >>= 9) {
+      final reg = g.mask5, fields = (g >> 5).mask4;
+      for (var c = 0; c < 4; c++) {
+        final k = reg * 4 + c;
+        if (fields & (8 >> c) != 0 && _waits[k] < age) _waits[k] = age;
+      }
+    }
+  }
+
+  void _allWait(int age) {
+    for (var k = 0; k < 128; k++) {
+      if (_waits[k] < age) _waits[k] = age;
+    }
+  }
+
   /// The stores of the write back for an exit in the middle of the block.
   /// The flag state is kept as it is, since the write back applies the
   /// results that are visible by then.
@@ -1614,7 +1671,7 @@ final class VuTranslator {
     final mac = _mac, status = _status, macOr = _macOr;
     final statusDirty = _statusDirty, clip = _clip, dirty = _flagsDirty;
     final stores = _stores = [];
-    _flush(macNeeded: _readsMac(next));
+    _flush([next]);
     _stores = null;
     _mac = mac;
     _status = status;
@@ -1625,7 +1682,9 @@ final class VuTranslator {
     return stores;
   }
 
-  void _flush({bool macNeeded = true}) {
+  /// Writes back the state for the pairs in [next] that can follow, or for
+  /// any pair when it is null.
+  void _flush(List<int>? next) {
     for (var reg = 1; reg <= _accReg; reg++) {
       final base = reg * 4;
       if (_vec[reg] != null) {
@@ -1641,8 +1700,15 @@ final class VuTranslator {
         if (_vfDirty[k]) _store(VuCtx.vf + k, _vf[k]!);
       }
     }
+    _markWaits(next);
     for (var k = 4; k < 128; k++) {
-      if (_readyDirty[k]) _store(VuCtx.ready + 2 * k, _ready[k]!);
+      // A field is ready for the pair [_latency] pairs after its write. The
+      // older cycle that stays in the context is then past as well.
+      if (!_readyDirty[k]) continue;
+      final age = _p - _readyPair[k];
+      if (age < _latency && _waits[k] >= age) {
+        _store(VuCtx.ready + 2 * k, _ready[k]!);
+      }
     }
     for (var w = 0; w < 8; w++) {
       if (!_viDirty[2 * w] && !_viDirty[2 * w + 1]) continue;
@@ -1654,7 +1720,7 @@ final class VuTranslator {
     if (_rDirty) _store(VuCtx.r, _r!);
     _flushUnit(_qUnit);
     _flushUnit(_pUnit);
-    _flushFlags(macNeeded);
+    _flushFlags(next == null || next.any(_readsMac));
   }
 }
 

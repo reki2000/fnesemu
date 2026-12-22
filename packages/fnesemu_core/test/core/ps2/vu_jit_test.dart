@@ -224,6 +224,11 @@ Map<String, Object> _state(Vu vu, List<String> kicks) => {
       'kicks': kicks.join(','),
     };
 
+/// The [ready] cycles that a next pair of [vu] can wait for, as compiled
+/// code does not keep those that have passed.
+List<int> _waiting(Vu vu, List<int> ready) =>
+    [for (final cycle in ready) max(cycle, vu.cycles)];
+
 /// the entries of [got] that differ from [expected]
 List<String> _differences(
         Map<String, Object> got, Map<String, Object> expected) =>
@@ -458,7 +463,7 @@ void main() {
         expect(_differences(_state(compiled, []), _state(reference, [])),
             isEmpty, reason: 'iterations $iterations, limit $limit');
         expect(compiled.running, reference.running);
-        expect(jit.ready, orderedEquals(ready));
+        expect(_waiting(compiled, jit.ready), _waiting(reference, ready));
         if (limit < 1 + 9 * iterations + 2) {
           expect(jit.lastPairs, limit);
         } else {
@@ -665,7 +670,7 @@ void main() {
       expect(compiled.data.sublist(4, 8),
           [images[1], images[1], images[3], images[0]]);
       expect(_differences(_state(compiled, []), _state(reference, [])), isEmpty);
-      expect(jit.ready, orderedEquals(ready));
+      expect(_waiting(compiled, jit.ready), _waiting(reference, ready));
     });
 
     for (final index in [0, 1]) {
@@ -724,7 +729,7 @@ void main() {
             _differences(_state(compiled, compiledKicks),
                 _state(reference, referenceKicks)),
             isEmpty);
-        expect(jit.ready, orderedEquals(ready));
+        expect(_waiting(compiled, jit.ready), _waiting(reference, ready));
       });
     }
   }
