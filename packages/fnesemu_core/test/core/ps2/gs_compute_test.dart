@@ -609,6 +609,29 @@ void main() {
     expect(gs.compute!.stepCounts['raster'], 2);
   });
 
+  test('a state that comes back in a run is not recorded again', () {
+    final sink = _Sink();
+    final gs = _gs()..computeSink = sink;
+    final prims = <int>[];
+    for (var run = 0; run < 2; run++) {
+      for (var i = 0; i < 300; i++) {
+        // three states in turn, and then a hundred others
+        gs.writeRegister(0x42, i < 100 ? i % 3 : i % 100 + 3);
+        _sprite(gs);
+      }
+      gs.vblank();
+      final words = sink.made!.buffers[2]!, data = sink.made!.buffers[4]!;
+      prims
+        ..clear()
+        ..addAll([for (var i = 0; i < 300; i++) words[i * primWords + 1]]);
+      expect(prims.sublist(0, 100).toSet().length, 3);
+      // whatever shares a slot, each primitive has its own ALPHA
+      for (var i = 0; i < 300; i++) {
+        expect(data[prims[i] + 18], i < 100 ? i % 3 : i % 100 + 3);
+      }
+    }
+  });
+
   test('the batches of a submit share one bin step with a table', () {
     final sink = _Sink();
     final gs = _gs()..computeSink = sink;

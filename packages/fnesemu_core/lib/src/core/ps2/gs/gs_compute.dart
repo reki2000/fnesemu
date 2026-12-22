@@ -431,6 +431,7 @@ class GsCompute implements GsResidentSink {
 
   void _begin() {
     _stateAt = -1;
+    _slotAt.fillRange(0, _stateSlots, -1);
     _primCount = 0;
     _dataLength = 0;
     // step 0 is the setup of all primitives of the run
@@ -1050,6 +1051,21 @@ class GsCompute implements GsResidentSink {
   /// the generation, context and attributes of the state at [_stateAt]
   int _lastGeneration = -1, _lastContext = -1;
 
+  // The states recorded in this run, by a hash of the registers that they come
+  // from: where each is in the data, or -1.
+  static const _stateRegs = 19, _stateSlots = 64;
+  final _slotRegs = Int64List(_stateSlots * _stateRegs);
+  final _slotAt = Int32List(_stateSlots)..fillRange(0, _stateSlots, -1);
+
+  static int _stateSlot(Int64List regs) {
+    var h = 0;
+    for (var k = 0; k < _stateRegs; k++) {
+      final v = regs[k];
+      h = (h ^ v ^ v >>> 32) * 0x9e3779b1 & 0xffffffff;
+    }
+    return h >>> 26;
+  }
+
   int _state(int attrs) {
     final gs = this.gs, last = _lastRegs;
     final ci = (attrs >> 9).mask1;
@@ -1106,7 +1122,21 @@ class GsCompute implements GsResidentSink {
       ..[16] = gs.dthe
       ..[17] = gs.dimx
       ..[18] = attrs & 0x3f8;
+    final slot = _stateSlot(last);
+    if (_slotAt[slot] >= 0) {
+      var same = true;
+      final base = slot * _stateRegs;
+      for (var k = 0; k < _stateRegs; k++) {
+        if (_slotRegs[base + k] != last[k]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return _stateAt = _slotAt[slot];
+    }
     final at = _allocData(stateWords);
+    _slotAt[slot] = at;
+    _slotRegs.setRange(slot * _stateRegs, (slot + 1) * _stateRegs, last);
     final s = _data;
     s.fillRange(at, at + stateWords, 0);
     final mem = gs.mem;
