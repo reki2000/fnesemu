@@ -704,6 +704,7 @@ final class _WasmRuntime extends JitRuntime
     _checkAlive();
     _invalidations++;
     final key = jitKey(pc, tag);
+    if (!retain) _retired.remove(key);
     _untrackPending(key);
     final slot = _blocks.get(key);
     if (slot == IntMap.absent) return;

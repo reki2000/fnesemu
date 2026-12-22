@@ -83,6 +83,30 @@ void main() {
     },
   );
 
+  test('an invalidation without retention drops the older versions', () {
+    for (final create in [JitRuntime.native, JitRuntime.interpreter]) {
+      final rt = create(
+        ctxWords: 16,
+        addrMask: 0xffffffff,
+        pageShift: 14,
+        read: (_, __) => 0,
+        write: (_, __, ___) {},
+      );
+      if (rt == null) continue;
+      addTearDown(rt.dispose);
+      final memory = rt.alloc(1 << 14);
+      rt.mapPages(0x80000000, memory.length, memory);
+      final builder = IrBuilder(0x80000100)..guard(0x80000100, 0);
+      rt.install(builder.finish(const IrJump(0x80000104), cost: 1));
+      rt.invalidate(0x80000100, 0, retain: true);
+      expect(rt.restore(0x80000100, 0), isTrue);
+      rt
+        ..invalidate(0x80000100, 0, retain: true)
+        ..invalidate(0x80000100, 0);
+      expect(rt.restore(0x80000100, 0), isFalse);
+    }
+  });
+
   test(
     'prepareEntry falls through to runBudgeted when hooks or limits are set',
     () {

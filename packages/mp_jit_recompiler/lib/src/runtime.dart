@@ -64,6 +64,9 @@ abstract class JitRuntime {
   static const pageBits = 12;
   static const pageSize = 1 << pageBits;
 
+  /// the largest [pageShift]
+  static const maxPageBits = 14;
+
   /// The compiled runtime of this host: x86-64 or ARM64 on native hosts,
   /// Wasm on the Web, or null when compilation is unavailable or blocked.
   static JitRuntime? native(
@@ -104,9 +107,9 @@ abstract class JitRuntime {
 
   JitRuntime(this.addrMask, this.read, this.write,
       [this.pageShift = pageBits]) {
-    if (pageShift < 3 || pageShift > pageBits) {
+    if (pageShift < 3 || pageShift > maxPageBits) {
       throw ArgumentError.value(
-          pageShift, 'pageShift', 'expected 3 through 12');
+          pageShift, 'pageShift', 'expected 3 through $maxPageBits');
     }
   }
 
@@ -420,7 +423,7 @@ abstract class JitRuntime {
 
   /// removes the block (pc, tag); blocks linked to it miss afterwards.
   /// With [retain], a runtime may keep its code as an older version for
-  /// [restore].
+  /// [restore]; without it, the older versions go as well.
   void invalidate(int pc, int tag, {bool retain = false});
 
   /// Reinstalls a retained version of (pc, tag) whose code guards match the
