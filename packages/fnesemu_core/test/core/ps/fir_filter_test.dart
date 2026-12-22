@@ -24,6 +24,14 @@ void main() {
     expect(filter.apply(), 0);
   });
 
+  agg.add('the center tap is the whole response after a 0 in turn', () {
+    final filter = FirFilter();
+    for (var i = 0; i < 200; i++) {
+      filter.push(i.isEven ? (i * 1237 & 0xffff) - 0x8000 : 0);
+      if (i.isOdd) expect(filter.applyCenter(), filter.apply());
+    }
+  });
+
   agg.add('sparse FIR matches full convolution through wraparound and clear', () {
     final filter = FirFilter();
     final history = List<int>.filled(FirFilter.bufferSize, 0);
