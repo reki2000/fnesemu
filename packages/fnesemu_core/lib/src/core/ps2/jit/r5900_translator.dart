@@ -15,8 +15,9 @@ import 'vu0_macro.dart';
 /// register moves and macros. COP1 supports register and memory moves,
 /// arithmetic, comparisons and conversions. BC1 reads the FCR31 condition
 /// bit. [_fdecode] and [_fencode] construct exact images around binary64
-/// arithmetic so results match the interpreter. COP0 and unsupported forms
-/// use the interpreter. Faulting accesses, trapping arithmetic and misaligned
+/// arithmetic so results match the interpreter. Of COP0 it covers the moves
+/// without side effects, writes of Status, EI, DI and ERET. TLB instructions
+/// and unsupported forms use the interpreter. Faulting accesses, trapping arithmetic and misaligned
 /// addresses exit before effects, preserving earlier instructions in the
 /// block.
 final class R5900Translator {
@@ -36,7 +37,8 @@ final class R5900Translator {
   static const ctxVu0Vi = ctxVu0Vf + 33 * 4;
   static const ctxVu0Scalars = ctxVu0Vi + 8;
   static const ctxCop0 = ctxVu0Scalars + Vu.scalarWords;
-  static const ctxWords = ctxCop0 + 32;
+  static const ctxSa = ctxCop0 + 32;
+  static const ctxWords = ctxSa + 1;
   static const interpret = JitReason.user;
   static const storeExit = JitReason.user + 1;
 
@@ -213,7 +215,7 @@ final class R5900Translator {
   static const _special = [
     0, 2, 3, 4, 6, 7, 10, 11, 15, 16, 17, 18, 19, 20, 22, 23,
     24, 25, 26, 27, 32, 33, 34, 35, 36, 37, 38, //
-    39, 42, 43, 45, 47, 56, 58, 59, 60, 62, 63,
+    39, 40, 41, 42, 43, 45, 47, 56, 58, 59, 60, 62, 63,
   ];
   static const _immediate = [8, 9, 10, 11, 12, 13, 14, 15, 25, 47, 51];
 
@@ -258,29 +260,107 @@ final class R5900Translator {
     if (code == 28) {
       return _mmiSupported(op);
     }
+    if (code == 1) return const [24, 25].contains((op >>> 16).mask5);
     return _immediate.contains(code) || _memory(op);
   }
 
-  /// COP0 forms the translator covers: MFC0 of Status (12), EPC (14) and
-  /// TagLo (28), which have no side effects and do not depend on clocks.
+  /// COP0 forms the translator covers: MFC0 of the registers that do not
+  /// depend on clocks, as Random (1) and Count (9) do, MTC0 of Status (12)
+  /// and of the plain registers EPC (14), TagLo (28) and ErrorEPC (30), EI
+  /// and DI. ERET ends the block.
   static bool _cop0Supported(int op) {
-    if ((op >>> 21) & 31 != 0) return false;
     final rd = (op >>> 11).mask5;
-    return rd == 12 || rd == 14 || rd == 28;
+    return switch ((op >>> 21).mask5) {
+      0 => rd != 1 && rd != 9,
+      4 => rd == 12 || rd == 14 || rd == 28 || rd == 30,
+      16 => const [0x38, 0x39].contains(op.mask6),
+      _ => false,
+    };
+  }
+
+  bool _eret(int op) =>
+      _cop0Usable && op >>> 26 == 16 && (op >>> 21).mask5 == 16 && op.mask6 == 0x18;
+
+  /// MTC0 of Status and EI, which can let an interrupt in.
+  static bool _enablesInterrupts(int op) {
+    if (op >>> 26 != 16) return false;
+    final rs = (op >>> 21).mask5;
+    return rs == 4 && (op >>> 11).mask5 == 12 || rs == 16 && op.mask6 == 0x38;
+  }
+
+  static const _exl = 1 << 1, _erl = 1 << 2, _eie = 1 << 16;
+
+  /// Leaves the block before an instruction that sets Status to [status]
+  /// when an interrupt would be taken after it, or COP0 would become
+  /// unusable. Compiled code can then go on with the same tag.
+  void _checkStatus(IrValue status, IrExit exit) {
+    final zero = _c(0);
+    final waiting = b.and(
+        b.and(b.ctxLoad(ctxCop0 + 13), status), _c(0xff00));
+    b.exitIf(
+        b.and(b.eq(b.and(status, _c(_eie | _erl | _exl | 1)), _c(_eie | 1)),
+            b.ne(waiting, zero)),
+        exit);
+    // usable by CU0, by an exception level or in kernel mode
+    b.exitIf(
+        b.and(b.eq(b.and(status, _c(1 << 28 | _erl | _exl)), zero),
+            b.ne(b.and(status, _c(0x18)), zero)),
+        exit);
+  }
+
+  void _cop0(int op, int t, int d, IrExit? exit) {
+    final status = ctxCop0 + 12;
+    switch ((op >>> 21).mask5) {
+      case 0: // MFC0
+        _word(t, b.ctxLoad(ctxCop0 + d));
+      case 4 when d == 12: // MTC0 Status
+        final value = _low(t);
+        // the tag holds CU1 and CU2
+        final changed = b.and(b.xor(b.ctxLoad(status), value), _c(3 << 29));
+        b.exitIf(b.ne(changed, _c(0)), exit!);
+        _checkStatus(value, exit);
+        b.ctxStore(status, value);
+      case 4: // MTC0
+        b.ctxStore(ctxCop0 + d, _low(t));
+      default:
+        final old = b.ctxLoad(status);
+        if (op.mask6 == 0x39) {
+          b.ctxStore(status, b.and(old, _c(~_eie))); // DI
+          return;
+        }
+        final value = b.or(old, _c(_eie)); // EI
+        _checkStatus(value, exit!);
+        b.ctxStore(status, value);
+    }
+  }
+
+  /// ERET from an exception. The return from an error level is left to the
+  /// interpreter.
+  IrTerm _eretTerm(IrExit exit) {
+    final old = b.ctxLoad(ctxCop0 + 12);
+    b.exitIf(b.ne(b.and(old, _c(_erl)), _c(0)), exit);
+    final value = b.and(old, _c(~_exl));
+    _checkStatus(value, exit);
+    b.ctxStore(ctxCop0 + 12, value);
+    return IrJumpDyn(b.ctxLoad(ctxCop0 + 14), tag: b.tag);
   }
 
   static bool _mmiSupported(int op) {
     final fn = op.mask6;
     if (const [
-      0x00, 0x01, 0x10, 0x11, 0x12, 0x13, 0x18, 0x19, 0x1a, 0x1b, 0x20, 0x21,
+      0x00, 0x01, 0x04, 0x10, 0x11, 0x12, 0x13, 0x18, 0x19, 0x1a, 0x1b, //
+      0x20, 0x21, 0x34, 0x36, 0x3c, 0x3e, 0x3f,
     ].contains(fn)) {
       return true;
     }
     final sa = (op >>> 6).mask5;
-    if (fn == 0x08) return sa == 0x12 || sa == 0x13;
-    if (fn == 0x28) return sa == 0x12;
+    if (fn == 0x08) {
+      return const [0x12, 0x13, 0x16, 0x17, 0x1a, 0x1b].contains(sa);
+    }
+    if (fn == 0x28) return const [0x12, 0x16, 0x1a, 0x1b].contains(sa);
+    if (fn == 0x30) return sa == 0;
     if (fn == 0x09 || fn == 0x29) {
-      return const [0x08, 0x09, 0x0e, 0x12, 0x13].contains(sa);
+      return const [0x08, 0x09, 0x0e, 0x12, 0x13, 0x1b].contains(sa);
     }
     return false;
   }
@@ -318,7 +398,8 @@ final class R5900Translator {
   static bool _trapping(int op) =>
       op >>> 26 == 8 || (op >>> 26 == 0 && const [32, 34].contains(op.mask6));
 
-  static bool _mayExit(int op) => _memory(op) || _trapping(op);
+  static bool _mayExit(int op) =>
+      _memory(op) || _trapping(op) || _enablesInterrupts(op);
 
   IrValue _checkedWord(IrValue a, IrValue value, IrExit exit,
       {bool subtract = false}) {
@@ -379,6 +460,23 @@ final class R5900Translator {
           return b.finish(IrJump(at, tag: tag), cost: spent);
         }
         final slot = fetch(slotAt);
+        final code = op >>> 26;
+        final likely = code >= 20 && code <= 23 ||
+            (code == 1 || code == 17) && (op >>> 16).bit1;
+        if (slot != null &&
+            likely &&
+            slot >>> 26 == 0 &&
+            slot.mask6 == 13 &&
+            !(code == 1 && (op >>> 16).bit4)) {
+          // A compiler puts a BREAK in the slot to catch a division by zero.
+          // The branch is not taken and skips it.
+          _guard(at, op);
+          final taken = _snapshot(at, spent);
+          b.exitIf((_branchTerm(op, at) as IrBranch).cond, taken);
+          spent++;
+          at = (at + 8).mask32;
+          continue;
+        }
         if (slot == null ||
             !_supported(slot) ||
             _branch(slot) ||
@@ -392,9 +490,6 @@ final class R5900Translator {
             ? _snapshot(at, spent, reason: storeExit)
             : null;
         final term = _branchTerm(op, at);
-        final code = op >>> 26;
-        final likely = code >= 20 && code <= 23 ||
-            (code == 1 || code == 17) && (op >>> 16).bit1;
         if (likely) {
           b.exitIf(
               b.eq((term as IrBranch).cond, _c(0)),
@@ -404,6 +499,12 @@ final class R5900Translator {
         _execute(slot, beforeBranch, beforeBranchStore);
         _flush();
         return b.finish(term, cost: spent + 2);
+      }
+      if (_eret(op)) {
+        _guard(at, op);
+        final term = _eretTerm(_snapshot(at, spent));
+        _flush();
+        return b.finish(term, cost: spent + 1);
       }
       if (!_supported(op)) return end();
       _guard(at, op);
@@ -528,6 +629,10 @@ final class R5900Translator {
                   : fn == 22
                       ? b.shrU(value, shift)
                       : b.shrS(value, shift));
+        case 40: // MFSA
+          _word(d, b.ctxLoad(ctxSa));
+        case 41: // MTSA
+          b.ctxStore(ctxSa, b.and(_low(s), _c(15)));
         case 32:
           _word(d, _checkedWord(_low(s), _low(t), sideExit!));
         case 34:
@@ -633,8 +738,15 @@ final class R5900Translator {
         return; // CACHE and PREF have no modeled effect
       case 30 || 31:
         _quad(code == 31, s, t, imm, sideExit!, storeSideExit);
+      case 1: // MTSAB, MTSAH
+        final amount = b.xor(_low(s), _c(op.mask16));
+        b.ctxStore(
+            ctxSa,
+            t == 24
+                ? b.and(amount, _c(15))
+                : b.shl(b.and(amount, _c(7)), _c(1)));
       case 16:
-        _word(t, b.ctxLoad(ctxCop0 + d));
+        _cop0(op, t, d, sideExit);
       case 17:
         _cop1(op);
       case 49 || 57:
@@ -650,9 +762,96 @@ final class R5900Translator {
     }
   }
 
+  /// the number of bits after the sign bit of [word] that equal it
+  IrValue _leadingSigns(IrValue word) {
+    var x = b.xor(word, b.shrS(word, _c(31)));
+    x = b.or(b.shl(x, _c(1)), _c(1));
+    var count = _c(0);
+    for (var step = 16; step > 0; step >>= 1) {
+      final clear = b.ltU(x, _c(1 << (32 - step)));
+      count = b.or(count, b.shl(clear, _c(step.bitLength - 1)));
+      x = b.select(clear, b.shl(x, _c(step)), x);
+    }
+    return count;
+  }
+
+  static const _halves = 0x0000ffff0000ffff, _bytes = 0x00ff00ff00ff00ff;
+
+  /// spreads the low four halfwords or bytes of [v] to twice their distance
+  IrValue _spread(IrValue v, int size) {
+    v = b.zext32(b.trunc32(v));
+    v = b.and(b.or(v, b.shl(v, _c(16))), _c64(_halves));
+    if (size == 2) return v;
+    return b.and(b.or(v, b.shl(v, _c(8))), _c64(_bytes));
+  }
+
+  /// gathers the even halfwords or bytes of [v] in its low word
+  IrValue _gather(IrValue v, int size) {
+    if (size == 1) {
+      v = b.and(v, _c64(_bytes));
+      v = b.or(v, b.shrU(v, _c(8)));
+    }
+    v = b.and(v, _c64(_halves));
+    return b.zext32(b.trunc32(b.or(v, b.shrU(v, _c(16)))));
+  }
+
+  /// PEXTL and PEXTU for halfwords and bytes: the elements of [rt] and [rs]
+  /// in turn
+  void _interleave(int d, IrValue rs, IrValue rt, int size) {
+    IrValue mix(IrValue s, IrValue t) =>
+        b.or(_spread(t, size), b.shl(_spread(s, size), _c(size * 8)));
+    _put128(
+        d, mix(rs, rt), mix(b.shrU(rs, _c(32)), b.shrU(rt, _c(32))));
+  }
+
+  /// the packed shifts of halfwords and words by a constant, without PSRAH
+  IrValue _packedShift(int fn, IrValue v, int n) {
+    if (fn == 0x3f) {
+      return b.or(b.and(b.shrS(v, _c(n)), _c64(-0x100000000)),
+          b.zext32(b.shrS(b.trunc32(v), _c(n))));
+    }
+    final halves = fn < 0x38;
+    final ones = halves ? 0xffff : 0xffffffff;
+    if (halves) n = n.mask4;
+    final lane = fn.bit1 ? ones >> n : (ones << n) & ones;
+    final wide = lane | lane << 32;
+    return b.and(fn.bit1 ? b.shrU(v, _c(n)) : b.shl(v, _c(n)),
+        _c64(halves ? wide | wide << 16 : wide));
+  }
+
+  /// QFSRV: [s] and [t] as 256 bits, shifted right by the SA bytes
+  void _funnelShift(int s, int t, int d) {
+    final sa = b.ctxLoad(ctxSa);
+    final far = b.ne(b.and(sa, _c(8)), _c(0));
+    final words = [_get64(t), _getHigh(t), _get64(s), _getHigh(s)];
+    final from = [
+      for (var i = 0; i < 3; i++) b.select(far, words[i + 1], words[i]),
+    ];
+    final bits = b.shl(b.and(sa, _c(7)), _c(3));
+    final rest = b.sub(_c(63), bits);
+    IrValue join(IrValue low, IrValue high) =>
+        b.or(b.shrU(low, bits), b.shl(b.shl(high, _c(1)), rest));
+    _put128(d, join(from[0], from[1]), join(from[1], from[2]));
+  }
+
   void _mmi(int op, int s, int t, int d, int sa) {
     final fn = op.mask6;
     switch (fn) {
+      case 0x04: // PLZCW
+        final value = _get64(s);
+        final high = _leadingSigns(b.trunc32(b.shrU(value, _c(32))));
+        _put64(
+            d,
+            b.or(b.zext32(_leadingSigns(b.trunc32(value))),
+                b.shl(b.zext32(high), _c(32))));
+      case 0x30: // PMFHL.LW
+        IrValue pair(int hi, int lo) => b.or(
+            b.shl(_specialReg(hi), _c(32)),
+            b.zext32(b.trunc32(_specialReg(lo))));
+        _put128(d, pair(ctxHi, ctxLo), pair(ctxHi1, ctxLo1));
+      case 0x34 || 0x36 || 0x3c || 0x3e || 0x3f:
+        _put128(d, _packedShift(fn, _get64(t), sa),
+            _packedShift(fn, _getHigh(t), sa));
       case 0x10:
         _put64(d, _specialReg(ctxHi1));
       case 0x11:
@@ -671,6 +870,14 @@ final class R5900Translator {
         _multiply(s, t, d, signed: fn == 0x20, pipe1: true, accumulate: true);
       case 0x08: // MMI0
         switch (sa) {
+          case 0x16 || 0x1a: // PEXTLH, PEXTLB
+            _interleave(d, _get64(s), _get64(t), sa == 0x16 ? 2 : 1);
+          case 0x17 || 0x1b: // PPACH, PPACB
+            final size = sa == 0x17 ? 2 : 1;
+            IrValue pack(IrValue low, IrValue high) => b.or(
+                _gather(low, size), b.shl(_gather(high, size), _c(32)));
+            _put128(d, pack(_get64(t), _getHigh(t)),
+                pack(_get64(s), _getHigh(s)));
           case 0x12: // PEXTLW
             final rtLo = _get64(t), rsLo = _get64(s);
             _put128(
@@ -686,7 +893,12 @@ final class R5900Translator {
                 b.or(b.and(rsLo, _c64(0xffffffff)), b.shl(rsHi, _c(32))));
         }
       case 0x28: // MMI1
-        if (sa == 0x12) {
+        if (sa == 0x1b) {
+          _funnelShift(s, t, d);
+        } else if (sa != 0x12) {
+          // PEXTUH, PEXTUB
+          _interleave(d, _getHigh(s), _getHigh(t), sa == 0x16 ? 2 : 1);
+        } else {
           // PEXTUW
           final rtHi = _getHigh(t), rsHi = _getHigh(s);
           _put128(
@@ -700,6 +912,13 @@ final class R5900Translator {
             _put128(d, _specialReg(ctxHi), _specialReg(ctxHi1));
           case 0x09: // PMFLO
             _put128(d, _specialReg(ctxLo), _specialReg(ctxLo1));
+          case 0x1b: // PREVH
+            IrValue reverse(IrValue v) {
+              v = b.or(b.shl(v, _c(32)), b.shrU(v, _c(32)));
+              return b.or(b.and(b.shrU(v, _c(16)), _c64(_halves)),
+                  b.shl(b.and(v, _c64(_halves)), _c(16)));
+            }
+            _put128(d, reverse(_get64(t)), reverse(_getHigh(t)));
           case 0x0e: // PCPYLD
             _put128(d, _get64(t), _get64(s));
           case 0x12: // PAND
@@ -717,6 +936,10 @@ final class R5900Translator {
           case 0x09: // PMTLO
             _setSpecial(ctxLo, _get64(s));
             _setSpecial(ctxLo1, _getHigh(s));
+          case 0x1b: // PCPYH
+            IrValue copy(IrValue v) => b.mul(
+                b.and(v, _c64(0xffff)), _c64(0x0001000100010001));
+            _put128(d, copy(_get64(t)), copy(_getHigh(t)));
           case 0x0e: // PCPYUD
             _put128(d, _getHigh(s), _getHigh(t));
           case 0x12: // POR

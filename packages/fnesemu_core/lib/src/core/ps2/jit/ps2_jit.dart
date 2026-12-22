@@ -36,6 +36,10 @@ final class Ps2Jit extends JitAdapter {
   /// the COP1 accumulator and FCR31 as compiled code keeps them
   late final Uint32List fpuControl = Uint32List.view(rt.ctx.buffer,
       rt.ctx.offsetInBytes + R5900Translator.ctxFacc * 4, 2);
+
+  /// SA as compiled code keeps it
+  late final Uint32List shiftAmount = Uint32List.view(rt.ctx.buffer,
+      rt.ctx.offsetInBytes + R5900Translator.ctxSa * 4, 1);
   late final R5900 cpu;
   late final R5900Translator _translator;
 

@@ -76,7 +76,8 @@ class Ps2 extends Core {
       cop0: jit?.cop0,
       fpr: jit?.fpr,
       multiply: jit?.multiply,
-      fpuControl: jit?.fpuControl);
+      fpuControl: jit?.fpuControl,
+      shiftAmount: jit?.shiftAmount);
   late EeIo io = _newIo();
 
   /// a polling loop of the EE that [runFrame] skips

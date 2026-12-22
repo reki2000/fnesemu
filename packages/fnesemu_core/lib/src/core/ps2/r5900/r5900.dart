@@ -60,7 +60,9 @@ class R5900 {
   set hi1(int value) => _multiply[2] = value;
   int get lo1 => _multiply[3];
   set lo1(int value) => _multiply[3] = value;
-  int sa = 0;
+  final Uint32List _shiftAmount;
+  int get sa => _shiftAmount[0];
+  set sa(int value) => _shiftAmount[0] = value;
   int pc = resetVector;
   int nextPc = resetVector + 4;
   final Uint32List cop0;
@@ -91,18 +93,21 @@ class R5900 {
   /// [gpr] gives the register storage, such as a view shared with compiled
   /// code; it must hold 64 words. [fpr] does the same for the COP1 register
   /// images and must hold 32 words, [multiply] for HI, LO, HI1 and LO1 (4
-  /// words), and [fpuControl] for the COP1 accumulator and FCR31 (2 words).
+  /// words), [fpuControl] for the COP1 accumulator and FCR31 (2 words), and
+  /// [shiftAmount] for SA (1 word).
   R5900(this.bus,
       {Int64List? gpr,
       Uint32List? cop0,
       Uint32List? fpr,
       Int64List? multiply,
-      Uint32List? fpuControl})
+      Uint32List? fpuControl,
+      Uint32List? shiftAmount})
       : gpr = gpr ?? Int64List(64),
         cop0 = cop0 ?? Uint32List(32),
         fpr = fpr ?? Uint32List(32),
         _multiply = multiply ?? Int64List(4),
-        _fpuControl = fpuControl ?? Uint32List(2) {
+        _fpuControl = fpuControl ?? Uint32List(2),
+        _shiftAmount = shiftAmount ?? Uint32List(1) {
     bus.tlb = tlb;
     reset();
   }
