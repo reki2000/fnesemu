@@ -225,6 +225,7 @@ final class IrInterpreterRuntime extends JitRuntime {
       for (final g in block.guards) {
         final v = mappedWord(g.addr, endian: g.endian);
         if (v != null && v != g.value) {
+          assert(g.entry, 'a write to the code of the block was not noted');
           return _exit(JitReason.invalid, pc, tag);
         }
       }

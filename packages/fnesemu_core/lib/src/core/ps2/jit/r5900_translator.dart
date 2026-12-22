@@ -1,7 +1,6 @@
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../../util/int.dart';
-import '../bus.dart';
 import '../vu.dart';
 import 'vu0_macro.dart';
 
@@ -50,7 +49,9 @@ final class R5900Translator {
 
   final int maxInstructions;
   final int? Function(int) fetch;
-  final void Function(int) protect;
+
+  /// protects the page of a code word, and returns whether it is protected
+  final bool Function(int) protect;
   final bool Function(int)? endsAfterStore;
   late IrBuilder b;
   final _lowRegs = List<IrValue?>.filled(32, null);
@@ -384,10 +385,8 @@ final class R5900Translator {
             _bc1(slot)) {
           return end();
         }
-        b.guard(at, op);
-        protect(at);
-        b.guard(slotAt, slot);
-        protect(slotAt);
+        _guard(at, op);
+        _guard(slotAt, slot);
         final beforeBranch = _mayExit(slot) ? _snapshot(at, spent) : null;
         final beforeBranchStore = _isStore(slot)
             ? _snapshot(at, spent, reason: storeExit)
@@ -407,8 +406,7 @@ final class R5900Translator {
         return b.finish(term, cost: spent + 2);
       }
       if (!_supported(op)) return end();
-      b.guard(at, op);
-      protect(at);
+      _guard(at, op);
       final store = _isStore(op);
       _execute(
           op,
@@ -421,6 +419,10 @@ final class R5900Translator {
     _flush();
     return b.finish(IrJump(at, tag: tag), cost: spent);
   }
+
+  /// Guards the code word [op] at [at]. While its page is protected, the bus
+  /// tells of each write to it, so the entry of the block does not compare it.
+  void _guard(int at, int op) => b.guard(at, op, entry: !protect(at));
 
   IrTerm _branchTerm(int op, int at) {
     var code = op >>> 26;
