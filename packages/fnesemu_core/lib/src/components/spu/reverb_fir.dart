@@ -57,6 +57,16 @@ class FirFilter {
     -0x0067, 0x0023, -0x000A, 0x0002, -0x0001,
   ];
 
+  /// [apply] when every value at an even distance from the last one is 0, as
+  /// in an output filter that takes a sample and 0 in turn, after the 0. Only
+  /// the center tap has an odd distance.
+  @pragma('vm:prefer-inline')
+  int applyCenter() {
+    var index = _current + 19;
+    if (index >= bufferSize) index -= bufferSize;
+    return 0x4000 * _buffer[index] ~/ 0x8000;
+  }
+
   int apply() {
     int filtered = 0;
     final current = _current;

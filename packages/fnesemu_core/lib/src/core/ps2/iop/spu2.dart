@@ -266,7 +266,11 @@ class Spu2 {
       case 0x342:
         core.endx = 0; // unverified
       default:
-        if (r >= 0x2e0 && r < 0x340) core.reverb.writeRegister(r, core.regs);
+        if (r >= 0x2e0 && r < 0x340) {
+          core.reverb.writeRegister(r, core.regs);
+          // the work areas may have met before the change
+          cores[core.index ^ 1].reverb.wake();
+        }
     }
   }
 
@@ -320,6 +324,8 @@ class Spu2 {
       ram[at + i] = halfwords[i];
       ram[at + 0x200 + i] = halfwords[256 + i];
     }
+    cores[0].reverb.wakeFor(at, at + 0x300);
+    cores[1].reverb.wakeFor(at, at + 0x300);
     c.admaWriteHalf ^= 1;
     c.admaFree--;
   }
@@ -329,6 +335,10 @@ class Spu2 {
     final c = cores[core];
     _checkIrq(c.tsa, 1);
     ram[c.tsa] = value;
+    if (value != 0) {
+      cores[0].reverb.wakeFor(c.tsa, c.tsa + 1);
+      cores[1].reverb.wakeFor(c.tsa, c.tsa + 1);
+    }
     c.tsa = (c.tsa + 1) & 0xfffff;
   }
 
@@ -426,8 +436,12 @@ class Spu2 {
           }
           m &= ~bit;
           final v = voices[i];
-          final s = v.clock(
-              this, pmon & bit != 0 && i > 0, prev, non & bit != 0, noiseLevel);
+          // the next voice may take the sample for its pitch
+          final silent = v.left.level == 0 &&
+              v.right.level == 0 &&
+              pmon & (bit << 1) == 0;
+          final s = v.clock(this, pmon & bit != 0 && i > 0, prev,
+              non & bit != 0, noiseLevel, silent);
           if (v.phase == Spu2Voice.off) c.activeMask &= ~bit;
           if (v.endReached) {
             v.endReached = false;
@@ -467,9 +481,13 @@ class Spu2 {
         // the wet output comes after the master volume as on the PS1 SPU;
         // whether MVOL also scales it on the SPU2 is unverified
         final rv = c.reverb;
-        rv.render(ram, _clip(el), _clip(er));
-        left += rv.outLeft * c.evolL >> 15;
-        right += rv.outRight * c.evolR >> 15;
+        if (el | er == 0 && rv.asleep(cores[ci ^ 1].reverb)) {
+          rv.skip();
+        } else {
+          rv.render(ram, _clip(el), _clip(er));
+          left += rv.outLeft * c.evolL >> 15;
+          right += rv.outRight * c.evolR >> 15;
+        }
       }
     }
     final out = output;
@@ -773,9 +791,10 @@ class Spu2Voice {
   bool _pendingDecode = false;
 
   /// The next sample before the volume. With [noise] set the voice plays
-  /// [noiseLevel] in place of its ADPCM samples, which still advance.
-  int clock(
-      Spu2 spu, bool modulated, int previous, bool noise, int noiseLevel) {
+  /// [noiseLevel] in place of its ADPCM samples, which still advance. A
+  /// [silent] voice advances and returns 0.
+  int clock(Spu2 spu, bool modulated, int previous, bool noise, int noiseLevel,
+      bool silent) {
     if (_pendingDecode) {
       _pendingDecode = false;
       _decode(spu);
@@ -793,6 +812,8 @@ class Spu2Voice {
       _endBlock();
       _decode(spu);
     }
+    _envelope();
+    if (silent || envx == 0) return 0;
     final int s;
     if (noise) {
       s = noiseLevel;
@@ -802,7 +823,6 @@ class Spu2Voice {
       s = spuGaussian(
           _samples[i], _samples[i - 1], _samples[i - 2], _samples[i - 3], g);
     }
-    _envelope();
     return s * envx >> 15;
   }
 
@@ -1018,6 +1038,33 @@ class Spu2Reverb {
   /// output of [render]
   int outLeft = 0, outRight = 0;
 
+  /// The samples in a row for which [render] took and wrote only zeros. After
+  /// a turn of the buffer address through the work area, all of the area is
+  /// 0, and the reverb stays silent until an input or a write from outside.
+  int _silentSamples = 0;
+
+  /// Whether [render] would give 0 for an input of 0 and change nothing but
+  /// the buffer address. The [other] reverb may write to a common area.
+  bool asleep(Spu2Reverb other) =>
+      eea >= esa &&
+      _silentSamples > (eea - esa + 1) * 2 + FirFilter.bufferSize &&
+      (other.esa > eea ||
+          other.eea < esa ||
+          other._silentSamples > (other.eea - other.esa + 1) * 2);
+
+  /// Takes a sample of silence while [asleep].
+  void skip() {
+    if (!_renderL && eea >= esa) work = _wrap(1);
+    _renderL = !_renderL;
+  }
+
+  void wake() => _silentSamples = 0;
+
+  /// Notes a write to the halfwords from [start] to [end] of the sound RAM.
+  void wakeFor(int start, int end) {
+    if (start <= eea && end > esa) _silentSamples = 0;
+  }
+
   void reset() {
     addr.fillRange(0, addr.length, 0);
     coef.fillRange(0, coef.length, 0);
@@ -1029,7 +1076,7 @@ class Spu2Reverb {
   /// clears the filters and restarts with the left side
   void clearHistory() {
     _renderL = false;
-    outLeft = outRight = 0;
+    outLeft = outRight = _silentSamples = 0;
     for (final f in [..._firIn, ..._firOut]) {
       f.clear();
     }
@@ -1046,6 +1093,7 @@ class Spu2Reverb {
     final v = s.fields(2, 'spu2 reverb');
     work = v[0];
     _renderL = v[1] != 0;
+    _silentSamples = 0;
     for (final f in [..._firIn, ..._firOut]) {
       f.loadState(s);
     }
@@ -1055,6 +1103,7 @@ class Spu2Reverb {
   /// [regs]
   void writeRegister(int r, Uint16List regs) {
     final pair = (regs[r >> 1 & ~1].mask4) << 16 | regs[r >> 1 | 1];
+    wake();
     if (r < 0x2e4) {
       // a write to ESA also sets the buffer address, as on the PS1 SPU
       esa = work = pair;
@@ -1068,17 +1117,26 @@ class Spu2Reverb {
 
   int _wrap(int offset) {
     final size = eea - esa + 1;
-    return esa + (work + offset - esa) % size;
+    var at = work + offset - esa;
+    if (at >= size) at -= size;
+    // an offset beyond the work area, or a buffer address outside it
+    if (at < 0 || at >= size) at %= size;
+    return esa + at;
   }
 
   int _read(Uint16List ram, int offset) => ram[_wrap(offset)].rel16;
 
-  void _write(Uint16List ram, int offset, int value) => ram[_wrap(offset)] =
-      (value < -0x8000 ? -0x8000 : (value > 0x7fff ? 0x7fff : value)).mask16;
+  void _write(Uint16List ram, int offset, int value) {
+    if (value != 0) _silentSamples = 0;
+    ram[_wrap(offset)] =
+        (value < -0x8000 ? -0x8000 : (value > 0x7fff ? 0x7fff : value)).mask16;
+  }
 
   /// Renders a sample into [outLeft] and [outRight] from the inputs
   /// [inL] and [inR].
   void render(Uint16List ram, int inL, int inR) {
+    _silentSamples = inL | inR == 0 ? _silentSamples + 1 : 0;
+    final left = _renderL;
     final firInL = _firIn[0], firInR = _firIn[1];
     firInL.push(inL);
     firInR.push(inR);
@@ -1096,8 +1154,9 @@ class Spu2Reverb {
     final firOutL = _firOut[0], firOutR = _firOut[1];
     firOutL.push(l);
     firOutR.push(r);
-    outLeft = firOutL.apply() << 1;
-    outRight = firOutR.apply() << 1;
+    // the side that took no sample now holds one only at each odd distance
+    outLeft = (left ? firOutL.apply() : firOutL.applyCenter()) << 1;
+    outRight = (left ? firOutR.applyCenter() : firOutR.apply()) << 1;
   }
 
   /// the reverb of side [ch] for the filtered input [value]

@@ -257,6 +257,98 @@ void main() {
     expect(_r(s, 0x774), 0x7fff);
   });
 
+  agg.add('a reverb that sleeps in silence sounds as one that runs', () {
+    Spu2 start() {
+      final s = _playing(3);
+      _echo(s, esa: 0x1ff00); // a work area of 256 halfwords
+      _w(s, _core1 + 0x19a, 0x8000);
+      _w(s, 0x1a4, 1); // key off before the first sample
+      return s;
+    }
+
+    final sleeping = start(), awake = start();
+    var slept = 0;
+    for (var step = 0; step < 60; step++) {
+      for (final s in [sleeping, awake]) {
+        if (step == 40) _w(s, 0x1a0, 1); // key on
+        if (step == 44) _w(s, 0x1a4, 1);
+        if (step == 30) {
+          _w(s, 0x1a8, 1);
+          _w(s, 0x1aa, 0xff90);
+          _w(s, 0x1ac, 0x4000); // a write to the work area
+        }
+        s.advance(Spu2.clocksPerSample * 100);
+      }
+      if (sleeping.cores[0].reverb.asleep(sleeping.cores[1].reverb)) slept++;
+      expect(awake.cores[0].reverb.asleep(awake.cores[1].reverb), isFalse);
+      expect(sleeping.output, awake.output, reason: 'step $step');
+      expect(sleeping.cores[0].reverb.work, awake.cores[0].reverb.work);
+      // a loaded state renders again until its work area is known to be 0
+      final writer = StateWriter('t', 5, 0);
+      awake.saveState(writer);
+      awake.loadState(StateReader(writer.take(), 't', 5, 0));
+    }
+    expect(slept, greaterThan(20));
+    expect(slept, lessThan(50));
+  });
+
+  agg.add('a reverb does not sleep while its filters still sound', () {
+    final s = _playing(3);
+    _echo(s, esa: 0x1ff00);
+    s.advance(Spu2.clocksPerSample * 700);
+    _w(s, 0x2e0, 2); // ESA above EEA
+    _w(s, 0x188, 0);
+    _w(s, 0x18c, 0); // no input
+    expect(s.cores[0].reverb.asleep(s.cores[1].reverb), isFalse);
+    // new addresses of one core also wake the other
+    final idle = Spu2();
+    _echo(idle, esa: 0x1ff00);
+    idle.advance(Spu2.clocksPerSample * 700);
+    expect(idle.cores[0].reverb.asleep(idle.cores[1].reverb), isTrue);
+    _w(idle, _core1 + 0x33c, 2);
+    expect(idle.cores[0].reverb.asleep(idle.cores[1].reverb), isFalse);
+  });
+
+  agg.add('a voice at volume 0 keeps its position and its pitch modulation',
+      () {
+    Spu2 start(int volume) {
+      final s = _playing(3);
+      _block(s, 0x5000, 6, 3);
+      _block(s, 0x5008, 3, 5);
+      _w(s, 0x000, volume);
+      _w(s, 0x002, volume);
+      return s;
+    }
+
+    final muted = start(0), loud = start(0x3fff);
+    for (final s in [muted, loud]) {
+      s.advance(Spu2.clocksPerSample * 333);
+      _w(s, 0x000, 0x3fff);
+      _w(s, 0x002, 0x3fff);
+      s.advance(Spu2.clocksPerSample * 200);
+    }
+    expect(_left(muted, 0, 333), everyElement(0));
+    expect(_left(muted, 334, 530), _left(loud, 334, 530));
+    expect(_left(muted, 334, 530).toSet().length, greaterThan(1));
+
+    List<double> modulated(int volume) {
+      final s = start(volume);
+      _w(s, 0x180, 2); // PMON voice 1
+      _w(s, 0x188, 2); // only voice 1 is heard
+      _w(s, 0x190, 2);
+      for (final (offset, value) in [
+        (0x010, 0x3fff), (0x012, 0x3fff), (0x014, 0x1000), //
+        (0x016, 0x00ff), (0x018, 0), (0x1ce, 0x5000), (0x1a0, 2)
+      ]) {
+        _w(s, offset, value);
+      }
+      s.advance(Spu2.clocksPerSample * 500);
+      return _left(s, 0, 500);
+    }
+
+    expect(modulated(0), modulated(0x3fff));
+  });
+
   agg.add('the reverb echoes a sound after it ends', () {
     List<double> run(bool enable) {
       final s = Spu2();
