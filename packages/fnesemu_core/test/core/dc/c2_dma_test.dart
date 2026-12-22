@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:fnesemu_core/src/core/dc/bus.dart';
+import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -98,6 +99,75 @@ void main() {
     expect(bus.read32(0xffa0002c) & 2, 2);
     expect(bus.systemBus.normalStatus & ((1 << 19) | (1 << 7)),
         (1 << 19) | (1 << 7));
+  });
+
+  test('channel-2 units sent together leave the state of single bus clocks',
+      () {
+    const units = 97;
+    DcBus start() {
+      final bus = DcBus();
+      bus.gpu.write(8, 4, 0);
+      final ta = bus.gpu.ta;
+      ta.write(0x128, 0x20000);
+      ta.write(0x130, 0x4fffc);
+      ta.write(0x144, 0x80000000);
+      final memory = ByteData.sublistView(bus.ram);
+      // a polygon header, vertices with the end of a strip in each fourth,
+      // and the end of the list
+      for (var n = 0; n < units; n++) {
+        final at = 0x2000 + n * 32;
+        final head = n == 0
+            ? 0x80800000
+            : n == units - 1
+                ? 0
+                : n % 4 == 0 || n == units - 2
+                    ? 0xf0000000
+                    : 0xe0000000;
+        memory.setUint32(at, head, Endian.little);
+        if (n == 0 || n == units - 1) continue;
+        memory
+          ..setFloat32(at + 4, 8.0 * n, Endian.little)
+          ..setFloat32(at + 8, n.isEven ? 0 : 40, Endian.little)
+          ..setFloat32(at + 12, 1, Endian.little);
+      }
+      bus.write32(0xffa00020, 0x0c002000);
+      bus.write32(0xffa00028, units);
+      bus.write32(0xffa0002c, 0x12c1);
+      bus.write32(0xffa00040, 0x8201);
+      bus.write32(0xa05f6800, 0x10000000);
+      bus.write32(0xa05f6804, units * 32);
+      bus.write32(0xa05f6808, 1);
+      return bus;
+    }
+
+    Uint8List state(DcBus bus) {
+      final w = StateWriter('t', 1, 0);
+      bus.saveState(w);
+      return w.take();
+    }
+
+    int firstDifference(Uint8List a, Uint8List b) {
+      if (a.length != b.length) return 0;
+      for (var i = 0; i < a.length; i++) {
+        if (a[i] != b[i]) return i;
+      }
+      return -1;
+    }
+
+    for (final chunks in [[1000], [7, 50, 3, 940], [193, 1, 806]]) {
+      final single = start(), together = start();
+      for (final chunk in chunks) {
+        for (var n = 0; n < chunk; n++) {
+          single.tickMasterClocks(1);
+        }
+        together.tickMasterClocks(chunk);
+        together.deviceEpoch = single.deviceEpoch;
+        expect(firstDifference(state(together), state(single)), -1,
+            reason: '$chunk of $chunks');
+      }
+      expect(together.read32(0xa05f6808), 0);
+      expect(together.gpu.ta.currentParameter, greaterThan(0x20000));
+    }
   });
 
   test('TA initialization makes an allocated but unused object list empty', () {

@@ -637,12 +637,11 @@ class DcBus {
       systemBus.sortDma.prepare();
       g2.prepare();
       maple.prepare();
+      final dmacRuns = !cpg.deepSleeping && !cpg.standby.bit4;
       final interleave = g1.hasDirectRootRequest ||
           g2.hasDirectRootRequest ||
-          (!cpg.deepSleeping &&
-              !cpg.standby.bit4 &&
-              (systemBus.c2DmaActive ||
-                  dma.hasDdtTransfers ||
+          (dmacRuns &&
+              (dma.hasDdtTransfers ||
                   dma.hasPeripheralTransfers ||
                   dma.hasAutoMemoryTransferTo(DcGpu.yuvFifo) ||
                   ((gpu.spg.running ||
@@ -651,8 +650,14 @@ class DcBus {
                           aica.internalDmaBusy) &&
                       dma.hasAutoMemoryTransfers)));
       var quantum = clocks;
-      if (interleave && cpg.clocksToBusEdge < quantum) {
-        quantum = cpg.clocksToBusEdge;
+      if (interleave) {
+        if (cpg.clocksToBusEdge < quantum) quantum = cpg.clocksToBusEdge;
+      } else if (dmacRuns && systemBus.c2DmaActive) {
+        // Channel 2 sends one unit to the TA at each bus clock. No other
+        // device takes part, so its units go together, up to the last one.
+        final last = cpg.clocksToBusEdge +
+            (systemBus.c2UnitsLeft - 1) * cpg.busPeriod;
+        if (last < quantum) quantum = last;
       }
       if (maple.busy && maple.clocksToEvent < quantum) {
         quantum = maple.clocksToEvent;
