@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:fnesemu_core/src/core/ps2/bus.dart';
 import 'package:fnesemu_core/src/core/ps2/jit/ps2_jit.dart';
 import 'package:fnesemu_core/src/core/ps2/jit/r5900_translator.dart';
@@ -98,7 +100,8 @@ List<int> _words() {
       cop0: jit?.cop0,
       fpr: jit?.fpr,
       multiply: jit?.multiply,
-      fpuControl: jit?.fpuControl)
+      fpuControl: jit?.fpuControl,
+          shiftAmount: jit?.shiftAmount)
     ..vu0 = jit?.newVu0() ?? Vu(0);
   jit?.attach(cpu);
   final program = words ?? _words();
@@ -115,6 +118,19 @@ List<int> _words() {
   }
   cpu.jumpTo(_base);
   return (cpu, bus);
+}
+
+/// Starts [program] again on a CPU of [_load].
+void _restart(R5900 cpu, Ps2Bus bus, List<int> program,
+    [List<int> data = const []]) {
+  cpu.reset();
+  for (var i = 0; i < program.length; i++) {
+    bus.write32(_base + i * 4, program[i]);
+  }
+  for (var i = 0; i < data.length; i++) {
+    bus.write32(_data + i * 4, data[i]);
+  }
+  cpu.jumpTo(_base);
 }
 
 void _compare(Ps2Jit? jit, String name,
@@ -737,7 +753,8 @@ void main() {
     final io = _CountingIo();
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch)..io = io;
     final cpu = R5900(bus,
-        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
     jit.attach(cpu);
     bus.write32(_base, _i(35, 3, 2, -4)); // lw r2, -4(r3)
     cpu.setReg(3, 0xb000f004); // uncached alias of the IO register
@@ -771,7 +788,8 @@ void main() {
     final io = _CountingIo();
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch)..io = io;
     final cpu = R5900(bus,
-        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
     jit.attach(cpu);
     bus.write32(_base, _i(35, 3, 2, -4));
     cpu.setReg(3, 0xb000f004);
@@ -796,7 +814,8 @@ void main() {
     addTearDown(jit.dispose);
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch)..io = _CountingIo();
     final cpu = R5900(bus,
-        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
     jit.attach(cpu);
     bus.write32(_base, _i(35, 3, 2, -4));
     cpu.setReg(3, 0xb000f004);
@@ -819,7 +838,8 @@ void main() {
     final io = _CountingIo();
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch)..io = io;
     final cpu = R5900(bus,
-        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
     jit.attach(cpu);
     bus.write32(_base, _i(35, 3, 2, -4));
     cpu.setReg(3, 0xb000f004);
@@ -845,7 +865,8 @@ void main() {
     final io = _CountingIo();
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch)..io = io;
     final cpu = R5900(bus,
-        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
     jit.attach(cpu);
     bus.write32(_base, _i(4, 0, 0, 2)); // beq r0, r0, target
     bus.write32(_base + 4, _i(35, 3, 2, -4));
@@ -872,7 +893,8 @@ void main() {
     final io = _CountingIo();
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch)..io = io;
     final cpu = R5900(bus,
-        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
     jit.attach(cpu);
     const code = 0x80000000 + _base;
     bus.write32(code, _i(35, 3, 2, -4));
@@ -901,7 +923,8 @@ void main() {
     final io = _CountingIo();
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch)..io = io;
     final cpu = R5900(bus,
-        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
     jit.attach(cpu);
     bus.write32(_base, _i(35, 3, 2, -4));
     cpu.setReg(3, 0xb000f004);
@@ -926,7 +949,8 @@ void main() {
     addTearDown(jit.dispose);
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch)..io = _CountingIo();
     final cpu = R5900(bus,
-        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
     jit.attach(cpu);
     bus.write32(_base, _i(35, 3, 2, -4));
     cpu.setReg(3, 0xb000f004);
@@ -946,7 +970,8 @@ void main() {
     addTearDown(jit.dispose);
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
     final cpu = R5900(bus,
-        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
     jit.attach(cpu);
     final program = [
       _i(15, 0, 1, 0x7fff), // lui r1, 0x7fff
@@ -972,7 +997,8 @@ void main() {
     addTearDown(jit.dispose);
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
     final cpu = R5900(bus,
-        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+        gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
     jit.attach(cpu);
     // the end of main memory in kseg0
     const outside = 0x80000000 + Ps2Bus.ramSize;
@@ -1004,7 +1030,8 @@ void main() {
       addTearDown(jit.dispose);
       final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
       final cpu = R5900(bus,
-          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
       jit.attach(cpu);
 
       // RAM end: lw at 0x01fffffc succeeds, lw at +4 must exit.
@@ -1080,7 +1107,8 @@ void main() {
       addTearDown(jit.dispose);
       final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
       final cpu = R5900(bus,
-          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
       jit.attach(cpu);
 
       // lw r2, 8(r1) and addiu r3, r2, 1
@@ -1116,7 +1144,8 @@ void main() {
       addTearDown(jit.dispose);
       final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
       final cpu = R5900(bus,
-          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
       jit.attach(cpu);
       for (final segment in [0, 0x80000000, 0xa0000000]) {
         // the store changes the addiu after it
@@ -1142,7 +1171,8 @@ void main() {
       addTearDown(jit.dispose);
       final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
       final cpu = R5900(bus,
-          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
       jit.attach(cpu);
       // Pre-load clean 128-bit register r2 and dirty register r3.
       bus.write32(_data + 0x00, 0x01020304);
@@ -1247,7 +1277,8 @@ void main() {
       addTearDown(jit.dispose);
       final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
       final cpu = R5900(bus,
-          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl);
+          gpr: jit.gpr, multiply: jit.multiply, fpuControl: jit.fpuControl,
+          shiftAmount: jit.shiftAmount);
       jit.attach(cpu);
       init(bus, cpu);
       expect(jit.run(100), isTrue);
@@ -1330,6 +1361,179 @@ void main() {
       expect(jit.run(100), isFalse);
       cpu.step();
       expect((cpu.cop0[R5900.cop0Cause] >> 2) & 0x1f, R5900.excUnusable);
+    }
+  });
+
+  agg.add('compiled packed shifts, packs, PLZCW and SA forms match', () {
+    int mmi(int fn, {int rs = 0, int rt = 0, int rd = 0, int sa = 0}) =>
+        (28 << 26) | _r(fn, rs: rs, rt: rt, rd: rd, sa: sa);
+    final random = Random(7);
+    final values = [0, -1, 1, 0x7fffffff, 0x80000000, 0x40000000, 0xffff8000];
+    int word() => random.nextBool()
+        ? values[random.nextInt(values.length)]
+        : random.nextInt(1 << 32);
+    final (ref, refBus) = _load(null);
+    for (final native in [false, true]) {
+      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      if (jit == null) continue;
+      addTearDown(jit.dispose);
+      final (cpu, bus) = _load(jit);
+      for (var round = 0; round < 12; round++) {
+        final n = random.nextInt(32);
+        final sa = random.nextInt(16);
+        final cases = [
+          for (final fn in [0x34, 0x36, 0x3c, 0x3e, 0x3f])
+            for (final shift in [0, n, 31]) mmi(fn, rt: 2, rd: 4, sa: shift),
+          for (final (fn, form) in [
+            (0x08, 0x16), (0x08, 0x17), (0x08, 0x1a), (0x08, 0x1b), //
+            (0x28, 0x16), (0x28, 0x1a), (0x09, 0x1b), (0x29, 0x1b),
+            (0x30, 0x00), (0x04, 0x00),
+          ]) ...[
+            mmi(fn, rs: 2, rt: 3, rd: 4, sa: form),
+            mmi(fn, rs: 2, rt: 3, rd: 2, sa: form),
+          ],
+          for (final set in [
+            _r(41, rs: 5), // MTSA
+            _i(1, 5, 24, sa), // MTSAB
+            _i(1, 5, 25, sa), // MTSAH
+          ])
+            set,
+        ];
+        final data = [for (var i = 0; i < 12; i++) word()];
+        for (final op in cases) {
+          final program = [
+            _i(15, 0, 1, _data >> 16),
+            _i(30, 1, 2, 0), // lq r2
+            _i(30, 1, 3, 16), // lq r3
+            _i(30, 1, 5, 32), // lq r5
+            _r(17, rs: 3), // mthi r3
+            _r(19, rs: 2), // mtlo r2
+            op,
+            _r(40, rd: 6), // mfsa r6
+            mmi(0x28, rs: 2, rt: 3, rd: 7, sa: 0x1b), // qfsrv r7, r2, r3
+            _i(4, 0, 0, -1),
+            _r(0),
+          ];
+          jit.reset();
+          _restart(cpu, bus, program, data);
+          _restart(ref, refBus, program, data);
+          expect(jit.run(9), isTrue);
+          expect(cpu.clocks, greaterThanOrEqualTo(9));
+          while (ref.clocks < cpu.clocks) {
+            ref.step();
+          }
+          final reason = '$native round $round op ${op.toRadixString(16)}';
+          expect(cpu.gpr, ref.gpr, reason: reason);
+          expect(cpu.sa, ref.sa, reason: reason);
+        }
+      }
+    }
+  });
+
+  agg.add('a BREAK behind a likely branch does not stop compiled code', () {
+    for (final divisor in [3, 0]) {
+      final program = [
+        _i(9, 0, 2, 100),
+        _i(9, 0, 3, divisor),
+        _r(26, rs: 2, rt: 3), // div r2, r3
+        _i(20, 3, 0, 1), // beql r3, zero, +1
+        _r(13), // break
+        _r(18, rd: 4), // mflo r4
+        _r(12), // syscall
+      ];
+      final (ref, _) = _load(null, program);
+      while (ref.clocks < (divisor == 0 ? 5 : 6)) {
+        ref.step();
+      }
+      for (final native in [false, true]) {
+        final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+        if (jit == null) continue;
+        addTearDown(jit.dispose);
+        final (cpu, _) = _load(jit, program);
+        expect(jit.run(100), isTrue);
+        expect(cpu.clocks, divisor == 0 ? 3 : 5);
+        while (cpu.clocks < ref.clocks) {
+          cpu.step();
+        }
+        expect(cpu.pc, ref.pc);
+        expect(cpu.gpr, ref.gpr);
+        expect(cpu.cop0, ref.cop0);
+      }
+    }
+  });
+
+  agg.add('compiled COP0 writes and ERET take interrupts as the interpreter',
+      () {
+    int cop0(int rs, int rt, int rd) => 16 << 26 | rs << 21 | rt << 16 | rd << 11;
+    const ei = 16 << 26 | 16 << 21 | 0x38, di = ei + 1;
+    const eret = 16 << 26 | 16 << 21 | 0x18;
+    const after = _base + 0x100;
+    const ready = 0x70010401; // CU0 to CU2, EIE, IM2 and IE
+    final programs = {
+      'mtc0 status': [cop0(4, 5, 12), cop0(0, 6, 13), cop0(0, 7, 12)],
+      'ei': [ei, cop0(0, 7, 12), di, cop0(0, 8, 12)],
+      'eret': [cop0(4, 9, 14), cop0(0, 7, 14), eret],
+      'slot': [_i(4, 0, 0, 1), cop0(4, 5, 12), cop0(0, 7, 12)],
+    };
+    final statuses = [
+      ready, ready | 2, ready | 4, ready & ~1, ready & ~0x10000, //
+      ready & ~0x400, ready | 0x10, 0x10, 0x12, ready & ~(1 << 30), 0x10000013,
+    ];
+    for (final native in [false, true]) {
+      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      if (jit == null) continue;
+      addTearDown(jit.dispose);
+      var compiled = 0;
+      final (cpu, bus) = _load(jit);
+      final (ref, refBus) = _load(null);
+      for (final MapEntry(key: name, value: words) in programs.entries) {
+        jit.reset();
+        final program = [
+          _i(9, 0, 10, 1), ...words, _i(9, 10, 10, 1), _i(4, 0, 0, -1), _r(0), //
+        ];
+        for (final before in statuses) {
+          for (final written in statuses) {
+            for (final cause in [0, 0x400, 0x800]) {
+              void start(R5900 cpu, Ps2Bus bus) {
+                _restart(cpu, bus, program);
+                bus
+                  ..write32(after, _i(9, 10, 10, 5))
+                  ..write32(after + 4, _i(4, 0, 0, -1))
+                  ..write32(after + 8, 0);
+                cpu.cop0[R5900.cop0Status] = before;
+                cpu.cop0[R5900.cop0Cause] = cause;
+                cpu.cop0[30] = after + 4;
+                cpu
+                  ..setReg(5, written)
+                  ..setReg(9, after);
+              }
+
+              start(ref, refBus);
+              for (var i = 0; i < 7; i++) {
+                ref.step();
+              }
+              start(cpu, bus);
+              while (cpu.clocks < 7) {
+                final at = cpu.clocks;
+                if (jit.run(1)) {
+                  compiled += cpu.clocks - at;
+                } else {
+                  cpu.step();
+                }
+              }
+              while (ref.clocks < cpu.clocks) {
+                ref.step();
+              }
+              final reason = '$name $native ${before.toRadixString(16)} '
+                  '${written.toRadixString(16)} ${cause.toRadixString(16)}';
+              expect(cpu.pc, ref.pc, reason: reason);
+              expect(cpu.cop0, ref.cop0, reason: reason);
+              expect(cpu.gpr, ref.gpr, reason: reason);
+            }
+          }
+        }
+      }
+      expect(compiled, greaterThan(1000));
     }
   });
 
