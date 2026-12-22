@@ -615,7 +615,7 @@ class DcCompute {
   }
 
   /// Takes the tile of entry [index] into [colors], or throws the error of
-  /// the entry.
+  /// the entry. The render must not be [packed].
   void entry(int index, Uint32List colors) {
     final slot = entrySlot(index);
     if (slot >= 0) colors.setRange(0, 1024, _shared.output, slot * 1024);

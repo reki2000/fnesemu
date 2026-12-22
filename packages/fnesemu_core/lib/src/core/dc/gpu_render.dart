@@ -3633,8 +3633,15 @@ class DcGpuRender {
       for (final tile in _deferred) {
         final slot = compute.entrySlot(tile.mask16);
         if (compute.packed && slot >= 0) {
-          _writePackedTile(((tile >> 16).mask6) * 32, (tile >> 24) * 32,
-              compute.output16, compute.packedBase(slot));
+          final x = ((tile >> 16).mask6) * 32, y = (tile >> 24) * 32;
+          final pixels = compute.output16, base = compute.packedBase(slot);
+          final metrics = RenderMetrics.active;
+          if (metrics == null) {
+            _writePackedTile(x, y, pixels, base);
+          } else {
+            metrics.measure(
+                'writeTile', () => _writePackedTile(x, y, pixels, base));
+          }
           continue;
         }
         _writeTile(((tile >> 16).mask6) * 32, (tile >> 24) * 32,
