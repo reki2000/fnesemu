@@ -149,6 +149,9 @@ class DcSystemBus {
   bool get c2DmaActive => _setup[2].bit0;
   int get c2Destination => _setup[0];
 
+  /// the 32-byte units that channel 2 has yet to send, at least 1
+  int get c2UnitsLeft => _setup[1] < 64 ? 1 : _setup[1] >> 5;
+
   void completeC2Burst() {
     if (!c2DmaActive) return;
     if (_setup[0].bit24) _setup[0] += 32;
