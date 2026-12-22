@@ -651,6 +651,16 @@ class DcAica {
             : timerEvent;
   }
 
+  /// [clocksToDeviceEvent] for the events that reach other devices: requests
+  /// to the SH-4, samples of the external input and the internal DMA.
+  /// [tickMasterClocks] steps through the other samples by itself.
+  int? get clocksToHostEvent => (_mcEnable & ~_mcPending & 0x5c0) != 0 ||
+          internalDmaBusy ||
+          _externalLatched ||
+          (externalActive?.call() ?? false)
+      ? clocksToDeviceEvent
+      : null;
+
   /// Advances to each device event. Between events the ARM runs alone;
   /// an ARM register access first brings the devices to its own time and
   /// then ends the span, since it may move the next event.
