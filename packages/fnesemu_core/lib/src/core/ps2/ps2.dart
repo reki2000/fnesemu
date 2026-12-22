@@ -453,7 +453,7 @@ class Ps2 extends Core {
   static const _maxDeviceQuantum = 2048;
 
   bool get _devicesBusy =>
-      io.dmac.hasRunnableTransfer ||
+      io.dmac.needsService ||
       io.ipu.busy ||
       (biosLoaded &&
           (!_iopIdle ||
@@ -467,6 +467,8 @@ class Ps2 extends Core {
     var q = _maxDeviceQuantum;
     final eeTimer = io.timers.nextEventBusClocks * 2;
     if (eeTimer < q) q = eeTimer;
+    final transfer = io.dmac.nextEventBusClocks * 2;
+    if (transfer < q) q = transfer;
     if (biosLoaded) {
       final iopEvent = iopIo.nextEventClocks * 8;
       if (iopEvent < q) q = iopEvent;

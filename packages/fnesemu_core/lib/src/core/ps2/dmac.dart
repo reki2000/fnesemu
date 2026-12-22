@@ -348,21 +348,19 @@ class Dmac {
   /// true while the GIF channel transfers
   bool get path3Busy => _gifFinishing;
 
-  /// whether any DMA channel can advance now or GIF completion is pending
-  bool get hasRunnableTransfer {
-    if (_gifFinishing) return true;
+  /// Whether [service] would move data. The other channels do not wait for
+  /// it: they run when they start, and their destinations resume them.
+  bool get needsService {
     if (ctrl & _dmaEnable == 0) return false;
     final cs = channels;
-    for (var i = 0; i < cs.length; i++) {
-      if (cs[i].chcr & _str == 0) continue;
-      if ((i == sif0 || i == fromIpu) && endpoints[i]?.hasData == false) {
-        continue;
-      }
-      if (endpoints[i]?.canPut == false) continue;
-      return true;
-    }
-    return false;
+    return cs[sif0].chcr & _str != 0 && endpoints[sif0]?.hasData != false ||
+        cs[toIpu].chcr & _str != 0 && endpoints[toIpu]?.canPut != false ||
+        cs[fromIpu].chcr & _str != 0 && endpoints[fromIpu]?.hasData != false;
   }
+
+  /// the bus clocks until the GIF channel ends, or a large number while it
+  /// does not transfer
+  int get nextEventBusClocks => _gifFinishing ? _gifLeft : 1 << 40;
 
   /// advances the GIF channel by [busClocks]
   void advance(int busClocks) {
