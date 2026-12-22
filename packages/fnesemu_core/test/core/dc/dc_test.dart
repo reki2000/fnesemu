@@ -604,6 +604,75 @@ void main() {
     expect(compiled.cpu.r, interpreted.cpu.r);
   });
 
+  test('compiled control register transfers match the interpreter', () {
+    // The loop passes a changing value through each control register and
+    // each register of the other bank, directly and through memory.
+    const loads = [0x2e, 0x3e, 0x4e, 0xfa, 0x8e, 0x9e, 0xae, 0xbe, 0xce, //
+        0xde, 0xee, 0xfe];
+    const stores = [0x22, 0x32, 0x42, 0xfa, 0x82, 0x92, 0xa2, 0xb2, 0xc2, //
+        0xd2, 0xe2, 0xf2];
+    const pops = [0x27, 0x37, 0x47, 0xf6, 0x87, 0x97, 0xa7, 0xb7, 0xc7, //
+        0xd7, 0xe7, 0xf7];
+    const pushes = [0x23, 0x33, 0x43, 0xf2, 0x83, 0x93, 0xa3, 0xb3, 0xc3, //
+        0xd3, 0xe3, 0xf3];
+    final body = [
+      for (var i = 0; i < loads.length; i++) ...[
+        0x7811, // add #17,r8
+        0x4800 | loads[i], // ldc r8,Rx
+        0x0100 | stores[i], // stc Rx,r1
+        0x391c, // add r1,r9
+        0x4a00 | pushes[i], // stc.l Rx,@-r10
+      ],
+      for (var i = 0; i < pops.length; i++) ...[
+        0x4a00 | pops[i], // ldc.l @r10+,Rx
+        0x0100 | stores[i], // stc Rx,r1
+        0x4915, // cmp/pl r9
+        0x391e, // addc r1,r9
+      ],
+      0x013a, // stc sgr,r1
+      0x391c, // add r1,r9
+      0x4a32, // stc.l sgr,@-r10
+      0x7a04, // add #4,r10
+    ];
+    final code = [
+      0xe614, // mov #20,r6
+      0xe900, // mov #0,r9
+      ...body,
+      0x4610, // dt r6
+      0x8901, // bt end
+      0xa000 | (-(body.length + 4)).toUnsigned(12), // bra loop
+      0x0009, // nop
+      0xaffe, // end: bra self
+      0x0009, // nop
+    ];
+    Dc run(bool jit) {
+      final core = Dc(jit: jit);
+      addTearDown(core.dispose);
+      core.setRom(Uint8List.fromList([
+        for (final w in code) ...[w & 255, w >> 8]
+      ]));
+      core.cpu
+        ..sr = 0x400000f0
+        ..sgr = 0x1234
+        ..r[10] = 0x8c040000;
+      core.runFrame(8);
+      return core;
+    }
+
+    final compiled = run(true), interpreted = run(false);
+    if (JitRuntime.nativeSupported) {
+      expect(compiled.cpuClocks - compiled.jitClocks, lessThan(1000));
+    }
+    final a = compiled.cpu, b = interpreted.cpu;
+    expect(b.r[6], 0);
+    expect(a.r, b.r);
+    expect(a.bank, b.bank);
+    expect([a.vbr, a.ssr, a.spc, a.sgr, a.dbr, a.sr],
+        [b.vbr, b.ssr, b.spc, b.sgr, b.dbr, b.sr]);
+    expect(compiled.bus.ram.sublist(0x3ff00, 0x40000),
+        interpreted.bus.ram.sublist(0x3ff00, 0x40000));
+  });
+
   test('compiled FPSCR loads and delay-slot FLOAT match the interpreter', () {
     // The loop rewrites FPSCR with its own value and converts the counter
     // in a delay slot; the last LDS changes PR and leaves the block.

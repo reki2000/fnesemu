@@ -22,11 +22,14 @@ part 'sh4_jit.dart';
 /// One step executes an instruction, a separately stepped delay slot, or an interrupt entry.
 /// Timing is not modeled; unsupported operations remain development stops rather than guest illegal instructions.
 class Sh4 {
-  /// With [jit], general and floating-point registers live in its context.
+  /// With [jit], the general, floating-point and exception control registers
+  /// live in its context.
   Sh4(this.bus, {this.jit})
       : r = jit?._view(Sh4Translator.regs) ?? Uint32List(16),
         fr = jit?._view(Sh4Translator.fr) ?? Uint32List(16),
-        xf = jit?._view(Sh4Translator.xf) ?? Uint32List(16) {
+        xf = jit?._view(Sh4Translator.xf) ?? Uint32List(16),
+        bank = jit?._view(Sh4Translator.bank, 8) ?? Uint32List(8),
+        _control = jit?._view(Sh4Translator.vbr, 5) ?? Uint32List(5) {
     jit?._attach(this);
     reset();
   }
@@ -34,8 +37,21 @@ class Sh4 {
   final DcBus bus;
   final Sh4Jit? jit;
   final Uint32List r;
-  final bank = Uint32List(8);
-  int pc = 0, pr = 0, vbr = 0, gbr = 0, ssr = 0, spc = 0, sgr = 0, dbr = 0;
+  final Uint32List bank;
+
+  /// VBR, SSR, SPC, SGR and DBR.
+  final Uint32List _control;
+  int get vbr => _control[0];
+  set vbr(int value) => _control[0] = value;
+  int get ssr => _control[1];
+  set ssr(int value) => _control[1] = value;
+  int get spc => _control[2];
+  set spc(int value) => _control[2] = value;
+  int get sgr => _control[3];
+  set sgr(int value) => _control[3] = value;
+  int get dbr => _control[4];
+  set dbr(int value) => _control[4] = value;
+  int pc = 0, pr = 0, gbr = 0;
   int mach = 0, macl = 0;
   final Uint32List fr, xf;
   int fpul = 0;
