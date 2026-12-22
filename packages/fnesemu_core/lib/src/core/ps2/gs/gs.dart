@@ -757,7 +757,7 @@ class Gs {
         case 2:
           write(2, src[w] | (src[w + 1] << 32));
           q = src[w + 2];
-          writeQ(q);
+          writeQ(q | (src[w + 3] << 32));
         case 3:
           write(3, (src[w].mask14) | ((src[w + 1].mask14) << 16));
         case 15:

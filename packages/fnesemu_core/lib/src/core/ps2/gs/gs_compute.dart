@@ -402,7 +402,7 @@ class GsCompute implements GsResidentSink {
     _clutSerial++;
     _group = 1;
     _groupCount = 0;
-    _restSerial++;
+    _restSerial = ++_restSerials;
     _lowTable = null;
     _lowStale = false;
     _pendingCount = 0;
@@ -709,8 +709,10 @@ class GsCompute implements GsResidentSink {
   // memory at once, so the same descriptors on the same base give the same
   // entries.
 
-  /// Counts what changes the entries from 256 on, or the base of the group.
-  int _restSerial = 0;
+  /// A number for the entries from 256 on and the base of the group, new
+  /// when either changes. No two sinks share one, as the tables outlive them.
+  int _restSerial = ++_restSerials;
+  static int _restSerials = 0;
 
   /// the table that gave the entries below 256, when nothing changed them
   /// since, and whether [_curDescriptor] does not hold it yet
@@ -719,7 +721,7 @@ class GsCompute implements GsResidentSink {
 
   /// Notes a load that is not the one of [_lowTable].
   void _otherLoad() {
-    _restSerial++;
+    _restSerial = ++_restSerials;
     final low = _lowTable;
     if (low == null) return;
     if (_lowStale) {
@@ -915,7 +917,7 @@ class GsCompute implements GsResidentSink {
     _groupCount = 0;
     _group++;
     // the entries of the group are now those of its last version taken
-    _restSerial++;
+    _restSerial = ++_restSerials;
     _lowStale = false;
     if (_pendingCount == 0) _lowTable = null;
     for (var i = 0; i < _groupEntryCount; i++) {

@@ -1725,6 +1725,20 @@ void main() {
     expect(versions, lessThan(expected.length * 0.7));
   });
 
+  test('a new sink takes no CLUT version of the last one', () {
+    // an 8-bit texture with the CLUT at block 64
+    const tex0 = 1 << 14 | 0x13 << 20 | 6 << 26 | 6 << 30 | 64 << 37 | 1 << 61;
+    final gs = _gs()..computeSink = _Sink();
+    gs.writeRegister(0x06, tex0);
+    _sprite(gs);
+    final sink = _Sink();
+    gs.computeSink = sink;
+    gs.writeRegister(0x06, tex0);
+    _sprite(gs);
+    gs.vblank();
+    expect(sink.made!.clutVersions.length, 1);
+  });
+
   test('a CLUT loaded after a group is closed starts the next group', () {
     final sink = _Sink();
     final gs = _gs()..computeSink = sink;

@@ -715,7 +715,7 @@ void main() {
         0
       ]);
       for (var k = 0; k < 5; k++) {
-        quad(head, first + 1 + k * 3, [k, k + 1, 0x3f800000 + k, 0]);
+        quad(head, first + 1 + k * 3, [k, k + 1, 0x3f800000 + k, k]);
         quad(head, first + 2 + k * 3, [k * 40, 200 - k * 40, 7, 128]);
         quad(head, first + 3 + k * 3, vertex(k, k == 3 ? 1 : 0));
       }
