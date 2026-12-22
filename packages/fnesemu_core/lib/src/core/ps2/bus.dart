@@ -118,6 +118,31 @@ class Ps2Bus {
     return _bios;
   }
 
+  static const codePageShift = 14;
+
+  /// The pages of main memory whose code compiled blocks hold without
+  /// comparing it at their entry: 1 for such a page. A write to one calls
+  /// [onCodeWrite] with its address in main memory.
+  final codePages = Uint8List(ramSize >> codePageShift);
+  void Function(int offset)? onCodeWrite;
+
+  @pragma('vm:prefer-inline')
+  void _noteRamWrite(int offset) {
+    if (codePages[offset >> codePageShift] != 0) onCodeWrite?.call(offset);
+  }
+
+  /// The memory that a write of [size] bytes to [vaddr] refers to, as
+  /// [_region]. One that is not aligned can reach the next page.
+  ByteData? _writeRegion(int vaddr, int size) {
+    final r = _region(vaddr, true);
+    if (identical(r, _ram)) {
+      final last = _offset + size - 1;
+      _noteRamWrite(_offset);
+      if (last < ramSize) _noteRamWrite(last);
+    }
+    return r;
+  }
+
   int unmappedAccesses = 0;
   int lastUnmappedAddress = 0;
 
@@ -255,6 +280,7 @@ class Ps2Bus {
   void writePhysical64(int addr, int value) {
     if (addr & 7 == 0) {
       if (addr >= 0 && addr + 8 <= ramSize) {
+        _noteRamWrite(addr);
         _ram64[addr >> 3] = value;
         return;
       }
@@ -361,6 +387,7 @@ class Ps2Bus {
     if (_fastPaged(addr, true)) {
       switch (_fastRegion) {
         case 0:
+          _noteRamWrite(_offset);
           ram[_offset] = value;
         case 1:
           scratch[_offset] = value;
@@ -369,7 +396,7 @@ class Ps2Bus {
       }
       return;
     }
-    final r = _region(addr, true);
+    final r = _writeRegion(addr, 1);
     r == null ? _writeIo(1, value.mask8) : r.setUint8(_offset, value);
   }
 
@@ -377,6 +404,7 @@ class Ps2Bus {
     if (!addr.bit0 && _fastPaged(addr, true)) {
       switch (_fastRegion) {
         case 0:
+          _noteRamWrite(_offset);
           _ram16[_offset >> 1] = value;
         case 1:
           _scratch16[_offset >> 1] = value;
@@ -385,7 +413,7 @@ class Ps2Bus {
       }
       return;
     }
-    final r = _region(addr, true);
+    final r = _writeRegion(addr, 2);
     r == null
         ? _writeIo(2, value.mask16)
         : r.setUint16LE(_offset, value);
@@ -395,6 +423,7 @@ class Ps2Bus {
     if ((addr.mask2) == 0 && _fastPaged(addr, true)) {
       switch (_fastRegion) {
         case 0:
+          _noteRamWrite(_offset);
           _ram32.setUint32LE(_offset, value);
         case 1:
           _scratch32.setUint32LE(_offset, value);
@@ -403,7 +432,7 @@ class Ps2Bus {
       }
       return;
     }
-    final r = _region(addr, true);
+    final r = _writeRegion(addr, 4);
     r == null
         ? _writeIo(4, value.mask32)
         : r.setUint32LE(_offset, value);
@@ -413,6 +442,7 @@ class Ps2Bus {
     if ((addr.mask3) == 0 && _fastPaged(addr, true)) {
       switch (_fastRegion) {
         case 0:
+          _noteRamWrite(_offset);
           _ram64[_offset >> 3] = value;
         case 1:
           _scratch64[_offset >> 3] = value;
@@ -421,7 +451,7 @@ class Ps2Bus {
       }
       return;
     }
-    final r = _region(addr, true);
+    final r = _writeRegion(addr, 8);
     r == null ? _writeIo(8, value) : r.setInt64LE(_offset, value);
   }
 }

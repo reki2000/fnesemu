@@ -98,7 +98,7 @@ final class Ps2Jit extends JitAdapter {
 
   /// pages of 16 KiB, the size of the scratchpad, which keep the tables of
   /// the whole address space small
-  static const _pageShift = 14;
+  static const _pageShift = Ps2Bus.codePageShift;
 
   static Ps2Jit? create({bool native = true, int? compileThreshold}) {
     if (Endian.host != Endian.little) return null;
@@ -147,6 +147,10 @@ final class Ps2Jit extends JitAdapter {
     for (final base in _ramBases) {
       _code.map(base, ram.length, ram);
     }
+    final bus = cpu.bus;
+    _code.onProtection = (host, offset, protected) =>
+        bus.codePages[offset >> _pageShift] = protected ? 1 : 0;
+    bus.onCodeWrite = _code.noteWrite;
     // The scratchpad holds no compiled code, so it needs no protection.
     rt.mapPages(Ps2Bus.scratchBase, scratch.length, scratch);
     _translator = R5900Translator(

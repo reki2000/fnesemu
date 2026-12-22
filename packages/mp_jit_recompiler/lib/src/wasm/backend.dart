@@ -877,7 +877,8 @@ abstract final class WasmBackend {
       exit(JitReason.budget, block.pc, block.tag);
       c.op(0x0b);
     }
-    if (!function && block.guards.isNotEmpty) {
+    final guards = [if (!function) ...block.entryGuards];
+    if (guards.isNotEmpty) {
       int guardWord(IrGuard g) {
         final v = g.value;
         return g.endian == IrEndian.big
@@ -892,12 +893,12 @@ abstract final class WasmBackend {
       c.op(0x02, 0x40); // block $ok
       c.op(0x02, 0x40); // block $fail
       var gi = 0;
-      while (gi < block.guards.length) {
+      while (gi < guards.length) {
         final pageIndex =
-            (block.guards[gi].addr & env.addrMask) >>> env.pageShift;
+            (guards[gi].addr & env.addrMask) >>> env.pageShift;
         var pageEnd = gi + 1;
-        while (pageEnd < block.guards.length &&
-            ((block.guards[pageEnd].addr & env.addrMask) >>> env.pageShift) ==
+        while (pageEnd < guards.length &&
+            ((guards[pageEnd].addr & env.addrMask) >>> env.pageShift) ==
                 pageIndex) {
           pageEnd++;
         }
@@ -907,37 +908,37 @@ abstract final class WasmBackend {
         c.op(0x04, 0x40); // if (page != 0)
         var k = gi;
         while (k < pageEnd) {
-          final off = block.guards[k].addr & pageMask;
+          final off = guards[k].addr & pageMask;
           if (env.simd &&
               k + 4 <= pageEnd &&
-              (block.guards[k + 1].addr & pageMask) == off + 4 &&
-              (block.guards[k + 2].addr & pageMask) == off + 8 &&
-              (block.guards[k + 3].addr & pageMask) == off + 12) {
+              (guards[k + 1].addr & pageMask) == off + 4 &&
+              (guards[k + 2].addr & pageMask) == off + 8 &&
+              (guards[k + 3].addr & pageMask) == off + 12) {
             c.get(page);
             c.simd(0x00); // v128.load
             c.u(2);
             c.u(off);
             c.v128([
-              guardWord(block.guards[k]),
-              guardWord(block.guards[k + 1]),
-              guardWord(block.guards[k + 2]),
-              guardWord(block.guards[k + 3]),
+              guardWord(guards[k]),
+              guardWord(guards[k + 1]),
+              guardWord(guards[k + 2]),
+              guardWord(guards[k + 3]),
             ]);
             c.simd(0x38); // i32x4.ne
             c.simd(0x53); // v128.any_true
             c.op(0x0d, 1); // br_if $fail
             k += 4;
           } else if (k + 2 <= pageEnd &&
-              (block.guards[k + 1].addr & pageMask) == off + 4) {
+              (guards[k + 1].addr & pageMask) == off + 4) {
             c.get(page);
             c.load(opcode: 0x29, align: 2, offset: off); // i64.load
-            c.i64(guardWord(block.guards[k]), guardWord(block.guards[k + 1]));
+            c.i64(guardWord(guards[k]), guardWord(guards[k + 1]));
             c.op(0x52, 0x0d, 1); // i64.ne; br_if $fail
             k += 2;
           } else {
             c.get(page);
             c.load(offset: off); // i32.load
-            c.i32(guardWord(block.guards[k]));
+            c.i32(guardWord(guards[k]));
             c.op(0x47, 0x0d, 1); // i32.ne; br_if $fail
             k++;
           }

@@ -611,12 +611,12 @@ abstract final class Arm64Backend {
       a.cmp(0, 31);
       a.branch(entryExit, 13); // LE
     }
-    if (!function && block.guards.isNotEmpty) {
+    if (!function && block.entryGuards.isNotEmpty) {
       final invalid = stub(() => leave(JitReason.invalid, block.pc, block.tag));
       // Guarded words sorted by host address; adjacent 4-word runs compare in
       // 128-bit SIMD lanes and combine into V1, 2-word runs compare in 64 bits.
       final guarded = <(int, int)>[
-        for (final g in block.guards)
+        for (final g in block.entryGuards)
           if (env.guardAddr(g.addr) case final host?)
             (
               host,

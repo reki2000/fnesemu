@@ -465,8 +465,10 @@ final class IrExitTerm extends IrTerm {
 }
 
 /// A word of guest memory that must still hold [value] when the block is
-/// entered, used to detect modified code.
-typedef IrGuard = ({int addr, int value, IrEndian endian});
+/// entered, used to detect modified code. Compiled code compares it at the
+/// entry when [entry] is set. Otherwise the host invalidates the block before
+/// it can be entered after a change ([JitCodeMemory.noteWrite]).
+typedef IrGuard = ({int addr, int value, IrEndian endian, bool entry});
 
 final class IrBlock {
   /// the key of the block
@@ -478,6 +480,9 @@ final class IrBlock {
   final IrTerm term;
 
   final List<IrGuard> guards;
+
+  /// the guards that compiled code compares at the entry
+  Iterable<IrGuard> get entryGuards => guards.where((g) => g.entry);
 
   /// side exits referenced by exitIf instructions
   final List<IrExit> exits;
@@ -1054,11 +1059,13 @@ final class IrBuilder {
     );
   }
 
-  void guard(int addr, int value, {IrEndian endian = IrEndian.little}) =>
+  void guard(int addr, int value,
+          {IrEndian endian = IrEndian.little, bool entry = true}) =>
       _guards.add((
         addr: addr.toUnsigned(32),
         value: value.toUnsigned(32),
         endian: endian,
+        entry: entry,
       ));
 
   IrBlock finish(IrTerm term, {required int cost}) => IrBlock(

@@ -446,7 +446,7 @@ void main() {
     IrBlock translate(int instruction, {int limit = 2}) =>
         R5900Translator(
           fetch: (pc) => pc == _base ? instruction : 0,
-          protect: (_) {},
+          protect: (_) => false,
           vectors: true,
           maxInstructions: limit,
         ).translate(_base, tag: tag)!;
@@ -529,6 +529,55 @@ void main() {
     expect(storeExits, JitCodeMemory.storeExitLimit);
     expect(bus.read32(_base + 0x100), JitCodeMemory.storeExitLimit + 10);
     expect(cpu.reg(2), 7);
+  });
+
+  agg.add('a write of the host to warm code runs the new code', () {
+    for (final native in [false, true]) {
+      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      if (jit == null) continue;
+      addTearDown(jit.dispose);
+      final (cpu, bus) = _load(jit, [
+        _i(9, 0, 2, 0), // ADDIU r2, zero, 0 (rewritten below)
+        _i(9, 2, 3, 1), // ADDIU r3, r2, 1
+      ]);
+      final other = _base + (1 << Ps2Bus.codePageShift);
+      bus
+        ..write32(other, _i(9, 0, 4, 9))
+        ..write32(other + 4, 0);
+      int run(int pc, int reg) {
+        cpu.jumpTo(pc);
+        while (cpu.pc < pc + 8) {
+          if (!jit.run(2)) cpu.step();
+        }
+        return cpu.reg(reg);
+      }
+
+      final pair = _i(9, 2, 3, 1) << 32;
+      final writes = <void Function(int)>[
+        (n) => bus.write32(_base, _i(9, 0, 2, n)),
+        (n) => bus.write32(0x80000000 + _base, _i(9, 0, 2, n)),
+        (n) => bus.write8(_base, n),
+        (n) => bus.write16(_base, n),
+        (n) => bus.write64(_base, pair | _i(9, 0, 2, n)),
+        (n) => bus.writePhysical64(_base, pair | _i(9, 0, 2, n)),
+      ];
+      // past the writes that release the page, too
+      for (var n = 1; n < 100; n++) {
+        writes[n % writes.length](n);
+        expect(run(_base, 3), n + 1, reason: 'write $n, native: $native');
+        expect(run(_base, 3), n + 1);
+        expect(run(other, 4), 9);
+      }
+      expect(jit.driver.executedClocks, greaterThan(100));
+      // only the page that was written is released
+      expect(bus.codePages[_base >> Ps2Bus.codePageShift], 0);
+      expect(bus.codePages[other >> Ps2Bus.codePageShift], 1);
+      // a write over the boundary changes the first byte of the other page
+      bus.write16(other - 1, 11 << 8);
+      expect(run(other, 4), 11);
+      jit.reset();
+      expect(bus.codePages.every((p) => p == 0), isTrue);
+    }
   });
 
   agg.add('EE splits before a released page after a store in a protected page', () {

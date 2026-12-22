@@ -768,13 +768,13 @@ abstract final class X64Backend {
       a.aluMI(Alu.cmp, _ctx(JitCtx.budget), 0);
       a.jcc(Cc.le, entryExit);
     }
-    if (!function && block.guards.isNotEmpty) {
+    if (!function && block.entryGuards.isNotEmpty) {
       final invalid =
           stub(() => exitTo(JitReason.invalid, block.pc, block.tag));
       // Group adjacent host words, combining mismatch bits for AVX2 and
       // equality masks for SSE. Partial groups read only guarded words.
       final guarded = <(int, int)>[
-        for (final g in block.guards)
+        for (final g in block.entryGuards)
           if (env.guardAddr(g.addr) case final host?)
             (
               host,
