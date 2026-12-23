@@ -6,7 +6,7 @@ import '../../../util/int.dart';
 ///
 /// A block ends after a branch and its delay slot. The load delay is modelled as in the interpreters: a loaded value lands after the next instruction unless that instruction loads the same register. A load which is still in its delay at the end of a block is passed to the next block as its tag (the register number) with the value in the context, so a block is keyed by the pc and the register in delay. The load in delay lands before the writing instruction, as both steps apply it. A variable shift masks its amount to five bits, as the architecture defines and both interpreters do.
 ///
-/// Instructions the blocks leave to the interpreter end a block with [reasonInterpret] before them: COP0 writes and commands, syscall, break, unknown opcodes, and a branch whose delay slot is one of them or may raise an overflow. add, addi and sub leave the block when they overflow, so that the interpreter raises the exception. The PS embedding adds the addresses its step hooks first ([isHook]) and runs the COP2 transfers and commands through helpers ([cop2]); without a COP2 those instructions leave as well. The IOP embedding runs the divides as a helper ([div]): a divide writes hi and lo to the context directly, as its MFC0 helper applies the interrupt mirror itself.
+/// Instructions the blocks leave to the interpreter end a block with [reasonInterpret] before them: COP0 writes and commands, syscall, break, unknown opcodes, and a branch whose delay slot is one of them. add, addi and sub leave the block when they overflow, before their branch when they are in its delay slot, so that the interpreter raises the exception. The PS embedding adds the addresses its step hooks first ([isHook]) and runs the COP2 transfers and commands through helpers ([cop2]); without a COP2 those instructions leave as well. The IOP embedding runs the divides as a helper ([div]): a divide writes hi and lo to the context directly, as its MFC0 helper applies the interrupt mirror itself.
 ///
 /// Memory accesses follow the embedding's model. Without a [ramSize] the runtime mappings define ordinary memory: accesses are aligned by masking, and device accesses and writes to code pages exit before the instruction, so the interpreter observes the exact clocks and architectural state; code guards are checked again after the interpreter completes the write. With a [ramSize] the blocks run on RAM alone: accesses outside it and misaligned ones leave before the instruction, from the state written at the access exit.
 final class R3000Translator {
@@ -222,11 +222,13 @@ final class _Block {
         case _Kind.branch:
           final slotAddr = (addr + 4).mask32;
           final slot = _fetchAt(slotAddr);
-          if (slot == null || t._kindOf(slot) != _Kind.plain) {
+          final kind = slot == null ? _Kind.interpret : t._kindOf(slot);
+          if (slot == null ||
+              kind != _Kind.plain && kind != _Kind.overflow) {
             return _interpretAt(addr);
           }
-          // A device access in the slot exits at the branch with the state before it, which the interpreter runs with its delay slot.
-          if (_isMemory(slot)) _beginAccess(addr);
+          // A device access or an overflow in the slot exits at the branch with the state before it, which the interpreter runs with its delay slot.
+          if (_mayLeave(slot)) _beginAccess(addr);
           final term = _branch(inst, addr);
           _exec(slot, slotAddr, accessSet: true);
           _flush();
@@ -246,6 +248,9 @@ final class _Block {
         0x32 => t.cop2 != null,
         _ => _isStore(inst),
       };
+
+  bool _mayLeave(int inst) =>
+      _isMemory(inst) || t._kindOf(inst) == _Kind.overflow;
 
   /// where the accesses of the current instruction leave when their page is unmapped or their address is not RAM the blocks run on: before the instruction, or before its branch
   ({int pc, int tag, int spent, List<(int, IrValue)> stores})? _access;
@@ -350,7 +355,7 @@ final class _Block {
     IrValue? address;
     IrValue ea() => address ??= b.add(s(), simm());
 
-    if (!accessSet && _isMemory(inst)) _beginAccess(addr);
+    if (!accessSet && _mayLeave(inst)) _beginAccess(addr);
 
     // an operation without side effects whose result is dropped
     final op = inst.shr26.mask6;
@@ -423,11 +428,11 @@ final class _Block {
               _commit();
             }
           case 0x20:
-            _overflowing(rd, s(), u(), addr, add: true);
+            _overflowing(rd, s(), u(), add: true);
           case 0x21:
             imm(rd, b.add(s(), u()));
           case 0x22:
-            _overflowing(rd, s(), u(), addr, add: false);
+            _overflowing(rd, s(), u(), add: false);
           case 0x23:
             imm(rd, b.sub(s(), u()));
           case 0x24:
@@ -444,7 +449,7 @@ final class _Block {
             imm(rd, b.ltU(s(), u()));
         }
       case 0x08:
-        _overflowing(rt, s(), simm(), addr, add: true);
+        _overflowing(rt, s(), simm(), add: true);
       case 0x09:
         imm(rt, b.add(s(), simm()));
       case 0x0a:
@@ -558,17 +563,14 @@ final class _Block {
       _pendingReg == reg && reg != 0 ? _pendingValue! : _get(reg);
 
   /// add, addi and sub: leave to the interpreter on an overflow
-  void _overflowing(int dst, IrValue x, IrValue y, int addr,
+  void _overflowing(int dst, IrValue x, IrValue y,
       {required bool add}) {
     final r = add ? b.add(x, y) : b.sub(x, y);
     final sign = add
         ? b.and(b.not(b.xor(x, y)), b.xor(r, x))
         : b.and(b.xor(x, y), b.xor(r, x));
     final overflow = b.shrU(sign, b.c32(31));
-    b.exitIf(
-        overflow,
-        IrExit(R3000Translator.reasonInterpret, addr,
-            tag: _pendingReg, spent: _cost, stores: _exitStores()));
+    b.exitIf(overflow, _accessExit(false));
     _commit(imm: (dst, r));
   }
 

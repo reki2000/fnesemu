@@ -107,8 +107,12 @@ void _expectSame(Iop cpu, IopMemory memory, Iop expected,
   expect(cpu.clocks, expected.clocks, reason: '$name clocks');
   expect(cpu.hi, expected.hi, reason: '$name hi');
   expect(cpu.lo, expected.lo, reason: '$name lo');
-  expect(cpu.pendingLoad(), expected.pendingLoad(),
-      reason: '$name pending load');
+  // without a register the value means nothing
+  final pending = expected.pendingLoad();
+  expect(cpu.pendingLoad().$1, pending.$1, reason: '$name pending register');
+  if (pending.$1 != 0) {
+    expect(cpu.pendingLoad(), pending, reason: '$name pending load');
+  }
   for (var r = 0; r < 32; r++) {
     expect(cpu.r[r], expected.r[r], reason: '$name r$r');
     expect(cpu.cop0[r], expected.cop0[r], reason: '$name cop0[$r]');
@@ -194,6 +198,55 @@ void main() {
       expect(cpu.pc, 0xbfc00180); // the BEV exception vector
       expect(cpu.r[5], 0x12345678); // the load landed on the fault step
       expect(cpu.r[6], 0);
+    }
+  });
+
+  agg.add('an add in a delay slot runs compiled unless it overflows', () {
+    for (final jit in [
+      IopJit.create(compileThreshold: 1),
+      IopJit.create(native: false, compileThreshold: 1),
+    ]) {
+      if (jit == null) continue;
+      addTearDown(jit.dispose);
+      const target = _base + 0x40;
+      final words = List.filled(20, 0);
+      words.setAll(0, [
+        _i(9, 0, 21, target), // addiu r21, zero, target
+        _i(35, 0, 5, _data), // lw r5, data(zero): in flight at the jump
+        _r(9, 21, 0, 21), // jalr r21, r21
+        _i(8, 7, 7, 16), // addi r7, r7, 16
+      ]);
+      words.setAll(16, [_i(9, 7, 8, 1), _i(4, 0, 0, -1), 0]);
+      final (cpu, memory) = _load(jit, words);
+      for (final (start, vector) in [
+        (0x1000, target + 4),
+        (-32, target + 4),
+        (0x7ffffff8, 0),
+      ]) {
+        final (expected, expectedMemory) = _load(null, words);
+        cpu
+          ..reset()
+          ..clocks = 0
+          ..jump(_base);
+        jit.reset();
+        cpu.r[7] = expected.r[7] = start;
+        var compiled = 0;
+        while (cpu.clocks < 5) {
+          final ran = jit.run(5 - cpu.clocks);
+          compiled += ran;
+          if (ran == 0) cpu.step();
+        }
+        while (expected.clocks < cpu.clocks) {
+          expected.step();
+        }
+        _expectSame(cpu, memory, expected, expectedMemory, 'slot $start');
+        if (vector != 0) {
+          expect(compiled, cpu.clocks);
+          expect(cpu.r[8], (start + 17).toUnsigned(32));
+        } else {
+          expect(cpu.cop0[Iop.cop0Epc], _base + 8);
+        }
+      }
     }
   });
 
