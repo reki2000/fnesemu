@@ -27,7 +27,7 @@ class _MapCfg {
   int craOffset = 0;
   bool transparentEnabled = true;
   int priority = 0;
-  bool ccEnabled = false;
+  int tag = 0; // the layer and color calculation bits of a dot
   int sfprMode = 0;
 
   @pragma('vm:prefer-inline')
@@ -322,15 +322,27 @@ class Vdp2 {
   @pragma('vm:prefer-inline')
   int _color(int index) => _colors[index & _cramMask];
 
-  // line buffers: bits 23-0 color, 24-26 priority, 27 color calculation enabled
+  // The layers in the order that wins between equal priorities. A dot of a
+  // line buffer has the color in bits 23-0, [_ccBit] for color calculation,
+  // the layer in bits 27-25, the first one highest, and the priority in bits
+  // 30-28, so the dot in front is the greater one. 0 is a transparent dot.
   static const _layerSprite = 0;
   static const _layerRbg0 = 1;
   static const _layerNbg0 = 2;
+  static const _ccBit = 1 << 24;
 
-  final _lines = List.generate(6, (_) => Int32List(maxWidth));
+  static int _tag(int layer, bool cc) => 7 - layer << 25 | (cc ? _ccBit : 0);
+
+  // The front dots of the line, which [_output] clears, and the dots right
+  // behind those that take part in the color calculation.
+  final _front = Int32List(maxWidth), _behind = Int32List(maxWidth);
+  // the dots that a screen of lower priority can still change
+  int _open = 0;
+
+  // a layer that cannot go straight to [_front]
+  final _apart = Int32List(maxWidth);
   final _spriteRatio = Uint8List(maxWidth);
-
-  static const _ccBit = 1 << 27;
+  final _screenPri = Int32List(6);
 
   /// render one display line
   void renderLine(int y) {
@@ -415,34 +427,78 @@ class Vdp2 {
 
   // renders the layers of the logical line [y] to [out] of the scan
   void _renderOn(int y, int w, int out) {
-    final bgon = reg(0x20);
-    _activeCount = 0;
+    final bgon = reg(0x20), sfpr = reg(0xea);
+    final front = _front, apart = _apart, pri = _screenPri;
+    if (reg(0xec) & 0x5f != 0) _behind.fillRange(0, w, 0);
+    _open = w;
 
-    // front to back: sprite, RBG0, NBG0-3 (tie-break order of equal priority)
-    if (_renderSprite(y, w, _lines[_layerSprite])) {
-      _applyWindow(reg(0xd4) >> 8, y, w, _lines[_layerSprite]);
-      _active[_activeCount++] = _layerSprite;
-    }
-
-    if (bgon.bit4 && reg(0xfc).mask3 != 0) {
-      final buf = _lines[_layerRbg0];
-      if (_renderRbg0(y, w, buf)) {
-        _applyWindow(reg(0xd4), y, w, buf);
-        _active[_activeCount++] = _layerRbg0;
-      }
-    }
-
+    pri[_layerRbg0] = bgon.bit4 ? reg(0xfc).mask3 : 0;
     for (int n = 0; n < 4; n++) {
-      if (bgon & (1 << n) != 0 && !(n == 0 && bgon.bit5)) {
-        final buf = _lines[_layerNbg0 + n];
-        if (_renderNbg(n, y, w, buf)) {
-          _applyWindow(reg(0xd0 + (n >> 1) * 2) >> ((n.mask1) * 8), y, w, buf);
-          _active[_activeCount++] = _layerNbg0 + n;
+      final on = bgon & (1 << n) != 0 && !(n == 0 && bgon.bit5);
+      pri[_layerNbg0 + n] = on ? _nbgPriority(n) : 0;
+      // the priority of each cell: after the others, by comparison
+      if (on && (sfpr >> (n * 2)).mask2 == 1) pri[_layerNbg0 + n] = -1;
+    }
+    if (pri[_layerRbg0] != 0 && sfpr.shr8.mask2 == 1) pri[_layerRbg0] = -1;
+
+    // The screens from the front to the back: each one leaves out the dots
+    // that are covered already.
+    for (int p = 7; p >= -1; p--) {
+      if (p == 0 || p > 0 && _open == 0) continue;
+      for (int l = _layerRbg0; l < 6; l++) {
+        if (pri[l] != p) continue;
+        final window = _windowControl(l);
+        if (p > 0 && window & 0x0a == 0) {
+          _renderScreen(l, y, w, front);
+          continue;
         }
+        final open = _open;
+        apart.fillRange(0, w, 0);
+        _renderScreen(l, y, w, apart);
+        _open = open;
+        _applyWindow(window, y, w, apart);
+        _insert(w, apart);
       }
     }
 
-    _compose(y, w, out);
+    if (_renderSprite(y, w, apart)) {
+      _applyWindow(_windowControl(_layerSprite), y, w, apart);
+      _insert(w, apart);
+    }
+    _output(y, w, out);
+  }
+
+  int _nbgPriority(int n) => (reg(0xf8 + (n >> 1) * 2) >> (n.mask1 * 8)).mask3;
+
+  /// the window control byte (WCTL) of a layer
+  int _windowControl(int layer) => switch (layer) {
+        _layerSprite => reg(0xd4).shr8,
+        _layerRbg0 => reg(0xd4).mask8,
+        _ => (reg(0xd0 + ((layer - _layerNbg0) >> 1) * 2) >>
+                ((layer - _layerNbg0).mask1 * 8))
+            .mask8,
+      };
+
+  void _renderScreen(int layer, int y, int w, Int32List front) =>
+      layer == _layerRbg0
+          ? _renderRbg0(y, w, front)
+          : _renderNbg(layer - _layerNbg0, y, w, front);
+
+  /// merges the dots of a layer of any priority into the line
+  @pragma('vm:unsafe:no-bounds-checks')
+  void _insert(int w, Int32List dots) {
+    final front = _front, behind = _behind;
+    for (int x = 0; x < w; x++) {
+      final p = dots[x];
+      if (p < 1 << 28) continue; // transparent, or of priority 0
+      final f = front[x];
+      if (p > f) {
+        behind[x] = f;
+        front[x] = p;
+      } else if (p > behind[x]) {
+        behind[x] = p;
+      }
+    }
   }
 
   /// clears the dots of a layer outside of its window area (WCTL byte `ctl`)
@@ -515,10 +571,6 @@ class Vdp2 {
     return true;
   }
 
-  final _active = Int32List(6);
-  final _activeBufs = List<Int32List>.filled(6, Int32List(0));
-  int _activeCount = 0;
-
   // ---- NBG ----
 
   final _cfg = _MapCfg();
@@ -571,10 +623,8 @@ class Vdp2 {
     cfg.bitmapAddr = (mapOffset >> 6) * 0x20000;
     cfg.craOffset = (reg(0xe4) >> (n * 4)).mask3.shl8;
     cfg.transparentEnabled = reg(0x20) & (0x100 << n) == 0;
-    cfg.priority = n < 2
-        ? (reg(0xf8) >> (n * 8)).mask3
-        : (reg(0xfa) >> ((n - 2) * 8)).mask3;
-    cfg.ccEnabled = reg(0xec) & (1 << n) != 0;
+    cfg.priority = _nbgPriority(n);
+    cfg.tag = _tag(_layerNbg0 + n, reg(0xec) & (1 << n) != 0);
     cfg.sfprMode = (reg(0xea) >> (n * 2)).mask2;
   }
 
@@ -630,142 +680,113 @@ class Vdp2 {
     return (sx, sy, dx);
   }
 
+  /// Adds the dots of NBG [n] behind those of [front]. The caller has checked
+  /// that the screen is on.
   @pragma('vm:unsafe:no-bounds-checks')
-  bool _renderNbg(int n, int y, int w, Int32List buf) {
+  void _renderNbg(int n, int y, int w, Int32List front) {
     final cfg = _cfg;
     _setupNbg(n, cfg);
 
-    if (cfg.priority == 0 && cfg.sfprMode != 1) {
-      return false;
-    }
-
     final (sx, sy, dx) = _nbgScroll(n, y);
     final py = sy.shr8;
+    final behind = _behind;
+    // a dot without color calculation settles its place
+    final settles = cfg.tag & _ccBit == 0 ? 1 : 0;
+    int open = _open;
 
     if (cfg.bitmap) {
       for (int x = 0; x < w; x++) {
+        final f = front[x];
+        if (f != 0 && (f & _ccBit == 0 || behind[x] != 0)) continue;
         // the scroll position is an 11-bit signed value
         final bx = (((sx + x * dx).shr8 + 0x400).mask11) - 0x400;
-        buf[x] = _bitmapDot(cfg, bx, py);
+        final p = _bitmapDot(cfg, bx, py);
+        if (p == 0) continue;
+        if (f == 0) {
+          front[x] = p;
+          open -= settles;
+        } else {
+          behind[x] = p;
+          open--;
+        }
       }
-      return true;
+      _open = open;
+      return;
     }
 
-    // same as _cellDot for each dot, with the per-line values hoisted
     final maskW = cfg.mapDotsW - 1;
     final cy = py & (cfg.mapDotsH - 1);
-    final rowKey = cy.shr3.shl16;
     final colorMode = cfg.colorMode;
-    final craOffset = cfg.craOffset;
     final transparent = cfg.transparentEnabled;
-    final ccBit = cfg.ccEnabled ? _ccBit : 0;
     final colors = _colors, cramMask = _cramMask;
-    final vr = vram;
-    int lastKey = -1;
-    int cellDy = 0;
-    int cellPri = 0, cellAddr = 0, cellPal = 0, priBits = 0, rowBase = 0, palBase = 0;
-    bool cellHf = false;
-    final unzoomed = dx == 0x100;
-    if (unzoomed && colorMode <= 1) {
-      int ux = sx.shr8;
-      int x = 0;
-      while (x < w) {
-        final cx = ux & maskW;
-        final sub = cx.mask3;
-        final rem = w - x;
-        final run = 8 - sub < rem ? 8 - sub : rem;
-        final key = rowKey | cx.shr3;
-        if (key != lastKey) {
-          lastKey = key;
-          _setupCell(cfg, cx, cy);
-          cellPri = _cellPri;
-          cellAddr = _cellAddr;
-          cellPal = _cellPalette;
-          cellHf = _cellHf;
-          cellDy = _cellVf ? 7 - cy.mask3 : cy.mask3;
-          priBits = cellPri.shl24 | ccBit;
-          if (colorMode == 0) {
-            rowBase = cellAddr + (cellDy << 2);
-            palBase = craOffset + (cellPal << 4);
-          } else {
-            rowBase = cellAddr + (cellDy << 3);
-            palBase = craOffset + ((cellPal & 0x70) << 4);
-          }
-        }
-        final end = x + run;
-        if (cellPri == 0) {
-          buf.fillRange(x, end, 0);
-        } else if (colorMode == 0) {
-          int cdx = cellHf ? 7 - sub : sub;
-          final step = cellHf ? -1 : 1;
-          for (int i = x; i < end; i++) {
-            final b = vr[(rowBase + (cdx >> 1)) & 0x7ffff];
-            final d = cdx.bit0 ? b.mask4 : b >> 4;
-            buf[i] = d == 0 && transparent
-                ? 0
-                : priBits | colors[(palBase + d) & cramMask];
-            cdx += step;
-          }
-        } else {
-          int cdx = cellHf ? 7 - sub : sub;
-          final step = cellHf ? -1 : 1;
-          for (int i = x; i < end; i++) {
-            final d = vr[(rowBase + cdx) & 0x7ffff];
-            buf[i] = d == 0 && transparent
-                ? 0
-                : priBits | colors[(palBase + d) & cramMask];
-            cdx += step;
-          }
-        }
-        ux += run;
+    final data = vramData;
+    int pos = sx;
+    int x = 0;
+    while (x < w) {
+      // the dots of one cell
+      final cx = pos.shr8 & maskW;
+      int end = dx == 0x100
+          ? x + 8 - cx.mask3
+          : dx == 0
+              ? w
+              : x + ((8 - cx.mask3).shl8 - pos.mask8 + dx - 1) ~/ dx;
+      if (end > w) end = w;
+      while (x < end) {
+        final f = front[x];
+        if (f == 0 || (f & _ccBit != 0 && behind[x] == 0)) break;
+        x++;
+        pos += dx;
+      }
+      if (x == end) continue;
+
+      _setupCell(cfg, cx, cy);
+      final cellAddr = _cellAddr, cellPri = _cellPri;
+      final cellDy = _cellVf ? 7 - cy.mask3 : cy.mask3;
+      final flip = _cellHf ? 7 : 0;
+      // the dots of the row in one or two words
+      int left = 0, right = 0, palBase = 0;
+      if (colorMode == 0) {
+        left = data.getUint32BE((cellAddr + cellDy.shl2) & 0x7fffc);
+        palBase = cfg.craOffset + _cellPalette.shl4;
+      } else if (colorMode == 1) {
+        left = data.getUint32BE((cellAddr + cellDy.shl3) & 0x7fffc);
+        right = data.getUint32BE((cellAddr + cellDy.shl3 + 4) & 0x7fffc);
+        palBase = cfg.craOffset + (_cellPalette & 0x70).shl4;
+      }
+      if (cellPri == 0 ||
+          (colorMode <= 1 && transparent && left | right == 0)) {
+        pos += (end - x) * dx;
         x = end;
-      }
-      _lastCellKey = lastKey;
-      return true;
-    }
-    int ux = sx.shr8;
-    for (int x = 0; x < w; x++) {
-      final cx = (unzoomed ? ux++ : (sx + x * dx).shr8) & maskW;
-      final key = rowKey | cx.shr3;
-      if (key != lastKey) {
-        lastKey = key;
-        _setupCell(cfg, cx, cy);
-        cellPri = _cellPri;
-        cellAddr = _cellAddr;
-        cellPal = _cellPalette;
-        cellHf = _cellHf;
-        cellDy = _cellVf ? 7 - cy.mask3 : cy.mask3;
-        priBits = cellPri.shl24 | ccBit;
-        if (colorMode == 0) {
-          rowBase = cellAddr + (cellDy << 2);
-          palBase = craOffset + (cellPal << 4);
-        } else if (colorMode == 1) {
-          rowBase = cellAddr + (cellDy << 3);
-          palBase = craOffset + ((cellPal & 0x70) << 4);
-        }
-      }
-      if (cellPri == 0) {
-        buf[x] = 0;
         continue;
       }
-      final cellDx = cellHf ? 7 - cx.mask3 : cx.mask3;
-      if (colorMode == 0) {
-        final b = vr[(rowBase + (cellDx >> 1)) & 0x7ffff];
-        final d = cellDx.bit0 ? b.mask4 : b >> 4;
-        buf[x] = d == 0 && transparent
-            ? 0
-            : priBits | colors[(palBase + d) & cramMask];
-      } else if (colorMode == 1) {
-        final d = vr[(rowBase + cellDx) & 0x7ffff];
-        buf[x] = d == 0 && transparent
-            ? 0
-            : priBits | colors[(palBase + d) & cramMask];
-      } else {
-        buf[x] = _dot(cfg, cellAddr, cellDx, cellDy, 8, cellPal, cellPri);
+
+      final head = cellPri.shl28 | cfg.tag;
+      for (; x < end; x++, pos += dx) {
+        final f = front[x];
+        if (f != 0 && (f & _ccBit == 0 || behind[x] != 0)) continue;
+        final cellDx = pos.shr8.mask3 ^ flip;
+        final int p;
+        if (colorMode <= 1) {
+          final d = colorMode == 0
+              ? (left >> (28 - cellDx.shl2)).mask4
+              : ((cellDx < 4 ? left : right) >> (24 - cellDx.mask2.shl3))
+                  .mask8;
+          if (d == 0 && transparent) continue;
+          p = head | colors[(palBase + d) & cramMask];
+        } else {
+          p = _dot(cfg, cellAddr, cellDx, cellDy, 8, _cellPalette, cellPri);
+          if (p == 0) continue;
+        }
+        if (f == 0) {
+          front[x] = p;
+          open -= settles;
+        } else {
+          behind[x] = p;
+          open--;
+        }
       }
     }
-    _lastCellKey = lastKey;
-    return true;
+    _open = open;
   }
 
   // ---- dot fetching ----
@@ -923,7 +944,7 @@ class Vdp2 {
         color = d.mask24;
     }
 
-    return pri.shl24 | (cfg.ccEnabled ? _ccBit : 0) | color;
+    return pri.shl28 | cfg.tag | color;
   }
 
   // ---- sprite ----
@@ -931,7 +952,7 @@ class Vdp2 {
   final _sprPri = Int32List(8);
   final _sprRatio = Int32List(8);
 
-  /// renders the sprite layer, returns false when nothing can be displayed
+  /// renders the sprite layer, returns false when it has no dot
   bool _renderSprite(int y, int w, Int32List buf) {
     final spctl = reg(0xe0);
     final type = spctl.mask4;
@@ -961,13 +982,14 @@ class Vdp2 {
     }
 
     if (y >= Vdp1.fbHeight) {
-      buf.fillRange(0, w, 0);
-      return true;
+      return false;
     }
 
     final rowBase = y * fbWidth;
     final rgbPri = _sprPri[0];
-    final rgbCc = ccEnabled && _spriteCc(ccCond, ccNum, rgbPri, true);
+    final rgbHead = rgbPri.shl28 |
+        _tag(_layerSprite, ccEnabled && _spriteCc(ccCond, ccNum, rgbPri, true));
+    int any = 0;
 
     final eightBit = vdp1.eightBit;
     for (int x = 0; x < w; x++) {
@@ -989,8 +1011,8 @@ class Vdp2 {
       if (rgbMixed && d.bit15) {
         // RGB direct color
         _spriteRatio[x] = _sprRatio[0];
-        buf[x] =
-            rgbPri == 0 ? 0 : rgbPri.shl24 | (rgbCc ? _ccBit : 0) | _rgb555(d);
+        buf[x] = rgbPri == 0 ? 0 : rgbHead | _rgb555(d);
+        any |= rgbPri;
         continue;
       }
 
@@ -1069,9 +1091,10 @@ class Vdp2 {
 
       final cc = ccEnabled && _spriteCc(ccCond, ccNum, pri, d.bit15);
       _spriteRatio[x] = _sprRatio[ccIndex];
-      buf[x] = pri.shl24 | (cc ? _ccBit : 0) | _color(craOffset + dc);
+      buf[x] = pri.shl28 | _tag(_layerSprite, cc) | _color(craOffset + dc);
+      any |= pri;
     }
-    return true;
+    return any != 0;
   }
 
   static bool _spriteCc(int cond, int num, int pri, bool msb) => switch (cond) {
@@ -1137,175 +1160,48 @@ class Vdp2 {
     return b.shl16 | g.shl8 | r;
   }
 
+  /// writes the colors of the line, with the color offsets and calculation,
+  /// and clears [_front] for the next one
   @pragma('vm:unsafe:no-bounds-checks')
-  void _compose(int y, int w, int out) {
+  void _output(int y, int w, int out) {
     _setupOffsets();
     final hasOff = _anyOffset;
     final back = hasOff ? _offset(6, _backColor(y)) : _backColor(y);
-    final additive = reg(0xec).bit8;
+    final cc = reg(0xec);
+    final additive = cc.bit8;
     final fbuf = _out;
-    final n = _activeCount;
+    final front = _front, behind = _behind;
 
-    if (n == 0) {
-      fbuf.fillRange(out, out + w, 0xff000000 | back);
-      return;
-    }
-
-    final active = _active;
-    final bufs = _activeBufs;
-    for (int i = 0; i < n; i++) {
-      bufs[i] = _lines[active[i]];
-    }
-    final sprRatio = _spriteRatio, ratios = _ratios;
-
-    if (n <= 5 && !hasOff) {
-      final b0 = bufs[0], l0 = active[0];
-      final b1 = n > 1 ? bufs[1] : null, l1 = n > 1 ? active[1] : -1;
-      final b2 = n > 2 ? bufs[2] : null, l2 = n > 2 ? active[2] : -1;
-      final b3 = n > 3 ? bufs[3] : null, l3 = n > 3 ? active[3] : -1;
-      final b4 = n > 4 ? bufs[4] : null, l4 = n > 4 ? active[4] : -1;
+    if (!hasOff && cc & 0x5f == 0) {
       for (int x = 0; x < w; x++) {
-        int top = -1, topPri = 0, topPixel = 0;
-        int second = -1, secondPri = 0, secondPixel = 0;
-
-        final p0 = b0[x];
-        if (p0 != 0) {
-          top = l0;
-          topPri = (p0 >> 24).mask3;
-          topPixel = p0;
-        }
-        if (b1 != null) {
-          final p1 = b1[x];
-          if (p1 != 0) {
-            final pri = (p1 >> 24).mask3;
-            if (pri > topPri) {
-              second = top;
-              secondPri = topPri;
-              secondPixel = topPixel;
-              top = l1;
-              topPri = pri;
-              topPixel = p1;
-            } else if (pri > secondPri) {
-              second = l1;
-              secondPri = pri;
-              secondPixel = p1;
-            }
-          }
-          if (b2 != null) {
-            final p2 = b2[x];
-            if (p2 != 0) {
-              final pri = (p2 >> 24).mask3;
-              if (pri > topPri) {
-                second = top;
-                secondPri = topPri;
-                secondPixel = topPixel;
-                top = l2;
-                topPri = pri;
-                topPixel = p2;
-              } else if (pri > secondPri) {
-                second = l2;
-                secondPri = pri;
-                secondPixel = p2;
-              }
-            }
-            if (b3 != null) {
-              final p3 = b3[x];
-              if (p3 != 0) {
-                final pri = (p3 >> 24).mask3;
-                if (pri > topPri) {
-                  second = top;
-                  secondPri = topPri;
-                  secondPixel = topPixel;
-                  top = l3;
-                  topPri = pri;
-                  topPixel = p3;
-                } else if (pri > secondPri) {
-                  second = l3;
-                  secondPri = pri;
-                  secondPixel = p3;
-                }
-              }
-              if (b4 != null) {
-                final p4 = b4[x];
-                if (p4 != 0) {
-                  final pri = (p4 >> 24).mask3;
-                  if (pri > topPri) {
-                    second = top;
-                    secondPri = topPri;
-                    secondPixel = topPixel;
-                    top = l4;
-                    topPri = pri;
-                    topPixel = p4;
-                  } else if (pri > secondPri) {
-                    second = l4;
-                    secondPri = pri;
-                    secondPixel = p4;
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        int color;
-        if (top < 0) {
-          color = back;
-        } else {
-          color = topPixel.mask24;
-          if (topPixel & _ccBit != 0) {
-            final under = second < 0 ? back : (secondPixel.mask24);
-            color = additive
-                ? _add(color, under)
-                : _blend(
-                    color, under, top == _layerSprite ? sprRatio[x] : ratios[top]);
-          }
-        }
-        fbuf[out + x] = 0xff000000 | color;
+        final p = front[x];
+        front[x] = 0;
+        fbuf[out + x] = 0xff000000 | (p == 0 ? back : p.mask24);
       }
       return;
     }
 
+    final sprRatio = _spriteRatio, ratios = _ratios;
     for (int x = 0; x < w; x++) {
-      int top = -1, topPri = 0, topPixel = 0;
-      int second = -1, secondPri = 0, secondPixel = 0;
-
-      for (int i = 0; i < n; i++) {
-        final p = bufs[i][x];
-        if (p == 0) continue;
-        final pri = (p >> 24).mask3;
-        if (pri > topPri) {
-          second = top;
-          secondPri = topPri;
-          secondPixel = topPixel;
-          top = active[i];
-          topPri = pri;
-          topPixel = p;
-        } else if (pri > secondPri) {
-          second = active[i];
-          secondPri = pri;
-          secondPixel = p;
-        }
-      }
-
-      int color;
-      if (top < 0) {
-        color = back;
-      } else {
-        color = hasOff ? _offset(top, topPixel.mask24) : (topPixel.mask24);
-
-        if (topPixel & _ccBit != 0) {
-          final under = second < 0
+      final p = front[x];
+      front[x] = 0;
+      int color = back;
+      if (p != 0) {
+        final layer = 7 - p.shr25.mask3;
+        color = hasOff ? _offset(layer, p.mask24) : p.mask24;
+        if (p & _ccBit != 0) {
+          final q = behind[x];
+          final under = q == 0
               ? back
-              : (hasOff
-                  ? _offset(second, secondPixel.mask24)
-                  : (secondPixel.mask24));
+              : hasOff
+                  ? _offset(7 - q.shr25.mask3, q.mask24)
+                  : q.mask24;
           color = additive
               ? _add(color, under)
               : _blend(color, under,
-                  top == _layerSprite ? sprRatio[x] : ratios[top]);
+                  layer == _layerSprite ? sprRatio[x] : ratios[layer]);
         }
       }
-
       fbuf[out + x] = 0xff000000 | color;
     }
   }
