@@ -758,13 +758,16 @@ class DcGpu {
         delta < 0 ||
         sourceRow >= sourceHeight;
     final lineBlank = spg.horizontalBlank;
+    if (_heldRows.isNotEmpty && (spg.verticalBlank || row == frame.height - 1)) {
+      _heldLastRow = true;
+    }
     if (!blank && render.deferred) {
       if (stripLines == 0) {
         final first = start & (vramSize - 1);
         final end = first + sourceWidth * bytesPerPixel;
         if (render.holdsScanout && render.awaits(first, end)) {
           _heldRows.add((row, start, lineBlank));
-          _heldLastRow = row == frame.height - 1;
+          if (row == frame.height - 1) _heldLastRow = true;
           return;
         }
         render.touch(first, end);

@@ -421,6 +421,7 @@ class DcGpuRender {
     _stripQueued = v.length >= 13 && v[12].bit2;
     _startQueued = false;
     _lateWrites.clear();
+    _holdingRenders = 0;
     _stripScaleRow = v.length >= 14 ? v[13] : -1;
     _scaleSourceEnded = v.length == 14 || (v.length == 15 && v[14].bit0);
     _stripDrainPending = v.length == 14 || (v.length == 15 && v[14].bit1);
@@ -458,6 +459,7 @@ class DcGpuRender {
     }
     _startQueued = false;
     _lateWrites.clear();
+    _holdingRenders = 0;
     _scaleSourceEnded = _stripDrainPending = false;
     _stripLines = 0;
     _stripScaleRow = -1;
@@ -500,69 +502,71 @@ class DcGpuRender {
     _cullThreshold = _value(_registerWords.getUint32LE(0x78));
   }
 
-  void write(int offset, int value) {
-    if (offset != 0x14 && (_startQueued || _lateWrites.isNotEmpty)) {
-      return _lateWrites.add((offset, value));
+  /// STARTRENDER
+  void _start() {
+    if (busy) {
+      throw const DcUnsupported('CORE restart requires a pipeline reset');
     }
-    if (offset == 0x14) {
-      if (busy) {
-        throw const DcUnsupported('CORE restart requires a pipeline reset');
-      }
-      // The next render may read the output of the last as a texture. When the
-      // results have not come, it starts after the core has stopped for them.
-      if (computeWait != null) {
-        _startQueued = _waitRequested = true;
-        _holdingRenders = _holdAfterLate;
-        _remaining = 2;
-        return;
-      }
-      settleTiles();
-      final scale = read(0xf4), factor = scale.mask16;
-      if (factor == 0) {
-        throw const DcUnsupported('CORE zero vertical scale factor');
-      }
-      if (scale.bit17 && factor != 2048) {
-        throw const DcUnsupported('CORE type-B interlace requires 1/2 scaling');
-      }
-      if (read(0x84) != 0) {
-        throw const DcUnsupported('CORE perpendicular rejection is pending');
-      }
-      final display = displayReadControl?.call() ?? 0;
-      final stripLines =
-          display.bit22 ? ((display >> 17).mask5) * 32 : 0;
-      if (display.bit22 && stripLines == 0) {
-        throw const DcUnsupported('CORE zero strip-buffer size');
-      }
-      if (stripLines != 0 && read(0x68) & 2047 != 0) {
-        throw const DcUnsupported('CORE X-clipped strip output is pending');
-      }
-      if (read(0x48).mask3 > 6) {
-        throw const DcUnsupported('CORE prohibited framebuffer pack mode');
-      }
-      if (_stripWatching) {
-        // Preserve both displayed buffers until the previous frame's last line is captured.
-        _stripQueued = _stripWaiting = true;
-        _remaining = 2;
-        return;
-      }
-      _region = read(0x2c);
-      _tileCount = _hiddenFragments = _shownFragments = 0;
-      _stripLines = stripLines;
-      _stripProduced = _stripConsumed = -1;
-      _stripScaleRow = stripLines != 0 && factor != 1024 ? 0 : -1;
-      _scaleSourceEnded = _stripDrainPending = false;
-      _stripWaiting = false;
-      _stripWatching = stripLines != 0;
-      _scalerTiles.clear();
-      _x = _y = -1;
-      _remaining =
-          2; // Functional tile deadline only; not a hardware render latency.
-      // The lists are recorded when the first tile is due, so that writes
-      // before it take effect as without a program.
-      _computing = compute;
-      _computeIndex = -1;
+    // The next render may read the output of the last as a texture. When the
+    // results have not come, it starts after the core has stopped for them.
+    if (computeWait != null) {
+      _startQueued = _waitRequested = true;
+      _holdingRenders = _holdAfterLate;
+      _remaining = 2;
       return;
     }
+    settleTiles();
+    final scale = read(0xf4), factor = scale.mask16;
+    if (factor == 0) {
+      throw const DcUnsupported('CORE zero vertical scale factor');
+    }
+    if (scale.bit17 && factor != 2048) {
+      throw const DcUnsupported('CORE type-B interlace requires 1/2 scaling');
+    }
+    if (read(0x84) != 0) {
+      throw const DcUnsupported('CORE perpendicular rejection is pending');
+    }
+    final display = displayReadControl?.call() ?? 0;
+    final stripLines =
+        display.bit22 ? ((display >> 17).mask5) * 32 : 0;
+    if (display.bit22 && stripLines == 0) {
+      throw const DcUnsupported('CORE zero strip-buffer size');
+    }
+    if (stripLines != 0 && read(0x68) & 2047 != 0) {
+      throw const DcUnsupported('CORE X-clipped strip output is pending');
+    }
+    if (read(0x48).mask3 > 6) {
+      throw const DcUnsupported('CORE prohibited framebuffer pack mode');
+    }
+    if (_stripWatching) {
+      // Preserve both displayed buffers until the previous frame's last line is captured.
+      _stripQueued = _stripWaiting = true;
+      _remaining = 2;
+      return;
+    }
+    _region = read(0x2c);
+    _tileCount = _hiddenFragments = _shownFragments = 0;
+    _stripLines = stripLines;
+    _stripProduced = _stripConsumed = -1;
+    _stripScaleRow = stripLines != 0 && factor != 1024 ? 0 : -1;
+    _scaleSourceEnded = _stripDrainPending = false;
+    _stripWaiting = false;
+    _stripWatching = stripLines != 0;
+    _scalerTiles.clear();
+    _x = _y = -1;
+    _remaining =
+        2; // Functional tile deadline only; not a hardware render latency.
+    // The lists are recorded when the first tile is due, so that writes
+    // before it take effect as without a program.
+    _computing = compute;
+    _computeIndex = -1;
+  }
+
+  void write(int offset, int value) {
+    if (_startQueued || _lateWrites.isNotEmpty) {
+      return _lateWrites.add((offset, value));
+    }
+    if (offset == 0x14) return _start();
     if (busy || (_stripWatching && const [0x4c, 0x60, 0x64].contains(offset))) {
       throw const DcUnsupported('CORE registers changed during rendering');
     }
@@ -627,18 +631,31 @@ class DcGpuRender {
   }
 
   /// Starts the render that waited for the results of the one before it.
-  void startQueued() {
-    if (!_startQueued) return;
+  void _startNow() {
     _startQueued = false;
     _remaining = 0;
+    _start();
+  }
+
+  /// Starts a queued render for a saved state, which holds no queue. The
+  /// late register writes come before it, as they must not be lost.
+  void startQueued() {
+    if (!_startQueued) return;
     settleTiles();
-    write(0x14, 1);
+    _startQueued = false;
+    _remaining = 0;
+    final writes = [..._lateWrites];
+    _lateWrites.clear();
+    for (final (offset, value) in writes) {
+      if (offset != 0x14) write(offset, value);
+    }
+    _start();
   }
 
   void tickMasterClocks(int clocks) {
     if (_startQueued) {
       if (computeWait != null) return;
-      startQueued();
+      _startNow();
     }
     if (!busy || _stripWaiting) return;
     _remaining -= clocks;
