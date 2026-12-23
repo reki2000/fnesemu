@@ -26,6 +26,14 @@ abstract class SsCpu {
 
   void reset();
 
+  /// Whether the last [run] ended in a loop without effect or in a sleep, so
+  /// that the CPU only waits for another device.
+  bool get idle => false;
+
+  /// Forgets what the CPU knows of its idle loop. The core calls this at each
+  /// scanline, so that a restored state runs on as the saved one does.
+  void forgetIdle() {}
+
   /// external interrupt request level (IRL, 0 = none).
   /// When the CPU accepts the interrupt, it calls `onIrlAck` to get the vector.
   void setIrl(int level);
