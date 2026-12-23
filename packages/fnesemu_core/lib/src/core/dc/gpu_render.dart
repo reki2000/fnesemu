@@ -170,7 +170,8 @@ class DcGpuRender {
   // shadow of the current object assumes, or -1.
   int _shadowArea = -1;
   bool get busy => _remaining != 0;
-  int? get clocksToEvent => busy && !_stripWaiting ? _remaining : null;
+  int? get clocksToEvent =>
+      busy && !_stripWaiting && !_startQueued ? _remaining : null;
   static const offsets = [
     0x14,
     0x20,
@@ -418,6 +419,8 @@ class DcGpuRender {
     _stripWaiting = v.length >= 13 && v[12].bit0;
     _stripWatching = v.length >= 13 && v[12].bit1;
     _stripQueued = v.length >= 13 && v[12].bit2;
+    _startQueued = false;
+    _lateWrites.clear();
     _stripScaleRow = v.length >= 14 ? v[13] : -1;
     _scaleSourceEnded = v.length == 14 || (v.length == 15 && v[14].bit0);
     _stripDrainPending = v.length == 14 || (v.length == 15 && v[14].bit1);
@@ -453,6 +456,8 @@ class DcGpuRender {
     } else {
       settleTiles();
     }
+    _startQueued = false;
+    _lateWrites.clear();
     _scaleSourceEnded = _stripDrainPending = false;
     _stripLines = 0;
     _stripScaleRow = -1;
@@ -496,11 +501,21 @@ class DcGpuRender {
   }
 
   void write(int offset, int value) {
+    if (offset != 0x14 && (_startQueued || _lateWrites.isNotEmpty)) {
+      return _lateWrites.add((offset, value));
+    }
     if (offset == 0x14) {
       if (busy) {
         throw const DcUnsupported('CORE restart requires a pipeline reset');
       }
-      // The next render may read the output of the last as a texture.
+      // The next render may read the output of the last as a texture. When the
+      // results have not come, it starts after the core has stopped for them.
+      if (computeWait != null) {
+        _startQueued = _waitRequested = true;
+        _holdingRenders = _holdAfterLate;
+        _remaining = 2;
+        return;
+      }
       settleTiles();
       final scale = read(0xf4), factor = scale.mask16;
       if (factor == 0) {
@@ -611,7 +626,20 @@ class DcGpuRender {
     return v;
   }
 
+  /// Starts the render that waited for the results of the one before it.
+  void startQueued() {
+    if (!_startQueued) return;
+    _startQueued = false;
+    _remaining = 0;
+    settleTiles();
+    write(0x14, 1);
+  }
+
   void tickMasterClocks(int clocks) {
+    if (_startQueued) {
+      if (computeWait != null) return;
+      startQueued();
+    }
     if (!busy || _stripWaiting) return;
     _remaining -= clocks;
     while (_remaining <= 0) {
@@ -647,6 +675,7 @@ class DcGpuRender {
           _scaleSourceEnded = _stripDrainPending = false;
           _stripScaleRow = -1;
           _remaining = 0;
+          if (_lateWrites.isNotEmpty) _writeLate();
           onNormal(7); // Video/ISP/TSP completion after committed output.
           return;
         }
@@ -3597,15 +3626,40 @@ class DcGpuRender {
 
   bool _waitRequested = false;
 
-  /// The renders for which the core waits as soon as they end, because the
-  /// results of an earlier render had not come when the next render started
-  /// and were dropped. Overlapping the GPU with the CPU is tried again when
-  /// they are written.
-  int _waitingRenders = 0;
-  static const _waitAfterDrop = 60;
+  /// Whether STARTRENDER came before the results of the last render: the core
+  /// stops for them, and then the render starts.
+  bool _startQueued = false;
 
-  /// Whether the core waits for the results of a render as soon as it ends.
-  bool get waitsAfterRender => _waitingRenders > 0;
+  /// The register writes since [_startQueued] was set, which take effect after
+  /// the render: without the stop it would have ended before them.
+  final _lateWrites = <(int, int)>[];
+
+  void _writeLate() {
+    final writes = [..._lateWrites];
+    _lateWrites.clear();
+    for (final (offset, value) in writes) {
+      write(offset, value);
+    }
+  }
+
+  /// The renders for which the scanout holds the rows whose tiles have not
+  /// come, because the results of a render were late for the next one. A core
+  /// that renders each field would otherwise show the picture before.
+  int _holdingRenders = 0;
+  static const _holdAfterLate = 60;
+
+  /// Whether the scanout holds its rows until the results of the render come,
+  /// instead of repeating the picture before.
+  bool get holdsScanout => _holdingRenders > 0;
+
+  /// Keeps [holdsScanout] for the next renders.
+  void keepHolding() => _holdingRenders = _holdAfterLate;
+
+  /// Whether results that have not come may write the VRAM bytes [start, end).
+  bool awaits(int start, int end) =>
+      _deferred.isNotEmpty &&
+      _pages.watches(start, end) &&
+      computeWait != null;
 
   /// Whether a CPU/DMA access or scanout hit deferred tiles whose GPU
   /// results had not arrived yet.
@@ -3625,7 +3679,7 @@ class DcGpuRender {
       return;
     }
     _waitRequested = false;
-    if (_waitingRenders > 0) _waitingRenders--;
+    if (_holdingRenders > 0) _holdingRenders--;
     _pages.unwatch();
     _flushing = true;
     try {
@@ -3658,7 +3712,6 @@ class DcGpuRender {
   /// come, as the next render or a new program reuses the buffers.
   void settleTiles() {
     if (computeWait != null) {
-      _waitingRenders = _waitAfterDrop;
       _dropTiles();
     } else {
       flushTiles();

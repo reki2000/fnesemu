@@ -87,24 +87,50 @@ class DcGpu {
   bool _scanSkipped = false;
 
   /// Whether the core must stop for [render.computeWait] before continuing:
-  /// either a CPU/DMA reader touched the deferred tiles, strip-buffer mode
-  /// is active, a render dropped the results of the one before, or a full
-  /// frame has passed since the render completed so the next frame must
-  /// flush the tiles before scanning out or rendering again.
+  /// a CPU/DMA reader or the next render wants the deferred tiles,
+  /// strip-buffer mode is active, a full frame has passed since the render
+  /// completed, or the scanout has reached its last row while it holds rows.
   bool get waitsForCompute {
     if (!render.deferred || render.computeWait == null) {
       _deferredEpoch = -1;
+      if (_heldRows.isNotEmpty) _convertHeldRows();
       return false;
     }
     if (render.waitRequested) return true;
-    if (_stripLines != 0 || render.waitsAfterRender) return !render.busy;
+    if (_stripLines != 0) return !render.busy;
     if (render.busy) return false;
     if (_deferredEpoch < 0) _deferredEpoch = _vblankEpoch;
-    return _vblankEpoch - _deferredEpoch >= 2;
+    if (_vblankEpoch - _deferredEpoch >= 2) return true;
+    if (!_heldLastRow) return false;
+    render.keepHolding();
+    return true;
+  }
+
+  // The visible rows of the scan under way that read tiles whose results have
+  // not come: the row, its VRAM address, and whether the line began blanked.
+  final _heldRows = <(int, int, bool)>[];
+  bool _heldLastRow = false;
+
+  void _dropHeldRows() {
+    _heldRows.clear();
+    _heldLastRow = false;
+  }
+
+  void _convertHeldRows() {
+    final frame = _scanning;
+    if (frame != null) {
+      render.flushTiles();
+      for (final (row, start, lineBlank) in _heldRows) {
+        _convertRow(frame, row, start, false, lineBlank);
+      }
+    }
+    _dropHeldRows();
   }
 
   void saveState(StateWriter writer) {
     render.flushTiles();
+    if (_heldRows.isNotEmpty && render.computeWait == null) _convertHeldRows();
+    render.startQueued();
     writer.section('dc.gpu');
     writer.bytes(vram);
     writer.bytes(_linearModes);
@@ -212,6 +238,7 @@ class DcGpu {
     // scan: it ends with the rows that the state holds. Nothing of the skip
     // is kept, whether the GPU was skipping before the load or not.
     _scanSkipped = false;
+    _dropHeldRows();
     _spareIsLatest = false;
     _scanSource = null;
     _scanSourceLatest = false;
@@ -360,6 +387,14 @@ class DcGpu {
   }
 
   void _presentField(bool field2) {
+    if (_heldRows.isNotEmpty) {
+      if (render.computeWait == null) {
+        _convertHeldRows();
+      } else {
+        _scanSkipped = true;
+        _dropHeldRows();
+      }
+    }
     RenderMetrics.active?.count(_scanSkipped ? 'repeatedFields' : 'presentedFields');
     if (_scanSkipped) {
       _scanSkipped = false;
@@ -476,6 +511,7 @@ class DcGpu {
     _fields.reset();
     _scanStaged = false;
     _scanSkipped = false;
+    _dropHeldRows();
     _spareIsLatest = false;
     _scanSource = null;
     _scanSourceLatest = false;
@@ -701,6 +737,7 @@ class DcGpu {
     final stripLines = _stripLines;
     if (_scanSkipped) return;
     if (stripLines == 0 &&
+        !render.holdsScanout &&
         render.deferred &&
         render.computeWait != null &&
         _deferredEpoch >= 0 &&
@@ -715,17 +752,22 @@ class DcGpu {
         ? (second ? _activeSof2 : _activeSof1) + sourceRow * stride
         : render.read((sourceRow ~/ stripLines).isOdd ? 0x64 : 0x60) +
             (sourceRow % stripLines) * stride;
-    final concat = (_readControl >> 4).mask3;
     final blank = !_readControl.bit0 ||
         _videoControl.bit3 ||
         spg.verticalBlank ||
         delta < 0 ||
         sourceRow >= sourceHeight;
-    final blankStart = spg.hblank.mask10, blankEnd = (spg.hblank >> 16).mask10;
+    final lineBlank = spg.horizontalBlank;
     if (!blank && render.deferred) {
       if (stripLines == 0) {
         final first = start & (vramSize - 1);
-        render.touch(first, first + sourceWidth * bytesPerPixel);
+        final end = first + sourceWidth * bytesPerPixel;
+        if (render.holdsScanout && render.awaits(first, end)) {
+          _heldRows.add((row, start, lineBlank));
+          _heldLastRow = row == frame.height - 1;
+          return;
+        }
+        render.touch(first, end);
       } else {
         render.flushTiles();
       }
@@ -734,9 +776,28 @@ class DcGpu {
       render.stripHazard();
       onError?.call(1 << 1);
     }
+    _convertRow(frame, row, start, blank, lineBlank);
+    if (!blank &&
+        stripLines != 0 &&
+        sourceLine % lineRepeat == lineRepeat - 1) {
+      render.consumeStripRow(sourceRow, last: sourceRow == sourceHeight - 1);
+    }
+  }
+
+  /// Converts the pixels at the VRAM address [start] into [row] of [frame].
+  @pragma('vm:unsafe:no-bounds-checks')
+  void _convertRow(
+      ImageBuffer frame, int row, int start, bool blank, bool lineBlank) {
+    final stripLines = _stripLines;
+    final depth = (_readControl >> 2).mask2;
+    final bytesPerPixel = depth < 2 ? 2 : depth + 1;
+    final sourceWidth = (_size.mask10 + 1) * 4 ~/ bytesPerPixel;
+    final concat = (_readControl >> 4).mask3;
+    final border = _borderColor;
+    final pixelRepeat = _videoControl.bit8 ? 2 : 1;
+    final blankStart = spg.hblank.mask10, blankEnd = (spg.hblank >> 16).mask10;
     final buffer = frame.buffer, base = row * frame.width;
     final displayX = spg.displayX, pixelsPerLine = spg.pixelsPerLine;
-    final lineBlank = spg.horizontalBlank;
     // Strip buffers interleave banks; other lines read VRAM directly.
     final direct = stripLines == 0;
     final table = depth < 2 ? _pixelTable(depth, concat) : null;
@@ -824,11 +885,6 @@ class DcGpu {
         }
       }
       x = edge;
-    }
-    if (!blank &&
-        stripLines != 0 &&
-        sourceLine % lineRepeat == lineRepeat - 1) {
-      render.consumeStripRow(sourceRow, last: sourceRow == sourceHeight - 1);
     }
   }
 
