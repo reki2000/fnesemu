@@ -31,6 +31,10 @@ abstract interface class WasmEnv {
   bool get tailCalls;
 
   int slotFor(int pc, int tag);
+
+  /// The linear-memory offset of [WasmBackend.vectorWords], each as the four
+  /// lanes of a v128.
+  int get vectorConstants;
 }
 
 /// Emits baseline Wasm with i32 and i64 locals for SSA values. Big-endian
@@ -42,6 +46,27 @@ abstract interface class WasmEnv {
 abstract final class WasmBackend {
   static const dynEntries = DynTable.entries;
   static int dynIndex(int pc, int tag) => DynTable.index(pc, tag);
+
+  /// The words that vector unit operations take in every lane. A load is
+  /// cheaper than the three or four instructions with which V8 builds a
+  /// v128.const again at each use.
+  static const vectorWords = [
+    _magnitude,
+    _exponent,
+    _highMask,
+    _rebias,
+    _minHigh,
+    _overflowHigh,
+    _maxHigh,
+    _lowMask,
+  ];
+  static const _magnitude = 0x7fffffff, _exponent = 0x7f800000;
+  static const _highMask = 0x8fffffff, _lowMask = 0xe0000000;
+
+  /// high words of binary64: the difference of the exponent biases, the
+  /// smallest normal image, the last value below 2^129 and the largest image
+  static const _rebias = 896 << 20, _minHigh = 897 << 20;
+  static const _overflowHigh = (1152 << 20) - 1, _maxHigh = 0x47ffffff;
 
   static const lookupEntries = 8192;
   static const lookupMask = lookupEntries - 1;
@@ -664,103 +689,59 @@ abstract final class WasmBackend {
       }
     }
 
-    /// The lanes of the encoded images of the binary64 lanes in the locals
-    /// [low] (lanes 0 and 1) and [high] (lanes 2 and 3) in temporaries:
-    /// t0 the image bits below single precision shifted into place (unless
-    /// [reversed]), t1 the high words, t3 the underflows, t4 the zeros and
-    /// t5 the overflows, in lane order or [reversed].
-    void encodeLanes(int low, int high, {required bool reversed}) {
-      final order = reversed ? const [3, 2, 1, 0] : const [0, 1, 2, 3];
-      void pick(List<int> words) {
-        shuffle([for (final o in order) words[o]]);
-      }
-
-      c.get(low);
-      c.get(high);
-      pick(const [1, 3, 5, 7]);
-      c.set(t[1]);
-      if (!reversed) {
-        c.get(low);
-        c.i32(29);
-        c.simd(0xcd); // i64x2.shr_u
-        c.get(high);
-        c.i32(29);
-        c.simd(0xcd);
-        pick(const [0, 2, 4, 6]);
-        c.v128(const [896 << 23, 896 << 23, 896 << 23, 896 << 23]);
-        c.simd(0xb1);
-        c.set(t[0]);
-      }
-      c.get(t[1]);
-      c.v128(const [0x7fffffff, 0x7fffffff, 0x7fffffff, 0x7fffffff]);
-      c.simd(0x4e);
-      c.set(t[2]); // the magnitude of the high words
-      c.get(t[2]);
-      c.get(low);
-      c.get(high);
-      pick(const [0, 2, 4, 6]);
-      c.simd(0x50);
-      c.v128(const [0, 0, 0, 0]);
-      c.simd(0x37);
-      c.set(t[3]); // zero values
-      c.get(t[2]);
-      c.v128(const [897 << 20, 897 << 20, 897 << 20, 897 << 20]);
-      c.simd(0x39);
-      c.set(t[4]);
-      c.get(t[2]);
-      c.v128(const [
-        (1152 << 20) - 1,
-        (1152 << 20) - 1,
-        (1152 << 20) - 1,
-        (1152 << 20) - 1
-      ]);
-      c.simd(0x3b);
-      c.set(t[5]);
-      c.get(t[4]);
-      c.get(t[3]);
-      c.simd(0x4f);
-      c.set(t[3]);
+    /// v128 with [word], one of [vectorWords], in every lane
+    void splat(int word) {
+      c.i32(env.vectorConstants + 16 * vectorWords.indexOf(word));
+      c.simd(0x00); // v128.load
+      c.u(2);
+      c.u(0);
     }
 
-    /// the binary64 halves of the images of [v] to its decoded locals; each
-    /// binary64 lane takes its image in both words, which puts the sign at
-    /// bit 63
+    /// The binary64 lanes with the low words in [low] and the high words in
+    /// [high] to the decoded locals of [v].
+    void interleave(int v, int low, int high) {
+      c.get(low);
+      c.get(high);
+      shuffle(const [0, 4, 1, 5]);
+      c.set(decoded(v, 0));
+      if (insts[v].op == IrOp.vSplat) {
+        c.get(decoded(v, 0));
+      } else {
+        c.get(low);
+        c.get(high);
+        shuffle(const [2, 6, 3, 7]);
+      }
+      c.set(decoded(v, 1));
+    }
+
+    /// the binary64 halves of the images of [v] to its decoded locals; an
+    /// image with exponent 0 is +0
     void decodeAt(int v) {
       if (!needDecoded[v]) return;
-      final splat = insts[v].op == IrOp.vSplat;
-      for (var half = 0; half < (splat ? 1 : 2); half++) {
-        final h = half * 2;
-        get(v);
-        get(v);
-        shuffle([h, h, h + 1, h + 1]);
-        c.set(t[0]);
-        c.get(t[0]);
-        c.v128(lanes64(0x7fffffff, 0));
-        c.simd(0x4e);
-        c.i32(29);
-        c.simd(0xcb); // i64x2.shl
-        c.v128(lanes64(0, 896 << 20));
-        c.simd(0xce); // i64x2.add
-        c.get(t[0]);
-        c.v128(lanes64(0, 0x80000000));
-        c.simd(0x4e);
-        c.simd(0x50);
-        c.get(t[0]);
-        c.v128(lanes64(0x7f800000, 0));
-        c.simd(0x4e);
-        c.v128(const [0, 0, 0, 0]);
-        c.simd(0x37); // i32x4.eq
-        c.set(t[1]);
-        c.get(t[1]);
-        c.get(t[1]);
-        shuffle(const [0, 0, 2, 2]);
-        c.simd(0x4f); // andnot
-        c.set(decoded(v, half));
-      }
-      if (splat) {
-        c.get(decoded(v, 0));
-        c.set(decoded(v, 1));
-      }
+      get(v);
+      splat(_exponent);
+      c.simd(0x4e);
+      c.v128(const [0, 0, 0, 0]);
+      c.simd(0x37); // i32x4.eq
+      c.set(t[0]);
+      get(v);
+      c.i32(29);
+      c.simd(0xab); // i32x4.shl
+      c.get(t[0]);
+      c.simd(0x4f); // andnot
+      c.set(t[1]);
+      // the shift copies the sign to bits 28 to 30, which the mask clears
+      get(v);
+      c.i32(3);
+      c.simd(0xac); // i32x4.shr_s
+      splat(_highMask);
+      c.simd(0x4e);
+      splat(_rebias);
+      c.simd(0xae); // i32x4.add
+      c.get(t[0]);
+      c.simd(0x4f);
+      c.set(t[2]);
+      interleave(v, t[1], t[2]);
     }
 
     /// pushes half [half] of the binary64 lanes [lanes] of [v], as
@@ -777,72 +758,97 @@ abstract final class WasmBackend {
     /// binary64 lanes in t6 (lanes 0 and 1) and t7 (lanes 2 and 3); leaves
     /// the bits, or zero when no use needs them.
     void vuResult(int i) {
-      encodeLanes(t[6], t[7], reversed: false);
-      if (needDecoded[i]) {
-        // the zeros are +0, the bits below single precision are dropped,
-        // and an overflow is the largest magnitude of its sign
-        for (var half = 0; half < 2; half++) {
-          final h = 2 * half, r = t[6 + half];
-          void expand(int mask) {
-            c.get(mask);
-            c.get(mask);
-            shuffle([h, h, h + 1, h + 1]);
-          }
-
-          c.get(r);
-          c.v128(lanes64(0xe0000000, 0xffffffff));
-          c.simd(0x4e);
-          expand(t[4]);
-          c.simd(0x4f); // andnot
-          c.get(r);
-          c.v128(lanes64(0, 0x80000000));
-          c.simd(0x4e);
-          c.v128(lanes64(0xe0000000, 0x47ffffff));
-          c.simd(0x50);
-          // the overflow, else the truncated value
-          c.set(t[2]);
-          c.set(r);
-          c.get(t[2]);
-          c.get(r);
-          expand(t[5]);
-          c.simd(0x52); // bitselect
-          c.set(decoded(i, half));
-        }
-      }
+      final low = t[0], high = t[1], magnitude = t[2], sign = t[3];
+      final zero = t[4], overflow = t[5];
+      c.get(t[6]);
+      c.get(t[7]);
+      shuffle(const [0, 2, 4, 6]);
+      c.set(low);
+      c.get(t[6]);
+      c.get(t[7]);
+      shuffle(const [1, 3, 5, 7]);
+      c.tee(high);
+      splat(_magnitude);
+      c.simd(0x4e);
+      c.tee(magnitude);
+      splat(_minHigh);
+      c.simd(0x39); // i32x4.lt_s
+      c.set(zero);
+      c.get(magnitude);
+      splat(_overflowHigh);
+      c.simd(0x3b); // i32x4.gt_s
+      c.set(overflow);
       if (needFlags[i]) {
-        var first = true;
-        for (final (v, shift) in [(t[4], 0), (t[1], 4), (t[3], 8), (t[5], 12)]) {
-          c.get(v);
-          c.get(v);
-          shuffle(const [3, 2, 1, 0]);
-          c.simd(0xa4); // i32x4.bitmask
-          if (shift != 0) {
-            c.i32(shift);
-            c.op(0x74);
-          }
-          if (!first) c.op(0x72);
-          first = false;
+        // the zeros, the signs, the underflows and the overflows as the
+        // signs of 16 bytes, lane 3 first
+        c.get(zero);
+        c.get(high);
+        c.simd(0x85); // i16x8.narrow_i32x4_s
+        c.get(zero);
+        c.get(magnitude);
+        c.get(low);
+        c.simd(0x50);
+        c.v128(const [0, 0, 0, 0]);
+        c.simd(0x37); // zero values
+        c.simd(0x4f);
+        c.get(overflow);
+        c.simd(0x85);
+        c.simd(0x65); // i8x16.narrow_i16x8_s
+        c.tee(sign);
+        c.get(sign);
+        c.simd(0x0d); // i8x16.shuffle
+        for (var k = 0; k < 16; k++) {
+          c.op(k ^ 3);
         }
+        c.simd(0x64); // i8x16.bitmask
         c.set(flagLocal[i]);
+      }
+      if (needDecoded[i] || needBits[i]) {
+        // an overflow is the largest magnitude of its sign, and the bits
+        // below single precision are dropped
+        c.get(high);
+        splat(_magnitude);
+        c.simd(0x4f);
+        c.set(sign);
+        c.get(magnitude);
+        splat(_maxHigh);
+        c.simd(0xb7); // i32x4.min_u
+        c.set(magnitude);
+        c.get(low);
+        c.get(overflow);
+        c.simd(0x50);
+        splat(_lowMask);
+        c.simd(0x4e);
+        c.get(zero);
+        c.simd(0x4f);
+        c.set(low);
+      }
+      if (needDecoded[i]) {
+        // the zeros are +0
+        c.get(magnitude);
+        c.get(sign);
+        c.simd(0x50);
+        c.get(zero);
+        c.simd(0x4f);
+        c.set(high);
+        interleave(i, low, high);
       }
       if (!needBits[i]) {
         c.v128(const [0, 0, 0, 0]);
         return;
       }
-      // the bits of a normal image, the sign, and the largest magnitude of
-      // an overflow
-      c.get(t[0]);
-      c.get(t[4]);
-      c.get(t[5]);
-      c.simd(0x50);
+      c.get(magnitude);
+      splat(_rebias);
+      c.simd(0xb1); // i32x4.sub
+      c.i32(3);
+      c.simd(0xab);
+      c.get(zero);
       c.simd(0x4f);
-      c.get(t[1]);
-      c.v128(const [0x80000000, 0x80000000, 0x80000000, 0x80000000]);
-      c.simd(0x4e);
-      c.simd(0x50);
-      c.get(t[5]);
-      c.i32(1);
+      c.get(low);
+      c.i32(29);
       c.simd(0xad); // i32x4.shr_u
+      c.simd(0x50);
+      c.get(sign);
       c.simd(0x50);
     }
 
@@ -850,7 +856,7 @@ abstract final class WasmBackend {
     /// vuMax key of its lanes: the magnitude, negated for a sign, and 0
     /// for an exponent 0.
     void imageKey(void Function() value) {
-      c.v128(const [0x7fffffff, 0x7fffffff, 0x7fffffff, 0x7fffffff]);
+      splat(_magnitude);
       c.simd(0x4e);
       value();
       c.i32(31);
@@ -860,7 +866,7 @@ abstract final class WasmBackend {
       c.get(t[0]);
       c.simd(0xb1);
       value();
-      c.v128(const [0x7f800000, 0x7f800000, 0x7f800000, 0x7f800000]);
+      splat(_exponent);
       c.simd(0x4e);
       c.v128(const [0, 0, 0, 0]);
       c.simd(0x37);
@@ -1033,12 +1039,11 @@ abstract final class WasmBackend {
             }
           }
           if (needBits[i]) {
-            b();
             a();
-            c.v128([
-              for (var k = 0; k < 4; k++) inst.imm & (1 << k) != 0 ? -1 : 0
+            b();
+            shuffle([
+              for (var k = 0; k < 4; k++) inst.imm & (1 << k) != 0 ? 4 + k : k
             ]);
-            c.simd(0x52); // bitselect
           } else {
             c.v128(const [0, 0, 0, 0]);
           }
@@ -1110,10 +1115,10 @@ abstract final class WasmBackend {
           shuffle(const [3, 3, 3, 3]);
           c.set(t[0]);
           c.get(t[0]);
-          c.v128(const [0x7fffffff, 0x7fffffff, 0x7fffffff, 0x7fffffff]);
+          splat(_magnitude);
           c.simd(0x4e);
           c.get(t[0]);
-          c.v128(const [0x7f800000, 0x7f800000, 0x7f800000, 0x7f800000]);
+          splat(_exponent);
           c.simd(0x4e);
           c.v128(const [0, 0, 0, 0]);
           c.simd(0x37);

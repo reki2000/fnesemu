@@ -234,6 +234,8 @@ final class _WasmRuntime extends JitRuntime
 
   @override
   late final int ctxOffset, readTable, writeTable, slots, dyn;
+  @override
+  late final int vectorConstants;
   late final int _lookup;
   @override
   int get helperCount => _helpers.length;
@@ -271,6 +273,12 @@ final class _WasmRuntime extends JitRuntime
     _writes = _buffer.asUint32List(writeTable, pages);
     slots = _allocate(_maxSlots * 4);
     _slotWords = _buffer.asUint32List(slots, _maxSlots);
+    const words = WasmBackend.vectorWords;
+    vectorConstants = _allocate(words.length * 16);
+    final lanes = _buffer.asUint32List(vectorConstants, words.length * 4);
+    for (var i = 0; i < lanes.length; i++) {
+      lanes[i] = words[i >> 2];
+    }
     dyn = _allocate(WasmBackend.dynEntries * 12);
     _dynWords = _buffer.asUint32List(dyn, WasmBackend.dynEntries * 3);
     _lookup = _allocate(WasmBackend.lookupEntries * 12);
