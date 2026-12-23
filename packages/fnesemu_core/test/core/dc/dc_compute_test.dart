@@ -313,25 +313,26 @@ void main() {
       expect(stored(0, 0), _Program.color);
     });
 
-    test('the next render drops the tiles whose results have not come', () {
-      render();
-      render();
-      expect(stored(0, 0), 0);
-      expect(bus.gpu.render.deferred, isTrue);
-    });
-
-    test('after a drop the core waits for each render as soon as it ends',
-        () async {
+    test('the next render waits for the results of the one before', () async {
       render();
       expect(bus.gpu.waitsForCompute, isFalse);
-      render();
-      expect(bus.gpu.render.waitsAfterRender, isTrue);
+      final program = sink.made!, runs = program.runs;
+      bus.write32(reg + 0x14, 1);
+      bus.write32(reg + 0x60, frame + 0x10000);
+      bus.tickMasterClocks(100);
+      expect(program.runs, runs);
+      expect(bus.read32(reg + 0x60), frame);
       expect(bus.gpu.waitsForCompute, isTrue);
+      expect(bus.gpu.render.holdsScanout, isTrue);
       final wait = bus.gpu.render.computeWait!;
-      sink.made!.arriving!.complete();
+      program.arriving!.complete();
       await wait;
       expect(bus.gpu.waitsForCompute, isFalse);
-      expect(bus.read32(0xa5000000 + frame), _Program.color);
+      bus.tickMasterClocks(100);
+      expect(stored(0, 0), _Program.color);
+      expect(program.runs, runs + 1);
+      expect(bus.gpu.render.busy, isFalse);
+      expect(bus.read32(reg + 0x60), frame + 0x10000);
     });
   });
 
@@ -378,6 +379,33 @@ void main() {
       sink.made!.arriving!.complete();
       await wait;
     }
+
+    test('waits at its last row once a render came too early', () async {
+      await skipping(0);
+      final render0 = bus.gpu.render..keepHolding();
+      // the scan reads the bytes that the render writes
+      bus.write32(base + 0x50, frame);
+      bus.write32(base + 0x54, frame + 4);
+      final fields = bus.gpu.spg.completedFields;
+      while (bus.gpu.spg.completedFields < fields + 2) {
+        bus.tickMasterClocks(10);
+      }
+      expect(bus.gpu.waitsForCompute, isFalse);
+      render();
+      expect(bus.gpu.waitsForCompute, isFalse);
+      final field = bus.gpu.spg.completedFields;
+      while (!bus.gpu.waitsForCompute) {
+        bus.tickMasterClocks(10);
+      }
+      expect(render0.waitRequested, isFalse);
+      expect(bus.gpu.spg.completedFields - field, lessThan(2));
+      final wait = render0.computeWait!;
+      sink.made!.arriving!.complete();
+      await wait;
+      expect(bus.gpu.waitsForCompute, isFalse);
+      bus.tickMasterClocks(1000);
+      expect(bus.gpu.presentedImage.buffer.toSet(), isNot(contains(0xff303030)));
+    });
 
     /// the pending scan of the state: its size and pixels
     List<int>? pending(DcBus from) {
