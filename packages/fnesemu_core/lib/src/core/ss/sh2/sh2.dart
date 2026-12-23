@@ -326,7 +326,7 @@ class Sh2 extends SsCpu with Sh2Interpreter {
     _irl = 0;
     _nmi = false;
     delayTarget = restoreSr = -1;
-    sleeping = inDelay = false;
+    sleeping = inDelay = idle = false;
   }
 
   /// Saves registers, delay and idle-detector state and the on-chip
@@ -378,6 +378,7 @@ class Sh2 extends SsCpu with Sh2Interpreter {
     snap.setRange(0, 16, regs);
     _nmi = s.boolean();
     sleeping = s.boolean();
+    this.idle = false;
     inDelay = s.boolean();
     onchip.loadState(s);
   }
@@ -403,12 +404,22 @@ class Sh2 extends SsCpu with Sh2Interpreter {
   bool idleSkip = true;
 
   @override
+  bool idle = false;
+
+  @override
+  void forgetIdle() {
+    idle = false;
+    _idle.reset();
+  }
+
+  @override
   bool run(int targetClocks) {
     final before = clocks;
+    idle = false;
     final jit = this.jit;
     bool ok = true;
     if (jit == null && executionStats == null) {
-      final mem = _mem, st = state, idle = _idle;
+      final mem = _mem, st = state, detector = _idle;
       final doIdle = idleSkip;
       while (clocks < targetClocks) {
         final prev = pc;
@@ -420,13 +431,15 @@ class Sh2 extends SsCpu with Sh2Interpreter {
         }
         if (doIdle) {
           if (sleeping) {
+            idle = true;
             clocks = targetClocks;
             break;
           }
           final diff = prev - pc;
           if (diff > 0 &&
               diff <= Sh2Jit.idleBranchDistance &&
-              idle.check(pc, mem.writes + st[7])) {
+              detector.check(pc, mem.writes + st[7])) {
+            idle = true;
             clocks = targetClocks;
             break;
           }
@@ -453,6 +466,7 @@ class Sh2 extends SsCpu with Sh2Interpreter {
         pc = jit!.exitPc;
         clocks += compiledClocks;
         if (idleSkip && jit.idleDetected) {
+          idle = true;
           _idle.reset();
           // A compiled block may already have overshot the target.
           if (clocks < targetClocks) {
@@ -467,6 +481,7 @@ class Sh2 extends SsCpu with Sh2Interpreter {
       }
       if (idleSkip) {
         if (sleeping) {
+          idle = true;
           if (clocks < targetClocks) {
             executionStats?.recordIdle(targetClocks - clocks);
             clocks = targetClocks;
@@ -478,6 +493,7 @@ class Sh2 extends SsCpu with Sh2Interpreter {
             Sh2IdleDetector.isBackEdge(pc, idleFrom,
                 compiled: compiledClocks != 0) &&
             _idle.check(pc, _mem.writes + state[7])) {
+          idle = true;
           if (clocks < targetClocks) {
             executionStats?.recordIdle(targetClocks - clocks);
             clocks = targetClocks;
@@ -490,7 +506,7 @@ class Sh2 extends SsCpu with Sh2Interpreter {
     return ok;
   }
 
-  late final _idle = Sh2IdleDetector(r, state);
+  late final _idle = Sh2IdleDetector(r, state, keepSnapshot: true);
 
   // cheap check whether any interrupt may be accepted now
   @pragma('vm:prefer-inline')

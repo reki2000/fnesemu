@@ -225,6 +225,10 @@ class Ss extends Core {
   // master clocks executed at once before the other processors catch up
   final int _sliceClocks;
 
+  // The slices are longer while the master only waits, which saves most of
+  // the entries of both CPUs.
+  static const _idleSlices = 4;
+
   @override
   ExecResult exec(bool step) {
     _result.scanlineRendered = false;
@@ -281,11 +285,10 @@ class Ss extends Core {
   void _runSlice(bool step) {
     final m = master;
     final lineEnd = _nextLineClock;
+    final slice = m.idle ? _sliceClocks * _idleSlices : _sliceClocks;
     final target = step
         ? m.clocks + 1
-        : (m.clocks + _sliceClocks < lineEnd
-            ? m.clocks + _sliceClocks
-            : lineEnd);
+        : (m.clocks + slice < lineEnd ? m.clocks + slice : lineEnd);
 
     if (!(step ? m.step() : m.run(target))) {
       _log.warnc(() => "master sh-2 unimplemented instruction at ${m.pc.x8}");
@@ -329,6 +332,8 @@ class Ss extends Core {
 
   void _runLine() {
     final h = vdp2.displayLines;
+    master.forgetIdle();
+    slave.forgetIdle();
 
     if (_line == 0) {
       vdp2.vblank = false;
