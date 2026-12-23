@@ -195,6 +195,25 @@ void main() {
         expect(actual.jit!.rt.contains(_base, 0), isTrue);
         if (native) expect(actual.jit!.compiledClocks, greaterThan(0));
       });
+      test('64-bit multiplies match CPU', () {
+        const values = [0, 1, 0x7fffffff, 0x80000000, 0xffffffff, 0x12345678];
+        for (final op in [0x3005, 0x300d]) {
+          run([
+            for (var n = 0; n < values.length; n++)
+              for (var m = 0; m < values.length; m++) ...[
+                op | n << 8 | m << 4,
+                0x080a, // sts mach,r8
+                0x091a, // sts macl,r9
+                0x3a8c, // add r8,r10
+                0x3b9a, // subc r9,r11
+              ],
+            0xaffe,
+            0x0009
+          ], 400, initialize: (m) => m.cpu.r.setAll(0, values));
+          expect(actual.jit!.rt.contains(_base, 0), isTrue);
+        }
+      });
+
       test('big endian loads, stores and addressing updates agree', () {
         run([
           0x61c0,

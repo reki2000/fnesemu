@@ -230,7 +230,7 @@ final class Sh2Translator {
           .contains(low);
     }
     if (top == 3) {
-      return const [0, 2, 3, 4, 6, 7, 8, 10, 11, 12, 14, 15].contains(low);
+      return low != 1 && low != 9;
     }
     if (top == 8) return const [0, 1, 4, 5, 8].contains((op >>> 8).mask4);
     if (top == 12) return ((op >>> 8).mask4) != 3 && ((op >>> 8).mask4) < 12;
@@ -483,6 +483,12 @@ final class Sh2Translator {
               sr,
               b.or(b.and(status, c(~0x101)),
                   b.or(b.shl(nextQ, c(8)), b.eq(nextQ, sign))));
+        case 5:
+          put(macl, b.mul(x, y));
+          put(mach, b.mulHiU(x, y));
+        case 13:
+          put(macl, b.mul(x, y));
+          put(mach, b.mulHiS(x, y));
         case 6:
           setT(b.ltU(y, x));
         case 7:
