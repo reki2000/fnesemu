@@ -50,6 +50,27 @@ String _message(JSAny? error) {
   return '$error';
 }
 
+/// Whether dart2wasm compiled the code. Code of dart2js has JS typed lists
+/// already, and no 64-bit integers.
+const _wasm = bool.fromEnvironment('dart.tool.dart2wasm');
+
+/// Copies the words of [source], which JS made, into [target]. `setRange`
+/// calls from JS back into Wasm for each element, while V8 compiles the
+/// `DataView` loads into this loop.
+void _copyWords(ByteData source, Uint32List target) {
+  if (!_wasm) {
+    return target.setAll(
+        0, source.buffer.asUint32List(source.offsetInBytes, target.length));
+  }
+  final count = target.length, pairs = count & ~1;
+  for (var i = 0; i < pairs; i += 2) {
+    final two = source.getInt64(i * 4, Endian.little);
+    target[i] = two;
+    target[i + 1] = two >>> 32;
+  }
+  if (pairs < count) target[pairs] = source.getUint32(pairs * 4, Endian.little);
+}
+
 class _PipelineSet {
   _PipelineSet(this.layout, this.pipes);
   final JSObject layout;
@@ -164,6 +185,25 @@ class ComputeDevice {
   /// False here: a read takes only a range that [ComputeProgram.fetching]
   /// has brought to the host.
   bool get waits => false;
+
+  JSArrayBuffer _uploadBuffer = JSArrayBuffer(1 << 20);
+  late ByteData _uploadView = _uploadBuffer.toDart.asByteData();
+
+  /// Copies [words] into a JS buffer that the next call reuses, with stores
+  /// that V8 compiles into the loop as in [_copyWords].
+  JSArrayBuffer _upload(Uint32List words) {
+    final count = words.length;
+    if (count * 4 > _uploadView.lengthInBytes) {
+      _uploadBuffer = JSArrayBuffer(count * 8);
+      _uploadView = _uploadBuffer.toDart.asByteData();
+    }
+    final view = _uploadView, pairs = count & ~1;
+    for (var i = 0; i < pairs; i += 2) {
+      view.setInt64(i * 4, words[i] | words[i + 1] << 32, Endian.little);
+    }
+    if (pairs < count) view.setUint32(pairs * 4, words[pairs], Endian.little);
+    return _uploadBuffer;
+  }
 
   JSObject _buffer(int bytes, int usage) => _device.call('createBuffer', [
     _object({'size': bytes.toJS, 'usage': usage.toJS}),
@@ -366,7 +406,13 @@ class ComputeProgram {
     final data = Uint32List.sublistView(words, start, end ?? words.length);
     if (data.isEmpty) return;
     if (device.metricsEnabled) device.metrics.transfer('upload', binding, data.lengthInBytes);
-    _queue.call('writeBuffer', [_buffers[binding], byteOffset.toJS, data.toJS]);
+    _queue.call('writeBuffer', [
+      _buffers[binding],
+      byteOffset.toJS,
+      if (!_wasm)
+        data.toJS
+      else ...[device._upload(data), 0.toJS, data.lengthInBytes.toJS],
+    ]);
   }
 
   /// Submits [count] dispatches of 4 words in [dispatches] (entry point
@@ -510,7 +556,7 @@ class ComputeProgram {
       0.toJS,
       fetch.size.toJS,
     ]);
-    target.setRange(0, target.length, range.toDart.asUint32List(start, target.length));
+    _copyWords(range.toDart.asByteData(start, bytes), target);
     if (timer != null) device.metrics.add('mappedCopyUs', timer.elapsedMicroseconds);
     _fetches.remove(binding);
     fetch.buffer.call('unmap');

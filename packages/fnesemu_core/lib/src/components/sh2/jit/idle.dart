@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../util/wasm.dart';
 import 'jit.dart';
 
 /// Finds a loop that repeats without effect.
@@ -14,8 +15,7 @@ final class Sh2IdleDetector {
   static const words = 22;
   // Whether 64-bit views of 32-bit words are fast. JavaScript has none, and
   // dart2wasm writes them byte by byte.
-  static const _native64 = !identical(0, 0.0) &&
-      !bool.fromEnvironment('dart.tool.dart2wasm');
+  static const _native64 = !identical(0, 0.0) && !isDart2Wasm;
 
   /// r0 to r15 of the CPU
   final Uint32List _regs;
