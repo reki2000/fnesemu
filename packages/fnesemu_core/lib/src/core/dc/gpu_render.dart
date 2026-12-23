@@ -5,6 +5,7 @@ import '../../benchmark_metrics.dart';
 import '../../state.dart';
 import '../../util/int.dart';
 import '../../util/uint32list.dart';
+import '../../util/wasm.dart';
 import 'dc_compute.dart';
 import 'fault.dart';
 import 'gpu_fog.dart';
@@ -3803,6 +3804,7 @@ class DcGpuRender {
     if (bottom > 32) bottom = 32;
     if (left >= right) return;
     final halves = _vramHalves;
+    final words = isDart2Wasm ? _deferredCompute!.output : null;
     for (var y = top; y < bottom; y++) {
       final row = (start + (originY + y) * stride + originX * 2) >> 1;
       final first = row + left, end = row + right;
@@ -3811,7 +3813,17 @@ class DcGpuRender {
       }
       _pages.mark(first * 2);
       _pages.mark(end * 2 - 1);
-      halves.setRange(first, end, pixels, base + y * 32 + left);
+      final from = base + y * 32 + left;
+      if (words == null) {
+        halves.setRange(first, end, pixels, from);
+        continue;
+      }
+      final bytes = memory, shift = from - first;
+      for (var i = first; i < end; i++) {
+        final k = i + shift, pixel = words[k >> 1] >> (k.mask1 << 4);
+        bytes[i * 2] = pixel;
+        bytes[i * 2 + 1] = pixel >> 8;
+      }
     }
   }
 

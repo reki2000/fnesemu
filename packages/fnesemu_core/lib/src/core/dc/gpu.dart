@@ -6,6 +6,7 @@ import '../../state.dart';
 import '../../types.dart';
 import '../../util/int.dart';
 import '../../util/uint32list.dart';
+import '../../util/wasm.dart';
 import 'fault.dart';
 import 'gpu_palette.dart';
 import 'gpu_render.dart';
@@ -860,6 +861,11 @@ class DcGpu {
           final words = _vram16;
           final from = first >> 1, end = from + count, at = base + x - from;
           var i = from;
+          if (isDart2Wasm) {
+            for (var v = vram; i < end; i++) {
+              buffer[at + i] = table[v[i * 2] | v[i * 2 + 1] << 8];
+            }
+          }
           final end4 = end - 3;
           for (; i < end4; i += 4) {
             buffer[at + i] = table[words[i]];
