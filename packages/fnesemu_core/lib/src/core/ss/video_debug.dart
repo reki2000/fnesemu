@@ -214,7 +214,8 @@ extension Vdp2VideoDebug on Vdp2 {
     for (var y = 0; y < height; y++) {
       line.fillRange(0, width, 0);
       copy._lastCellKey = -1;
-      final visible = copy._renderNbg(n, y, width, line);
+      final visible = cfg.priority != 0 || cfg.sfprMode == 1;
+      if (visible) copy._renderNbg(n, y, width, line);
       final (sx, sy, dx) = copy._nbgScroll(n, y);
       for (var x = 0; x < width; x++) {
         if (visible && !cfg.bitmap) {

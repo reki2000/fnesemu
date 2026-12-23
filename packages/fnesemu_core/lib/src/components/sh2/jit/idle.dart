@@ -12,7 +12,10 @@ import 'jit.dart';
 final class Sh2IdleDetector {
   /// the registers r0 to r15, then SR, GBR, VBR, PR, MACH and MACL
   static const words = 22;
-  static const _native64 = !identical(0, 0.0);
+  // Whether 64-bit views of 32-bit words are fast. JavaScript has none, and
+  // dart2wasm writes them byte by byte.
+  static const _native64 = !identical(0, 0.0) &&
+      !bool.fromEnvironment('dart.tool.dart2wasm');
 
   /// r0 to r15 of the CPU
   final Uint32List _regs;
