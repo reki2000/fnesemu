@@ -153,6 +153,37 @@ void main() {
     }
   });
 
+  agg.add('a full envelope still follows its registers and the key off', () {
+    void run(Spu2 s) => s.advance(Spu2.clocksPerSample * 100);
+    const envx = 0x00a;
+    final s = _playing(4);
+    run(s);
+    expect(_r(s, envx), 0x7fff);
+    _w(s, 0x008, 0x4000); // sustain: a fast linear decrease
+    run(s);
+    expect(_r(s, envx), 0);
+    _w(s, 0x008, 0x0000);
+    run(s);
+    expect(_r(s, envx), 0x7fff);
+    _w(s, 0x1a4, 1); // key off with a fast linear release
+    run(s);
+    expect(_r(s, envx), 0);
+
+    // a level from outside rises again
+    final level = _playing(4);
+    run(level);
+    _w(level, envx, 0x1000);
+    run(level);
+    expect(_r(level, envx), 0x7fff);
+
+    // the end of the sound without repeat
+    final end = _playing(4);
+    run(end);
+    _block(end, 0x5000, 1, 4);
+    run(end);
+    expect(_r(end, envx), 0);
+  });
+
   agg.add('a voice with NON plays the noise of its core', () {
     // the fastest noise clock: shift 15, step 3
     final s = _playing(0, attr: 0xbf00, non: 1);
