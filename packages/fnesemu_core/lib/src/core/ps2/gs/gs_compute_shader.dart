@@ -1357,16 +1357,27 @@ fn pre(@builtin(workgroup_id) wg: vec3u,
   }
 }
 
-// q: first version, versions, descriptor offset, base version
-// A descriptor is 1 << 31 | psm << 24 | unit index to read the local memory,
-// or 0 to copy the entry of the base version.
+// q: first version, versions, offset of the runs, base version
+// A version has two words for each run of 16 entries, as GsClutTable.runs
+// holds them. A run whose first word is 0 is a copy of the base version.
 fn clut_version(q: u32, n: u32, li: u32) {
   for (var half = 0u; half < 2u; half++) {
     let e = li + half * 256u;
-    let d = data[data[q + 2u] + n * 512u + e];
+    let at = data[q + 2u] + n * 64u + (e >> 4u) * 2u;
+    let d = data[at];
     var value: u32;
-    if ((d >> 31u) != 0u) {
-      value = read_unit((d >> 24u) & 0x3fu, d & 0xffffffu, false);
+    if (d != 0u) {
+      let first = data[at + 1u];
+      let i = first + (e & 15u);
+      var x = (i & 7u) | ((i & 16u) >> 1u);
+      var y = ((i & 0xe0u) >> 4u) | ((i >> 3u) & 1u);
+      if (((d >> 26u) & 1u) != 0u) {
+        x = (first & 0xffffu) + (e & 15u);
+        y = first >> 16u;
+      }
+      let psm = (d >> 20u) & 0x3fu;
+      value = read_unit(psm,
+          unit_index(psm, d & 0x3fffu, (d >> 14u) & 0x3fu, x, y), false);
     } else {
       value = cluts[data[q + 3u] * 512u + e];
     }

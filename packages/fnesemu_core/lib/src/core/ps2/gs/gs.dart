@@ -36,12 +36,10 @@ abstract interface class GsResidentSink {
   /// Takes [words] words of image data from [src] at [start] as [uploadWord]
   /// does for each. Returns true when the transfer is complete.
   bool uploadWords(Uint32List src, int start, int words);
-  void loadClut(int entry, int psm, int index);
 
-  /// Loads [count] entries from entry [start] on, wrapping at 512, as
-  /// [loadClut] does for each: entry i comes from the unit [table] holds for
-  /// it, in the format [psm].
-  void loadClutBlock(int start, int count, int psm, GsClutTable table);
+  /// Loads the [count] entries of [table], 16 or 256, from entry [start] on,
+  /// wrapping at 512. [start] is a multiple of 16.
+  void loadClutBlock(int start, int count, GsClutTable table);
 
   /// Copies the rectangle of a local to local transfer, with the fields of
   /// BITBLTBUF, TRXPOS and TRXREG, in the order of DIR of TRXPOS.
@@ -61,29 +59,56 @@ abstract interface class GsResidentSink {
   void primitive(int type, int attrs, List<GsVertex> vertices);
 }
 
-/// The local memory units that the entries of a CLUT of up to 256 entries
-/// come from, and the pages of the local memory that hold them.
+/// Where the [count] entries of a CLUT, 16 or 256, come from in the local
+/// memory: the unit of each entry in the format [psm], the pages that hold
+/// them, and the runs of 16 entries as the resident sink takes them.
 final class GsClutTable {
+  /// what tells the table from others: no two sources share a key
+  final int key;
+  final int psm, count;
   final index = Int32List(256);
   final pages = Uint16List(256);
-
-  /// the 256 entries as the descriptors of the resident sink
-  final descriptors = Uint32List(256);
-
-  /// an entry that comes from the unit [index] of the format [psm]
-  static int descriptor(int psm, int index) => 0x80000000 | psm << 24 | index;
-
-  /// Sets entry [i] to come from the unit [unit] of the format [psm].
-  void setEntry(int i, int psm, int unit) {
-    index[i] = unit;
-    descriptors[i] = descriptor(psm, unit);
-  }
   int pageCount = 0;
-  int key = -1;
+
+  /// Two words for each run of 16 entries, from which the compute GS finds
+  /// the units: 1 << 31 | [csm2] << 26 | psm << 20 | pages in a row << 14 |
+  /// block, then the first entry, or for CSM2 its pixel as x | y << 16.
+  final Uint32List runs;
 
   /// the CLUT version that the resident sink made of the table last, and the
   /// state of the other entries then
   int version = 0, versionRest = -1;
+
+  /// A CLUT at block [bp] in a buffer of [pagesInRow] pages a row. It is the
+  /// 16x16 or 8x2 image at the origin (CSM1), or with [csm2] the row from
+  /// pixel ([cou], [cov]) on.
+  GsClutTable(this.key, GsLayout layout, this.psm, int bp, int pagesInRow,
+      {required this.count, bool csm2 = false, int cou = 0, int cov = 0})
+      : runs = Uint32List(count >> 3) {
+    final shift = layout.unitShift + 11;
+    final seen = Uint32List(16);
+    for (var i = 0; i < count; i++) {
+      // CSM1 swaps bits 3 and 4 in the 16x16 image, which gives the 8x2
+      // image for the first 16 entries.
+      final x = csm2 ? cou + i : (i.mask3) | (i & 0x10) >> 1;
+      final y = csm2 ? cov : (i & 0xe0) >> 4 | (i >> 3).mask1;
+      final unit = layout.index(bp, pagesInRow, x, y);
+      index[i] = unit;
+      final page = (unit >> shift).mask9;
+      if (seen[page >> 5] & (1 << (page.mask5)) == 0) {
+        seen[page >> 5] |= 1 << (page.mask5);
+        pages[pageCount++] = page;
+      }
+    }
+    for (var i = 0; i < count; i += 16) {
+      runs[i >> 3] = 1 << 31 |
+          (csm2 ? 1 << 26 : 0) |
+          psm << 20 |
+          pagesInRow << 14 |
+          bp;
+      runs[(i >> 3) + 1] = csm2 ? cou + i | cov << 16 : i;
+    }
+  }
 }
 
 final _log = DebugLog('ps2 gs');

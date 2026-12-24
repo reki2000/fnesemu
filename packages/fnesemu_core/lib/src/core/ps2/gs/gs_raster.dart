@@ -893,13 +893,12 @@ class GsRaster {
     var table = _clutTables[slot];
     if (table == null || table.key != key) {
       // the resident sink keeps tables, so one does not change after this
-      table = _clutTables[slot] = GsClutTable();
-      _buildClutTable(table, key, layout, cpsm, cbp, pages, csm2, eight, cou,
-          cov);
+      table = _clutTables[slot] = GsClutTable(key, layout, cpsm, cbp, pages,
+          count: count, csm2: csm2, cou: cou, cov: cov);
     }
     final index = table.index;
     if (resident != null) {
-      resident.loadClutBlock(start, count, cpsm, table);
+      resident.loadClutBlock(start, count, table);
       return;
     }
     for (var i = 0; i < count; i++) {
@@ -910,27 +909,6 @@ class GsRaster {
   /// The tables of the CLUTs seen lately, by a hash of the key. A frame can
   /// load several hundred CLUTs, so a small cache would build them again.
   final _clutTables = List<GsClutTable?>.filled(1024, null);
-
-  static void _buildClutTable(GsClutTable table, int key, GsLayout layout,
-      int cpsm, int cbp, int pages, bool csm2, bool eight, int cou, int cov) {
-    table.key = key;
-    final shift = layout.unitShift + 11;
-    final seen = Uint32List(16);
-    var n = 0;
-    for (var i = 0; i < (eight ? 256 : 16); i++) {
-      // CSM1 swaps bits 3 and 4 in the 16x16 image. CSM2 reads a row.
-      final x = csm2 ? cou + i : eight ? (i.mask3) | (i & 0x10) >> 1 : i.mask3;
-      final y = csm2 ? cov : eight ? (i & 0xe0) >> 4 | (i >> 3).mask1 : i >> 3;
-      final index = layout.index(cbp, pages, x, y);
-      table.setEntry(i, cpsm, index);
-      final page = (index >> shift).mask9;
-      if (seen[page >> 5] & (1 << (page.mask5)) == 0) {
-        seen[page >> 5] |= 1 << (page.mask5);
-        table.pages[n++] = page;
-      }
-    }
-    table.pageCount = n;
-  }
 
   int _clut(int index) =>
       _color(_clutPsm, _clutBuffer[(_clutOffset + index).mask9]);

@@ -14,6 +14,32 @@ import 'package:fnesemu_core/src/util/int.dart';
 import 'package:fnesemu_core/src/util/state.dart';
 import 'package:test/test.dart';
 
+final _mem = GsMemory();
+
+/// The entries of the CLUT version whose runs are at [at] in [data], as the
+/// shader reads them: 1 << 31 | format << 24 | unit, or 0 for an entry of the
+/// base version.
+Uint32List _clutUnits(Uint32List data, int at) {
+  final units = Uint32List(512);
+  for (var e = 0; e < 512; e++) {
+    final d = data[at + (e >> 4) * 2], first = data[at + (e >> 4) * 2 + 1];
+    if (d == 0) continue;
+    final i = first + e % 16;
+    final csm2 = d >> 26 & 1 != 0;
+    final x = csm2 ? (first & 0xffff) + e % 16 : i & 7 | (i & 16) >> 1;
+    final y = csm2 ? first >> 16 : (i & 0xe0) >> 4 | i >> 3 & 1;
+    final psm = d >> 20 & 63;
+    units[e] = 0x80000000 |
+        psm << 24 |
+        _mem.layout(psm).index(d & 0x3fff, d >> 14 & 63, x, y);
+  }
+  return units;
+}
+
+/// a CLUT of 256 entries of 32 bits at block [bp]
+GsClutTable _clutAt(int bp, {int count = 256}) =>
+    GsClutTable(bp | count << 20, _mem.layout(0), 0, bp, 1, count: count);
+
 /// a program that keeps its buffers on the host and, instead of drawing,
 /// writes [marker] to word 0 of the local memory at each raster step
 class _Program implements ComputeProgram {
@@ -48,9 +74,9 @@ class _Program implements ComputeProgram {
     final loaded = [
       for (var v = 0; v < data[op + 3]; v++)
         Int64List.fromList([
-          for (var e = 0; e < 512; e++)
-            data[data[op + 4] + v * 512 + e] != 0
-                ? data[data[op + 4] + v * 512 + e] | _rastered << 32
+          for (final (e, unit) in _clutUnits(data, data[op + 4] + v * 64).indexed)
+            unit != 0
+                ? unit | _rastered << 32
                 : _clutSlots[data[op + 5]]?[e] ?? 0,
         ]),
     ];
@@ -119,8 +145,7 @@ class _Program implements ComputeProgram {
           final at = data[op + 4], versions = data[op + 3];
           clutVersions.addAll([
             for (var v = 0; v < versions; v++)
-              Uint32List.fromList(
-                  data.sublist(at + v * 512, at + v * 512 + 512)),
+              _clutUnits(data, at + v * 64),
           ]);
         }
       }
@@ -178,7 +203,7 @@ class _ClutSink implements GsResidentSink {
   int count = 0;
 
   @override
-  void loadClutBlock(int start, int count, int psm, GsClutTable table) {
+  void loadClutBlock(int start, int count, GsClutTable table) {
     this.table = table;
     this.count = count;
   }
@@ -1643,40 +1668,27 @@ void main() {
     });
   });
 
-  test('a block load that meets the open batch acts as its single loads', () {
-    // a load is pending when a block whose last page is the frame buffer
-    // comes; the sprite after it takes both
-    _Program run(bool block) {
-      final sink = _Sink();
-      final gs = _gs()..computeSink = sink;
-      _sprite(gs);
-      final table = GsClutTable()..key = 1;
-      for (var i = 0; i < 256; i++) {
-        table.setEntry(i, 0, i < 255 ? 5 * 2048 + i : i);
-      }
-      table
-        ..pageCount = 2
-        ..pages[0] = 5
-        ..pages[1] = 0;
-      final compute = gs.compute!..loadClut(300, 0, 7 * 2048);
-      if (block) {
-        compute.loadClutBlock(0, 256, 0, table);
-      } else {
-        for (var i = 0; i < 256; i++) {
-          compute.loadClut(i, 0, table.index[i]);
-        }
-      }
-      _sprite(gs);
-      gs.vblank();
-      return sink.made!;
-    }
-
-    final blocks = run(true), singles = run(false);
-    expect(blocks.entries, singles.entries);
-    expect(blocks.preOps, singles.preOps);
-    expect(blocks.clutVersions, singles.clutVersions);
-    expect(blocks.clutVersions.last[255], 0x80000000 | 255);
-    expect(blocks.clutVersions.last[300], 0x80000000 | 7 * 2048);
+  test('a load that meets the open batch keeps the loads before it', () {
+    // a load is pending when one whose last page is the frame buffer comes;
+    // the sprite after it takes both
+    final sink = _Sink();
+    final gs = _gs()..computeSink = sink;
+    _sprite(gs);
+    final table = _clutAt(0x3fff);
+    expect(table.pages.sublist(0, table.pageCount), [511, 0]);
+    gs.compute!
+      ..loadClutBlock(288, 16, _clutAt(7 * 32, count: 16))
+      ..loadClutBlock(0, 256, table);
+    _sprite(gs);
+    gs.vblank();
+    final program = sink.made!;
+    expect(program.entries.where((e) => e == 1).length, 2);
+    final version = program.clutVersions.single;
+    expect(version.sublist(0, 256), [
+      for (final unit in table.index) 0x80000000 | unit,
+    ]);
+    expect(version[288], 0x80000000 | 7 * 2048);
+    expect(version[304], 0);
   });
 
   test('each primitive reads the CLUT of the loads before it', () {
@@ -1688,16 +1700,11 @@ void main() {
     // writes, and those of the others are the pages 4 and on
     final tables = [
       for (var t = 0; t < 12; t++)
-        () {
-          final table = GsClutTable()
-            ..key = t
-            ..pageCount = 1
-            ..pages[0] = t == 0 ? 0 : 3 + t;
-          for (var i = 0; i < 256; i++) {
-            table.setEntry(i, 0, table.pages[0] * 2048 + i);
-          }
-          return table;
-        }(),
+        _clutAt(t == 0 ? 0 : (3 + t) * 32),
+    ];
+    final small = [
+      for (var t = 0; t < 12; t++)
+        _clutAt(t == 0 ? 0 : (3 + t) * 32, count: 16),
     ];
     final compute = gs.compute!;
     final now = Int64List(512), expected = <Int64List>[];
@@ -1706,28 +1713,25 @@ void main() {
     for (var step = 0; step < 20000; step++) {
       // without the table that meets the batch, one group fills the ring
       final alone = step < 12000;
-      final table = tables[alone
+      final t = alone
           ? 1 + random.nextInt(tables.length - 1)
-          : random.nextInt(tables.length)];
+          : random.nextInt(tables.length);
+      final table = tables[t];
       switch (random.nextInt(40)) {
         case < 20:
           _sprite(gs);
           expected.add(Int64List.fromList(now));
         case < 37:
-          compute.loadClutBlock(0, 256, 0, table);
+          compute.loadClutBlock(0, 256, table);
           for (var i = 0; i < 256; i++) {
             loaded(i, table.index[i]);
           }
-        case 37:
+        case 37 || 38:
           final start = random.nextInt(32) * 16;
-          compute.loadClutBlock(start, 16, 0, table);
+          compute.loadClutBlock(start, 16, small[t]);
           for (var i = 0; i < 16; i++) {
-            loaded(start + i, table.index[i]);
+            loaded(start + i, small[t].index[i]);
           }
-        case 38:
-          final entry = random.nextInt(512);
-          compute.loadClut(entry, 0, table.index[entry & 255]);
-          loaded(entry, table.index[entry & 255]);
         default:
           if (!alone && random.nextInt(8) == 0) gs.vblank();
       }

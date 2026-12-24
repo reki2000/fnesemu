@@ -6,6 +6,7 @@ Tools that check the compute GS of the PS2 core (`packages/fnesemu_core/lib/src/
 - `bin/core_check.dart`: runs the whole core from a state twice, with the software renderer and with the compute program attached as the app attaches it, and compares the pictures of each frame. `--core` selects `ps2` (the default), `dc` or `psp`. The media are the BIOS and the disc for `ps2`, the boot ROM and the disc with the flash as `--bios` for `dc`, and the disc for `psp`. `--warmup N` runs N frames before the frames that are timed and compared. `--delay 1` compares each software picture with the compute picture of the next frame, for the PSP, which shows the picture of the GPU one frame late.
 - `test/dc_render_test.dart`: runs the DC renderer tests of `packages/fnesemu_core/test/core/dc/gpu_*_test.dart` with the compute program attached to each renderer. It is skipped when there is no adapter.
 - `test/n64_rdp_test.dart`: compares the N64 RDP rectangles, copies and S2DEX backgrounds drawn with the compute program with the software renderer. It is skipped when there is no adapter.
+- `test/gs_clut_test.dart`: compares the CLUT loads of the compute GS with the software raster for each format. It is skipped when there is no adapter.
 - `bin/trace_stats.dart`: counts the primitives, states and transfers of a trace.
 - `bin/dc_capture.dart`: runs the DC core from a state and writes the inputs of renders (registers, palette and VRAM) to capture files.
 - `bin/dc_replay.dart`: replays captures on the CPU and on the compute program, and prints the differing pixels and the fastest of 10 renders of each.
@@ -20,6 +21,7 @@ dart run bin/frame_check.dart TRACE_DIR [--adapter NAME] [--rounds N] [--chunk S
 dart run bin/core_check.dart STATE FRAMES OUT MEDIA... [--core ps2|dc|psp] [--bios FILE] [--jit on|off] [--adapter NAME] [--max-over8 N] [--warmup N] [--delay N]
 dart test test/dc_render_test.dart
 dart test test/n64_rdp_test.dart
+dart test test/gs_clut_test.dart
 dart run bin/trace_stats.dart TRACE_DIR
 dart run bin/dc_capture.dart STATE FRAMES OUT BOOT DISC [--bios FILE] [--jit on|off] [--count N]
 dart run bin/dc_replay.dart CAPTURE... [--adapter NAME]
@@ -56,4 +58,4 @@ For timing, build with `dart build cli --target bin/frame_check.dart`. `MPC_PROF
 
 - The bilinear and mipmap texel reads are the main cost of the raster step. The texels are read in loops so that the texel read, with its layout and CLUT lookup, is compiled once.
 - The GS submits a run without waiting every `chunkSteps` steps (64; `frame_check --chunk`), so the GPU works while the core issues the rest of the frame. The buffers are written in queue order, so each run reuses them from the start.
-- The CLUT loads of the core come one entry at a time, so `loadClut` of the GS must not allocate.
+- A CLUT version takes two words for each run of 16 entries, from which the shader finds the units of the entries. A frame can make more than a thousand versions.
