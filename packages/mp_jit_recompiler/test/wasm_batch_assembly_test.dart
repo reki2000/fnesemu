@@ -16,6 +16,8 @@ final class _TestEnv implements WasmEnv {
   @override
   int get dyn => 0x4000;
   @override
+  int get vectorConstants => 0x5000;
+  @override
   int get addrMask => 0x1fffffff;
   @override
   int get pageShift => 12;
