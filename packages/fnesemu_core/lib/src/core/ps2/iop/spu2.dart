@@ -683,6 +683,10 @@ class Spu2Voice {
   bool endReached = false;
 
   int _envCycles = 0;
+
+  /// The envelope is full and each step would leave it so. A change of the
+  /// phase, the ADSR registers or the level ends this.
+  bool _envFull = false;
   int _counter = 0, _index = 0;
   int _hist1 = 0, _hist2 = 0;
 
@@ -715,6 +719,7 @@ class Spu2Voice {
     lsa = v[9];
     nax = v[10];
     phase = v[11];
+    _envFull = false;
     _envCycles = v[12];
     _counter = v[13];
     _index = v[14];
@@ -734,6 +739,7 @@ class Spu2Voice {
     ssa = lsa = nax = 0;
     lsaSet = false;
     phase = off;
+    _envFull = false;
     endReached = false;
     _envCycles = _counter = _index = _hist1 = _hist2 = 0;
     _samples.fillRange(0, 32, 0);
@@ -752,6 +758,7 @@ class Spu2Voice {
       };
 
   void write(int reg, int value) {
+    _envFull = false;
     switch (reg) {
       case 0:
         left.write(value);
@@ -780,12 +787,14 @@ class Spu2Voice {
     envx = 0;
     _envCycles = 0;
     phase = attack;
+    _envFull = false;
     endReached = false;
     _pendingDecode = true;
   }
 
   void keyOff() {
     if (phase != off) phase = release;
+    _envFull = false;
   }
 
   bool _pendingDecode = false;
@@ -812,7 +821,7 @@ class Spu2Voice {
       _endBlock();
       _decode(spu);
     }
-    _envelope();
+    if (!_envFull) _envelope();
     if (silent || envx == 0) return 0;
     final int s;
     if (noise) {
@@ -874,6 +883,7 @@ class Spu2Voice {
     if (!_flags.bit1) {
       phase = release;
       envx = 0;
+      _envFull = false;
     }
   }
 
@@ -890,7 +900,10 @@ class Spu2Voice {
         final level = ((adsr1.mask4) + 1) << 11;
         if (envx <= level) phase = sustain;
       case sustain:
-        _step((adsr2 >> 6).mask7, adsr2.bit14, adsr2.bit15);
+        final rate = (adsr2 >> 6).mask7;
+        _step(rate, adsr2.bit14, adsr2.bit15);
+        // a linear increase with a step on every sample
+        _envFull = envx == 0x7fff && !adsr2.bit14 && !adsr2.bit15 && rate < 48;
       case release:
         _step((adsr2.mask5) << 2, true, adsr2.bit5);
         if (envx == 0) phase = off;

@@ -2,10 +2,12 @@
 // units apply to their input and output, as they compute the left and the
 // right side on alternate samples.
 
+import 'dart:typed_data';
+
 import '../../util/state.dart';
 
 class FirFilter {
-  static const bufferSize = 39;
+  static const bufferSize = 39, _center = 19;
   // Full impulse response for inspection and tests, derived once from the
   // sparse constants used by the sample loop. Coefficient values live only
   // in _tapCoefficients, avoiding two lists that must be edited together.
@@ -19,11 +21,14 @@ class FirFilter {
     return List<int>.unmodifiable(result);
   }
 
-  final _buffer = List.filled(bufferSize, 0);
+  // The samples twice in a row, so that a filter reads the bufferSize samples
+  // from _current on without a wrap.
+  final _buffer = Int32List(bufferSize * 2);
   int _current = 0;
 
   void push(int value) {
     _buffer[_current] = value;
+    _buffer[_current + bufferSize] = value;
     _current++;
     if (_current >= bufferSize) {
       _current = 0;
@@ -31,22 +36,24 @@ class FirFilter {
   }
 
   void clear() {
-    _buffer.fillRange(0, bufferSize, 0);
+    _buffer.fillRange(0, bufferSize * 2, 0);
     _current = 0;
   }
 
   void saveState(StateWriter w) {
-    w.ints(_buffer);
+    w.ints(_buffer.sublist(0, bufferSize));
     w.int32(_current);
   }
 
   void loadState(StateReader s) {
-    s.intsInto(_buffer);
+    final samples = List.filled(bufferSize, 0);
+    s.intsInto(samples);
+    _buffer.setAll(0, samples);
+    _buffer.setAll(bufferSize, samples);
     _current = s.int32();
   }
 
-  // Canonical sparse taps, in accumulation order. Keep these constant so
-  // the per-sample loop retains its original indexing and operation count.
+  // The taps other than 0, in order. The filter is symmetric.
   static const _taps = [
     0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 19, //
     20, 22, 24, 26, 28, 30, 32, 34, 36, 38,
@@ -61,21 +68,15 @@ class FirFilter {
   /// in an output filter that takes a sample and 0 in turn, after the 0. Only
   /// the center tap has an odd distance.
   @pragma('vm:prefer-inline')
-  int applyCenter() {
-    var index = _current + 19;
-    if (index >= bufferSize) index -= bufferSize;
-    return 0x4000 * _buffer[index] ~/ 0x8000;
-  }
+  int applyCenter() => 0x4000 * _buffer[_current + _center] ~/ 0x8000;
 
   int apply() {
-    int filtered = 0;
-    final current = _current;
-    for (int t = 0; t < _taps.length; t++) {
-      int index = current + _taps[t];
-      if (index >= bufferSize) {
-        index -= bufferSize;
-      }
-      filtered += _tapCoefficients[t] * _buffer[index];
+    final buffer = _buffer;
+    final first = _current, last = first + bufferSize - 1;
+    var filtered = _tapCoefficients[10] * buffer[first + _center];
+    for (var t = 0; t < 10; t++) {
+      filtered += _tapCoefficients[t] *
+          (buffer[first + 2 * t] + buffer[last - 2 * t]);
     }
     return filtered ~/ 0x8000;
   }
