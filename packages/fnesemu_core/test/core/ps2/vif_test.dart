@@ -50,12 +50,19 @@ void main() {
     expect(io.vu1.data.sublist(16, 20), List.filled(4, 0xffffffff));
   });
 
-  agg.add('UNPACK formats, modes and skipping writes match a model', () {
+  agg.add('UNPACK formats, modes, masks and skipping writes match a model', () {
     const rowInit = [0x10, 0xfffffff0, 0x7fffffff, 3];
+    const colInit = [0xa0000001, 0xa0000002, 0xa0000003, 0xa0000004];
     for (final fmt in [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14]) {
       for (final unsigned in [false, true]) {
         for (final mode in [0, 1, 2]) {
-          for (final (cl, wl) in [(1, 1), (4, 4), (3, 2)]) {
+          for (final (cl, wl, mask) in [
+            for (final cycle in [(1, 1), (4, 4), (3, 2)])
+              // without and with a mask that all vectors of a cycle share,
+              // with one that takes COL, and with one for each vector
+              for (final mask in [0, 0x4d4d4d4d, 0x2c2c2c2c, 0x1b72e4c9])
+                (cycle.$1, cycle.$2, mask),
+          ]) {
             final (bus, io) = _setup();
             io.vu1.data.fillRange(0, 64, 0xdeadbeef);
             final comps = (fmt >> 2) + 1, bits = 32 >> (fmt & 3);
@@ -65,9 +72,12 @@ void main() {
                 (k) => (0x9e3779b9 * (k + 1) + fmt * 0x01010101) & 0xffffffff);
             _send(bus, fifo1, [
               0x30000000, ...rowInit, // STROW
+              0x31000000, ...colInit, // STCOL
+              0x20000000, mask, // STMASK
               0x05000000 | mode, // STMOD
               0x01000000 | wl << 8 | cl, // STCYCL
-              (0x60 | fmt) << 24 | num << 16 | (unsigned ? 1 << 14 : 0),
+              ((mask == 0 ? 0x60 : 0x70) | fmt) << 24 |
+                  num << 16 | (unsigned ? 1 << 14 : 0),
               ...words,
             ]);
             final expected = List<int>.filled(64, 0xdeadbeef);
@@ -85,14 +95,23 @@ void main() {
               final dest = (i ~/ wl) * cl + i % wl;
               final e = [for (var c = 0; c < comps; c++) element()];
               for (var c = 0; c < 4; c++) {
+                final field = mask >> 8 * (i % wl) + 2 * c & 3;
+                if (field == 3) continue;
                 var v = comps == 1 ? e[0] : (c < comps ? e[c] : 0);
-                if (mode != 0) v = (v + row[c]) & 0xffffffff;
-                if (mode == 2) row[c] = v;
+                if (field == 1) {
+                  v = row[c];
+                } else if (field == 2) {
+                  v = colInit[i % wl];
+                } else {
+                  if (mode != 0) v = (v + row[c]) & 0xffffffff;
+                  if (mode == 2) row[c] = v;
+                }
                 expected[dest * 4 + c] = v;
               }
             }
             expect(io.vu1.data.sublist(0, 64), expected,
-                reason: 'fmt $fmt unsigned $unsigned mode $mode cl $cl wl $wl');
+                reason: 'fmt $fmt unsigned $unsigned mode $mode cl $cl wl $wl '
+                    'mask $mask');
             expect(io.vif1.row, row, reason: 'row of fmt $fmt mode $mode');
           }
         }
