@@ -531,9 +531,7 @@ class _UploadRecorder implements GsResidentSink {
   }
 
   @override
-  void loadClut(int entry, int psm, int index) {}
-  @override
-  void loadClutBlock(int start, int count, int psm, GsClutTable table) {}
+  void loadClutBlock(int start, int count, GsClutTable table) {}
   @override
   void copyLocal(int bitbltbuf, int trxpos, int trxreg) {}
   @override

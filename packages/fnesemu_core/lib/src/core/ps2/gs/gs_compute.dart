@@ -400,18 +400,11 @@ class GsCompute implements GsResidentSink {
 
   void _resetOrdering() {
     _clutSerial++;
-    _group = 1;
     _groupCount = 0;
     _restSerial = ++_restSerials;
     _lowTable = null;
-    _lowStale = false;
-    _lowPending = _lowGrouped = false;
-    _pendingCount = 0;
-    _pendingGeneration++;
-    _clutStamp.fillRange(0, 512, 0);
-    _curDescriptor.fillRange(0, 512, 0);
-    _groupEntryCount = 0;
-    _lastClutPage = -1;
+    _pendingRuns = 0;
+    _groupRuns.fillRange(0, _runWords, 0);
     _groupReads.clear();
     _pendingReads.clear();
     _clearPre();
@@ -674,24 +667,24 @@ class GsCompute implements GsResidentSink {
 
   // ---- CLUT versions ----
 
-  final _clutSource = Uint32List(512);
-  final _clutStamp = Int32List(512);
-  // the entries loaded since the last version, each once
-  final _pendingEntries = Int32List(512);
-  int _pendingCount = 0;
-  final _pendingMark = Int32List(512);
-  int _pendingGeneration = 1;
-  int _group = 1;
+  // The CLUT buffer is 32 runs of 16 entries, and a load replaces whole
+  // runs. A version holds the words of each run (GsClutTable.runs), or 0 for
+  // the runs that no load of the group replaced.
+  static const _runWords = 64;
+  final _groupRuns = Uint32List(_runWords);
+
+  /// the runs loaded since the last version, as a bit set
+  int _pendingRuns = 0;
 
   /// the version that the next primitive takes, and the one made last
   int _version = 0, _lastVersion = 0;
   int _groupFirst = 0, _groupCount = 0, _groupBase = 0;
-  final _descriptors = Uint32List(_versions * 512);
+  final _versionRuns = Uint32List(_versions * _runWords);
   final _groupReads = _Pages(), _pendingReads = _Pages();
 
   /// Counts the writes to the local memory and the loads of CLUT entries. A
   /// block load that repeats the last one, with neither between, changes
-  /// nothing: the entries hold the same descriptors of the same memory.
+  /// nothing: the entries hold the same units of the same memory.
   int _memoryWrites = 0, _clutSerial = 0;
   final _pageWrite = Int32List(512);
 
@@ -708,8 +701,7 @@ class GsCompute implements GsResidentSink {
 
   // A load of 256 entries from entry 0 whose table the open group has a
   // version of takes that version. All versions of a group read the local
-  // memory at once, so the same descriptors on the same base give the same
-  // entries.
+  // memory at once, so the same runs on the same base give the same entries.
 
   /// A number for the entries from 256 on and the base of the group, new
   /// when either changes. No two sinks share one, as the tables outlive them.
@@ -717,42 +709,24 @@ class GsCompute implements GsResidentSink {
   static int _restSerials = 0;
 
   /// the table that gave the entries below 256, when nothing changed them
-  /// since, and whether [_curDescriptor] does not hold it yet
+  /// since
   GsClutTable? _lowTable;
-  bool _lowStale = false;
 
-  /// whether all entries below 256 were loaded since the last version, and
-  /// in the open group, by whole blocks; the lists of entries do not hold them
-  bool _lowPending = false, _lowGrouped = false;
-
-  /// Notes a load that is not the one of [_lowTable].
-  void _otherLoad() {
-    _restSerial = ++_restSerials;
-    final low = _lowTable;
-    if (low == null) return;
-    if (_lowStale) {
-      _setLow(low);
+  void _setRuns(int start, GsClutTable table) {
+    final runs = table.runs, words = _groupRuns;
+    for (var k = 0; k < runs.length; k++) {
+      words[(start >> 3) + k & _runWords - 1] = runs[k];
     }
-    _lowTable = null;
-    _lowStale = false;
-  }
-
-  void _setLow(GsClutTable table) {
-    _clutSource.setRange(0, 256, table.descriptors);
-    _curDescriptor.setRange(0, 256, table.descriptors);
   }
 
   /// Takes the version of [table] in the open group. The loads since the
   /// last version are all below entry 256, where the table replaces them.
   void _reuseVersion(GsClutTable table) {
     _version = table.version;
-    _pendingCount = 0;
-    _lowPending = false;
-    _pendingGeneration++;
+    _setRuns(0, table);
+    _pendingRuns = 0;
     _pendingReads.clear();
-    _lastClutPage = -1;
     _lowTable = table;
-    _lowStale = true;
   }
 
   GsClutTable? _skipTable;
@@ -769,7 +743,7 @@ class GsCompute implements GsResidentSink {
   }
 
   @override
-  void loadClutBlock(int start, int count, int psm, GsClutTable table) {
+  void loadClutBlock(int start, int count, GsClutTable table) {
     _flushUpload();
     if (identical(table, _skipTable) &&
         table.key == _skipKey &&
@@ -778,10 +752,6 @@ class GsCompute implements GsResidentSink {
         _clutSerial == _skipSerial &&
         _pagesUnwritten(table, _skipWrites)) {
       return;
-    }
-    if (psm != _clutPsm) {
-      _clutPsm = psm;
-      _clutShift = gs.mem.layout(psm).unitShift + 11;
     }
     final pages = table.pages, pageCount = table.pageCount;
     for (var k = 0; k < pageCount; k++) {
@@ -797,38 +767,20 @@ class GsCompute implements GsResidentSink {
       _noteSkip(table, start, count);
       return;
     }
-    final index = table.index;
     if (low) {
       _lowTable = table;
-      _lowStale = false;
-      _setLow(table);
-      _lowPending = _lowGrouped = true;
+      _pendingRuns |= 0xffff;
     } else {
-      _otherLoad();
-      final source = _clutSource, current = _curDescriptor;
-      final mark = _pendingMark, stamp = _clutStamp;
-      final generation = _pendingGeneration, group = _group;
-      for (var i = 0; i < count; i++) {
-        final entry = (start + i).mask9;
-        final descriptor = GsClutTable.descriptor(psm, index[i]);
-        source[entry] = descriptor;
-        current[entry] = descriptor;
-        if (mark[entry] != generation) {
-          mark[entry] = generation;
-          _pendingEntries[_pendingCount++] = entry;
-        }
-        if (stamp[entry] != group) {
-          stamp[entry] = group;
-          _groupEntries[_groupEntryCount++] = entry;
-        }
+      _restSerial = ++_restSerials;
+      _lowTable = null;
+      for (var e = 0; e < count; e += 16) {
+        _pendingRuns |= 1 << (start + e >> 4).mask5;
       }
     }
+    _setRuns(start, table);
     for (var k = 0; k < pageCount; k++) {
       _pendingReads.add(pages[k]);
     }
-    _lastClutPage = (index[count - 1] >> _clutShift).mask9;
-    _lastClutDraws = draws;
-    _lastClutEpoch = _batchEpoch;
     _noteSkip(table, start, count);
   }
 
@@ -842,53 +794,8 @@ class GsCompute implements GsResidentSink {
     _skipSerial = ++_clutSerial;
   }
 
-  @override
-  void loadClut(int entry, int psm, int index) {
-    _flushUpload();
-    _clutSerial++;
-    _otherLoad();
-    final descriptor = GsClutTable.descriptor(psm, index);
-    _clutSource[entry] = descriptor;
-    _curDescriptor[entry] = descriptor;
-    if (_pendingMark[entry] != _pendingGeneration) {
-      _pendingMark[entry] = _pendingGeneration;
-      _pendingEntries[_pendingCount++] = entry;
-    }
-    if (_clutStamp[entry] != _group) {
-      _clutStamp[entry] = _group;
-      _groupEntries[_groupEntryCount++] = entry;
-    }
-    if (psm != _clutPsm) {
-      _clutPsm = psm;
-      _clutShift = gs.mem.layout(psm).unitShift + 11;
-    }
-    final page = (index >> _clutShift).mask9;
-    // a load of the page that the last load of the burst took changes no
-    // set: no primitive came between, and the batch is the same
-    if (page == _lastClutPage &&
-        draws == _lastClutDraws &&
-        _batchEpoch == _lastClutEpoch) {
-      return;
-    }
-    if (_batchWrites.has(page)) _close(materialize: false);
-    _pendingReads.add(page);
-    _lastClutPage = page;
-    _lastClutDraws = draws;
-    _lastClutEpoch = _batchEpoch;
-  }
-
-  int _clutPsm = -1, _clutShift = 0;
-  int _lastClutPage = -1, _lastClutDraws = -1, _lastClutEpoch = -1;
-
-  /// The descriptors of the entries loaded in the open group, 0 for the
-  /// others, and the list of those entries, so that a version copies the
-  /// descriptors instead of choosing among 512 entries.
-  final _curDescriptor = Uint32List(512);
-  final _groupEntries = Int32List(512);
-  int _groupEntryCount = 0;
-
   void _materialize() {
-    if (_pendingCount == 0 && !_lowPending) return;
+    if (_pendingRuns == 0) return;
     // the versions of a group must not reach its base
     var version = (_lastVersion + 1) & (_versions - 1);
     if (_groupCount > 0 && version == _groupBase) _close(materialize: false);
@@ -898,8 +805,8 @@ class GsCompute implements GsResidentSink {
       if (version == _version) version = (version + 1) & (_versions - 1);
       _groupFirst = version;
     }
-    final at = _groupCount * 512;
-    _descriptors.setRange(at, at + 512, _curDescriptor);
+    final at = _groupCount * _runWords;
+    _versionRuns.setRange(at, at + _runWords, _groupRuns);
     _groupCount++;
     _version = _lastVersion = version;
     if (_lowTable case final low?) {
@@ -907,39 +814,27 @@ class GsCompute implements GsResidentSink {
         ..version = version
         ..versionRest = _restSerial;
     }
-    _pendingCount = 0;
-    _lowPending = false;
-    _pendingGeneration++;
+    _pendingRuns = 0;
     _groupReads.addAll(_pendingReads);
     _pendingReads.clear();
-    _lastClutPage = -1;
   }
 
   void _emitGroup() {
     if (_groupCount == 0) return;
-    final at = _allocData(_groupCount * 512);
-    _data.setRange(at, at + _groupCount * 512, _descriptors);
+    final words = _groupCount * _runWords;
+    final at = _allocData(words);
+    _data.setRange(at, at + words, _versionRuns);
     _addPre(_opClut, _groupCount,
         [_groupFirst, _groupCount, at, _groupBase], reads: _groupReads);
     _groupCount = 0;
-    _group++;
-    // the entries of the group are now those of its last version taken
+    // the entries of the group are now those of its last version taken, and
+    // the loads after the batch stay for the next group
     _restSerial = ++_restSerials;
-    _lowStale = false;
-    if (!_lowPending) _lowTable = null;
-    if (_lowGrouped) _curDescriptor.fillRange(0, 256, 0);
-    for (var i = 0; i < _groupEntryCount; i++) {
-      _curDescriptor[_groupEntries[i]] = 0;
-    }
-    _groupEntryCount = 0;
-    // loads after the batch stay for the next group
-    _lowGrouped = _lowPending;
-    if (_lowPending) _curDescriptor.setRange(0, 256, _clutSource);
-    for (var i = 0; i < _pendingCount; i++) {
-      final e = _pendingEntries[i];
-      _clutStamp[e] = _group;
-      _curDescriptor[e] = _clutSource[e];
-      _groupEntries[_groupEntryCount++] = e;
+    if (_pendingRuns & 0xffff != 0xffff) _lowTable = null;
+    for (var run = 0; run < 32; run++) {
+      if (_pendingRuns & 1 << run == 0) {
+        _groupRuns[run * 2] = _groupRuns[run * 2 + 1] = 0;
+      }
     }
     _groupReads.clear();
   }
