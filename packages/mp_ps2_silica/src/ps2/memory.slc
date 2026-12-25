@@ -1,0 +1,179 @@
+package ps2
+
+// GS local memory: the page layouts and the access to a pixel of each format.
+
+const CT32 u32 = 0x00
+const CT24 u32 = 0x01
+const CT16 u32 = 0x02
+const CT16S u32 = 0x0a
+const T8 u32 = 0x13
+const T4 u32 = 0x14
+const T8H u32 = 0x1b
+const T4HL u32 = 0x24
+const T4HH u32 = 0x2c
+const Z32 u32 = 0x30
+const Z24 u32 = 0x31
+const Z16 u32 = 0x32
+const Z16S u32 = 0x3a
+
+const COL32 [16]u32 = [0, 1, 4, 5, 8, 9, 12, 13, 2, 3, 6, 7, 10, 11, 14, 15]
+const BLK32 [32]u32 = [
+    0, 1, 4, 5, 16, 17, 20, 21, 2, 3, 6, 7, 18, 19, 22, 23,
+    8, 9, 12, 13, 24, 25, 28, 29, 10, 11, 14, 15, 26, 27, 30, 31,
+]
+const COL16 [32]u32 = [
+    0, 2, 8, 10, 16, 18, 24, 26, 1, 3, 9, 11, 17, 19, 25, 27,
+    4, 6, 12, 14, 20, 22, 28, 30, 5, 7, 13, 15, 21, 23, 29, 31,
+]
+const BLK16 [32]u32 = [
+    0, 2, 4, 6, 1, 3, 5, 7, 8, 10, 12, 14, 9, 11, 13, 15,
+    16, 18, 20, 22, 17, 19, 21, 23, 24, 26, 28, 30, 25, 27, 29, 31,
+]
+const BLK16S [32]u32 = [
+    0, 2, 16, 18, 1, 3, 17, 19, 8, 10, 24, 26, 9, 11, 25, 27,
+    4, 6, 20, 22, 5, 7, 21, 23, 12, 14, 28, 30, 13, 15, 29, 31,
+]
+const COL8 [64]u32 = [
+    0, 4, 16, 20, 32, 36, 48, 52, 2, 6, 18, 22, 34, 38, 50, 54,
+    8, 12, 24, 28, 40, 44, 56, 60, 10, 14, 26, 30, 42, 46, 58, 62,
+    33, 37, 49, 53, 1, 5, 17, 21, 35, 39, 51, 55, 3, 7, 19, 23,
+    41, 45, 57, 61, 9, 13, 25, 29, 43, 47, 59, 63, 11, 15, 27, 31,
+]
+
+/// The page layout of a group of formats: where its table starts, log2 of the
+/// page size in pixels, and log2 of the storage units in a word.
+struct Layout {
+    table u32
+    x_bits u32
+    y_bits u32
+    unit_shift u32
+}
+
+const TABLE_UNITS u32 = 45056
+
+/// The unit of pixel (x, y) in its page.
+fn page_unit(psm u32, x u32, y u32) u32 {
+    if psm == CT16 || psm == CT16S || psm == Z16 || psm == Z16S {
+        let at = ((y >> 3) & 7) * 4 + ((x >> 4) & 3)
+        var block = if psm == CT16S || psm == Z16S { BLK16S[at] } else { BLK16[at] }
+        if psm >= Z32 { block = block ^ 24 }
+        return block * 128 + ((y >> 1) & 3) * 32 + COL16[(y & 1) * 16 + (x & 15)]
+    }
+    if psm == T8 {
+        let block = BLK32[((y >> 4) & 3) * 8 + ((x >> 4) & 7)]
+        let column = (y >> 2) & 3
+        let cx = if column & 1 == 0 { x & 15 } else { (x & 15) ^ 4 }
+        return block * 256 + column * 64 + COL8[(y & 3) * 16 + cx]
+    }
+    if psm == T4 {
+        // a block of 32x16 pixels takes the 8x8 block of the 32-bit page with
+        // its x and y swapped, and a pixel takes a nibble of a 32-bit pixel
+        let swap u32 = if (y + 2) & 4 == 0 { 0 } else { 4 }
+        let cx = ((y & 0x70) >> 1) | ((x + swap) & 7)
+        let cy = ((x & 0x60) >> 2) | ((((y & 0x7c) >> 1) + (y & 1)) & 7)
+        return (page_unit(CT32, cx, cy) * 4 + ((x >> 3) & 3)) * 2 + ((y >> 1) & 1)
+    }
+    var block = BLK32[((y >> 3) & 3) * 8 + ((x >> 3) & 7)]
+    if psm >= Z32 { block = block ^ 24 }
+    block * 64 + ((y >> 1) & 3) * 16 + COL32[(y & 1) * 8 + (x & 7)]
+}
+
+/// Bits carried by one pixel of the format.
+fn pixel_bits(psm u32) u32 =
+    switch psm {
+    case 0x00, 0x30: 32
+    case 0x01, 0x31: 24
+    case 0x02, 0x0a, 0x32, 0x3a: 16
+    case 0x13, 0x1b: 8
+    default: 4
+    }
+
+/// Bits that one pixel of the format takes in the memory.
+fn storage_bits(psm u32) u32 =
+    switch psm {
+    case 0x00, 0x01, 0x30, 0x31, 0x1b, 0x24, 0x2c: 32
+    case 0x02, 0x0a, 0x32, 0x3a: 16
+    case 0x13: 8
+    default: 4
+    }
+
+fn color_format(psm u32) u32 = if psm >= Z32 { psm & 15 } else { psm }
+
+fn is_indexed(psm u32) bool =
+    psm == T8 || psm == T8H || psm == T4 || psm == T4HL || psm == T4HH
+
+impl Layout {
+    /// The pages in a row of a buffer `bw` units of 64 pixels wide.
+    fn pages_in_row(self, bw u32) u32 = if self.x_bits == 7 { (bw + 1) >> 1 } else { bw }
+}
+
+impl Gs {
+    fn add_layout(mut self, psm u32, at u32, x_bits u32, y_bits u32, unit_shift u32) u32 {
+        let l = Layout{table: at, x_bits: x_bits, y_bits: y_bits, unit_shift: unit_shift}
+        self.layouts[psm] = l
+        for y in 0..<(1.u32 << y_bits) {
+            for x in 0..<(1.u32 << x_bits) {
+                self.table[at + ((y << x_bits) | x)] = page_unit(psm, x, y)
+            }
+        }
+        at + (1.u32 << (x_bits + y_bits))
+    }
+
+    /// Builds the page tables. The invalid formats use the 32-bit layout.
+    fn init_layouts(mut self) {
+        var at = self.add_layout(CT32, 0, 6, 5, 0)
+        for i in 1..<64.u32 { self.layouts[i] = self.layouts[0] }
+        at = self.add_layout(Z32, at, 6, 5, 0)
+        self.layouts[Z24] = self.layouts[Z32]
+        at = self.add_layout(CT16, at, 6, 6, 1)
+        at = self.add_layout(CT16S, at, 6, 6, 1)
+        at = self.add_layout(Z16, at, 6, 6, 1)
+        at = self.add_layout(Z16S, at, 6, 6, 1)
+        at = self.add_layout(T8, at, 7, 6, 2)
+        at = self.add_layout(T4, at, 7, 7, 3)
+    }
+
+    /// The storage unit of pixel (x, y) of the buffer at block `bp` with
+    /// `pages` pages in a row.
+    fn unit(self, l Layout, bp u32, pages u32, x u32, y u32) u32 =
+        ((bp * 64 + ((y >> l.y_bits) * pages + (x >> l.x_bits)) * 2048) << l.unit_shift) +
+            self.table[l.table + (((y & ((1.u32 << l.y_bits) - 1)) << l.x_bits) |
+                (x & ((1.u32 << l.x_bits) - 1)))]
+
+    fn word(self, i u32) u32 = self.mem[i & 0xfffff]
+
+    fn set_word(mut self, i u32, v u32) { self.mem[i & 0xfffff] = v }
+
+    /// Replaces the bits of `mask` in the word of unit `i`.
+    fn merge(mut self, i u32, mask u32, v u32) {
+        let at = i & 0xfffff
+        self.mem[at] = (self.mem[at] & ~mask) | (v & mask)
+    }
+
+    /// The raw pixel value of format `psm` at unit `i`.
+    fn read_at(self, psm u32, i u32) u32 =
+        switch psm {
+        case 0x00, 0x30: self.word(i)
+        case 0x01, 0x31: self.word(i) & 0xffffff
+        case 0x1b: self.word(i) >> 24
+        case 0x24: (self.word(i) >> 24) & 15
+        case 0x2c: self.word(i) >> 28
+        case 0x13: (self.word(i >> 2) >> ((i & 3) * 8)) & 0xff
+        case 0x14: (self.word(i >> 3) >> ((i & 7) * 4)) & 15
+        default: (self.word(i >> 1) >> ((i & 1) * 16)) & 0xffff
+        }
+
+    /// Writes the pixel at unit `i`.
+    fn write_at(mut self, psm u32, i u32, v u32) {
+        switch psm {
+        case 0x00, 0x30: self.set_word(i, v)
+        case 0x01, 0x31: self.merge(i, 0xffffff, v)
+        case 0x1b: self.merge(i, 0xff000000, v << 24)
+        case 0x24: self.merge(i, 0x0f000000, v << 24)
+        case 0x2c: self.merge(i, 0xf0000000, v << 28)
+        case 0x13: self.merge(i >> 2, 0xff.u32 << ((i & 3) * 8), (v & 0xff) << ((i & 3) * 8))
+        case 0x14: self.merge(i >> 3, 15.u32 << ((i & 7) * 4), (v & 15) << ((i & 7) * 4))
+        default: self.merge(i >> 1, 0xffff.u32 << ((i & 1) * 16), (v & 0xffff) << ((i & 1) * 16))
+        }
+    }
+}

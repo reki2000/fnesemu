@@ -1,0 +1,699 @@
+package ps2
+
+// The rasterizer: takes one primitive at a time and runs the pixel pipeline.
+
+extern "C" {
+    fn log(x f64) f64
+}
+
+const LN2 f64 = 0.693147180559945309417232121458
+
+/// The mipmap levels: base, pages in a row, and log2 of the size.
+struct Level {
+    tbp u32
+    pages u32
+    tw u32
+    th u32
+}
+
+/// The registers of a primitive, decoded.
+struct State {
+    fbp u32
+    fpsm u32
+    fcolor u32
+    fbmsk u32
+    fba bool
+    fpages u32
+    flayout Layout
+    zbp u32
+    zpsm u32
+    zmsk bool
+    zmax i64
+    zpages u32
+    zlayout Layout
+    ofx i32
+    ofy i32
+    sx0 i32
+    sx1 i32
+    sy0 i32
+    sy1 i32
+    ate bool
+    atst u32
+    aref i32
+    afail u32
+    date bool
+    datm bool
+    zte bool
+    ztst u32
+    tme bool
+    fge bool
+    abe bool
+    fst bool
+    iip bool
+    pabe bool
+    colclamp bool
+    dthe bool
+    dimx u64
+    fog_r i32
+    fog_g i32
+    fog_b i32
+    blend_a u32
+    blend_b u32
+    blend_c u32
+    blend_d u32
+    fix i32
+    // texture
+    tpsm u32
+    tcolor u32
+    tcc bool
+    tfx u32
+    tlayout Layout
+    clut_psm u32
+    clut_offset u32
+    wms u32
+    wmt u32
+    minu i32
+    maxu i32
+    minv i32
+    maxv i32
+    ta0 u32
+    ta1 u32
+    aem bool
+    linear bool
+    mipmap bool
+    lcm bool
+    mxl u32
+    mmin u32
+    lod_l u32
+    lod_k f64
+    level [7]Level
+}
+
+/// The values that are interpolated at a pixel.
+struct Frag {
+    z i64
+    r i32
+    g i32
+    b i32
+    a i32
+    f i32
+    s f64
+    t f64
+    q f64
+    u f64
+    v f64
+}
+
+fn min_i(a i32, b i32) i32 = if a < b { a } else { b }
+fn max_i(a i32, b i32) i32 = if a > b { a } else { b }
+fn clamp8(v i32) i32 = if v < 0 { 0 } else if v > 255 { 255 } else { v }
+
+/// Rounds a value that is not negative.
+fn round_pos(v f64) i32 = (v + 0.5).i32
+
+/// The floor of a value in the range of i32, without a library call.
+fn floor_i(v f64) i32 {
+    let i = v.i32
+    if i.f64 > v { i - 1 } else { i }
+}
+
+/// `v` limited to the range of the texel coordinates; NaN gives 0.
+fn finite(v f64) f64 =
+    if v != v { 0.0 } else if v < -32768.0 { -32768.0 } else if v > 32768.0 { 32768.0 } else { v }
+
+fn float_bits(v u32) f64 = bitcast(f32, v).f64
+
+fn top_left(dx i32, dy i32) bool = (dy == 0 && dx > 0) || dy < 0
+
+fn wrap(c i32, mode u32, size i32, lo i32, hi i32) i32 =
+    switch mode {
+    case 0: c & (size - 1)
+    case 1: if c < 0 { 0 } else if c > size - 1 { size - 1 } else { c }
+    case 2: if c < lo { lo } else if c > hi { hi } else { c }
+    default: (c & lo) | hi
+    }
+
+fn mix(c00 u32, c10 u32, c01 u32, c11 u32, shift u32, fu f64, fv f64) u32 {
+    let a = ((c00 >> shift) & 0xff).f64
+    let b = ((c10 >> shift) & 0xff).f64
+    let c = ((c01 >> shift) & 0xff).f64
+    let d = ((c11 >> shift) & 0xff).f64
+    let v = (a * (1.0 - fu) + b * fu) * (1.0 - fv) + (c * (1.0 - fu) + d * fu) * fv
+    round_pos(v).u32 << shift
+}
+
+/// The bilinear mix of four RGBA texels.
+fn bilinear(c00 u32, c10 u32, c01 u32, c11 u32, fu f64, fv f64) u32 =
+    mix(c00, c10, c01, c11, 0, fu, fv) | mix(c00, c10, c01, c11, 8, fu, fv) |
+        mix(c00, c10, c01, c11, 16, fu, fv) | mix(c00, c10, c01, c11, 24, fu, fv)
+
+fn blend(c State, cs i32, cd i32, coef i32) i32 {
+    let pa = if c.blend_a == 0 { cs } else if c.blend_a == 1 { cd } else { 0 }
+    let pb = if c.blend_b == 0 { cs } else if c.blend_b == 1 { cd } else { 0 }
+    let pd = if c.blend_d == 0 { cs } else if c.blend_d == 1 { cd } else { 0 }
+    let v = (((pa - pb) * coef) >> 7) + pd
+    if c.colclamp { clamp8(v) } else { v & 0xff }
+}
+
+fn alpha_passes(c State, a i32) bool =
+    switch c.atst {
+    case 0: false
+    case 1: true
+    case 2: a < c.aref
+    case 3: a <= c.aref
+    case 4: a == c.aref
+    case 5: a >= c.aref
+    case 6: a > c.aref
+    default: a != c.aref
+    }
+
+impl Gs {
+    fn setup(self, n u32, attrs u32) State {
+        var c State
+        let frame = self.reg[R_FRAME + n]
+        c.fbp = field(frame, 0, 0x1ff) * 32
+        let fbw = field(frame, 16, 63)
+        c.fpsm = field(frame, 24, 63)
+        c.fcolor = color_format(c.fpsm)
+        c.fbmsk = (frame >> 32).u32
+        c.fba = self.reg[R_FBA + n] != 0
+        let test = self.reg[R_TEST + n]
+        let zbuf = self.reg[R_ZBUF + n]
+        c.zbp = field(zbuf, 0, 0x1ff) * 32
+        c.zpsm = 0x30 | field(zbuf, 24, 15)
+        // a draw with ZTE=0, which the manual prohibits, writes no depth
+        c.zmsk = zbuf.bit(32) || !test.bit(16)
+        c.zmax = switch c.zpsm {
+        case 0x31: 0xffffff
+        case 0x32, 0x3a: 0xffff
+        default: 0xffffffff
+        }
+        c.flayout = self.layouts[c.fpsm]
+        c.fpages = c.flayout.pages_in_row(fbw)
+        c.zlayout = self.layouts[c.zpsm]
+        c.zpages = c.zlayout.pages_in_row(fbw)
+        let xy = self.reg[R_XYOFFSET + n]
+        c.ofx = field(xy, 0, 0xffff).i32
+        c.ofy = field(xy, 32, 0xffff).i32
+        let sc = self.reg[R_SCISSOR + n]
+        c.sx0 = field(sc, 0, 0x7ff).i32
+        c.sx1 = field(sc, 16, 0x7ff).i32
+        c.sy0 = field(sc, 32, 0x7ff).i32
+        c.sy1 = field(sc, 48, 0x7ff).i32
+        c.ate = test.bit(0)
+        c.atst = field(test, 1, 7)
+        c.aref = field(test, 4, 0xff).i32
+        c.afail = field(test, 12, 3)
+        c.date = test.bit(14) && c.fcolor != CT24
+        c.datm = test.bit(15)
+        c.zte = test.bit(16)
+        c.ztst = field(test, 17, 3)
+        c.iip = attrs.bit(3)
+        c.tme = attrs.bit(4)
+        c.fge = attrs.bit(5)
+        c.abe = attrs.bit(6)
+        c.fst = attrs.bit(8)
+        c.pabe = self.reg[R_PABE] != 0
+        c.colclamp = self.reg[R_COLCLAMP] != 0
+        c.dthe = self.reg[R_DTHE] != 0 && (c.fcolor == CT16 || c.fcolor == CT16S)
+        c.dimx = self.reg[R_DIMX]
+        let fog = self.reg[R_FOGCOL]
+        c.fog_r = field(fog, 0, 0xff).i32
+        c.fog_g = field(fog, 8, 0xff).i32
+        c.fog_b = field(fog, 16, 0xff).i32
+        let alpha = self.reg[R_ALPHA + n]
+        c.blend_a = field(alpha, 0, 3)
+        c.blend_b = field(alpha, 2, 3)
+        c.blend_c = field(alpha, 4, 3)
+        c.blend_d = field(alpha, 6, 3)
+        c.fix = field(alpha, 32, 0xff).i32
+        if c.tme { self.setup_texture(mut c, n) }
+        c
+    }
+
+    fn setup_texture(self, mut c State, n u32) {
+        let t = bitcast(Tex0, self.reg[R_TEX0 + n])
+        c.tpsm = t.psm.u32
+        c.tcolor = color_format(c.tpsm)
+        c.tcc = t.tcc != 0
+        c.tfx = t.tfx.u32
+        c.clut_psm = clut_format(t)
+        c.clut_offset = clut_start(t, c.clut_psm)
+        c.tlayout = self.layouts[c.tpsm]
+        let cl = self.reg[R_CLAMP + n]
+        c.wms = field(cl, 0, 3)
+        c.wmt = field(cl, 2, 3)
+        c.minu = field(cl, 4, 0x3ff).i32
+        c.maxu = field(cl, 14, 0x3ff).i32
+        c.minv = field(cl, 24, 0x3ff).i32
+        c.maxv = field(cl, 34, 0x3ff).i32
+        let texa = self.reg[R_TEXA]
+        c.ta0 = field(texa, 0, 0xff)
+        c.aem = texa.bit(15)
+        c.ta1 = field(texa, 32, 0xff)
+        // mipmapping
+        let t1 = self.reg[R_TEX1 + n]
+        c.lcm = t1.bit(0)
+        let mxl = field(t1, 2, 7)
+        c.mxl = if mxl > 6 { 6 } else { mxl }
+        c.linear = t1.bit(5)
+        c.mmin = field(t1, 6, 7)
+        c.lod_l = field(t1, 19, 3)
+        c.lod_k = (((t1 >> 32).u32 << 20).i32 >> 20).f64 / 16.0
+        let min_linear = c.mmin == 1 || c.mmin >= 4
+        // the LOD matters when it changes the filter or the level
+        c.mipmap = min_linear != c.linear || (c.mxl > 0 && c.mmin >= 2)
+        // the size is at most 1024
+        let tw = if t.tw > 10 { 10 } else { t.tw.u32 }
+        let th = if t.th > 10 { 10 } else { t.th.u32 }
+        c.level[0] = Level{tbp: t.tbp.u32, pages: c.tlayout.pages_in_row(t.tbw.u32), tw: tw, th: th}
+        if !c.mipmap || c.mxl == 0 { return }
+        let auto_base = t1.bit(9)
+        var tbw = t.tbw.u32
+        for i in 1..=c.mxl {
+            let p = c.level[i - 1]
+            var l Level
+            l.tw = if tw > i { tw - i } else { 0 }
+            l.th = if th > i { th - i } else { 0 }
+            if auto_base && i <= 3 {
+                let words = ((1.u32 << (p.tw + p.th)) * storage_bits(c.tpsm)) >> 5
+                l.tbp = (p.tbp + (words >> 6)) & 0x3fff
+                tbw = if tbw > 3 { tbw >> 1 } else { 1 }
+            } else {
+                let r = if i <= 3 { self.reg[R_MIPTBP1 + n] } else { self.reg[R_MIPTBP2 + n] }
+                let f = r >> (((i - 1) % 3) * 20)
+                l.tbp = f.u32 & 0x3fff
+                tbw = field(f, 14, 63)
+            }
+            l.pages = c.tlayout.pages_in_row(tbw)
+            c.level[i] = l
+        }
+    }
+
+    fn draw(mut self, kind u32, attrs u32) {
+        let c = self.setup((attrs >> 9) & 1, attrs)
+        let v0 = self.vert[self.order[0]]
+        let v1 = self.vert[self.order[1]]
+        let v2 = self.vert[self.order[2]]
+        switch kind {
+        case 0: self.point(c, v2)
+        case 1, 2: self.line(c, v1, v2)
+        case 6: self.sprite(c, v1, v2)
+        default: self.triangle(c, v0, v1, v2)
+        }
+    }
+
+    // ---- primitives ----
+
+    fn point(mut self, c State, v Vertex) {
+        let x = (v.x - c.ofx) >> 4
+        let y = (v.y - c.ofy) >> 4
+        if x < c.sx0 || x > c.sx1 || y < c.sy0 || y > c.sy1 { return }
+        let f = Frag{
+            z: v.z.i64, r: v.r, g: v.g, b: v.b, a: v.a, f: v.f,
+            s: float_bits(v.s), t: float_bits(v.t), q: float_bits(v.q),
+            u: v.u.f64 / 16.0, v: v.v.f64 / 16.0,
+        }
+        self.pixel(c, x, y, f)
+    }
+
+    fn line(mut self, c State, a Vertex, b Vertex) {
+        let x0 = (a.x - c.ofx).f64 / 16.0
+        let y0 = (a.y - c.ofy).f64 / 16.0
+        let dx = (b.x - c.ofx).f64 / 16.0 - x0
+        let dy = (b.y - c.ofy).f64 / 16.0 - y0
+        let longer = if dx.abs > dy.abs { dx.abs } else { dy.abs }
+        let steps = longer.ceil.i32
+        let sa = float_bits(a.s)
+        let ta = float_bits(a.t)
+        let qa = float_bits(a.q)
+        for i in 0..<steps {
+            let t = i.f64 / steps.f64
+            let x = floor_i(x0 + dx * t)
+            let y = floor_i(y0 + dy * t)
+            if x < c.sx0 || x > c.sx1 || y < c.sy0 || y > c.sy1 { continue }
+            var f = Frag{
+                z: (a.z.f64 + (b.z.f64 - a.z.f64) * t).round.i64,
+                r: b.r, g: b.g, b: b.b, a: b.a, f: lerp_i(a.f, b.f, t),
+                s: sa + (float_bits(b.s) - sa) * t,
+                t: ta + (float_bits(b.t) - ta) * t,
+                q: qa + (float_bits(b.q) - qa) * t,
+                u: (a.u.f64 + (b.u - a.u).f64 * t) / 16.0,
+                v: (a.v.f64 + (b.v - a.v).f64 * t) / 16.0,
+            }
+            if c.iip {
+                f ..r = lerp_i(a.r, b.r, t) ..g = lerp_i(a.g, b.g, t) ..b = lerp_i(a.b, b.b, t) ..a = lerp_i(a.a, b.a, t)
+            }
+            self.pixel(c, x, y, f)
+        }
+    }
+
+    /// `a` is the upper left corner and `b` the lower right one.
+    fn sprite(mut self, c State, a Vertex, b Vertex) {
+        let x0 = a.x - c.ofx
+        let y0 = a.y - c.ofy
+        let x1 = b.x - c.ofx
+        let y1 = b.y - c.ofy
+        let left = min_i(x0, x1)
+        let right = max_i(x0, x1)
+        let top = min_i(y0, y1)
+        let bottom = max_i(y0, y1)
+        if left == right || top == bottom { return }
+        let width = (right - left).f64
+        let height = (bottom - top).f64
+        // The GS samples a pixel at its integer coordinate: the sprite covers
+        // the pixels from the one at or after its left/top edge up to the one
+        // before its right/bottom edge.
+        let px0 = max_i((left + 15) >> 4, c.sx0)
+        let py0 = max_i((top + 15) >> 4, c.sy0)
+        let px1 = min_i((right - 1) >> 4, c.sx1)
+        let py1 = min_i((bottom - 1) >> 4, c.sy1)
+        let sa = float_bits(a.s)
+        let ta = float_bits(a.t)
+        let ds = float_bits(b.s) - sa
+        let dt = float_bits(b.t) - ta
+        var f = Frag{
+            z: b.z.i64, r: b.r, g: b.g, b: b.b, a: b.a, f: b.f,
+            s: 0.0, t: 0.0, q: float_bits(b.q), u: 0.0, v: 0.0,
+        }
+        for py in py0..=py1 {
+            if c.tme {
+                let ty = (py * 16 - top).f64 / height
+                if c.fst {
+                    f.v = (a.v.f64 + (b.v - a.v).f64 * ty) / 16.0
+                } else {
+                    f.t = ta + dt * ty
+                }
+            }
+            for px in px0..=px1 {
+                if c.tme {
+                    let tx = (px * 16 - left).f64 / width
+                    if c.fst {
+                        f.u = (a.u.f64 + (b.u - a.u).f64 * tx) / 16.0
+                    } else {
+                        f.s = sa + ds * tx
+                    }
+                }
+                self.pixel(c, px, py, f)
+            }
+        }
+    }
+
+    fn triangle(mut self, c State, a Vertex, v1 Vertex, v2 Vertex) {
+        let ax = a.x - c.ofx
+        let ay = a.y - c.ofy
+        // the products need more than 32 bits
+        let turn = (v1.x - a.x).i64 * (v2.y - a.y).i64 - (v1.y - a.y).i64 * (v2.x - a.x).i64
+        if turn == 0 { return }
+        // make the orientation positive by swapping the other two
+        let vb = if turn < 0 { v2 } else { v1 }
+        let vc = if turn < 0 { v1 } else { v2 }
+        let bx = vb.x - c.ofx
+        let by = vb.y - c.ofy
+        let cx = vc.x - c.ofx
+        let cy = vc.y - c.ofy
+        let area = if turn < 0 { 0 - turn } else { turn }
+        let min_x = max_i(min_i(ax, min_i(bx, cx)) >> 4, c.sx0)
+        let max_x = min_i((max_i(ax, max_i(bx, cx)) + 15) >> 4, c.sx1)
+        let min_y = max_i(min_i(ay, min_i(by, cy)) >> 4, c.sy0)
+        let max_y = min_i((max_i(ay, max_i(by, cy)) + 15) >> 4, c.sy1)
+        // An edge that is not a top or left one leaves out its points: its
+        // value 0 does not pass.
+        let min_ab i64 = if top_left(bx - ax, by - ay) { 0 } else { 1 }
+        let min_bc i64 = if top_left(cx - bx, cy - by) { 0 } else { 1 }
+        let min_ca i64 = if top_left(ax - cx, ay - cy) { 0 } else { 1 }
+        let inv = 1.0 / area.f64
+        let d_ab = (ay - by).i64 * 16
+        let d_bc = (by - cy).i64 * 16
+        let d_ca = (cy - ay).i64 * 16
+        let need_stq = c.tme && !c.fst
+        let need_uv = c.tme && c.fst
+        let sa = float_bits(a.s)
+        let sb = float_bits(vb.s)
+        let sc = float_bits(vc.s)
+        let ta = float_bits(a.t)
+        let tb = float_bits(vb.t)
+        let tc = float_bits(vc.t)
+        let qa = float_bits(a.q)
+        let qb = float_bits(vb.q)
+        let qc = float_bits(vc.q)
+        var f = Frag{
+            z: 0, r: v2.r, g: v2.g, b: v2.b, a: v2.a, f: 0,
+            s: 0.0, t: 0.0, q: 1.0, u: 0.0, v: 0.0,
+        }
+        for py in min_y..=max_y {
+            // the pixel's integer coordinate is its sample point
+            let qy = py * 16
+            let qx = min_x * 16
+            var eab = (bx - ax).i64 * (qy - ay).i64 - (by - ay).i64 * (qx - ax).i64
+            var ebc = (cx - bx).i64 * (qy - by).i64 - (cy - by).i64 * (qx - bx).i64
+            var eca = (ax - cx).i64 * (qy - cy).i64 - (ay - cy).i64 * (qx - cx).i64
+            for px in min_x..=max_x {
+                if eab >= min_ab && ebc >= min_bc && eca >= min_ca {
+                    let wa = ebc.f64 * inv
+                    let wb = eca.f64 * inv
+                    let wc = eab.f64 * inv
+                    f.z = (a.z.f64 * wa + vb.z.f64 * wb + vc.z.f64 * wc + 0.5).i64
+                    if c.iip {
+                        f.r = round_pos(a.r.f64 * wa + vb.r.f64 * wb + vc.r.f64 * wc)
+                        f.g = round_pos(a.g.f64 * wa + vb.g.f64 * wb + vc.g.f64 * wc)
+                        f.b = round_pos(a.b.f64 * wa + vb.b.f64 * wb + vc.b.f64 * wc)
+                        f.a = round_pos(a.a.f64 * wa + vb.a.f64 * wb + vc.a.f64 * wc)
+                    }
+                    if c.fge { f.f = round_pos(a.f.f64 * wa + vb.f.f64 * wb + vc.f.f64 * wc) }
+                    if need_stq {
+                        f.s = sa * wa + sb * wb + sc * wc
+                        f.t = ta * wa + tb * wb + tc * wc
+                        f.q = qa * wa + qb * wb + qc * wc
+                    } else if need_uv {
+                        f.u = (a.u.f64 * wa + vb.u.f64 * wb + vc.u.f64 * wc) / 16.0
+                        f.v = (a.v.f64 * wa + vb.v.f64 * wb + vc.v.f64 * wc) / 16.0
+                    }
+                    self.pixel(c, px, py, f)
+                }
+                eab += d_ab
+                ebc += d_bc
+                eca += d_ca
+            }
+        }
+    }
+
+    // ---- pixel pipeline ----
+
+    fn pixel(mut self, c State, xi i32, yi i32, p Frag) {
+        let x = xi.u32
+        let y = yi.u32
+        let zv = (if p.z > c.zmax { c.zmax } else if p.z < 0 { 0 } else { p.z }).u32
+        // Texture and destination reads have no side effects, so a failed
+        // depth test rejects the pixel first.
+        if c.zte && c.ztst != 1 {
+            if c.ztst == 0 { return }
+            let old = self.read_at(c.zpsm, self.unit(c.zlayout, c.zbp, c.zpages, x, y))
+            if zv < old || (c.ztst == 3 && zv == old) { return }
+        }
+        var r = p.r
+        var g = p.g
+        var b = p.b
+        var a = p.a
+        if c.tme {
+            let texel = self.sample(c, p)
+            let tr = (texel & 0xff).i32
+            let tg = ((texel >> 8) & 0xff).i32
+            let tb = ((texel >> 16) & 0xff).i32
+            let ta = (texel >> 24).i32
+            if c.tfx == 1 {
+                r = tr
+                g = tg
+                b = tb
+                if c.tcc { a = ta }
+            } else {
+                let add = if c.tfx >= 2 { a } else { 0 }
+                r = clamp8(((tr * r) >> 7) + add)
+                g = clamp8(((tg * g) >> 7) + add)
+                b = clamp8(((tb * b) >> 7) + add)
+                if c.tcc {
+                    a = switch c.tfx {
+                    case 0: clamp8((ta * a) >> 7)
+                    case 2: clamp8(ta + a)
+                    default: ta
+                    }
+                }
+            }
+        }
+        if c.fge {
+            r = (p.f * r + (255 - p.f) * c.fog_r) >> 8
+            g = (p.f * g + (255 - p.f) * c.fog_g) >> 8
+            b = (p.f * b + (255 - p.f) * c.fog_b) >> 8
+        }
+        var write_color = true
+        var write_z = !c.zmsk
+        var keep_alpha = false
+        if c.ate && !alpha_passes(c, a) {
+            switch c.afail {
+            case 0: return
+            case 1: write_z = false
+            case 2: write_color = false
+            default:
+                write_z = false
+                keep_alpha = true
+            }
+        }
+        let fi = self.unit(c.flayout, c.fbp, c.fpages, x, y)
+        let blending = c.abe && (!c.pabe || a.bit(7))
+        // the read stays ahead of the depth write, as the frame and depth
+        // buffers can share memory
+        let old = if blending || c.date || c.fbmsk != 0 || keep_alpha { self.read_at(c.fpsm, fi) } else { 0 }
+        let is16 = c.fcolor == CT16 || c.fcolor == CT16S
+        if c.date {
+            let bit = if is16 { old.bit(15) } else { old.bit(31) }
+            if bit != c.datm { return }
+        }
+        if write_z {
+            self.write_at(c.zpsm, self.unit(c.zlayout, c.zbp, c.zpages, x, y), zv)
+        }
+        if !write_color { return }
+        if blending {
+            var dr = (old & 0xff).i32
+            var dg = ((old >> 8) & 0xff).i32
+            var db = ((old >> 16) & 0xff).i32
+            var da = (old >> 24).i32
+            if is16 {
+                dr = ((old & 31) << 3).i32
+                dg = (((old >> 5) & 31) << 3).i32
+                db = (((old >> 10) & 31) << 3).i32
+                da = if old.bit(15) { 0x80 } else { 0 }
+            } else if c.fcolor == CT24 {
+                da = 0x80
+            }
+            let coef = if c.blend_c == 0 { a } else if c.blend_c == 1 { da } else { c.fix }
+            r = blend(c, r, dr, coef)
+            g = blend(c, g, dg, coef)
+            b = blend(c, b, db, coef)
+        }
+        if c.dthe {
+            // a signed 3-bit entry of the 4x4 matrix
+            let d = ((c.dimx >> ((y & 3) * 16 + (x & 3) * 4)).u3.i3).i32
+            r = if c.colclamp { clamp8(r + d) } else { (r + d) & 0xff }
+            g = if c.colclamp { clamp8(g + d) } else { (g + d) & 0xff }
+            b = if c.colclamp { clamp8(b + d) } else { (b + d) & 0xff }
+        }
+        let r8 = r.u32 & 0xff
+        let g8 = g.u32 & 0xff
+        let b8 = b.u32 & 0xff
+        let a8 = a.u32 & 0xff
+        var packed = r8 | (g8 << 8) | (b8 << 16)
+        var mask = c.fbmsk
+        if is16 {
+            packed = (r8 >> 3) | ((g8 >> 3) << 5) | ((b8 >> 3) << 10) | ((a8 >> 7) << 15)
+            if c.fba { packed = packed | 0x8000 }
+            if keep_alpha { mask = mask | 0x8000 }
+        } else if c.fcolor != CT24 {
+            packed = packed | (a8 << 24)
+            if c.fba { packed = packed | 0x80000000 }
+            if keep_alpha { mask = mask | 0xff000000 }
+        }
+        self.write_at(c.fpsm, fi, (old & mask) | (packed & ~mask))
+    }
+
+    // ---- texturing ----
+
+    fn sample(self, c State, p Frag) u32 {
+        var u = p.u
+        var v = p.v
+        if !c.fst {
+            let q = if p.q == 0.0 { 1.0 } else { p.q }
+            u = finite(p.s / q * (1 << c.level[0].tw).f64)
+            v = finite(p.t / q * (1 << c.level[0].th).f64)
+        }
+        if c.mipmap { self.sample_mipmap(c, u, v, p.q) } else { self.sample_level(c, 0, u, v, c.linear) }
+    }
+
+    /// The texel at (u, v) of level 0 with the LOD of TEX1.
+    fn sample_mipmap(self, c State, u f64, v f64, q f64) u32 {
+        var lod = c.lod_k
+        // UV coordinates carry no Q, so their LOD is K
+        let aq = if c.fst { 1.0 } else { q.abs }
+        if !c.lcm && aq != 0.0 {
+            lod = unsafe { (-log(aq)) / LN2 * (1 << c.lod_l).f64 + c.lod_k }
+        }
+        if lod <= 0.0 { return self.sample_level(c, 0, u, v, c.linear) }
+        let linear = c.mmin == 1 || c.mmin >= 4
+        if c.mmin < 2 || c.mxl == 0 { return self.sample_level(c, 0, u, v, linear) }
+        let top = if lod > c.mxl.f64 { c.mxl.f64 } else { lod }
+        if c.mmin != 3 && c.mmin != 5 { return self.sample_level(c, (top + 0.5).u32, u, v, linear) }
+        let n = top.u32
+        let c0 = self.sample_level(c, n, u, v, linear)
+        let frac = top - n.f64
+        if frac == 0.0 || n >= c.mxl { return c0 }
+        let c1 = self.sample_level(c, n + 1, u, v, linear)
+        bilinear(c0, c1, c0, c1, frac, 0.0)
+    }
+
+    /// Samples level `n` at the level 0 coordinates (u0, v0).
+    fn sample_level(self, c State, n u32, u0 f64, v0 f64, linear bool) u32 {
+        let l = c.level[n]
+        var u = u0
+        var v = v0
+        var minu = c.minu
+        var maxu = c.maxu
+        var minv = c.minv
+        var maxv = c.maxv
+        if n != 0 {
+            let scale = 1.0 / (1 << n).f64
+            u = u * scale
+            v = v * scale
+            if c.wms == 2 {
+                minu = minu >> n
+                maxu = maxu >> n
+            }
+            if c.wmt == 2 {
+                minv = minv >> n
+                maxv = maxv >> n
+            }
+        }
+        let width = 1.i32 << l.tw
+        let height = 1.i32 << l.th
+        if !linear {
+            return self.texel(c, l, wrap(floor_i(u), c.wms, width, minu, maxu),
+                wrap(floor_i(v), c.wmt, height, minv, maxv))
+        }
+        let ui = floor_i(u - 0.5)
+        let vi = floor_i(v - 0.5)
+        let fu = u - 0.5 - ui.f64
+        let fv = v - 0.5 - vi.f64
+        let ua = wrap(ui, c.wms, width, minu, maxu)
+        let ub = wrap(ui + 1, c.wms, width, minu, maxu)
+        let va = wrap(vi, c.wmt, height, minv, maxv)
+        let vb = wrap(vi + 1, c.wmt, height, minv, maxv)
+        let c00 = self.texel(c, l, ua, va)
+        let c10 = self.texel(c, l, ub, va)
+        let c01 = self.texel(c, l, ua, vb)
+        let c11 = self.texel(c, l, ub, vb)
+        // equal texels mix to the same texel within the rounding
+        if c00 == c10 && c00 == c01 && c00 == c11 { c00 } else { bilinear(c00, c10, c01, c11, fu, fv) }
+    }
+
+    /// The texel at the wrapped coordinates (u, v) in RGBA8888.
+    fn texel(self, c State, l Level, u i32, v i32) u32 {
+        let i = self.unit(c.tlayout, l.tbp, l.pages, u.u32, v.u32)
+        let raw = self.read_at(c.tpsm, i)
+        if is_indexed(c.tpsm) {
+            color(c, c.clut_psm, self.clut[(c.clut_offset + raw) & 511])
+        } else {
+            color(c, c.tcolor, raw)
+        }
+    }
+}
+
+fn lerp_i(a i32, b i32, t f64) i32 = (a.f64 + (b - a).f64 * t).round.i32
+
+/// Decodes a texel or CLUT entry of format `psm` into RGBA8888.
+fn color(c State, psm u32, raw u32) u32 {
+    if psm == CT32 { return raw }
+    if psm == CT24 {
+        let rgb = raw & 0xffffff
+        return rgb | (if c.aem && rgb == 0 { 0 } else { c.ta0 } << 24)
+    }
+    let alpha = if c.aem && raw & 0x7fff == 0 { 0 } else if raw.bit(15) { c.ta1 } else { c.ta0 }
+    ((raw & 31) << 3) | (((raw >> 5) & 31) << 11) | (((raw >> 10) & 31) << 19) | (alpha << 24)
+}
