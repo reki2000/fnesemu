@@ -157,6 +157,10 @@ impl Gs {
         r.base + ((x >> l.x_bits) << (11 + l.unit_shift)) +
             self.table[r.table + (x & ((1.u32 << l.x_bits) - 1))].u32
 
+    /// `unit_in` for the 32-bit formats.
+    fn unit32(self, r RowUnits, x u32) u32 =
+        r.base + ((x >> 6) << 11) + self.table[r.table + (x & 63)].u32
+
     fn word(self, i u32) u32 = self.mem[i & 0xfffff]
 
     fn set_word(mut self, i u32, v u32) { self.mem[i & 0xfffff] = v }

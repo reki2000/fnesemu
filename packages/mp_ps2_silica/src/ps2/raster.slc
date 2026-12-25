@@ -8,6 +8,14 @@ extern "C" {
 
 const LN2 f64 = 0.693147180559945309417232121458
 
+/// A wrap mode as (c & and) | or, limited to lo..=hi.
+struct Wrap {
+    and i32
+    or i32
+    lo i32
+    hi i32
+}
+
 /// The mipmap levels: base, pages in a row, and log2 of the size.
 struct Level {
     tbp u32
@@ -16,6 +24,11 @@ struct Level {
     th u32
     width i32
     height i32
+    /// the units before the texture, and those of a row of pages
+    base u32
+    stride u32
+    wrap_u Wrap
+    wrap_v Wrap
 }
 
 /// The registers of a primitive, decoded.
@@ -145,6 +158,19 @@ fn clip_run(e i64, d i64, mut from i64, mut to i64) bool {
     from <= to
 }
 
+/// Derives the values of level `n` that the sampling reads.
+fn finish_level(c State, mut l Level, n u32) {
+    l.width = 1.i32 << l.tw
+    l.height = 1.i32 << l.th
+    l.base = (l.tbp * 64) << c.tlayout.unit_shift
+    l.stride = (l.pages * 2048) << c.tlayout.unit_shift
+    // the limits of the region clamp are those of level 0
+    let su = if c.wms == 2 { n } else { 0 }
+    let sv = if c.wmt == 2 { n } else { 0 }
+    l.wrap_u = make_wrap(c.wms, l.width, c.minu >> su, c.maxu >> su)
+    l.wrap_v = make_wrap(c.wmt, l.height, c.minv >> sv, c.maxv >> sv)
+}
+
 fn min_i(a i32, b i32) i32 = if a < b { a } else { b }
 fn max_i(a i32, b i32) i32 = if a > b { a } else { b }
 fn clamp8(v i32) i32 = if v < 0 { 0 } else if v > 255 { 255 } else { v }
@@ -155,7 +181,7 @@ fn round_pos(v f64) i32 = (v + 0.5).i32
 /// The floor of a value in the range of i32, without a library call.
 fn floor_i(v f64) i32 {
     let i = v.i32
-    if i.f64 > v { i - 1 } else { i }
+    i - (i.f64 > v).i32
 }
 
 /// `v` limited to the range of the texel coordinates; NaN gives 0.
@@ -166,13 +192,18 @@ fn float_bits(v u32) f64 = bitcast(f32, v).f64
 
 fn top_left(dx i32, dy i32) bool = (dy == 0 && dx > 0) || dy < 0
 
-fn wrap(c i32, mode u32, size i32, lo i32, hi i32) i32 =
+fn make_wrap(mode u32, size i32, lo i32, hi i32) Wrap =
     switch mode {
-    case 0: c & (size - 1)
-    case 1: if c < 0 { 0 } else if c > size - 1 { size - 1 } else { c }
-    case 2: if c < lo { lo } else if c > hi { hi } else { c }
-    default: (c & lo) | hi
+    case 0: Wrap{and: size - 1, or: 0, lo: 0, hi: size - 1}
+    case 1: Wrap{and: -1, or: 0, lo: 0, hi: size - 1}
+    case 2: Wrap{and: -1, or: 0, lo: lo, hi: hi}
+    default: Wrap{and: lo, or: hi, lo: 0, hi: 0x7fffffff}
     }
+
+fn wrap(w Wrap, c0 i32) u32 {
+    let c = (c0 & w.and) | w.or
+    (if c < w.lo { w.lo } else if c > w.hi { w.hi } else { c }).u32
+}
 
 /// The channels at `shift` and 8 bits above it of a texel.
 fn channels(c u32, shift u32) f64x2 = pair(((c >> shift) & 0xff).i32, ((c >> (shift + 8)) & 0xff).i32)
@@ -218,13 +249,17 @@ fn alpha_passes(c State, a i32) bool =
 /// pixel pipeline is compiled for each.
 interface Texture {
     fn used(self) bool
+    /// the page layout of the format
+    fn x_bits(self, c State) u32
+    fn y_bits(self, c State) u32
+    fn unit_shift(self, c State) u32
     fn fetch(self, g Gs, c State, unit u32) u32
 }
 
-struct NoTexture { unused u32 }
-struct Texture32 { unused u32 }
-struct Texture8 { unused u32 }
-struct Texture4 { unused u32 }
+struct NoTexture {}
+struct Texture32 {}
+struct Texture8 {}
+struct Texture4 {}
 struct AnyTexture {
     psm u32
     color u32
@@ -233,26 +268,41 @@ struct AnyTexture {
 
 impl Texture for NoTexture {
     fn used(self) bool = false
+    fn x_bits(self, c State) u32 = 6
+    fn y_bits(self, c State) u32 = 5
+    fn unit_shift(self, c State) u32 = 0
     fn fetch(self, g Gs, c State, unit u32) u32 = 0
 }
 
 impl Texture for Texture32 {
     fn used(self) bool = true
+    fn x_bits(self, c State) u32 = 6
+    fn y_bits(self, c State) u32 = 5
+    fn unit_shift(self, c State) u32 = 0
     fn fetch(self, g Gs, c State, unit u32) u32 = g.word(unit)
 }
 
 impl Texture for Texture8 {
     fn used(self) bool = true
+    fn x_bits(self, c State) u32 = 7
+    fn y_bits(self, c State) u32 = 6
+    fn unit_shift(self, c State) u32 = 2
     fn fetch(self, g Gs, c State, unit u32) u32 = g.palette[g.read_at(T8, unit)]
 }
 
 impl Texture for Texture4 {
     fn used(self) bool = true
+    fn x_bits(self, c State) u32 = 7
+    fn y_bits(self, c State) u32 = 7
+    fn unit_shift(self, c State) u32 = 3
     fn fetch(self, g Gs, c State, unit u32) u32 = g.palette[g.read_at(T4, unit)]
 }
 
 impl Texture for AnyTexture {
     fn used(self) bool = true
+    fn x_bits(self, c State) u32 = c.tlayout.x_bits
+    fn y_bits(self, c State) u32 = c.tlayout.y_bits
+    fn unit_shift(self, c State) u32 = c.tlayout.unit_shift
     fn fetch(self, g Gs, c State, unit u32) u32 {
         let raw = g.read_at(self.psm, unit)
         if self.indexed { g.palette[raw & 255] } else { color(c, self.color, raw) }
@@ -365,7 +415,10 @@ impl Gs {
         // the size is at most 1024
         let tw = if t.tw > 10 { 10 } else { t.tw.u32 }
         let th = if t.th > 10 { 10 } else { t.th.u32 }
-        c.level[0] = Level{tbp: t.tbp.u32, pages: c.tlayout.pages_in_row(t.tbw.u32), tw: tw, th: th, width: 1.i32 << tw, height: 1.i32 << th}
+        var l0 Level
+        l0 ..tbp = t.tbp.u32 ..pages = c.tlayout.pages_in_row(t.tbw.u32) ..tw = tw ..th = th
+        finish_level(c, mut l0, 0)
+        c.level[0] = l0
         if !c.mipmap || c.mxl == 0 { return }
         let auto_base = t1.bit(9)
         var tbw = t.tbw.u32
@@ -384,9 +437,8 @@ impl Gs {
                 l.tbp = f.u32 & 0x3fff
                 tbw = field(f, 14, 63)
             }
-            l.width = 1.i32 << l.tw
-            l.height = 1.i32 << l.th
             l.pages = c.tlayout.pages_in_row(tbw)
+            finish_level(c, mut l, i)
             c.level[i] = l
         }
     }
@@ -413,12 +465,12 @@ impl Gs {
         if c.zte && c.ztst == 0 { return }
         if c.tme { self.setup_texture(mut c, n) }
         if !c.tme {
-            self.primitive(kind, c, NoTexture{unused: 0})
+            self.primitive(kind, c, NoTexture{})
         } else {
             switch c.tpsm {
-            case 0x00: self.primitive(kind, c, Texture32{unused: 0})
-            case 0x13: self.primitive(kind, c, Texture8{unused: 0})
-            case 0x14: self.primitive(kind, c, Texture4{unused: 0})
+            case 0x00: self.primitive(kind, c, Texture32{})
+            case 0x13: self.primitive(kind, c, Texture8{})
+            case 0x14: self.primitive(kind, c, Texture4{})
             default: self.primitive(kind, c, AnyTexture{psm: c.tpsm, color: c.tcolor, indexed: is_indexed(c.tpsm)})
             }
         }
@@ -660,8 +712,11 @@ impl Gs {
         }
 
     fn depth_passes(self, c State, row PixelRow, x u32, z i64) bool {
-        let i = self.unit_in(c.zlayout, row.depth, x)
-        let old = if c.zword { self.word(i) & c.zbits } else { self.read_at(c.zpsm, i) }
+        let old = if c.zword {
+            self.word(self.unit32(row.depth, x)) & c.zbits
+        } else {
+            self.read_at(c.zpsm, self.unit_in(c.zlayout, row.depth, x))
+        }
         let v = clamp_depth(c, z)
         if c.zgreater { v > old } else { v >= old }
     }
@@ -720,7 +775,7 @@ impl Gs {
                 keep_alpha = true
             }
         }
-        let fi = self.unit_in(c.flayout, row.frame, x)
+        let fi = if c.fword { self.unit32(row.frame, x) } else { self.unit_in(c.flayout, row.frame, x) }
         let blending = c.abe && (!c.pabe || a.bit(7))
         // the read stays ahead of the depth write, as the frame and depth
         // buffers can share memory
@@ -737,9 +792,13 @@ impl Gs {
             if bit != c.datm { return }
         }
         if write_z {
-            let zi = self.unit_in(c.zlayout, row.depth, x)
             let z = clamp_depth(c, p.z)
-            if c.zpsm == Z32 { self.set_word(zi, z) } else { self.write_at(c.zpsm, zi, z) }
+            if c.zword {
+                let zi = self.unit32(row.depth, x)
+                if c.zbits == 0xffffffff { self.set_word(zi, z) } else { self.merge(zi, c.zbits, z) }
+            } else {
+                self.write_at(c.zpsm, self.unit_in(c.zlayout, row.depth, x), z)
+            }
         }
         if !write_color { return }
         if blending {
@@ -828,46 +887,46 @@ impl Gs {
 
     /// Samples level `n` at the level 0 coordinates (u0, v0).
     fn sample_level(self, c State, n u32, u0 f64, v0 f64, linear bool, tex Texture) u32 {
-        let l = c.level[n]
         var u = u0
         var v = v0
-        var minu = c.minu
-        var maxu = c.maxu
-        var minv = c.minv
-        var maxv = c.maxv
         if n != 0 {
             let scale = 1.0 / (1.i32 << n).f64
             u = u * scale
             v = v * scale
-            if c.wms == 2 {
-                minu = minu >> n
-                maxu = maxu >> n
-            }
-            if c.wmt == 2 {
-                minv = minv >> n
-                maxv = maxv >> n
-            }
         }
-        let width = l.width
-        let height = l.height
         if !linear {
-            let row = self.row(c.tlayout, l.tbp, l.pages, wrap(floor_i(v), c.wmt, height, minv, maxv).u32)
-            return tex.fetch(self, c, self.unit_in(c.tlayout, row, wrap(floor_i(u), c.wms, width, minu, maxu).u32))
+            let row = self.texel_row(c, n, wrap(c.level[n].wrap_v, floor_i(v)), tex)
+            return self.texel(c, row, wrap(c.level[n].wrap_u, floor_i(u)), tex)
         }
         let ui = floor_i(u - 0.5)
         let vi = floor_i(v - 0.5)
         let fu = u - 0.5 - ui.f64
         let fv = v - 0.5 - vi.f64
-        let ua = wrap(ui, c.wms, width, minu, maxu)
-        let ub = wrap(ui + 1, c.wms, width, minu, maxu)
-        let ra = self.row(c.tlayout, l.tbp, l.pages, wrap(vi, c.wmt, height, minv, maxv).u32)
-        let rb = self.row(c.tlayout, l.tbp, l.pages, wrap(vi + 1, c.wmt, height, minv, maxv).u32)
-        let c00 = tex.fetch(self, c, self.unit_in(c.tlayout, ra, ua.u32))
-        let c10 = tex.fetch(self, c, self.unit_in(c.tlayout, ra, ub.u32))
-        let c01 = tex.fetch(self, c, self.unit_in(c.tlayout, rb, ua.u32))
-        let c11 = tex.fetch(self, c, self.unit_in(c.tlayout, rb, ub.u32))
+        let ua = wrap(c.level[n].wrap_u, ui)
+        let ub = wrap(c.level[n].wrap_u, ui + 1)
+        let ra = self.texel_row(c, n, wrap(c.level[n].wrap_v, vi), tex)
+        let rb = self.texel_row(c, n, wrap(c.level[n].wrap_v, vi + 1), tex)
+        let c00 = self.texel(c, ra, ua, tex)
+        let c10 = self.texel(c, ra, ub, tex)
+        let c01 = self.texel(c, rb, ua, tex)
+        let c11 = self.texel(c, rb, ub, tex)
         // equal texels mix to the same texel within the rounding
         if c00 == c10 && c00 == c01 && c00 == c11 { c00 } else { bilinear(c00, c10, c01, c11, fu, fv) }
+    }
+
+    fn texel_row(self, c State, n u32, v u32, tex Texture) RowUnits {
+        let yb = tex.y_bits(c)
+        RowUnits{
+            base: c.level[n].base + (v >> yb) * c.level[n].stride,
+            table: c.tlayout.table + ((v & ((1.u32 << yb) - 1)) << tex.x_bits(c)),
+        }
+    }
+
+    /// The texel `u` of the row `r` in RGBA8888.
+    fn texel(self, c State, r RowUnits, u u32, tex Texture) u32 {
+        let xb = tex.x_bits(c)
+        let unit = r.base + ((u >> xb) << (11 + tex.unit_shift(c))) + self.table[r.table + (u & ((1.u32 << xb) - 1))].u32
+        tex.fetch(self, c, unit)
     }
 }
 

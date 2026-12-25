@@ -525,6 +525,7 @@ typedef struct Vertex Vertex;
 typedef struct Gs Gs;
 typedef struct Layout Layout;
 typedef struct RowUnits RowUnits;
+typedef struct Wrap Wrap;
 typedef struct Level Level;
 typedef struct State State;
 typedef struct Frag Frag;
@@ -608,6 +609,13 @@ struct RowUnits {
     uint32_t table;
 };
 
+struct Wrap {
+    int32_t and;
+    int32_t or;
+    int32_t lo;
+    int32_t hi;
+};
+
 struct Level {
     uint32_t tbp;
     uint32_t pages;
@@ -615,6 +623,10 @@ struct Level {
     uint32_t th;
     int32_t width;
     int32_t height;
+    uint32_t base;
+    uint32_t stride;
+    Wrap wrap_u;
+    Wrap wrap_v;
 };
 
 struct State {
@@ -716,19 +728,19 @@ struct PixelRow {
 };
 
 struct NoTexture {
-    uint32_t unused;
+    uint8_t _empty;
 };
 
 struct Texture32 {
-    uint32_t unused;
+    uint8_t _empty;
 };
 
 struct Texture8 {
-    uint32_t unused;
+    uint8_t _empty;
 };
 
 struct Texture4 {
-    uint32_t unused;
+    uint8_t _empty;
 };
 
 struct AnyTexture {
@@ -1117,6 +1129,7 @@ static uint32_t color_format(uint32_t psm);
 static bool is_indexed(uint32_t psm);
 static slc_vec_f64_2 pair(int32_t a, int32_t b);
 static bool clip_run(int64_t e, int64_t d, int64_t *from, int64_t *to);
+static void finish_level(const State* c, Level *l, uint32_t n);
 static int32_t min_i(int32_t a, int32_t b);
 static int32_t max_i(int32_t a, int32_t b);
 static int32_t clamp8(int32_t v);
@@ -1125,7 +1138,8 @@ static int32_t floor_i(double v);
 static double finite(double v);
 static double float_bits(uint32_t v);
 static bool top_left(int32_t dx, int32_t dy);
-static int32_t wrap(int32_t c, uint32_t mode, int32_t size, int32_t lo, int32_t hi);
+static Wrap make_wrap(uint32_t mode, int32_t size, int32_t lo, int32_t hi);
+static uint32_t wrap(const Wrap* w, int32_t c0);
 static slc_vec_f64_2 channels(uint32_t c, uint32_t shift);
 static uint32_t mix(uint32_t c00, uint32_t c10, uint32_t c01, uint32_t c11, uint32_t shift, double fu, double fv);
 static uint32_t bilinear(uint32_t c00, uint32_t c10, uint32_t c01, uint32_t c11, double fu, double fv);
@@ -1149,20 +1163,36 @@ static void Gs__init_layouts(Gs *self);
 static uint32_t Gs__unit(const Gs* self, const Layout* l, uint32_t bp, uint32_t pages, uint32_t x, uint32_t y);
 static RowUnits Gs__row(const Gs* self, const Layout* l, uint32_t bp, uint32_t pages, uint32_t y);
 static uint32_t Gs__unit_in(const Gs* self, const Layout* l, const RowUnits* r, uint32_t x);
+static uint32_t Gs__unit32(const Gs* self, const RowUnits* r, uint32_t x);
 static uint32_t Gs__word(const Gs* self, uint32_t i);
 static void Gs__set_word(Gs *self, uint32_t i, uint32_t v);
 static void Gs__merge(Gs *self, uint32_t i, uint32_t mask, uint32_t v);
 static uint32_t Gs__read_at(const Gs* self, uint32_t psm, uint32_t i);
 static void Gs__write_at(Gs *self, uint32_t psm, uint32_t i, uint32_t v);
 static bool NoTexture__used(const NoTexture* self);
+static uint32_t NoTexture__x_bits(const NoTexture* self, const State* c);
+static uint32_t NoTexture__y_bits(const NoTexture* self, const State* c);
+static uint32_t NoTexture__unit_shift(const NoTexture* self, const State* c);
 static uint32_t NoTexture__fetch(const NoTexture* self, const Gs* g, const State* c, uint32_t unit);
 static bool Texture32__used(const Texture32* self);
+static uint32_t Texture32__x_bits(const Texture32* self, const State* c);
+static uint32_t Texture32__y_bits(const Texture32* self, const State* c);
+static uint32_t Texture32__unit_shift(const Texture32* self, const State* c);
 static uint32_t Texture32__fetch(const Texture32* self, const Gs* g, const State* c, uint32_t unit);
 static bool Texture8__used(const Texture8* self);
+static uint32_t Texture8__x_bits(const Texture8* self, const State* c);
+static uint32_t Texture8__y_bits(const Texture8* self, const State* c);
+static uint32_t Texture8__unit_shift(const Texture8* self, const State* c);
 static uint32_t Texture8__fetch(const Texture8* self, const Gs* g, const State* c, uint32_t unit);
 static bool Texture4__used(const Texture4* self);
+static uint32_t Texture4__x_bits(const Texture4* self, const State* c);
+static uint32_t Texture4__y_bits(const Texture4* self, const State* c);
+static uint32_t Texture4__unit_shift(const Texture4* self, const State* c);
 static uint32_t Texture4__fetch(const Texture4* self, const Gs* g, const State* c, uint32_t unit);
 static bool AnyTexture__used(const AnyTexture* self);
+static uint32_t AnyTexture__x_bits(const AnyTexture* self, const State* c);
+static uint32_t AnyTexture__y_bits(const AnyTexture* self, const State* c);
+static uint32_t AnyTexture__unit_shift(const AnyTexture* self, const State* c);
 static uint32_t AnyTexture__fetch(const AnyTexture* self, const Gs* g, const State* c, uint32_t unit);
 static State Gs__setup(const Gs* self, uint32_t n, uint32_t attrs);
 static void Gs__setup_texture(Gs *self, State *c, uint32_t n);
@@ -1178,6 +1208,8 @@ static void Gs__shade__NoTexture(Gs *self, const State* c, const PixelRow* row, 
 static uint32_t Gs__sample__NoTexture(const Gs* self, const State* c, const Frag* p, const NoTexture* tex);
 static uint32_t Gs__sample_mipmap__NoTexture(const Gs* self, const State* c, double u, double v, double q, const NoTexture* tex);
 static uint32_t Gs__sample_level__NoTexture(const Gs* self, const State* c, uint32_t n, double u0, double v0, bool linear, const NoTexture* tex);
+static RowUnits Gs__texel_row__NoTexture(const Gs* self, const State* c, uint32_t n, uint32_t v, const NoTexture* tex);
+static uint32_t Gs__texel__NoTexture(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const NoTexture* tex);
 static void Gs__line__NoTexture(Gs *self, const State* c, const Vertex* a, const Vertex* b, const NoTexture* tex);
 static void Gs__sprite__NoTexture(Gs *self, const State* c, const Vertex* a, const Vertex* b, const NoTexture* tex);
 static void Gs__triangle__NoTexture(Gs *self, const State* c, const Vertex* a, const Vertex* v1, const Vertex* v2, const NoTexture* tex);
@@ -1189,6 +1221,8 @@ static void Gs__shade__Texture32(Gs *self, const State* c, const PixelRow* row, 
 static uint32_t Gs__sample__Texture32(const Gs* self, const State* c, const Frag* p, const Texture32* tex);
 static uint32_t Gs__sample_mipmap__Texture32(const Gs* self, const State* c, double u, double v, double q, const Texture32* tex);
 static uint32_t Gs__sample_level__Texture32(const Gs* self, const State* c, uint32_t n, double u0, double v0, bool linear, const Texture32* tex);
+static RowUnits Gs__texel_row__Texture32(const Gs* self, const State* c, uint32_t n, uint32_t v, const Texture32* tex);
+static uint32_t Gs__texel__Texture32(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const Texture32* tex);
 static void Gs__line__Texture32(Gs *self, const State* c, const Vertex* a, const Vertex* b, const Texture32* tex);
 static void Gs__sprite__Texture32(Gs *self, const State* c, const Vertex* a, const Vertex* b, const Texture32* tex);
 static void Gs__triangle__Texture32(Gs *self, const State* c, const Vertex* a, const Vertex* v1, const Vertex* v2, const Texture32* tex);
@@ -1200,6 +1234,8 @@ static void Gs__shade__Texture8(Gs *self, const State* c, const PixelRow* row, u
 static uint32_t Gs__sample__Texture8(const Gs* self, const State* c, const Frag* p, const Texture8* tex);
 static uint32_t Gs__sample_mipmap__Texture8(const Gs* self, const State* c, double u, double v, double q, const Texture8* tex);
 static uint32_t Gs__sample_level__Texture8(const Gs* self, const State* c, uint32_t n, double u0, double v0, bool linear, const Texture8* tex);
+static RowUnits Gs__texel_row__Texture8(const Gs* self, const State* c, uint32_t n, uint32_t v, const Texture8* tex);
+static uint32_t Gs__texel__Texture8(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const Texture8* tex);
 static void Gs__line__Texture8(Gs *self, const State* c, const Vertex* a, const Vertex* b, const Texture8* tex);
 static void Gs__sprite__Texture8(Gs *self, const State* c, const Vertex* a, const Vertex* b, const Texture8* tex);
 static void Gs__triangle__Texture8(Gs *self, const State* c, const Vertex* a, const Vertex* v1, const Vertex* v2, const Texture8* tex);
@@ -1211,6 +1247,8 @@ static void Gs__shade__Texture4(Gs *self, const State* c, const PixelRow* row, u
 static uint32_t Gs__sample__Texture4(const Gs* self, const State* c, const Frag* p, const Texture4* tex);
 static uint32_t Gs__sample_mipmap__Texture4(const Gs* self, const State* c, double u, double v, double q, const Texture4* tex);
 static uint32_t Gs__sample_level__Texture4(const Gs* self, const State* c, uint32_t n, double u0, double v0, bool linear, const Texture4* tex);
+static RowUnits Gs__texel_row__Texture4(const Gs* self, const State* c, uint32_t n, uint32_t v, const Texture4* tex);
+static uint32_t Gs__texel__Texture4(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const Texture4* tex);
 static void Gs__line__Texture4(Gs *self, const State* c, const Vertex* a, const Vertex* b, const Texture4* tex);
 static void Gs__sprite__Texture4(Gs *self, const State* c, const Vertex* a, const Vertex* b, const Texture4* tex);
 static void Gs__triangle__Texture4(Gs *self, const State* c, const Vertex* a, const Vertex* v1, const Vertex* v2, const Texture4* tex);
@@ -1222,6 +1260,8 @@ static void Gs__shade__AnyTexture(Gs *self, const State* c, const PixelRow* row,
 static uint32_t Gs__sample__AnyTexture(const Gs* self, const State* c, const Frag* p, const AnyTexture* tex);
 static uint32_t Gs__sample_mipmap__AnyTexture(const Gs* self, const State* c, double u, double v, double q, const AnyTexture* tex);
 static uint32_t Gs__sample_level__AnyTexture(const Gs* self, const State* c, uint32_t n, double u0, double v0, bool linear, const AnyTexture* tex);
+static RowUnits Gs__texel_row__AnyTexture(const Gs* self, const State* c, uint32_t n, uint32_t v, const AnyTexture* tex);
+static uint32_t Gs__texel__AnyTexture(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const AnyTexture* tex);
 static void Gs__line__AnyTexture(Gs *self, const State* c, const Vertex* a, const Vertex* b, const AnyTexture* tex);
 static void Gs__sprite__AnyTexture(Gs *self, const State* c, const Vertex* a, const Vertex* b, const AnyTexture* tex);
 static void Gs__triangle__AnyTexture(Gs *self, const State* c, const Vertex* a, const Vertex* v1, const Vertex* v2, const AnyTexture* tex);
@@ -1713,6 +1753,27 @@ static bool clip_run(int64_t e, int64_t d, int64_t *from, int64_t *to) {
     return (((*from)) <= ((*to)));
 }
 
+static void finish_level(const State* c, Level *l, uint32_t n) {
+    l->width = (int32_t)((int32_t)(((uint64_t)(((int32_t)1LL)) << (unsigned)((uint64_t)(l->tw) & 31ULL))));
+    l->height = (int32_t)((int32_t)(((uint64_t)(((int32_t)1LL)) << (unsigned)((uint64_t)(l->th) & 31ULL))));
+    l->base = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(l->tbp) * (uint64_t)(((uint32_t)64ULL))))) << (unsigned)((uint64_t)(c->tlayout.unit_shift) & 31ULL))));
+    l->stride = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(l->pages) * (uint64_t)(((uint32_t)2048ULL))))) << (unsigned)((uint64_t)(c->tlayout.unit_shift) & 31ULL))));
+    uint32_t su = 0;
+    if ((c->wms) == (((uint32_t)2ULL))) {
+        su = (uint32_t)(n);
+    } else {
+        su = (uint32_t)(((uint32_t)0ULL));
+    }
+    uint32_t sv = 0;
+    if ((c->wmt) == (((uint32_t)2ULL))) {
+        sv = (uint32_t)(n);
+    } else {
+        sv = (uint32_t)(((uint32_t)0ULL));
+    }
+    l->wrap_u = make_wrap((uint32_t)(c->wms), (int32_t)(l->width), (int32_t)((int32_t)((slc_sx((uint64_t)(c->minu), 32U) >> (unsigned)((uint64_t)(su) & 31ULL)))), (int32_t)((int32_t)((slc_sx((uint64_t)(c->maxu), 32U) >> (unsigned)((uint64_t)(su) & 31ULL)))));
+    l->wrap_v = make_wrap((uint32_t)(c->wmt), (int32_t)(l->height), (int32_t)((int32_t)((slc_sx((uint64_t)(c->minv), 32U) >> (unsigned)((uint64_t)(sv) & 31ULL)))), (int32_t)((int32_t)((slc_sx((uint64_t)(c->maxv), 32U) >> (unsigned)((uint64_t)(sv) & 31ULL)))));
+}
+
 static int32_t min_i(int32_t a, int32_t b) {
     if ((a) < (b)) {
         return (int32_t)(a);
@@ -1745,11 +1806,7 @@ static int32_t round_pos(double v) {
 
 static int32_t floor_i(double v) {
     int32_t i = (int32_t)(((int32_t)(v)));
-    if ((((double)(i))) > (v)) {
-        return (int32_t)((int32_t)(((uint64_t)(i) - (uint64_t)(((int32_t)1LL)))));
-    } else {
-        return (int32_t)(i);
-    }
+    return (int32_t)((int32_t)(((uint64_t)(i) - (uint64_t)(((int32_t)((((((double)(i))) > (v))) ? 1U : 0U))))));
 }
 
 static double finite(double v) {
@@ -1772,42 +1829,45 @@ static bool top_left(int32_t dx, int32_t dy) {
     return ((((((dy) == (((int32_t)0LL)))) && (((dx) > (((int32_t)0LL)))))) || (((dy) < (((int32_t)0LL)))));
 }
 
-static int32_t wrap(int32_t c, uint32_t mode, int32_t size, int32_t lo, int32_t hi) {
+static Wrap make_wrap(uint32_t mode, int32_t size, int32_t lo, int32_t hi) {
     __attribute__((unused)) uint32_t __sc_8 = mode;
     switch (((uint64_t)(__sc_8) & 0xFFFFFFFFULL)) {
     case 0x0ULL: {
         {
-            return (int32_t)((int32_t)(((uint64_t)(c) & (uint64_t)((int32_t)(((uint64_t)(size) - (uint64_t)(((int32_t)1LL))))))));
+            return ((Wrap){ .and = (int32_t)((int32_t)(((uint64_t)(size) - (uint64_t)(((int32_t)1LL))))), .or = (int32_t)(((int32_t)0LL)), .lo = (int32_t)(((int32_t)0LL)), .hi = (int32_t)((int32_t)(((uint64_t)(size) - (uint64_t)(((int32_t)1LL))))) });
         }
     }
     case 0x1ULL: {
         {
-            if ((c) < (((int32_t)0LL))) {
-                return (int32_t)(((int32_t)0LL));
-            } else if ((c) > ((int32_t)(((uint64_t)(size) - (uint64_t)(((int32_t)1LL)))))) {
-                return (int32_t)((int32_t)(((uint64_t)(size) - (uint64_t)(((int32_t)1LL)))));
-            } else {
-                return (int32_t)(c);
-            }
+            return ((Wrap){ .and = (int32_t)(((int32_t)(-1LL))), .or = (int32_t)(((int32_t)0LL)), .lo = (int32_t)(((int32_t)0LL)), .hi = (int32_t)((int32_t)(((uint64_t)(size) - (uint64_t)(((int32_t)1LL))))) });
         }
     }
     case 0x2ULL: {
         {
-            if ((c) < (lo)) {
-                return (int32_t)(lo);
-            } else if ((c) > (hi)) {
-                return (int32_t)(hi);
-            } else {
-                return (int32_t)(c);
-            }
+            return ((Wrap){ .and = (int32_t)(((int32_t)(-1LL))), .or = (int32_t)(((int32_t)0LL)), .lo = (int32_t)(lo), .hi = (int32_t)(hi) });
         }
     }
     default: {
         {
-            return (int32_t)((int32_t)(((uint64_t)((int32_t)(((uint64_t)(c) & (uint64_t)(lo)))) | (uint64_t)(hi))));
+            return ((Wrap){ .and = (int32_t)(lo), .or = (int32_t)(hi), .lo = (int32_t)(((int32_t)0LL)), .hi = (int32_t)(((int32_t)2147483647LL)) });
         }
     }
     }
+}
+
+static uint32_t wrap(const Wrap* w, int32_t c0) {
+    int32_t c = (int32_t)((int32_t)(((uint64_t)((int32_t)(((uint64_t)(c0) & (uint64_t)(w->and)))) | (uint64_t)(w->or))));
+    return (uint32_t)((uint32_t)(({
+    __attribute__((unused)) int32_t __if_9 = 0;
+    if ((c) < (w->lo)) {
+        __if_9 = (int32_t)(w->lo);
+    } else if ((c) > (w->hi)) {
+        __if_9 = (int32_t)(w->hi);
+    } else {
+        __if_9 = (int32_t)(c);
+    }
+    __if_9;
+})));
 }
 
 static slc_vec_f64_2 channels(uint32_t c, uint32_t shift) {
@@ -1864,21 +1924,21 @@ static int32_t blend(const State* c, int32_t cs, int32_t cd, int32_t coef) {
 
 static uint32_t clamp_depth(const State* c, int64_t z) {
     return (uint32_t)((uint32_t)(({
-    __attribute__((unused)) int64_t __if_9 = 0;
+    __attribute__((unused)) int64_t __if_10 = 0;
     if ((z) > (c->zmax)) {
-        __if_9 = (int64_t)(c->zmax);
+        __if_10 = (int64_t)(c->zmax);
     } else if ((z) < (((int64_t)0LL))) {
-        __if_9 = (int64_t)(((int64_t)0LL));
+        __if_10 = (int64_t)(((int64_t)0LL));
     } else {
-        __if_9 = (int64_t)(z);
+        __if_10 = (int64_t)(z);
     }
-    __if_9;
+    __if_10;
 })));
 }
 
 static bool alpha_passes(const State* c, int32_t a) {
-    __attribute__((unused)) uint32_t __sc_10 = c->atst;
-    switch (((uint64_t)(__sc_10) & 0xFFFFFFFFULL)) {
+    __attribute__((unused)) uint32_t __sc_11 = c->atst;
+    switch (((uint64_t)(__sc_11) & 0xFFFFFFFFULL)) {
     case 0x0ULL: {
         {
             return false;
@@ -1933,13 +1993,13 @@ static uint32_t color(const State* c, uint32_t psm, uint32_t raw) {
     if ((psm) == (CT24)) {
         uint32_t rgb = (uint32_t)((uint32_t)(((uint64_t)(raw) & (uint64_t)(((uint32_t)16777215ULL)))));
         return (uint32_t)((uint32_t)(((uint64_t)(rgb) | (uint64_t)((uint32_t)(((uint64_t)(({
-    __attribute__((unused)) uint32_t __if_11 = 0;
+    __attribute__((unused)) uint32_t __if_12 = 0;
     if ((c->aem) && (((rgb) == (((uint32_t)0ULL))))) {
-        __if_11 = (uint32_t)(((uint32_t)0ULL));
+        __if_12 = (uint32_t)(((uint32_t)0ULL));
     } else {
-        __if_11 = (uint32_t)(c->ta0);
+        __if_12 = (uint32_t)(c->ta0);
     }
-    __if_11;
+    __if_12;
 })) << (unsigned)((uint64_t)(((uint32_t)24ULL)) & 31ULL)))))));
     }
     uint32_t alpha = 0;
@@ -1954,10 +2014,10 @@ static uint32_t color(const State* c, uint32_t psm, uint32_t raw) {
 }
 
 static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
-    __attribute__((unused)) uint32_t __sc_12 = r;
-    switch (((uint64_t)(__sc_12) & 0xFFULL)) {
+    __attribute__((unused)) uint32_t __sc_13 = r;
+    switch (((uint64_t)(__sc_13) & 0xFFULL)) {
     case 0x0ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 self->reg[R_PRIM] = (uint64_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(((uint64_t)2047ULL)))));
                 self->count = (uint32_t)(((uint32_t)0ULL));
@@ -1970,14 +2030,14 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x1ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
-                Vertex *__casc_13 = (&self->cur);
-                __casc_13->r = (int32_t)((int32_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(((uint64_t)255ULL))))));
-                __casc_13->g = (int32_t)((int32_t)((uint64_t)(((uint64_t)((uint64_t)((((uint64_t)(data) & 0xFFFFFFFFFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint64_t)8ULL)) & 63ULL)))) & (uint64_t)(((uint64_t)255ULL))))));
-                __casc_13->b = (int32_t)((int32_t)((uint64_t)(((uint64_t)((uint64_t)((((uint64_t)(data) & 0xFFFFFFFFFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint64_t)16ULL)) & 63ULL)))) & (uint64_t)(((uint64_t)255ULL))))));
-                __casc_13->a = (int32_t)((int32_t)((uint64_t)(((uint64_t)((uint64_t)((((uint64_t)(data) & 0xFFFFFFFFFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint64_t)24ULL)) & 63ULL)))) & (uint64_t)(((uint64_t)255ULL))))));
-                __casc_13->q = (uint32_t)((uint32_t)((uint64_t)((((uint64_t)(data) & 0xFFFFFFFFFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint64_t)32ULL)) & 63ULL)))));
+                Vertex *__casc_14 = (&self->cur);
+                __casc_14->r = (int32_t)((int32_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(((uint64_t)255ULL))))));
+                __casc_14->g = (int32_t)((int32_t)((uint64_t)(((uint64_t)((uint64_t)((((uint64_t)(data) & 0xFFFFFFFFFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint64_t)8ULL)) & 63ULL)))) & (uint64_t)(((uint64_t)255ULL))))));
+                __casc_14->b = (int32_t)((int32_t)((uint64_t)(((uint64_t)((uint64_t)((((uint64_t)(data) & 0xFFFFFFFFFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint64_t)16ULL)) & 63ULL)))) & (uint64_t)(((uint64_t)255ULL))))));
+                __casc_14->a = (int32_t)((int32_t)((uint64_t)(((uint64_t)((uint64_t)((((uint64_t)(data) & 0xFFFFFFFFFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint64_t)24ULL)) & 63ULL)))) & (uint64_t)(((uint64_t)255ULL))))));
+                __casc_14->q = (uint32_t)((uint32_t)((uint64_t)((((uint64_t)(data) & 0xFFFFFFFFFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint64_t)32ULL)) & 63ULL)))));
             }
         } else {
             {
@@ -1987,11 +2047,11 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x2ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
-                Vertex *__casc_14 = (&self->cur);
-                __casc_14->s = (uint32_t)((uint32_t)(data));
-                __casc_14->t = (uint32_t)((uint32_t)((uint64_t)((((uint64_t)(data) & 0xFFFFFFFFFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint64_t)32ULL)) & 63ULL)))));
+                Vertex *__casc_15 = (&self->cur);
+                __casc_15->s = (uint32_t)((uint32_t)(data));
+                __casc_15->t = (uint32_t)((uint32_t)((uint64_t)((((uint64_t)(data) & 0xFFFFFFFFFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint64_t)32ULL)) & 63ULL)))));
             }
         } else {
             {
@@ -2001,11 +2061,11 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x3ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
-                Vertex *__casc_15 = (&self->cur);
-                __casc_15->u = (int32_t)((int32_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(((uint64_t)16383ULL))))));
-                __casc_15->v = (int32_t)((int32_t)((uint64_t)(((uint64_t)((uint64_t)((((uint64_t)(data) & 0xFFFFFFFFFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint64_t)16ULL)) & 63ULL)))) & (uint64_t)(((uint64_t)16383ULL))))));
+                Vertex *__casc_16 = (&self->cur);
+                __casc_16->u = (int32_t)((int32_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(((uint64_t)16383ULL))))));
+                __casc_16->v = (int32_t)((int32_t)((uint64_t)(((uint64_t)((uint64_t)((((uint64_t)(data) & 0xFFFFFFFFFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint64_t)16ULL)) & 63ULL)))) & (uint64_t)(((uint64_t)16383ULL))))));
             }
         } else {
             {
@@ -2015,7 +2075,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x4ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__vertex(self, (uint64_t)(data), true, true);
             }
@@ -2027,7 +2087,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x5ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__vertex(self, (uint64_t)(data), false, true);
             }
@@ -2039,7 +2099,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x6ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 self->reg[r] = (uint64_t)(data);
                 Gs__load_clut(self, (uint64_t)(data));
@@ -2052,7 +2112,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x7ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 self->reg[r] = (uint64_t)(data);
                 Gs__load_clut(self, (uint64_t)(data));
@@ -2065,7 +2125,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0xAULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 self->cur.f = (int32_t)((int32_t)((uint64_t)((((uint64_t)(data) & 0xFFFFFFFFFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint64_t)56ULL)) & 63ULL)))));
             }
@@ -2077,7 +2137,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0xCULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__vertex(self, (uint64_t)(data), true, false);
             }
@@ -2089,7 +2149,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0xDULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__vertex(self, (uint64_t)(data), false, false);
             }
@@ -2101,7 +2161,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x16ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 uint64_t v = (uint64_t)((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)(self->reg[(uint32_t)(((uint64_t)(r) - (uint64_t)(((uint32_t)16ULL))))]) & (uint64_t)((uint64_t)((~(uint64_t)(TEX2_MASK))))))) | (uint64_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(TEX2_MASK)))))));
                 self->reg[(uint32_t)(((uint64_t)(r) - (uint64_t)(((uint32_t)16ULL))))] = (uint64_t)(v);
@@ -2115,7 +2175,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x17ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 uint64_t v = (uint64_t)((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)(self->reg[(uint32_t)(((uint64_t)(r) - (uint64_t)(((uint32_t)16ULL))))]) & (uint64_t)((uint64_t)((~(uint64_t)(TEX2_MASK))))))) | (uint64_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(TEX2_MASK)))))));
                 self->reg[(uint32_t)(((uint64_t)(r) - (uint64_t)(((uint32_t)16ULL))))] = (uint64_t)(v);
@@ -2129,7 +2189,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x1AULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 self->reg[r] = (uint64_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(((uint64_t)1ULL)))));
             }
@@ -2141,7 +2201,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x1BULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 self->reg[r] = (uint64_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(((uint64_t)2047ULL)))));
             }
@@ -2153,7 +2213,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x45ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 self->reg[r] = (uint64_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(((uint64_t)1ULL)))));
             }
@@ -2165,7 +2225,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x46ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 self->reg[r] = (uint64_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(((uint64_t)1ULL)))));
             }
@@ -2177,7 +2237,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x49ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 self->reg[r] = (uint64_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(((uint64_t)1ULL)))));
             }
@@ -2189,7 +2249,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x4AULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 self->reg[r] = (uint64_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(((uint64_t)1ULL)))));
             }
@@ -2201,7 +2261,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x4BULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 self->reg[r] = (uint64_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(((uint64_t)1ULL)))));
             }
@@ -2213,7 +2273,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x53ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__start_transfer(self, (uint32_t)((uint32_t)((uint64_t)(((uint64_t)(data) & (uint64_t)(((uint64_t)3ULL)))))));
             }
@@ -2225,7 +2285,7 @@ static void Gs__write_register(Gs *self, uint32_t r, uint64_t data) {
         break;
     }
     case 0x54ULL: {
-        if ((((uint64_t)(__sc_12) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_13) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__host_word(self, (uint32_t)((uint32_t)(data)));
                 Gs__host_word(self, (uint32_t)((uint32_t)((uint64_t)((((uint64_t)(data) & 0xFFFFFFFFFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint64_t)32ULL)) & 63ULL))))));
@@ -2280,8 +2340,8 @@ static void Gs__push_vertex(Gs *self, bool drawing) {
         }
     }
     uint32_t need = 0;
-    __attribute__((unused)) uint32_t __sc_16 = kind;
-    switch (((uint64_t)(__sc_16) & 0xFFFFFFFFULL)) {
+    __attribute__((unused)) uint32_t __sc_17 = kind;
+    switch (((uint64_t)(__sc_17) & 0xFFFFFFFFULL)) {
     case 0x0ULL: {
         {
             need = (uint32_t)(((uint32_t)1ULL));
@@ -2347,8 +2407,8 @@ static void Gs__push_vertex(Gs *self, bool drawing) {
         attrs = (uint32_t)((uint32_t)(self->reg[R_PRMODE]));
     }
     Gs__draw(self, (uint32_t)(kind), (uint32_t)(attrs));
-    __attribute__((unused)) uint32_t __sc_17 = kind;
-    switch (((uint64_t)(__sc_17) & 0xFFFFFFFFULL)) {
+    __attribute__((unused)) uint32_t __sc_18 = kind;
+    switch (((uint64_t)(__sc_18) & 0xFFFFFFFFULL)) {
     case 0x0ULL: {
         {
             self->count = (uint32_t)(((uint32_t)0ULL));
@@ -2420,16 +2480,16 @@ static void Gs__local_to_local(Gs *self) {
     uint32_t sp = (uint32_t)(Layout__pages_in_row((&sl), (uint32_t)(((uint32_t)((uint64_t)(BitBltBuf_get_sbw(blt)) & 0x3FULL)))));
     uint32_t dp = (uint32_t)(Layout__pages_in_row((&dl), (uint32_t)(((uint32_t)((uint64_t)(BitBltBuf_get_dbw(blt)) & 0x3FULL)))));
     {
-        uint32_t __lo_18 = (uint32_t)(((uint32_t)0ULL));
-        uint32_t __hi_19 = (uint32_t)(h);
-        bool __step_21 = false;
-        for (uint32_t __cur_20 = __lo_18; ; ) {
-            if (__step_21) {
-                __cur_20 = (uint32_t)(((uint64_t)(__cur_20) + 1ULL));
+        uint32_t __lo_19 = (uint32_t)(((uint32_t)0ULL));
+        uint32_t __hi_20 = (uint32_t)(h);
+        bool __step_22 = false;
+        for (uint32_t __cur_21 = __lo_19; ; ) {
+            if (__step_22) {
+                __cur_21 = (uint32_t)(((uint64_t)(__cur_21) + 1ULL));
             }
-            __step_21 = true;
-            if (__cur_20 >= __hi_19) break;
-            __attribute__((unused)) uint32_t j = __cur_20;
+            __step_22 = true;
+            if (__cur_21 >= __hi_20) break;
+            __attribute__((unused)) uint32_t j = __cur_21;
             uint32_t y = 0;
             if (((uint32_t)(((uint64_t)(dir) & (uint64_t)(((uint32_t)1ULL))))) != (((uint32_t)0ULL))) {
                 y = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(h) - (uint64_t)(((uint32_t)1ULL))))) - (uint64_t)(j))));
@@ -2437,16 +2497,16 @@ static void Gs__local_to_local(Gs *self) {
                 y = (uint32_t)(j);
             }
             {
-                uint32_t __lo_22 = (uint32_t)(((uint32_t)0ULL));
-                uint32_t __hi_23 = (uint32_t)(w);
-                bool __step_25 = false;
-                for (uint32_t __cur_24 = __lo_22; ; ) {
-                    if (__step_25) {
-                        __cur_24 = (uint32_t)(((uint64_t)(__cur_24) + 1ULL));
+                uint32_t __lo_23 = (uint32_t)(((uint32_t)0ULL));
+                uint32_t __hi_24 = (uint32_t)(w);
+                bool __step_26 = false;
+                for (uint32_t __cur_25 = __lo_23; ; ) {
+                    if (__step_26) {
+                        __cur_25 = (uint32_t)(((uint64_t)(__cur_25) + 1ULL));
                     }
-                    __step_25 = true;
-                    if (__cur_24 >= __hi_23) break;
-                    __attribute__((unused)) uint32_t i = __cur_24;
+                    __step_26 = true;
+                    if (__cur_25 >= __hi_24) break;
+                    __attribute__((unused)) uint32_t i = __cur_25;
                     uint32_t x = 0;
                     if (((uint32_t)(((uint64_t)(dir) & (uint64_t)(((uint32_t)2ULL))))) != (((uint32_t)0ULL))) {
                         x = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(w) - (uint64_t)(((uint32_t)1ULL))))) - (uint64_t)(i))));
@@ -2540,8 +2600,8 @@ static void Gs__load_clut(Gs *self, uint64_t data) {
         return;
     }
     uint32_t cbp = (uint32_t)(((uint32_t)((uint64_t)(Tex0_get_cbp(t)) & 0x3FFFULL)));
-    __attribute__((unused)) uint8_t __sc_26 = Tex0_get_cld(t);
-    switch ((uint64_t)(__sc_26) & 0x7ULL) {
+    __attribute__((unused)) uint8_t __sc_27 = Tex0_get_cld(t);
+    switch ((uint64_t)(__sc_27) & 0x7ULL) {
     case 0x1ULL:
     {
         {
@@ -2590,28 +2650,28 @@ static void Gs__load_clut(Gs *self, uint64_t data) {
     uint64_t tc = (uint64_t)(self->reg[R_TEXCLUT]);
     bool csm2 = (((uint8_t)((uint64_t)(Tex0_get_csm(t)) & 0x1ULL)) != ((uint8_t)((uint64_t)(((uint8_t)0ULL)) & 0x1ULL)));
     uint32_t pages = (uint32_t)(Layout__pages_in_row((&l), (uint32_t)(({
-    __attribute__((unused)) uint32_t __if_27 = 0;
+    __attribute__((unused)) uint32_t __if_28 = 0;
     if (csm2) {
-        __if_27 = (uint32_t)(field((uint64_t)(tc), (uint32_t)(((uint32_t)0ULL)), (uint32_t)(((uint32_t)63ULL))));
+        __if_28 = (uint32_t)(field((uint64_t)(tc), (uint32_t)(((uint32_t)0ULL)), (uint32_t)(((uint32_t)63ULL))));
     } else {
-        __if_27 = (uint32_t)(((uint32_t)1ULL));
+        __if_28 = (uint32_t)(((uint32_t)1ULL));
     }
-    __if_27;
+    __if_28;
 }))));
     uint32_t cou = (uint32_t)((uint32_t)(((uint64_t)(field((uint64_t)(tc), (uint32_t)(((uint32_t)6ULL)), (uint32_t)(((uint32_t)63ULL)))) * (uint64_t)(((uint32_t)16ULL)))));
     uint32_t cov = (uint32_t)(field((uint64_t)(tc), (uint32_t)(((uint32_t)12ULL)), (uint32_t)(((uint32_t)1023ULL))));
     self->clut_changes = (uint32_t)(((uint64_t)(self->clut_changes) + (uint64_t)(((uint32_t)1ULL))));
     {
-        uint32_t __lo_28 = (uint32_t)(((uint32_t)0ULL));
-        uint32_t __hi_29 = (uint32_t)(count);
-        bool __step_31 = false;
-        for (uint32_t __cur_30 = __lo_28; ; ) {
-            if (__step_31) {
-                __cur_30 = (uint32_t)(((uint64_t)(__cur_30) + 1ULL));
+        uint32_t __lo_29 = (uint32_t)(((uint32_t)0ULL));
+        uint32_t __hi_30 = (uint32_t)(count);
+        bool __step_32 = false;
+        for (uint32_t __cur_31 = __lo_29; ; ) {
+            if (__step_32) {
+                __cur_31 = (uint32_t)(((uint64_t)(__cur_31) + 1ULL));
             }
-            __step_31 = true;
-            if (__cur_30 >= __hi_29) break;
-            __attribute__((unused)) uint32_t i = __cur_30;
+            __step_32 = true;
+            if (__cur_31 >= __hi_30) break;
+            __attribute__((unused)) uint32_t i = __cur_31;
             uint32_t x = 0;
             if (csm2) {
                 x = (uint32_t)((uint32_t)(((uint64_t)(cou) + (uint64_t)(i))));
@@ -2632,16 +2692,16 @@ static void Gs__load_clut(Gs *self, uint64_t data) {
 static void Gs__packed_run(Gs *self, uint32_t const *src, uint32_t quads, uint64_t regs, uint32_t nreg, uint32_t first) {
     uint32_t index = (uint32_t)(first);
     {
-        uint32_t __lo_32 = (uint32_t)(((uint32_t)0ULL));
-        uint32_t __hi_33 = (uint32_t)(quads);
-        bool __step_35 = false;
-        for (uint32_t __cur_34 = __lo_32; ; ) {
-            if (__step_35) {
-                __cur_34 = (uint32_t)(((uint64_t)(__cur_34) + 1ULL));
+        uint32_t __lo_33 = (uint32_t)(((uint32_t)0ULL));
+        uint32_t __hi_34 = (uint32_t)(quads);
+        bool __step_36 = false;
+        for (uint32_t __cur_35 = __lo_33; ; ) {
+            if (__step_36) {
+                __cur_35 = (uint32_t)(((uint64_t)(__cur_35) + 1ULL));
             }
-            __step_35 = true;
-            if (__cur_34 >= __hi_33) break;
-            __attribute__((unused)) uint32_t k = __cur_34;
+            __step_36 = true;
+            if (__cur_35 >= __hi_34) break;
+            __attribute__((unused)) uint32_t k = __cur_35;
             uint32_t w = (uint32_t)((uint32_t)(((uint64_t)(k) * (uint64_t)(((uint32_t)4ULL)))));
             uint32_t d0 = (uint32_t)(src[w]);
             uint32_t d1 = (uint32_t)(src[(uint32_t)(((uint64_t)(w) + (uint64_t)(((uint32_t)1ULL))))]);
@@ -2652,32 +2712,32 @@ static void Gs__packed_run(Gs *self, uint32_t const *src, uint32_t quads, uint64
             if ((index) == (nreg)) {
                 index = (uint32_t)(((uint32_t)0ULL));
             }
-            __attribute__((unused)) uint32_t __sc_36 = desc;
-            switch (((uint64_t)(__sc_36) & 0xFFFFFFFFULL)) {
+            __attribute__((unused)) uint32_t __sc_37 = desc;
+            switch (((uint64_t)(__sc_37) & 0xFFFFFFFFULL)) {
             case 0x1ULL: {
                 {
-                    Vertex *__casc_37 = (&self->cur);
-                    __casc_37->r = (int32_t)(((int32_t)slc_sx((uint64_t)((uint32_t)(((uint64_t)(d0) & (uint64_t)(((uint32_t)255ULL))))), 32U)));
-                    __casc_37->g = (int32_t)(((int32_t)slc_sx((uint64_t)((uint32_t)(((uint64_t)(d1) & (uint64_t)(((uint32_t)255ULL))))), 32U)));
-                    __casc_37->b = (int32_t)(((int32_t)slc_sx((uint64_t)((uint32_t)(((uint64_t)(d2) & (uint64_t)(((uint32_t)255ULL))))), 32U)));
-                    __casc_37->a = (int32_t)(((int32_t)slc_sx((uint64_t)((uint32_t)(((uint64_t)(d3) & (uint64_t)(((uint32_t)255ULL))))), 32U)));
+                    Vertex *__casc_38 = (&self->cur);
+                    __casc_38->r = (int32_t)(((int32_t)slc_sx((uint64_t)((uint32_t)(((uint64_t)(d0) & (uint64_t)(((uint32_t)255ULL))))), 32U)));
+                    __casc_38->g = (int32_t)(((int32_t)slc_sx((uint64_t)((uint32_t)(((uint64_t)(d1) & (uint64_t)(((uint32_t)255ULL))))), 32U)));
+                    __casc_38->b = (int32_t)(((int32_t)slc_sx((uint64_t)((uint32_t)(((uint64_t)(d2) & (uint64_t)(((uint32_t)255ULL))))), 32U)));
+                    __casc_38->a = (int32_t)(((int32_t)slc_sx((uint64_t)((uint32_t)(((uint64_t)(d3) & (uint64_t)(((uint32_t)255ULL))))), 32U)));
                 }
                 break;
             }
             case 0x2ULL: {
                 {
-                    Vertex *__casc_38 = (&self->cur);
-                    __casc_38->s = (uint32_t)(d0);
-                    __casc_38->t = (uint32_t)(d1);
-                    __casc_38->q = (uint32_t)(d2);
+                    Vertex *__casc_39 = (&self->cur);
+                    __casc_39->s = (uint32_t)(d0);
+                    __casc_39->t = (uint32_t)(d1);
+                    __casc_39->q = (uint32_t)(d2);
                 }
                 break;
             }
             case 0x3ULL: {
                 {
-                    Vertex *__casc_39 = (&self->cur);
-                    __casc_39->u = (int32_t)(((int32_t)slc_sx((uint64_t)((uint32_t)(((uint64_t)(d0) & (uint64_t)(((uint32_t)16383ULL))))), 32U)));
-                    __casc_39->v = (int32_t)(((int32_t)slc_sx((uint64_t)((uint32_t)(((uint64_t)(d1) & (uint64_t)(((uint32_t)16383ULL))))), 32U)));
+                    Vertex *__casc_40 = (&self->cur);
+                    __casc_40->u = (int32_t)(((int32_t)slc_sx((uint64_t)((uint32_t)(((uint64_t)(d0) & (uint64_t)(((uint32_t)16383ULL))))), 32U)));
+                    __casc_40->v = (int32_t)(((int32_t)slc_sx((uint64_t)((uint32_t)(((uint64_t)(d1) & (uint64_t)(((uint32_t)16383ULL))))), 32U)));
                 }
                 break;
             }
@@ -2730,27 +2790,27 @@ static uint32_t Gs__add_layout(Gs *self, uint32_t psm, uint32_t at, uint32_t x_b
     Layout l = { .table = (uint32_t)(at), .x_bits = (uint32_t)(x_bits), .y_bits = (uint32_t)(y_bits), .unit_shift = (uint32_t)(unit_shift) };
     self->layouts[psm] = l;
     {
-        uint32_t __lo_40 = (uint32_t)(((uint32_t)0ULL));
-        uint32_t __hi_41 = (uint32_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(y_bits) & 31ULL))));
-        bool __step_43 = false;
-        for (uint32_t __cur_42 = __lo_40; ; ) {
-            if (__step_43) {
-                __cur_42 = (uint32_t)(((uint64_t)(__cur_42) + 1ULL));
+        uint32_t __lo_41 = (uint32_t)(((uint32_t)0ULL));
+        uint32_t __hi_42 = (uint32_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(y_bits) & 31ULL))));
+        bool __step_44 = false;
+        for (uint32_t __cur_43 = __lo_41; ; ) {
+            if (__step_44) {
+                __cur_43 = (uint32_t)(((uint64_t)(__cur_43) + 1ULL));
             }
-            __step_43 = true;
-            if (__cur_42 >= __hi_41) break;
-            __attribute__((unused)) uint32_t y = __cur_42;
+            __step_44 = true;
+            if (__cur_43 >= __hi_42) break;
+            __attribute__((unused)) uint32_t y = __cur_43;
             {
-                uint32_t __lo_44 = (uint32_t)(((uint32_t)0ULL));
-                uint32_t __hi_45 = (uint32_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(x_bits) & 31ULL))));
-                bool __step_47 = false;
-                for (uint32_t __cur_46 = __lo_44; ; ) {
-                    if (__step_47) {
-                        __cur_46 = (uint32_t)(((uint64_t)(__cur_46) + 1ULL));
+                uint32_t __lo_45 = (uint32_t)(((uint32_t)0ULL));
+                uint32_t __hi_46 = (uint32_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(x_bits) & 31ULL))));
+                bool __step_48 = false;
+                for (uint32_t __cur_47 = __lo_45; ; ) {
+                    if (__step_48) {
+                        __cur_47 = (uint32_t)(((uint64_t)(__cur_47) + 1ULL));
                     }
-                    __step_47 = true;
-                    if (__cur_46 >= __hi_45) break;
-                    __attribute__((unused)) uint32_t x = __cur_46;
+                    __step_48 = true;
+                    if (__cur_47 >= __hi_46) break;
+                    __attribute__((unused)) uint32_t x = __cur_47;
                     self->table[(uint32_t)(((uint64_t)(at) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(y) << (unsigned)((uint64_t)(x_bits) & 31ULL)))) | (uint64_t)(x))))))] = (uint16_t)((uint16_t)(page_unit((uint32_t)(psm), (uint32_t)(x), (uint32_t)(y))));
                 }
             }
@@ -2762,16 +2822,16 @@ static uint32_t Gs__add_layout(Gs *self, uint32_t psm, uint32_t at, uint32_t x_b
 static void Gs__init_layouts(Gs *self) {
     uint32_t at = (uint32_t)(Gs__add_layout(self, (uint32_t)(CT32), (uint32_t)(((uint32_t)0ULL)), (uint32_t)(((uint32_t)6ULL)), (uint32_t)(((uint32_t)5ULL)), (uint32_t)(((uint32_t)0ULL))));
     {
-        uint32_t __lo_48 = (uint32_t)(((uint32_t)1ULL));
-        uint32_t __hi_49 = (uint32_t)(((uint32_t)64ULL));
-        bool __step_51 = false;
-        for (uint32_t __cur_50 = __lo_48; ; ) {
-            if (__step_51) {
-                __cur_50 = (uint32_t)(((uint64_t)(__cur_50) + 1ULL));
+        uint32_t __lo_49 = (uint32_t)(((uint32_t)1ULL));
+        uint32_t __hi_50 = (uint32_t)(((uint32_t)64ULL));
+        bool __step_52 = false;
+        for (uint32_t __cur_51 = __lo_49; ; ) {
+            if (__step_52) {
+                __cur_51 = (uint32_t)(((uint64_t)(__cur_51) + 1ULL));
             }
-            __step_51 = true;
-            if (__cur_50 >= __hi_49) break;
-            __attribute__((unused)) uint32_t i = __cur_50;
+            __step_52 = true;
+            if (__cur_51 >= __hi_50) break;
+            __attribute__((unused)) uint32_t i = __cur_51;
             self->layouts[i] = self->layouts[((uint64_t)0ULL)];
         }
     }
@@ -2797,6 +2857,10 @@ static uint32_t Gs__unit_in(const Gs* self, const Layout* l, const RowUnits* r, 
     return (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(r->base) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(x) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(l->x_bits) & 31ULL)))) << (unsigned)((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(l->unit_shift)))) & 31ULL))))))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[(uint32_t)(((uint64_t)(r->table) + (uint64_t)((uint32_t)(((uint64_t)(x) & (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(l->x_bits) & 31ULL)))) - (uint64_t)(((uint32_t)1ULL))))))))))]) & 0xFFFFULL))))));
 }
 
+static uint32_t Gs__unit32(const Gs* self, const RowUnits* r, uint32_t x) {
+    return (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(r->base) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(x) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint32_t)6ULL)) & 31ULL)))) << (unsigned)((uint64_t)(((uint32_t)11ULL)) & 31ULL))))))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[(uint32_t)(((uint64_t)(r->table) + (uint64_t)((uint32_t)(((uint64_t)(x) & (uint64_t)(((uint32_t)63ULL)))))))]) & 0xFFFFULL))))));
+}
+
 static uint32_t Gs__word(const Gs* self, uint32_t i) {
     return (uint32_t)(self->mem[(uint32_t)(((uint64_t)(i) & (uint64_t)(((uint32_t)1048575ULL))))]);
 }
@@ -2811,10 +2875,10 @@ static void Gs__merge(Gs *self, uint32_t i, uint32_t mask, uint32_t v) {
 }
 
 static uint32_t Gs__read_at(const Gs* self, uint32_t psm, uint32_t i) {
-    __attribute__((unused)) uint32_t __sc_52 = psm;
-    switch (((uint64_t)(__sc_52) & 0xFFULL)) {
+    __attribute__((unused)) uint32_t __sc_53 = psm;
+    switch (((uint64_t)(__sc_53) & 0xFFULL)) {
     case 0x0ULL: {
-        if ((((uint64_t)(__sc_52) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 return (uint32_t)(Gs__word(self, (uint32_t)(i)));
             }
@@ -2826,7 +2890,7 @@ static uint32_t Gs__read_at(const Gs* self, uint32_t psm, uint32_t i) {
         break;
     }
     case 0x1ULL: {
-        if ((((uint64_t)(__sc_52) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 return (uint32_t)((uint32_t)(((uint64_t)(Gs__word(self, (uint32_t)(i))) & (uint64_t)(((uint32_t)16777215ULL)))));
             }
@@ -2838,7 +2902,7 @@ static uint32_t Gs__read_at(const Gs* self, uint32_t psm, uint32_t i) {
         break;
     }
     case 0x13ULL: {
-        if ((((uint64_t)(__sc_52) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 return (uint32_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(Gs__word(self, (uint32_t)((uint32_t)((((uint64_t)(i) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint32_t)2ULL)) & 31ULL)))))) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(i) & (uint64_t)(((uint32_t)3ULL))))) * (uint64_t)(((uint32_t)8ULL))))) & 31ULL)))) & (uint64_t)(((uint32_t)255ULL)))));
             }
@@ -2850,7 +2914,7 @@ static uint32_t Gs__read_at(const Gs* self, uint32_t psm, uint32_t i) {
         break;
     }
     case 0x14ULL: {
-        if ((((uint64_t)(__sc_52) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 return (uint32_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(Gs__word(self, (uint32_t)((uint32_t)((((uint64_t)(i) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint32_t)3ULL)) & 31ULL)))))) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(i) & (uint64_t)(((uint32_t)7ULL))))) * (uint64_t)(((uint32_t)4ULL))))) & 31ULL)))) & (uint64_t)(((uint32_t)15ULL)))));
             }
@@ -2862,7 +2926,7 @@ static uint32_t Gs__read_at(const Gs* self, uint32_t psm, uint32_t i) {
         break;
     }
     case 0x1BULL: {
-        if ((((uint64_t)(__sc_52) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 return (uint32_t)((uint32_t)((((uint64_t)(Gs__word(self, (uint32_t)(i))) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint32_t)24ULL)) & 31ULL))));
             }
@@ -2874,7 +2938,7 @@ static uint32_t Gs__read_at(const Gs* self, uint32_t psm, uint32_t i) {
         break;
     }
     case 0x24ULL: {
-        if ((((uint64_t)(__sc_52) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 return (uint32_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(Gs__word(self, (uint32_t)(i))) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint32_t)24ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)15ULL)))));
             }
@@ -2886,7 +2950,7 @@ static uint32_t Gs__read_at(const Gs* self, uint32_t psm, uint32_t i) {
         break;
     }
     case 0x2CULL: {
-        if ((((uint64_t)(__sc_52) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 return (uint32_t)((uint32_t)((((uint64_t)(Gs__word(self, (uint32_t)(i))) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint32_t)28ULL)) & 31ULL))));
             }
@@ -2898,7 +2962,7 @@ static uint32_t Gs__read_at(const Gs* self, uint32_t psm, uint32_t i) {
         break;
     }
     case 0x30ULL: {
-        if ((((uint64_t)(__sc_52) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 return (uint32_t)(Gs__word(self, (uint32_t)(i)));
             }
@@ -2910,7 +2974,7 @@ static uint32_t Gs__read_at(const Gs* self, uint32_t psm, uint32_t i) {
         break;
     }
     case 0x31ULL: {
-        if ((((uint64_t)(__sc_52) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 return (uint32_t)((uint32_t)(((uint64_t)(Gs__word(self, (uint32_t)(i))) & (uint64_t)(((uint32_t)16777215ULL)))));
             }
@@ -2930,10 +2994,10 @@ static uint32_t Gs__read_at(const Gs* self, uint32_t psm, uint32_t i) {
 }
 
 static void Gs__write_at(Gs *self, uint32_t psm, uint32_t i, uint32_t v) {
-    __attribute__((unused)) uint32_t __sc_53 = psm;
-    switch (((uint64_t)(__sc_53) & 0xFFULL)) {
+    __attribute__((unused)) uint32_t __sc_54 = psm;
+    switch (((uint64_t)(__sc_54) & 0xFFULL)) {
     case 0x0ULL: {
-        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_54) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__set_word(self, (uint32_t)(i), (uint32_t)(v));
             }
@@ -2945,7 +3009,7 @@ static void Gs__write_at(Gs *self, uint32_t psm, uint32_t i, uint32_t v) {
         break;
     }
     case 0x1ULL: {
-        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_54) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__merge(self, (uint32_t)(i), (uint32_t)(((uint32_t)16777215ULL)), (uint32_t)(v));
             }
@@ -2957,7 +3021,7 @@ static void Gs__write_at(Gs *self, uint32_t psm, uint32_t i, uint32_t v) {
         break;
     }
     case 0x13ULL: {
-        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_54) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__merge(self, (uint32_t)((uint32_t)((((uint64_t)(i) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint32_t)2ULL)) & 31ULL)))), (uint32_t)((uint32_t)(((uint64_t)(((uint32_t)255ULL)) << (unsigned)((uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(i) & (uint64_t)(((uint32_t)3ULL))))) * (uint64_t)(((uint32_t)8ULL))))) & 31ULL)))), (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(v) & (uint64_t)(((uint32_t)255ULL))))) << (unsigned)((uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(i) & (uint64_t)(((uint32_t)3ULL))))) * (uint64_t)(((uint32_t)8ULL))))) & 31ULL)))));
             }
@@ -2969,7 +3033,7 @@ static void Gs__write_at(Gs *self, uint32_t psm, uint32_t i, uint32_t v) {
         break;
     }
     case 0x14ULL: {
-        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_54) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__merge(self, (uint32_t)((uint32_t)((((uint64_t)(i) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint32_t)3ULL)) & 31ULL)))), (uint32_t)((uint32_t)(((uint64_t)(((uint32_t)15ULL)) << (unsigned)((uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(i) & (uint64_t)(((uint32_t)7ULL))))) * (uint64_t)(((uint32_t)4ULL))))) & 31ULL)))), (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(v) & (uint64_t)(((uint32_t)15ULL))))) << (unsigned)((uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(i) & (uint64_t)(((uint32_t)7ULL))))) * (uint64_t)(((uint32_t)4ULL))))) & 31ULL)))));
             }
@@ -2981,7 +3045,7 @@ static void Gs__write_at(Gs *self, uint32_t psm, uint32_t i, uint32_t v) {
         break;
     }
     case 0x1BULL: {
-        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_54) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__merge(self, (uint32_t)(i), (uint32_t)(((uint32_t)4278190080ULL)), (uint32_t)((uint32_t)(((uint64_t)(v) << (unsigned)((uint64_t)(((uint32_t)24ULL)) & 31ULL)))));
             }
@@ -2993,7 +3057,7 @@ static void Gs__write_at(Gs *self, uint32_t psm, uint32_t i, uint32_t v) {
         break;
     }
     case 0x24ULL: {
-        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_54) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__merge(self, (uint32_t)(i), (uint32_t)(((uint32_t)251658240ULL)), (uint32_t)((uint32_t)(((uint64_t)(v) << (unsigned)((uint64_t)(((uint32_t)24ULL)) & 31ULL)))));
             }
@@ -3005,7 +3069,7 @@ static void Gs__write_at(Gs *self, uint32_t psm, uint32_t i, uint32_t v) {
         break;
     }
     case 0x2CULL: {
-        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_54) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__merge(self, (uint32_t)(i), (uint32_t)(((uint32_t)4026531840ULL)), (uint32_t)((uint32_t)(((uint64_t)(v) << (unsigned)((uint64_t)(((uint32_t)28ULL)) & 31ULL)))));
             }
@@ -3017,7 +3081,7 @@ static void Gs__write_at(Gs *self, uint32_t psm, uint32_t i, uint32_t v) {
         break;
     }
     case 0x30ULL: {
-        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_54) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__set_word(self, (uint32_t)(i), (uint32_t)(v));
             }
@@ -3029,7 +3093,7 @@ static void Gs__write_at(Gs *self, uint32_t psm, uint32_t i, uint32_t v) {
         break;
     }
     case 0x31ULL: {
-        if ((((uint64_t)(__sc_53) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
+        if ((((uint64_t)(__sc_54) >> 8U) & 0xFFFFFFULL) == 0x0ULL) {
             {
                 Gs__merge(self, (uint32_t)(i), (uint32_t)(((uint32_t)16777215ULL)), (uint32_t)(v));
             }
@@ -3053,12 +3117,36 @@ static bool NoTexture__used(const NoTexture* self) {
     return false;
 }
 
+static uint32_t NoTexture__x_bits(const NoTexture* self, const State* c) {
+    return (uint32_t)(((uint32_t)6ULL));
+}
+
+static uint32_t NoTexture__y_bits(const NoTexture* self, const State* c) {
+    return (uint32_t)(((uint32_t)5ULL));
+}
+
+static uint32_t NoTexture__unit_shift(const NoTexture* self, const State* c) {
+    return (uint32_t)(((uint32_t)0ULL));
+}
+
 static uint32_t NoTexture__fetch(const NoTexture* self, const Gs* g, const State* c, uint32_t unit) {
     return (uint32_t)(((uint32_t)0ULL));
 }
 
 static bool Texture32__used(const Texture32* self) {
     return true;
+}
+
+static uint32_t Texture32__x_bits(const Texture32* self, const State* c) {
+    return (uint32_t)(((uint32_t)6ULL));
+}
+
+static uint32_t Texture32__y_bits(const Texture32* self, const State* c) {
+    return (uint32_t)(((uint32_t)5ULL));
+}
+
+static uint32_t Texture32__unit_shift(const Texture32* self, const State* c) {
+    return (uint32_t)(((uint32_t)0ULL));
 }
 
 static uint32_t Texture32__fetch(const Texture32* self, const Gs* g, const State* c, uint32_t unit) {
@@ -3069,6 +3157,18 @@ static bool Texture8__used(const Texture8* self) {
     return true;
 }
 
+static uint32_t Texture8__x_bits(const Texture8* self, const State* c) {
+    return (uint32_t)(((uint32_t)7ULL));
+}
+
+static uint32_t Texture8__y_bits(const Texture8* self, const State* c) {
+    return (uint32_t)(((uint32_t)6ULL));
+}
+
+static uint32_t Texture8__unit_shift(const Texture8* self, const State* c) {
+    return (uint32_t)(((uint32_t)2ULL));
+}
+
 static uint32_t Texture8__fetch(const Texture8* self, const Gs* g, const State* c, uint32_t unit) {
     return (uint32_t)(g->palette[Gs__read_at(g, (uint32_t)(T8), (uint32_t)(unit))]);
 }
@@ -3077,12 +3177,36 @@ static bool Texture4__used(const Texture4* self) {
     return true;
 }
 
+static uint32_t Texture4__x_bits(const Texture4* self, const State* c) {
+    return (uint32_t)(((uint32_t)7ULL));
+}
+
+static uint32_t Texture4__y_bits(const Texture4* self, const State* c) {
+    return (uint32_t)(((uint32_t)7ULL));
+}
+
+static uint32_t Texture4__unit_shift(const Texture4* self, const State* c) {
+    return (uint32_t)(((uint32_t)3ULL));
+}
+
 static uint32_t Texture4__fetch(const Texture4* self, const Gs* g, const State* c, uint32_t unit) {
     return (uint32_t)(g->palette[Gs__read_at(g, (uint32_t)(T4), (uint32_t)(unit))]);
 }
 
 static bool AnyTexture__used(const AnyTexture* self) {
     return true;
+}
+
+static uint32_t AnyTexture__x_bits(const AnyTexture* self, const State* c) {
+    return (uint32_t)(c->tlayout.x_bits);
+}
+
+static uint32_t AnyTexture__y_bits(const AnyTexture* self, const State* c) {
+    return (uint32_t)(c->tlayout.y_bits);
+}
+
+static uint32_t AnyTexture__unit_shift(const AnyTexture* self, const State* c) {
+    return (uint32_t)(c->tlayout.unit_shift);
 }
 
 static uint32_t AnyTexture__fetch(const AnyTexture* self, const Gs* g, const State* c, uint32_t unit) {
@@ -3108,8 +3232,8 @@ static State Gs__setup(const Gs* self, uint32_t n, uint32_t attrs) {
     c.zbp = (uint32_t)((uint32_t)(((uint64_t)(field((uint64_t)(zbuf), (uint32_t)(((uint32_t)0ULL)), (uint32_t)(((uint32_t)511ULL)))) * (uint64_t)(((uint32_t)32ULL)))));
     c.zpsm = (uint32_t)((uint32_t)(((uint64_t)(((uint32_t)48ULL)) | (uint64_t)(field((uint64_t)(zbuf), (uint32_t)(((uint32_t)24ULL)), (uint32_t)(((uint32_t)15ULL)))))));
     c.zmsk = ((((((uint64_t)(zbuf) >> (unsigned)((uint64_t)(((uint32_t)32ULL)) & 63ULL)) & 1ULL) != 0)) || ((!(((((uint64_t)(test) >> (unsigned)((uint64_t)(((uint32_t)16ULL)) & 63ULL)) & 1ULL) != 0)))));
-    __attribute__((unused)) uint32_t __sc_54 = c.zpsm;
-    switch (((uint64_t)(__sc_54) & 0xFFFFFFFFULL)) {
+    __attribute__((unused)) uint32_t __sc_55 = c.zpsm;
+    switch (((uint64_t)(__sc_55) & 0xFFFFFFFFULL)) {
     case 0x31ULL: {
         {
             c.zmax = (int64_t)(((int64_t)16777215LL));
@@ -3241,24 +3365,31 @@ static void Gs__setup_texture(Gs *self, State *c, uint32_t n) {
     } else {
         th = (uint32_t)(((uint32_t)((uint64_t)(Tex0_get_th(t)) & 0xFULL)));
     }
-    c->level[((uint64_t)0ULL)] = ((Level){ .tbp = (uint32_t)(((uint32_t)((uint64_t)(Tex0_get_tbp(t)) & 0x3FFFULL))), .pages = (uint32_t)(Layout__pages_in_row((&c->tlayout), (uint32_t)(((uint32_t)((uint64_t)(Tex0_get_tbw(t)) & 0x3FULL))))), .tw = (uint32_t)(tw), .th = (uint32_t)(th), .width = (int32_t)((int32_t)(((uint64_t)(((int32_t)1LL)) << (unsigned)((uint64_t)(tw) & 31ULL)))), .height = (int32_t)((int32_t)(((uint64_t)(((int32_t)1LL)) << (unsigned)((uint64_t)(th) & 31ULL)))) });
+    Level l0 = {0};
+    Level *__casc_56 = (&l0);
+    __casc_56->tbp = (uint32_t)(((uint32_t)((uint64_t)(Tex0_get_tbp(t)) & 0x3FFFULL)));
+    __casc_56->pages = (uint32_t)(Layout__pages_in_row((&c->tlayout), (uint32_t)(((uint32_t)((uint64_t)(Tex0_get_tbw(t)) & 0x3FULL)))));
+    __casc_56->tw = (uint32_t)(tw);
+    __casc_56->th = (uint32_t)(th);
+    finish_level(c, (&l0), (uint32_t)(((uint32_t)0ULL)));
+    c->level[((uint64_t)0ULL)] = l0;
     if (((!(c->mipmap))) || (((c->mxl) == (((uint32_t)0ULL))))) {
         return;
     }
     bool auto_base = ((((uint64_t)(t1) >> (unsigned)((uint64_t)(((uint32_t)9ULL)) & 63ULL)) & 1ULL) != 0);
     uint32_t tbw = (uint32_t)(((uint32_t)((uint64_t)(Tex0_get_tbw(t)) & 0x3FULL)));
     {
-        uint32_t __lo_55 = (uint32_t)(((uint32_t)1ULL));
-        uint32_t __hi_56 = (uint32_t)(c->mxl);
-        bool __step_58 = false;
-        for (uint32_t __cur_57 = __lo_55; ; ) {
-            if (__step_58) {
-                if (__cur_57 >= __hi_56) break;
-                __cur_57 = (uint32_t)(((uint64_t)(__cur_57) + 1ULL));
+        uint32_t __lo_57 = (uint32_t)(((uint32_t)1ULL));
+        uint32_t __hi_58 = (uint32_t)(c->mxl);
+        bool __step_60 = false;
+        for (uint32_t __cur_59 = __lo_57; ; ) {
+            if (__step_60) {
+                if (__cur_59 >= __hi_58) break;
+                __cur_59 = (uint32_t)(((uint64_t)(__cur_59) + 1ULL));
             }
-            __step_58 = true;
-            if (__cur_57 > __hi_56) break;
-            __attribute__((unused)) uint32_t i = __cur_57;
+            __step_60 = true;
+            if (__cur_59 > __hi_58) break;
+            __attribute__((unused)) uint32_t i = __cur_59;
             Level p = c->level[(uint32_t)(((uint64_t)(i) - (uint64_t)(((uint32_t)1ULL))))];
             Level l = {0};
             if ((tw) > (i)) {
@@ -3290,9 +3421,8 @@ static void Gs__setup_texture(Gs *self, State *c, uint32_t n) {
                 l.tbp = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(f)) & (uint64_t)(((uint32_t)16383ULL)))));
                 tbw = (uint32_t)(field((uint64_t)(f), (uint32_t)(((uint32_t)14ULL)), (uint32_t)(((uint32_t)63ULL))));
             }
-            l.width = (int32_t)((int32_t)(((uint64_t)(((int32_t)1LL)) << (unsigned)((uint64_t)(l.tw) & 31ULL))));
-            l.height = (int32_t)((int32_t)(((uint64_t)(((int32_t)1LL)) << (unsigned)((uint64_t)(l.th) & 31ULL))));
             l.pages = (uint32_t)(Layout__pages_in_row((&c->tlayout), (uint32_t)(tbw)));
+            finish_level(c, (&l), (uint32_t)(i));
             c->level[i] = l;
         }
     }
@@ -3316,16 +3446,16 @@ static void Gs__make_palette(Gs *self, const State* c, Tex0 t) {
     self->pal_source = (uint32_t)(source);
     self->pal_texa = (uint64_t)(texa);
     {
-        uint32_t __lo_59 = (uint32_t)(((uint32_t)0ULL));
-        uint32_t __hi_60 = (uint32_t)(count);
-        bool __step_62 = false;
-        for (uint32_t __cur_61 = __lo_59; ; ) {
-            if (__step_62) {
-                __cur_61 = (uint32_t)(((uint64_t)(__cur_61) + 1ULL));
+        uint32_t __lo_61 = (uint32_t)(((uint32_t)0ULL));
+        uint32_t __hi_62 = (uint32_t)(count);
+        bool __step_64 = false;
+        for (uint32_t __cur_63 = __lo_61; ; ) {
+            if (__step_64) {
+                __cur_63 = (uint32_t)(((uint64_t)(__cur_63) + 1ULL));
             }
-            __step_62 = true;
-            if (__cur_61 >= __hi_60) break;
-            __attribute__((unused)) uint32_t i = __cur_61;
+            __step_64 = true;
+            if (__cur_63 >= __hi_62) break;
+            __attribute__((unused)) uint32_t i = __cur_63;
             self->palette[i] = (uint32_t)(color(c, (uint32_t)(psm), (uint32_t)(self->clut[(uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(start) + (uint64_t)(i)))) & (uint64_t)(((uint32_t)511ULL))))])));
         }
     }
@@ -3341,31 +3471,31 @@ static void Gs__draw(Gs *self, uint32_t kind, uint32_t attrs) {
         Gs__setup_texture(self, (&c), (uint32_t)(n));
     }
     if (!(c.tme)) {
-        ({ NoTexture __arg_63 = ((NoTexture){ .unused = (uint32_t)(((uint32_t)0ULL)) }); Gs__primitive__NoTexture(self, (uint32_t)(kind), (&c), &__arg_63); });
+        ({ NoTexture __arg_65 = ((NoTexture){0}); Gs__primitive__NoTexture(self, (uint32_t)(kind), (&c), &__arg_65); });
     } else {
-        __attribute__((unused)) uint32_t __sc_64 = c.tpsm;
-        switch (((uint64_t)(__sc_64) & 0xFFFFFFFFULL)) {
+        __attribute__((unused)) uint32_t __sc_66 = c.tpsm;
+        switch (((uint64_t)(__sc_66) & 0xFFFFFFFFULL)) {
         case 0x0ULL: {
             {
-                ({ Texture32 __arg_65 = ((Texture32){ .unused = (uint32_t)(((uint32_t)0ULL)) }); Gs__primitive__Texture32(self, (uint32_t)(kind), (&c), &__arg_65); });
+                ({ Texture32 __arg_67 = ((Texture32){0}); Gs__primitive__Texture32(self, (uint32_t)(kind), (&c), &__arg_67); });
             }
             break;
         }
         case 0x13ULL: {
             {
-                ({ Texture8 __arg_66 = ((Texture8){ .unused = (uint32_t)(((uint32_t)0ULL)) }); Gs__primitive__Texture8(self, (uint32_t)(kind), (&c), &__arg_66); });
+                ({ Texture8 __arg_68 = ((Texture8){0}); Gs__primitive__Texture8(self, (uint32_t)(kind), (&c), &__arg_68); });
             }
             break;
         }
         case 0x14ULL: {
             {
-                ({ Texture4 __arg_67 = ((Texture4){ .unused = (uint32_t)(((uint32_t)0ULL)) }); Gs__primitive__Texture4(self, (uint32_t)(kind), (&c), &__arg_67); });
+                ({ Texture4 __arg_69 = ((Texture4){0}); Gs__primitive__Texture4(self, (uint32_t)(kind), (&c), &__arg_69); });
             }
             break;
         }
         default: {
             {
-                ({ AnyTexture __arg_68 = ((AnyTexture){ .psm = (uint32_t)(c.tpsm), .color = (uint32_t)(c.tcolor), .indexed = is_indexed((uint32_t)(c.tpsm)) }); Gs__primitive__AnyTexture(self, (uint32_t)(kind), (&c), &__arg_68); });
+                ({ AnyTexture __arg_70 = ((AnyTexture){ .psm = (uint32_t)(c.tpsm), .color = (uint32_t)(c.tcolor), .indexed = is_indexed((uint32_t)(c.tpsm)) }); Gs__primitive__AnyTexture(self, (uint32_t)(kind), (&c), &__arg_70); });
             }
             break;
         }
@@ -3378,12 +3508,11 @@ static PixelRow Gs__pixel_row(const Gs* self, const State* c, uint32_t y) {
 }
 
 static bool Gs__depth_passes(const Gs* self, const State* c, const PixelRow* row, uint32_t x, int64_t z) {
-    uint32_t i = (uint32_t)(Gs__unit_in(self, (&c->zlayout), (&row->depth), (uint32_t)(x)));
     uint32_t old = 0;
     if (c->zword) {
-        old = (uint32_t)((uint32_t)(((uint64_t)(Gs__word(self, (uint32_t)(i))) & (uint64_t)(c->zbits))));
+        old = (uint32_t)((uint32_t)(((uint64_t)(Gs__word(self, (uint32_t)(Gs__unit32(self, (&row->depth), (uint32_t)(x))))) & (uint64_t)(c->zbits))));
     } else {
-        old = (uint32_t)(Gs__read_at(self, (uint32_t)(c->zpsm), (uint32_t)(i)));
+        old = (uint32_t)(Gs__read_at(self, (uint32_t)(c->zpsm), (uint32_t)(Gs__unit_in(self, (&c->zlayout), (&row->depth), (uint32_t)(x)))));
     }
     uint32_t v = (uint32_t)(clamp_depth(c, (int64_t)(z)));
     if (c->zgreater) {
@@ -3397,8 +3526,8 @@ static void Gs__primitive__NoTexture(Gs *self, uint32_t kind, const State* c, co
     Vertex v0 = self->vert[self->order[((uint64_t)0ULL)]];
     Vertex v1 = self->vert[self->order[((uint64_t)1ULL)]];
     Vertex v2 = self->vert[self->order[((uint64_t)2ULL)]];
-    __attribute__((unused)) uint32_t __sc_69 = kind;
-    switch (((uint64_t)(__sc_69) & 0xFFFFFFFFULL)) {
+    __attribute__((unused)) uint32_t __sc_71 = kind;
+    switch (((uint64_t)(__sc_71) & 0xFFFFFFFFULL)) {
     case 0x0ULL: {
         {
             Gs__point__NoTexture(self, c, (&v2), tex);
@@ -3483,8 +3612,8 @@ static void Gs__shade__NoTexture(Gs *self, const State* c, const PixelRow* row, 
             g = (int32_t)(clamp8((int32_t)((int32_t)(((uint64_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(tg) * (uint64_t)(g)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL)))) + (uint64_t)(add))))));
             b = (int32_t)(clamp8((int32_t)((int32_t)(((uint64_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(tb) * (uint64_t)(b)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL)))) + (uint64_t)(add))))));
             if (c->tcc) {
-                __attribute__((unused)) uint32_t __sc_70 = c->tfx;
-                switch (((uint64_t)(__sc_70) & 0xFFFFFFFFULL)) {
+                __attribute__((unused)) uint32_t __sc_72 = c->tfx;
+                switch (((uint64_t)(__sc_72) & 0xFFFFFFFFULL)) {
                 case 0x0ULL: {
                     {
                         a = (int32_t)(clamp8((int32_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(ta) * (uint64_t)(a)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL))))));
@@ -3516,8 +3645,8 @@ static void Gs__shade__NoTexture(Gs *self, const State* c, const PixelRow* row, 
     bool write_z = (!(c->zmsk));
     bool keep_alpha = false;
     if ((c->ate) && ((!(alpha_passes(c, (int32_t)(a)))))) {
-        __attribute__((unused)) uint32_t __sc_71 = c->afail;
-        switch (((uint64_t)(__sc_71) & 0xFFFFFFFFULL)) {
+        __attribute__((unused)) uint32_t __sc_73 = c->afail;
+        switch (((uint64_t)(__sc_73) & 0xFFFFFFFFULL)) {
         case 0x0ULL: {
             {
                 return;
@@ -3544,7 +3673,12 @@ static void Gs__shade__NoTexture(Gs *self, const State* c, const PixelRow* row, 
         }
         }
     }
-    uint32_t fi = (uint32_t)(Gs__unit_in(self, (&c->flayout), (&row->frame), (uint32_t)(x)));
+    uint32_t fi = 0;
+    if (c->fword) {
+        fi = (uint32_t)(Gs__unit32(self, (&row->frame), (uint32_t)(x)));
+    } else {
+        fi = (uint32_t)(Gs__unit_in(self, (&c->flayout), (&row->frame), (uint32_t)(x)));
+    }
     bool blending = ((c->abe) && ((((!(c->pabe))) || (((((uint64_t)(a) >> (unsigned)((uint64_t)(((uint32_t)7ULL)) & 31ULL)) & 1ULL) != 0)))));
     uint32_t old = 0;
     if (!(((((blending) || (c->read_frame))) || (keep_alpha)))) {
@@ -3567,12 +3701,16 @@ static void Gs__shade__NoTexture(Gs *self, const State* c, const PixelRow* row, 
         }
     }
     if (write_z) {
-        uint32_t zi = (uint32_t)(Gs__unit_in(self, (&c->zlayout), (&row->depth), (uint32_t)(x)));
         uint32_t z = (uint32_t)(clamp_depth(c, (int64_t)(p->z)));
-        if ((c->zpsm) == (Z32)) {
-            Gs__set_word(self, (uint32_t)(zi), (uint32_t)(z));
+        if (c->zword) {
+            uint32_t zi = (uint32_t)(Gs__unit32(self, (&row->depth), (uint32_t)(x)));
+            if ((c->zbits) == (((uint32_t)4294967295ULL))) {
+                Gs__set_word(self, (uint32_t)(zi), (uint32_t)(z));
+            } else {
+                Gs__merge(self, (uint32_t)(zi), (uint32_t)(c->zbits), (uint32_t)(z));
+            }
         } else {
-            Gs__write_at(self, (uint32_t)(c->zpsm), (uint32_t)(zi), (uint32_t)(z));
+            Gs__write_at(self, (uint32_t)(c->zpsm), (uint32_t)(Gs__unit_in(self, (&c->zlayout), (&row->depth), (uint32_t)(x))), (uint32_t)(z));
         }
     }
     if (!(write_color)) {
@@ -3720,49 +3858,45 @@ static uint32_t Gs__sample_mipmap__NoTexture(const Gs* self, const State* c, dou
 }
 
 static uint32_t Gs__sample_level__NoTexture(const Gs* self, const State* c, uint32_t n, double u0, double v0, bool linear, const NoTexture* tex) {
-    Level l = c->level[n];
     double u = u0;
     double v = v0;
-    int32_t minu = (int32_t)(c->minu);
-    int32_t maxu = (int32_t)(c->maxu);
-    int32_t minv = (int32_t)(c->minv);
-    int32_t maxv = (int32_t)(c->maxv);
     if ((n) != (((uint32_t)0ULL))) {
         double scale = ((1.0) / (((double)((int32_t)(((uint64_t)(((int32_t)1LL)) << (unsigned)((uint64_t)(n) & 31ULL)))))));
         u = ((u) * (scale));
         v = ((v) * (scale));
-        if ((c->wms) == (((uint32_t)2ULL))) {
-            minu = (int32_t)((int32_t)((slc_sx((uint64_t)(minu), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-            maxu = (int32_t)((int32_t)((slc_sx((uint64_t)(maxu), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-        }
-        if ((c->wmt) == (((uint32_t)2ULL))) {
-            minv = (int32_t)((int32_t)((slc_sx((uint64_t)(minv), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-            maxv = (int32_t)((int32_t)((slc_sx((uint64_t)(maxv), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-        }
     }
-    int32_t width = (int32_t)(l.width);
-    int32_t height = (int32_t)(l.height);
     if (!(linear)) {
-        RowUnits row = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)(floor_i(v)), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-        return (uint32_t)(NoTexture__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&row), (uint32_t)((uint32_t)(wrap((int32_t)(floor_i(u)), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu))))))));
+        RowUnits row = Gs__texel_row__NoTexture(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)(floor_i(v)))), tex);
+        return (uint32_t)(Gs__texel__NoTexture(self, c, (&row), (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)(floor_i(u)))), tex));
     }
     int32_t ui = (int32_t)(floor_i(((u) - (0.5))));
     int32_t vi = (int32_t)(floor_i(((v) - (0.5))));
     double fu = ((((u) - (0.5))) - (((double)(ui))));
     double fv = ((((v) - (0.5))) - (((double)(vi))));
-    int32_t ua = (int32_t)(wrap((int32_t)(ui), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu)));
-    int32_t ub = (int32_t)(wrap((int32_t)((int32_t)(((uint64_t)(ui) + (uint64_t)(((int32_t)1LL))))), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu)));
-    RowUnits ra = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)(vi), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-    RowUnits rb = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)((int32_t)(((uint64_t)(vi) + (uint64_t)(((int32_t)1LL))))), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-    uint32_t c00 = (uint32_t)(NoTexture__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&ra), (uint32_t)((uint32_t)(ua))))));
-    uint32_t c10 = (uint32_t)(NoTexture__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&ra), (uint32_t)((uint32_t)(ub))))));
-    uint32_t c01 = (uint32_t)(NoTexture__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&rb), (uint32_t)((uint32_t)(ua))))));
-    uint32_t c11 = (uint32_t)(NoTexture__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&rb), (uint32_t)((uint32_t)(ub))))));
+    uint32_t ua = (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)(ui)));
+    uint32_t ub = (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)((int32_t)(((uint64_t)(ui) + (uint64_t)(((int32_t)1LL)))))));
+    RowUnits ra = Gs__texel_row__NoTexture(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)(vi))), tex);
+    RowUnits rb = Gs__texel_row__NoTexture(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)((int32_t)(((uint64_t)(vi) + (uint64_t)(((int32_t)1LL))))))), tex);
+    uint32_t c00 = (uint32_t)(Gs__texel__NoTexture(self, c, (&ra), (uint32_t)(ua), tex));
+    uint32_t c10 = (uint32_t)(Gs__texel__NoTexture(self, c, (&ra), (uint32_t)(ub), tex));
+    uint32_t c01 = (uint32_t)(Gs__texel__NoTexture(self, c, (&rb), (uint32_t)(ua), tex));
+    uint32_t c11 = (uint32_t)(Gs__texel__NoTexture(self, c, (&rb), (uint32_t)(ub), tex));
     if ((((((c00) == (c10))) && (((c00) == (c01))))) && (((c00) == (c11)))) {
         return (uint32_t)(c00);
     } else {
         return (uint32_t)(bilinear((uint32_t)(c00), (uint32_t)(c10), (uint32_t)(c01), (uint32_t)(c11), fu, fv));
     }
+}
+
+static RowUnits Gs__texel_row__NoTexture(const Gs* self, const State* c, uint32_t n, uint32_t v, const NoTexture* tex) {
+    uint32_t yb = (uint32_t)(NoTexture__y_bits(tex, c));
+    return ((RowUnits){ .base = (uint32_t)((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(v) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(yb) & 31ULL)))) * (uint64_t)(c->level[n].stride))))))), .table = (uint32_t)((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(v) & (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(yb) & 31ULL)))) - (uint64_t)(((uint32_t)1ULL)))))))) << (unsigned)((uint64_t)(NoTexture__x_bits(tex, c)) & 31ULL))))))) });
+}
+
+static uint32_t Gs__texel__NoTexture(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const NoTexture* tex) {
+    uint32_t xb = (uint32_t)(NoTexture__x_bits(tex, c));
+    uint32_t unit = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(r->base) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(u) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(xb) & 31ULL)))) << (unsigned)((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(NoTexture__unit_shift(tex, c))))) & 31ULL))))))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[(uint32_t)(((uint64_t)(r->table) + (uint64_t)((uint32_t)(((uint64_t)(u) & (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(xb) & 31ULL)))) - (uint64_t)(((uint32_t)1ULL))))))))))]) & 0xFFFFULL))))));
+    return (uint32_t)(NoTexture__fetch(tex, self, c, (uint32_t)(unit)));
 }
 
 static void Gs__line__NoTexture(Gs *self, const State* c, const Vertex* a, const Vertex* b, const NoTexture* tex) {
@@ -3781,16 +3915,16 @@ static void Gs__line__NoTexture(Gs *self, const State* c, const Vertex* a, const
     double ta = float_bits((uint32_t)(a->t));
     double qa = float_bits((uint32_t)(a->q));
     {
-        int32_t __lo_72 = (int32_t)(((int32_t)0LL));
-        int32_t __hi_73 = (int32_t)(steps);
-        bool __step_75 = false;
-        for (int32_t __cur_74 = __lo_72; ; ) {
-            if (__step_75) {
-                __cur_74 = (int32_t)(((uint64_t)(__cur_74) + 1ULL));
+        int32_t __lo_74 = (int32_t)(((int32_t)0LL));
+        int32_t __hi_75 = (int32_t)(steps);
+        bool __step_77 = false;
+        for (int32_t __cur_76 = __lo_74; ; ) {
+            if (__step_77) {
+                __cur_76 = (int32_t)(((uint64_t)(__cur_76) + 1ULL));
             }
-            __step_75 = true;
-            if (__cur_74 >= __hi_73) break;
-            __attribute__((unused)) int32_t i = __cur_74;
+            __step_77 = true;
+            if (__cur_76 >= __hi_75) break;
+            __attribute__((unused)) int32_t i = __cur_76;
             double t = ((((double)(i))) / (((double)(steps))));
             int32_t x = (int32_t)(floor_i(((x0) + (((dx) * (t))))));
             int32_t y = (int32_t)(floor_i(((y0) + (((dy) * (t))))));
@@ -3799,11 +3933,11 @@ static void Gs__line__NoTexture(Gs *self, const State* c, const Vertex* a, const
             }
             Frag f = { .z = (int64_t)(((int64_t)(round(((((double)(a->z))) + (((((((double)(b->z))) - (((double)(a->z))))) * (t)))))))), .r = (int32_t)(b->r), .g = (int32_t)(b->g), .b = (int32_t)(b->b), .a = (int32_t)(b->a), .f = (int32_t)(lerp_i((int32_t)(a->f), (int32_t)(b->f), t)), .s = ((sa) + (((((float_bits((uint32_t)(b->s))) - (sa))) * (t)))), .t = ((ta) + (((((float_bits((uint32_t)(b->t))) - (ta))) * (t)))), .q = ((qa) + (((((float_bits((uint32_t)(b->q))) - (qa))) * (t)))), .u = ((((((double)(a->u))) + (((((double)((int32_t)(((uint64_t)(b->u) - (uint64_t)(a->u)))))) * (t))))) / (16.0)), .v = ((((((double)(a->v))) + (((((double)((int32_t)(((uint64_t)(b->v) - (uint64_t)(a->v)))))) * (t))))) / (16.0)) };
             if (c->iip) {
-                Frag *__casc_76 = (&f);
-                __casc_76->r = (int32_t)(lerp_i((int32_t)(a->r), (int32_t)(b->r), t));
-                __casc_76->g = (int32_t)(lerp_i((int32_t)(a->g), (int32_t)(b->g), t));
-                __casc_76->b = (int32_t)(lerp_i((int32_t)(a->b), (int32_t)(b->b), t));
-                __casc_76->a = (int32_t)(lerp_i((int32_t)(a->a), (int32_t)(b->a), t));
+                Frag *__casc_78 = (&f);
+                __casc_78->r = (int32_t)(lerp_i((int32_t)(a->r), (int32_t)(b->r), t));
+                __casc_78->g = (int32_t)(lerp_i((int32_t)(a->g), (int32_t)(b->g), t));
+                __casc_78->b = (int32_t)(lerp_i((int32_t)(a->b), (int32_t)(b->b), t));
+                __casc_78->a = (int32_t)(lerp_i((int32_t)(a->a), (int32_t)(b->a), t));
             }
             Gs__pixel_at__NoTexture(self, c, (int32_t)(x), (int32_t)(y), (&f), tex);
         }
@@ -3834,17 +3968,17 @@ static void Gs__sprite__NoTexture(Gs *self, const State* c, const Vertex* a, con
     double dt = ((float_bits((uint32_t)(b->t))) - (ta));
     Frag f = { .z = (int64_t)(((int64_t)((uint64_t)(b->z) & 0xFFFFFFFFULL))), .r = (int32_t)(b->r), .g = (int32_t)(b->g), .b = (int32_t)(b->b), .a = (int32_t)(b->a), .f = (int32_t)(b->f), .s = 0.0, .t = 0.0, .q = float_bits((uint32_t)(b->q)), .u = 0.0, .v = 0.0 };
     {
-        int32_t __lo_77 = (int32_t)(py0);
-        int32_t __hi_78 = (int32_t)(py1);
-        bool __step_80 = false;
-        for (int32_t __cur_79 = __lo_77; ; ) {
-            if (__step_80) {
-                if (__cur_79 >= __hi_78) break;
-                __cur_79 = (int32_t)(((uint64_t)(__cur_79) + 1ULL));
+        int32_t __lo_79 = (int32_t)(py0);
+        int32_t __hi_80 = (int32_t)(py1);
+        bool __step_82 = false;
+        for (int32_t __cur_81 = __lo_79; ; ) {
+            if (__step_82) {
+                if (__cur_81 >= __hi_80) break;
+                __cur_81 = (int32_t)(((uint64_t)(__cur_81) + 1ULL));
             }
-            __step_80 = true;
-            if (__cur_79 > __hi_78) break;
-            __attribute__((unused)) int32_t py = __cur_79;
+            __step_82 = true;
+            if (__cur_81 > __hi_80) break;
+            __attribute__((unused)) int32_t py = __cur_81;
             PixelRow row = Gs__pixel_row(self, c, (uint32_t)((uint32_t)(py)));
             if (c->tme) {
                 double ty = ((((double)((int32_t)(((uint64_t)((int32_t)(((uint64_t)(py) * (uint64_t)(((int32_t)16LL))))) - (uint64_t)(top)))))) / (height));
@@ -3855,17 +3989,17 @@ static void Gs__sprite__NoTexture(Gs *self, const State* c, const Vertex* a, con
                 }
             }
             {
-                int32_t __lo_81 = (int32_t)(px0);
-                int32_t __hi_82 = (int32_t)(px1);
-                bool __step_84 = false;
-                for (int32_t __cur_83 = __lo_81; ; ) {
-                    if (__step_84) {
-                        if (__cur_83 >= __hi_82) break;
-                        __cur_83 = (int32_t)(((uint64_t)(__cur_83) + 1ULL));
+                int32_t __lo_83 = (int32_t)(px0);
+                int32_t __hi_84 = (int32_t)(px1);
+                bool __step_86 = false;
+                for (int32_t __cur_85 = __lo_83; ; ) {
+                    if (__step_86) {
+                        if (__cur_85 >= __hi_84) break;
+                        __cur_85 = (int32_t)(((uint64_t)(__cur_85) + 1ULL));
                     }
-                    __step_84 = true;
-                    if (__cur_83 > __hi_82) break;
-                    __attribute__((unused)) int32_t px = __cur_83;
+                    __step_86 = true;
+                    if (__cur_85 > __hi_84) break;
+                    __attribute__((unused)) int32_t px = __cur_85;
                     if (c->tme) {
                         double tx = ((((double)((int32_t)(((uint64_t)((int32_t)(((uint64_t)(px) * (uint64_t)(((int32_t)16LL))))) - (uint64_t)(left)))))) / (width));
                         if (c->fst) {
@@ -3959,17 +4093,17 @@ static void Gs__triangle__NoTexture(Gs *self, const State* c, const Vertex* a, c
     slc_vec_f64_2 half = slc_vec_f64_2_splat((double)(0.5));
     double two[2] = {0};
     {
-        int32_t __lo_85 = (int32_t)(min_y);
-        int32_t __hi_86 = (int32_t)(max_y);
-        bool __step_88 = false;
-        for (int32_t __cur_87 = __lo_85; ; ) {
-            if (__step_88) {
-                if (__cur_87 >= __hi_86) break;
-                __cur_87 = (int32_t)(((uint64_t)(__cur_87) + 1ULL));
+        int32_t __lo_87 = (int32_t)(min_y);
+        int32_t __hi_88 = (int32_t)(max_y);
+        bool __step_90 = false;
+        for (int32_t __cur_89 = __lo_87; ; ) {
+            if (__step_90) {
+                if (__cur_89 >= __hi_88) break;
+                __cur_89 = (int32_t)(((uint64_t)(__cur_89) + 1ULL));
             }
-            __step_88 = true;
-            if (__cur_87 > __hi_86) break;
-            __attribute__((unused)) int32_t py = __cur_87;
+            __step_90 = true;
+            if (__cur_89 > __hi_88) break;
+            __attribute__((unused)) int32_t py = __cur_89;
             int32_t qy = (int32_t)((int32_t)(((uint64_t)(py) * (uint64_t)(((int32_t)16LL)))));
             int32_t qx = (int32_t)((int32_t)(((uint64_t)(min_x) * (uint64_t)(((int32_t)16LL)))));
             int64_t eab0 = (int64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(bx) - (uint64_t)(ax)))), 32U))) * (uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(qy) - (uint64_t)(ay)))), 32U)))))) - (uint64_t)((int64_t)(((uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(by) - (uint64_t)(ay)))), 32U))) * (uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(qx) - (uint64_t)(ax)))), 32U))))))))) - (uint64_t)(min_ab))));
@@ -3991,17 +4125,17 @@ static void Gs__triangle__NoTexture(Gs *self, const State* c, const Vertex* a, c
             int64_t eca = (int64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)(eca0) + (uint64_t)(min_ca)))) + (uint64_t)((int64_t)(((uint64_t)(d_ca) * (uint64_t)(from)))))));
             PixelRow row = Gs__pixel_row(self, c, (uint32_t)((uint32_t)(py)));
             {
-                int64_t __lo_89 = (int64_t)(from);
-                int64_t __hi_90 = (int64_t)(to);
-                bool __step_92 = false;
-                for (int64_t __cur_91 = __lo_89; ; ) {
-                    if (__step_92) {
-                        if (__cur_91 >= __hi_90) break;
-                        __cur_91 = (int64_t)(((uint64_t)(__cur_91) + 1ULL));
+                int64_t __lo_91 = (int64_t)(from);
+                int64_t __hi_92 = (int64_t)(to);
+                bool __step_94 = false;
+                for (int64_t __cur_93 = __lo_91; ; ) {
+                    if (__step_94) {
+                        if (__cur_93 >= __hi_92) break;
+                        __cur_93 = (int64_t)(((uint64_t)(__cur_93) + 1ULL));
                     }
-                    __step_92 = true;
-                    if (__cur_91 > __hi_90) break;
-                    __attribute__((unused)) int64_t k = __cur_91;
+                    __step_94 = true;
+                    if (__cur_93 > __hi_92) break;
+                    __attribute__((unused)) int64_t k = __cur_93;
                     uint32_t x = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(min_x)) + (uint64_t)((uint32_t)(k)))));
                     double wa = ((((double)(ebc))) * (inv));
                     double wb = ((((double)(eca))) * (inv));
@@ -4050,8 +4184,8 @@ static void Gs__primitive__Texture32(Gs *self, uint32_t kind, const State* c, co
     Vertex v0 = self->vert[self->order[((uint64_t)0ULL)]];
     Vertex v1 = self->vert[self->order[((uint64_t)1ULL)]];
     Vertex v2 = self->vert[self->order[((uint64_t)2ULL)]];
-    __attribute__((unused)) uint32_t __sc_93 = kind;
-    switch (((uint64_t)(__sc_93) & 0xFFFFFFFFULL)) {
+    __attribute__((unused)) uint32_t __sc_95 = kind;
+    switch (((uint64_t)(__sc_95) & 0xFFFFFFFFULL)) {
     case 0x0ULL: {
         {
             Gs__point__Texture32(self, c, (&v2), tex);
@@ -4136,8 +4270,8 @@ static void Gs__shade__Texture32(Gs *self, const State* c, const PixelRow* row, 
             g = (int32_t)(clamp8((int32_t)((int32_t)(((uint64_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(tg) * (uint64_t)(g)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL)))) + (uint64_t)(add))))));
             b = (int32_t)(clamp8((int32_t)((int32_t)(((uint64_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(tb) * (uint64_t)(b)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL)))) + (uint64_t)(add))))));
             if (c->tcc) {
-                __attribute__((unused)) uint32_t __sc_94 = c->tfx;
-                switch (((uint64_t)(__sc_94) & 0xFFFFFFFFULL)) {
+                __attribute__((unused)) uint32_t __sc_96 = c->tfx;
+                switch (((uint64_t)(__sc_96) & 0xFFFFFFFFULL)) {
                 case 0x0ULL: {
                     {
                         a = (int32_t)(clamp8((int32_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(ta) * (uint64_t)(a)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL))))));
@@ -4169,8 +4303,8 @@ static void Gs__shade__Texture32(Gs *self, const State* c, const PixelRow* row, 
     bool write_z = (!(c->zmsk));
     bool keep_alpha = false;
     if ((c->ate) && ((!(alpha_passes(c, (int32_t)(a)))))) {
-        __attribute__((unused)) uint32_t __sc_95 = c->afail;
-        switch (((uint64_t)(__sc_95) & 0xFFFFFFFFULL)) {
+        __attribute__((unused)) uint32_t __sc_97 = c->afail;
+        switch (((uint64_t)(__sc_97) & 0xFFFFFFFFULL)) {
         case 0x0ULL: {
             {
                 return;
@@ -4197,7 +4331,12 @@ static void Gs__shade__Texture32(Gs *self, const State* c, const PixelRow* row, 
         }
         }
     }
-    uint32_t fi = (uint32_t)(Gs__unit_in(self, (&c->flayout), (&row->frame), (uint32_t)(x)));
+    uint32_t fi = 0;
+    if (c->fword) {
+        fi = (uint32_t)(Gs__unit32(self, (&row->frame), (uint32_t)(x)));
+    } else {
+        fi = (uint32_t)(Gs__unit_in(self, (&c->flayout), (&row->frame), (uint32_t)(x)));
+    }
     bool blending = ((c->abe) && ((((!(c->pabe))) || (((((uint64_t)(a) >> (unsigned)((uint64_t)(((uint32_t)7ULL)) & 31ULL)) & 1ULL) != 0)))));
     uint32_t old = 0;
     if (!(((((blending) || (c->read_frame))) || (keep_alpha)))) {
@@ -4220,12 +4359,16 @@ static void Gs__shade__Texture32(Gs *self, const State* c, const PixelRow* row, 
         }
     }
     if (write_z) {
-        uint32_t zi = (uint32_t)(Gs__unit_in(self, (&c->zlayout), (&row->depth), (uint32_t)(x)));
         uint32_t z = (uint32_t)(clamp_depth(c, (int64_t)(p->z)));
-        if ((c->zpsm) == (Z32)) {
-            Gs__set_word(self, (uint32_t)(zi), (uint32_t)(z));
+        if (c->zword) {
+            uint32_t zi = (uint32_t)(Gs__unit32(self, (&row->depth), (uint32_t)(x)));
+            if ((c->zbits) == (((uint32_t)4294967295ULL))) {
+                Gs__set_word(self, (uint32_t)(zi), (uint32_t)(z));
+            } else {
+                Gs__merge(self, (uint32_t)(zi), (uint32_t)(c->zbits), (uint32_t)(z));
+            }
         } else {
-            Gs__write_at(self, (uint32_t)(c->zpsm), (uint32_t)(zi), (uint32_t)(z));
+            Gs__write_at(self, (uint32_t)(c->zpsm), (uint32_t)(Gs__unit_in(self, (&c->zlayout), (&row->depth), (uint32_t)(x))), (uint32_t)(z));
         }
     }
     if (!(write_color)) {
@@ -4373,49 +4516,45 @@ static uint32_t Gs__sample_mipmap__Texture32(const Gs* self, const State* c, dou
 }
 
 static uint32_t Gs__sample_level__Texture32(const Gs* self, const State* c, uint32_t n, double u0, double v0, bool linear, const Texture32* tex) {
-    Level l = c->level[n];
     double u = u0;
     double v = v0;
-    int32_t minu = (int32_t)(c->minu);
-    int32_t maxu = (int32_t)(c->maxu);
-    int32_t minv = (int32_t)(c->minv);
-    int32_t maxv = (int32_t)(c->maxv);
     if ((n) != (((uint32_t)0ULL))) {
         double scale = ((1.0) / (((double)((int32_t)(((uint64_t)(((int32_t)1LL)) << (unsigned)((uint64_t)(n) & 31ULL)))))));
         u = ((u) * (scale));
         v = ((v) * (scale));
-        if ((c->wms) == (((uint32_t)2ULL))) {
-            minu = (int32_t)((int32_t)((slc_sx((uint64_t)(minu), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-            maxu = (int32_t)((int32_t)((slc_sx((uint64_t)(maxu), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-        }
-        if ((c->wmt) == (((uint32_t)2ULL))) {
-            minv = (int32_t)((int32_t)((slc_sx((uint64_t)(minv), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-            maxv = (int32_t)((int32_t)((slc_sx((uint64_t)(maxv), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-        }
     }
-    int32_t width = (int32_t)(l.width);
-    int32_t height = (int32_t)(l.height);
     if (!(linear)) {
-        RowUnits row = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)(floor_i(v)), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-        return (uint32_t)(Texture32__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&row), (uint32_t)((uint32_t)(wrap((int32_t)(floor_i(u)), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu))))))));
+        RowUnits row = Gs__texel_row__Texture32(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)(floor_i(v)))), tex);
+        return (uint32_t)(Gs__texel__Texture32(self, c, (&row), (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)(floor_i(u)))), tex));
     }
     int32_t ui = (int32_t)(floor_i(((u) - (0.5))));
     int32_t vi = (int32_t)(floor_i(((v) - (0.5))));
     double fu = ((((u) - (0.5))) - (((double)(ui))));
     double fv = ((((v) - (0.5))) - (((double)(vi))));
-    int32_t ua = (int32_t)(wrap((int32_t)(ui), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu)));
-    int32_t ub = (int32_t)(wrap((int32_t)((int32_t)(((uint64_t)(ui) + (uint64_t)(((int32_t)1LL))))), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu)));
-    RowUnits ra = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)(vi), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-    RowUnits rb = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)((int32_t)(((uint64_t)(vi) + (uint64_t)(((int32_t)1LL))))), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-    uint32_t c00 = (uint32_t)(Texture32__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&ra), (uint32_t)((uint32_t)(ua))))));
-    uint32_t c10 = (uint32_t)(Texture32__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&ra), (uint32_t)((uint32_t)(ub))))));
-    uint32_t c01 = (uint32_t)(Texture32__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&rb), (uint32_t)((uint32_t)(ua))))));
-    uint32_t c11 = (uint32_t)(Texture32__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&rb), (uint32_t)((uint32_t)(ub))))));
+    uint32_t ua = (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)(ui)));
+    uint32_t ub = (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)((int32_t)(((uint64_t)(ui) + (uint64_t)(((int32_t)1LL)))))));
+    RowUnits ra = Gs__texel_row__Texture32(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)(vi))), tex);
+    RowUnits rb = Gs__texel_row__Texture32(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)((int32_t)(((uint64_t)(vi) + (uint64_t)(((int32_t)1LL))))))), tex);
+    uint32_t c00 = (uint32_t)(Gs__texel__Texture32(self, c, (&ra), (uint32_t)(ua), tex));
+    uint32_t c10 = (uint32_t)(Gs__texel__Texture32(self, c, (&ra), (uint32_t)(ub), tex));
+    uint32_t c01 = (uint32_t)(Gs__texel__Texture32(self, c, (&rb), (uint32_t)(ua), tex));
+    uint32_t c11 = (uint32_t)(Gs__texel__Texture32(self, c, (&rb), (uint32_t)(ub), tex));
     if ((((((c00) == (c10))) && (((c00) == (c01))))) && (((c00) == (c11)))) {
         return (uint32_t)(c00);
     } else {
         return (uint32_t)(bilinear((uint32_t)(c00), (uint32_t)(c10), (uint32_t)(c01), (uint32_t)(c11), fu, fv));
     }
+}
+
+static RowUnits Gs__texel_row__Texture32(const Gs* self, const State* c, uint32_t n, uint32_t v, const Texture32* tex) {
+    uint32_t yb = (uint32_t)(Texture32__y_bits(tex, c));
+    return ((RowUnits){ .base = (uint32_t)((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(v) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(yb) & 31ULL)))) * (uint64_t)(c->level[n].stride))))))), .table = (uint32_t)((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(v) & (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(yb) & 31ULL)))) - (uint64_t)(((uint32_t)1ULL)))))))) << (unsigned)((uint64_t)(Texture32__x_bits(tex, c)) & 31ULL))))))) });
+}
+
+static uint32_t Gs__texel__Texture32(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const Texture32* tex) {
+    uint32_t xb = (uint32_t)(Texture32__x_bits(tex, c));
+    uint32_t unit = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(r->base) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(u) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(xb) & 31ULL)))) << (unsigned)((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(Texture32__unit_shift(tex, c))))) & 31ULL))))))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[(uint32_t)(((uint64_t)(r->table) + (uint64_t)((uint32_t)(((uint64_t)(u) & (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(xb) & 31ULL)))) - (uint64_t)(((uint32_t)1ULL))))))))))]) & 0xFFFFULL))))));
+    return (uint32_t)(Texture32__fetch(tex, self, c, (uint32_t)(unit)));
 }
 
 static void Gs__line__Texture32(Gs *self, const State* c, const Vertex* a, const Vertex* b, const Texture32* tex) {
@@ -4434,16 +4573,16 @@ static void Gs__line__Texture32(Gs *self, const State* c, const Vertex* a, const
     double ta = float_bits((uint32_t)(a->t));
     double qa = float_bits((uint32_t)(a->q));
     {
-        int32_t __lo_96 = (int32_t)(((int32_t)0LL));
-        int32_t __hi_97 = (int32_t)(steps);
-        bool __step_99 = false;
-        for (int32_t __cur_98 = __lo_96; ; ) {
-            if (__step_99) {
-                __cur_98 = (int32_t)(((uint64_t)(__cur_98) + 1ULL));
+        int32_t __lo_98 = (int32_t)(((int32_t)0LL));
+        int32_t __hi_99 = (int32_t)(steps);
+        bool __step_101 = false;
+        for (int32_t __cur_100 = __lo_98; ; ) {
+            if (__step_101) {
+                __cur_100 = (int32_t)(((uint64_t)(__cur_100) + 1ULL));
             }
-            __step_99 = true;
-            if (__cur_98 >= __hi_97) break;
-            __attribute__((unused)) int32_t i = __cur_98;
+            __step_101 = true;
+            if (__cur_100 >= __hi_99) break;
+            __attribute__((unused)) int32_t i = __cur_100;
             double t = ((((double)(i))) / (((double)(steps))));
             int32_t x = (int32_t)(floor_i(((x0) + (((dx) * (t))))));
             int32_t y = (int32_t)(floor_i(((y0) + (((dy) * (t))))));
@@ -4452,11 +4591,11 @@ static void Gs__line__Texture32(Gs *self, const State* c, const Vertex* a, const
             }
             Frag f = { .z = (int64_t)(((int64_t)(round(((((double)(a->z))) + (((((((double)(b->z))) - (((double)(a->z))))) * (t)))))))), .r = (int32_t)(b->r), .g = (int32_t)(b->g), .b = (int32_t)(b->b), .a = (int32_t)(b->a), .f = (int32_t)(lerp_i((int32_t)(a->f), (int32_t)(b->f), t)), .s = ((sa) + (((((float_bits((uint32_t)(b->s))) - (sa))) * (t)))), .t = ((ta) + (((((float_bits((uint32_t)(b->t))) - (ta))) * (t)))), .q = ((qa) + (((((float_bits((uint32_t)(b->q))) - (qa))) * (t)))), .u = ((((((double)(a->u))) + (((((double)((int32_t)(((uint64_t)(b->u) - (uint64_t)(a->u)))))) * (t))))) / (16.0)), .v = ((((((double)(a->v))) + (((((double)((int32_t)(((uint64_t)(b->v) - (uint64_t)(a->v)))))) * (t))))) / (16.0)) };
             if (c->iip) {
-                Frag *__casc_100 = (&f);
-                __casc_100->r = (int32_t)(lerp_i((int32_t)(a->r), (int32_t)(b->r), t));
-                __casc_100->g = (int32_t)(lerp_i((int32_t)(a->g), (int32_t)(b->g), t));
-                __casc_100->b = (int32_t)(lerp_i((int32_t)(a->b), (int32_t)(b->b), t));
-                __casc_100->a = (int32_t)(lerp_i((int32_t)(a->a), (int32_t)(b->a), t));
+                Frag *__casc_102 = (&f);
+                __casc_102->r = (int32_t)(lerp_i((int32_t)(a->r), (int32_t)(b->r), t));
+                __casc_102->g = (int32_t)(lerp_i((int32_t)(a->g), (int32_t)(b->g), t));
+                __casc_102->b = (int32_t)(lerp_i((int32_t)(a->b), (int32_t)(b->b), t));
+                __casc_102->a = (int32_t)(lerp_i((int32_t)(a->a), (int32_t)(b->a), t));
             }
             Gs__pixel_at__Texture32(self, c, (int32_t)(x), (int32_t)(y), (&f), tex);
         }
@@ -4487,17 +4626,17 @@ static void Gs__sprite__Texture32(Gs *self, const State* c, const Vertex* a, con
     double dt = ((float_bits((uint32_t)(b->t))) - (ta));
     Frag f = { .z = (int64_t)(((int64_t)((uint64_t)(b->z) & 0xFFFFFFFFULL))), .r = (int32_t)(b->r), .g = (int32_t)(b->g), .b = (int32_t)(b->b), .a = (int32_t)(b->a), .f = (int32_t)(b->f), .s = 0.0, .t = 0.0, .q = float_bits((uint32_t)(b->q)), .u = 0.0, .v = 0.0 };
     {
-        int32_t __lo_101 = (int32_t)(py0);
-        int32_t __hi_102 = (int32_t)(py1);
-        bool __step_104 = false;
-        for (int32_t __cur_103 = __lo_101; ; ) {
-            if (__step_104) {
-                if (__cur_103 >= __hi_102) break;
-                __cur_103 = (int32_t)(((uint64_t)(__cur_103) + 1ULL));
+        int32_t __lo_103 = (int32_t)(py0);
+        int32_t __hi_104 = (int32_t)(py1);
+        bool __step_106 = false;
+        for (int32_t __cur_105 = __lo_103; ; ) {
+            if (__step_106) {
+                if (__cur_105 >= __hi_104) break;
+                __cur_105 = (int32_t)(((uint64_t)(__cur_105) + 1ULL));
             }
-            __step_104 = true;
-            if (__cur_103 > __hi_102) break;
-            __attribute__((unused)) int32_t py = __cur_103;
+            __step_106 = true;
+            if (__cur_105 > __hi_104) break;
+            __attribute__((unused)) int32_t py = __cur_105;
             PixelRow row = Gs__pixel_row(self, c, (uint32_t)((uint32_t)(py)));
             if (c->tme) {
                 double ty = ((((double)((int32_t)(((uint64_t)((int32_t)(((uint64_t)(py) * (uint64_t)(((int32_t)16LL))))) - (uint64_t)(top)))))) / (height));
@@ -4508,17 +4647,17 @@ static void Gs__sprite__Texture32(Gs *self, const State* c, const Vertex* a, con
                 }
             }
             {
-                int32_t __lo_105 = (int32_t)(px0);
-                int32_t __hi_106 = (int32_t)(px1);
-                bool __step_108 = false;
-                for (int32_t __cur_107 = __lo_105; ; ) {
-                    if (__step_108) {
-                        if (__cur_107 >= __hi_106) break;
-                        __cur_107 = (int32_t)(((uint64_t)(__cur_107) + 1ULL));
+                int32_t __lo_107 = (int32_t)(px0);
+                int32_t __hi_108 = (int32_t)(px1);
+                bool __step_110 = false;
+                for (int32_t __cur_109 = __lo_107; ; ) {
+                    if (__step_110) {
+                        if (__cur_109 >= __hi_108) break;
+                        __cur_109 = (int32_t)(((uint64_t)(__cur_109) + 1ULL));
                     }
-                    __step_108 = true;
-                    if (__cur_107 > __hi_106) break;
-                    __attribute__((unused)) int32_t px = __cur_107;
+                    __step_110 = true;
+                    if (__cur_109 > __hi_108) break;
+                    __attribute__((unused)) int32_t px = __cur_109;
                     if (c->tme) {
                         double tx = ((((double)((int32_t)(((uint64_t)((int32_t)(((uint64_t)(px) * (uint64_t)(((int32_t)16LL))))) - (uint64_t)(left)))))) / (width));
                         if (c->fst) {
@@ -4612,17 +4751,17 @@ static void Gs__triangle__Texture32(Gs *self, const State* c, const Vertex* a, c
     slc_vec_f64_2 half = slc_vec_f64_2_splat((double)(0.5));
     double two[2] = {0};
     {
-        int32_t __lo_109 = (int32_t)(min_y);
-        int32_t __hi_110 = (int32_t)(max_y);
-        bool __step_112 = false;
-        for (int32_t __cur_111 = __lo_109; ; ) {
-            if (__step_112) {
-                if (__cur_111 >= __hi_110) break;
-                __cur_111 = (int32_t)(((uint64_t)(__cur_111) + 1ULL));
+        int32_t __lo_111 = (int32_t)(min_y);
+        int32_t __hi_112 = (int32_t)(max_y);
+        bool __step_114 = false;
+        for (int32_t __cur_113 = __lo_111; ; ) {
+            if (__step_114) {
+                if (__cur_113 >= __hi_112) break;
+                __cur_113 = (int32_t)(((uint64_t)(__cur_113) + 1ULL));
             }
-            __step_112 = true;
-            if (__cur_111 > __hi_110) break;
-            __attribute__((unused)) int32_t py = __cur_111;
+            __step_114 = true;
+            if (__cur_113 > __hi_112) break;
+            __attribute__((unused)) int32_t py = __cur_113;
             int32_t qy = (int32_t)((int32_t)(((uint64_t)(py) * (uint64_t)(((int32_t)16LL)))));
             int32_t qx = (int32_t)((int32_t)(((uint64_t)(min_x) * (uint64_t)(((int32_t)16LL)))));
             int64_t eab0 = (int64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(bx) - (uint64_t)(ax)))), 32U))) * (uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(qy) - (uint64_t)(ay)))), 32U)))))) - (uint64_t)((int64_t)(((uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(by) - (uint64_t)(ay)))), 32U))) * (uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(qx) - (uint64_t)(ax)))), 32U))))))))) - (uint64_t)(min_ab))));
@@ -4644,17 +4783,17 @@ static void Gs__triangle__Texture32(Gs *self, const State* c, const Vertex* a, c
             int64_t eca = (int64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)(eca0) + (uint64_t)(min_ca)))) + (uint64_t)((int64_t)(((uint64_t)(d_ca) * (uint64_t)(from)))))));
             PixelRow row = Gs__pixel_row(self, c, (uint32_t)((uint32_t)(py)));
             {
-                int64_t __lo_113 = (int64_t)(from);
-                int64_t __hi_114 = (int64_t)(to);
-                bool __step_116 = false;
-                for (int64_t __cur_115 = __lo_113; ; ) {
-                    if (__step_116) {
-                        if (__cur_115 >= __hi_114) break;
-                        __cur_115 = (int64_t)(((uint64_t)(__cur_115) + 1ULL));
+                int64_t __lo_115 = (int64_t)(from);
+                int64_t __hi_116 = (int64_t)(to);
+                bool __step_118 = false;
+                for (int64_t __cur_117 = __lo_115; ; ) {
+                    if (__step_118) {
+                        if (__cur_117 >= __hi_116) break;
+                        __cur_117 = (int64_t)(((uint64_t)(__cur_117) + 1ULL));
                     }
-                    __step_116 = true;
-                    if (__cur_115 > __hi_114) break;
-                    __attribute__((unused)) int64_t k = __cur_115;
+                    __step_118 = true;
+                    if (__cur_117 > __hi_116) break;
+                    __attribute__((unused)) int64_t k = __cur_117;
                     uint32_t x = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(min_x)) + (uint64_t)((uint32_t)(k)))));
                     double wa = ((((double)(ebc))) * (inv));
                     double wb = ((((double)(eca))) * (inv));
@@ -4703,8 +4842,8 @@ static void Gs__primitive__Texture8(Gs *self, uint32_t kind, const State* c, con
     Vertex v0 = self->vert[self->order[((uint64_t)0ULL)]];
     Vertex v1 = self->vert[self->order[((uint64_t)1ULL)]];
     Vertex v2 = self->vert[self->order[((uint64_t)2ULL)]];
-    __attribute__((unused)) uint32_t __sc_117 = kind;
-    switch (((uint64_t)(__sc_117) & 0xFFFFFFFFULL)) {
+    __attribute__((unused)) uint32_t __sc_119 = kind;
+    switch (((uint64_t)(__sc_119) & 0xFFFFFFFFULL)) {
     case 0x0ULL: {
         {
             Gs__point__Texture8(self, c, (&v2), tex);
@@ -4789,8 +4928,8 @@ static void Gs__shade__Texture8(Gs *self, const State* c, const PixelRow* row, u
             g = (int32_t)(clamp8((int32_t)((int32_t)(((uint64_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(tg) * (uint64_t)(g)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL)))) + (uint64_t)(add))))));
             b = (int32_t)(clamp8((int32_t)((int32_t)(((uint64_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(tb) * (uint64_t)(b)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL)))) + (uint64_t)(add))))));
             if (c->tcc) {
-                __attribute__((unused)) uint32_t __sc_118 = c->tfx;
-                switch (((uint64_t)(__sc_118) & 0xFFFFFFFFULL)) {
+                __attribute__((unused)) uint32_t __sc_120 = c->tfx;
+                switch (((uint64_t)(__sc_120) & 0xFFFFFFFFULL)) {
                 case 0x0ULL: {
                     {
                         a = (int32_t)(clamp8((int32_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(ta) * (uint64_t)(a)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL))))));
@@ -4822,8 +4961,8 @@ static void Gs__shade__Texture8(Gs *self, const State* c, const PixelRow* row, u
     bool write_z = (!(c->zmsk));
     bool keep_alpha = false;
     if ((c->ate) && ((!(alpha_passes(c, (int32_t)(a)))))) {
-        __attribute__((unused)) uint32_t __sc_119 = c->afail;
-        switch (((uint64_t)(__sc_119) & 0xFFFFFFFFULL)) {
+        __attribute__((unused)) uint32_t __sc_121 = c->afail;
+        switch (((uint64_t)(__sc_121) & 0xFFFFFFFFULL)) {
         case 0x0ULL: {
             {
                 return;
@@ -4850,7 +4989,12 @@ static void Gs__shade__Texture8(Gs *self, const State* c, const PixelRow* row, u
         }
         }
     }
-    uint32_t fi = (uint32_t)(Gs__unit_in(self, (&c->flayout), (&row->frame), (uint32_t)(x)));
+    uint32_t fi = 0;
+    if (c->fword) {
+        fi = (uint32_t)(Gs__unit32(self, (&row->frame), (uint32_t)(x)));
+    } else {
+        fi = (uint32_t)(Gs__unit_in(self, (&c->flayout), (&row->frame), (uint32_t)(x)));
+    }
     bool blending = ((c->abe) && ((((!(c->pabe))) || (((((uint64_t)(a) >> (unsigned)((uint64_t)(((uint32_t)7ULL)) & 31ULL)) & 1ULL) != 0)))));
     uint32_t old = 0;
     if (!(((((blending) || (c->read_frame))) || (keep_alpha)))) {
@@ -4873,12 +5017,16 @@ static void Gs__shade__Texture8(Gs *self, const State* c, const PixelRow* row, u
         }
     }
     if (write_z) {
-        uint32_t zi = (uint32_t)(Gs__unit_in(self, (&c->zlayout), (&row->depth), (uint32_t)(x)));
         uint32_t z = (uint32_t)(clamp_depth(c, (int64_t)(p->z)));
-        if ((c->zpsm) == (Z32)) {
-            Gs__set_word(self, (uint32_t)(zi), (uint32_t)(z));
+        if (c->zword) {
+            uint32_t zi = (uint32_t)(Gs__unit32(self, (&row->depth), (uint32_t)(x)));
+            if ((c->zbits) == (((uint32_t)4294967295ULL))) {
+                Gs__set_word(self, (uint32_t)(zi), (uint32_t)(z));
+            } else {
+                Gs__merge(self, (uint32_t)(zi), (uint32_t)(c->zbits), (uint32_t)(z));
+            }
         } else {
-            Gs__write_at(self, (uint32_t)(c->zpsm), (uint32_t)(zi), (uint32_t)(z));
+            Gs__write_at(self, (uint32_t)(c->zpsm), (uint32_t)(Gs__unit_in(self, (&c->zlayout), (&row->depth), (uint32_t)(x))), (uint32_t)(z));
         }
     }
     if (!(write_color)) {
@@ -5026,49 +5174,45 @@ static uint32_t Gs__sample_mipmap__Texture8(const Gs* self, const State* c, doub
 }
 
 static uint32_t Gs__sample_level__Texture8(const Gs* self, const State* c, uint32_t n, double u0, double v0, bool linear, const Texture8* tex) {
-    Level l = c->level[n];
     double u = u0;
     double v = v0;
-    int32_t minu = (int32_t)(c->minu);
-    int32_t maxu = (int32_t)(c->maxu);
-    int32_t minv = (int32_t)(c->minv);
-    int32_t maxv = (int32_t)(c->maxv);
     if ((n) != (((uint32_t)0ULL))) {
         double scale = ((1.0) / (((double)((int32_t)(((uint64_t)(((int32_t)1LL)) << (unsigned)((uint64_t)(n) & 31ULL)))))));
         u = ((u) * (scale));
         v = ((v) * (scale));
-        if ((c->wms) == (((uint32_t)2ULL))) {
-            minu = (int32_t)((int32_t)((slc_sx((uint64_t)(minu), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-            maxu = (int32_t)((int32_t)((slc_sx((uint64_t)(maxu), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-        }
-        if ((c->wmt) == (((uint32_t)2ULL))) {
-            minv = (int32_t)((int32_t)((slc_sx((uint64_t)(minv), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-            maxv = (int32_t)((int32_t)((slc_sx((uint64_t)(maxv), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-        }
     }
-    int32_t width = (int32_t)(l.width);
-    int32_t height = (int32_t)(l.height);
     if (!(linear)) {
-        RowUnits row = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)(floor_i(v)), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-        return (uint32_t)(Texture8__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&row), (uint32_t)((uint32_t)(wrap((int32_t)(floor_i(u)), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu))))))));
+        RowUnits row = Gs__texel_row__Texture8(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)(floor_i(v)))), tex);
+        return (uint32_t)(Gs__texel__Texture8(self, c, (&row), (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)(floor_i(u)))), tex));
     }
     int32_t ui = (int32_t)(floor_i(((u) - (0.5))));
     int32_t vi = (int32_t)(floor_i(((v) - (0.5))));
     double fu = ((((u) - (0.5))) - (((double)(ui))));
     double fv = ((((v) - (0.5))) - (((double)(vi))));
-    int32_t ua = (int32_t)(wrap((int32_t)(ui), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu)));
-    int32_t ub = (int32_t)(wrap((int32_t)((int32_t)(((uint64_t)(ui) + (uint64_t)(((int32_t)1LL))))), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu)));
-    RowUnits ra = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)(vi), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-    RowUnits rb = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)((int32_t)(((uint64_t)(vi) + (uint64_t)(((int32_t)1LL))))), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-    uint32_t c00 = (uint32_t)(Texture8__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&ra), (uint32_t)((uint32_t)(ua))))));
-    uint32_t c10 = (uint32_t)(Texture8__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&ra), (uint32_t)((uint32_t)(ub))))));
-    uint32_t c01 = (uint32_t)(Texture8__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&rb), (uint32_t)((uint32_t)(ua))))));
-    uint32_t c11 = (uint32_t)(Texture8__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&rb), (uint32_t)((uint32_t)(ub))))));
+    uint32_t ua = (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)(ui)));
+    uint32_t ub = (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)((int32_t)(((uint64_t)(ui) + (uint64_t)(((int32_t)1LL)))))));
+    RowUnits ra = Gs__texel_row__Texture8(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)(vi))), tex);
+    RowUnits rb = Gs__texel_row__Texture8(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)((int32_t)(((uint64_t)(vi) + (uint64_t)(((int32_t)1LL))))))), tex);
+    uint32_t c00 = (uint32_t)(Gs__texel__Texture8(self, c, (&ra), (uint32_t)(ua), tex));
+    uint32_t c10 = (uint32_t)(Gs__texel__Texture8(self, c, (&ra), (uint32_t)(ub), tex));
+    uint32_t c01 = (uint32_t)(Gs__texel__Texture8(self, c, (&rb), (uint32_t)(ua), tex));
+    uint32_t c11 = (uint32_t)(Gs__texel__Texture8(self, c, (&rb), (uint32_t)(ub), tex));
     if ((((((c00) == (c10))) && (((c00) == (c01))))) && (((c00) == (c11)))) {
         return (uint32_t)(c00);
     } else {
         return (uint32_t)(bilinear((uint32_t)(c00), (uint32_t)(c10), (uint32_t)(c01), (uint32_t)(c11), fu, fv));
     }
+}
+
+static RowUnits Gs__texel_row__Texture8(const Gs* self, const State* c, uint32_t n, uint32_t v, const Texture8* tex) {
+    uint32_t yb = (uint32_t)(Texture8__y_bits(tex, c));
+    return ((RowUnits){ .base = (uint32_t)((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(v) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(yb) & 31ULL)))) * (uint64_t)(c->level[n].stride))))))), .table = (uint32_t)((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(v) & (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(yb) & 31ULL)))) - (uint64_t)(((uint32_t)1ULL)))))))) << (unsigned)((uint64_t)(Texture8__x_bits(tex, c)) & 31ULL))))))) });
+}
+
+static uint32_t Gs__texel__Texture8(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const Texture8* tex) {
+    uint32_t xb = (uint32_t)(Texture8__x_bits(tex, c));
+    uint32_t unit = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(r->base) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(u) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(xb) & 31ULL)))) << (unsigned)((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(Texture8__unit_shift(tex, c))))) & 31ULL))))))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[(uint32_t)(((uint64_t)(r->table) + (uint64_t)((uint32_t)(((uint64_t)(u) & (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(xb) & 31ULL)))) - (uint64_t)(((uint32_t)1ULL))))))))))]) & 0xFFFFULL))))));
+    return (uint32_t)(Texture8__fetch(tex, self, c, (uint32_t)(unit)));
 }
 
 static void Gs__line__Texture8(Gs *self, const State* c, const Vertex* a, const Vertex* b, const Texture8* tex) {
@@ -5087,16 +5231,16 @@ static void Gs__line__Texture8(Gs *self, const State* c, const Vertex* a, const 
     double ta = float_bits((uint32_t)(a->t));
     double qa = float_bits((uint32_t)(a->q));
     {
-        int32_t __lo_120 = (int32_t)(((int32_t)0LL));
-        int32_t __hi_121 = (int32_t)(steps);
-        bool __step_123 = false;
-        for (int32_t __cur_122 = __lo_120; ; ) {
-            if (__step_123) {
-                __cur_122 = (int32_t)(((uint64_t)(__cur_122) + 1ULL));
+        int32_t __lo_122 = (int32_t)(((int32_t)0LL));
+        int32_t __hi_123 = (int32_t)(steps);
+        bool __step_125 = false;
+        for (int32_t __cur_124 = __lo_122; ; ) {
+            if (__step_125) {
+                __cur_124 = (int32_t)(((uint64_t)(__cur_124) + 1ULL));
             }
-            __step_123 = true;
-            if (__cur_122 >= __hi_121) break;
-            __attribute__((unused)) int32_t i = __cur_122;
+            __step_125 = true;
+            if (__cur_124 >= __hi_123) break;
+            __attribute__((unused)) int32_t i = __cur_124;
             double t = ((((double)(i))) / (((double)(steps))));
             int32_t x = (int32_t)(floor_i(((x0) + (((dx) * (t))))));
             int32_t y = (int32_t)(floor_i(((y0) + (((dy) * (t))))));
@@ -5105,11 +5249,11 @@ static void Gs__line__Texture8(Gs *self, const State* c, const Vertex* a, const 
             }
             Frag f = { .z = (int64_t)(((int64_t)(round(((((double)(a->z))) + (((((((double)(b->z))) - (((double)(a->z))))) * (t)))))))), .r = (int32_t)(b->r), .g = (int32_t)(b->g), .b = (int32_t)(b->b), .a = (int32_t)(b->a), .f = (int32_t)(lerp_i((int32_t)(a->f), (int32_t)(b->f), t)), .s = ((sa) + (((((float_bits((uint32_t)(b->s))) - (sa))) * (t)))), .t = ((ta) + (((((float_bits((uint32_t)(b->t))) - (ta))) * (t)))), .q = ((qa) + (((((float_bits((uint32_t)(b->q))) - (qa))) * (t)))), .u = ((((((double)(a->u))) + (((((double)((int32_t)(((uint64_t)(b->u) - (uint64_t)(a->u)))))) * (t))))) / (16.0)), .v = ((((((double)(a->v))) + (((((double)((int32_t)(((uint64_t)(b->v) - (uint64_t)(a->v)))))) * (t))))) / (16.0)) };
             if (c->iip) {
-                Frag *__casc_124 = (&f);
-                __casc_124->r = (int32_t)(lerp_i((int32_t)(a->r), (int32_t)(b->r), t));
-                __casc_124->g = (int32_t)(lerp_i((int32_t)(a->g), (int32_t)(b->g), t));
-                __casc_124->b = (int32_t)(lerp_i((int32_t)(a->b), (int32_t)(b->b), t));
-                __casc_124->a = (int32_t)(lerp_i((int32_t)(a->a), (int32_t)(b->a), t));
+                Frag *__casc_126 = (&f);
+                __casc_126->r = (int32_t)(lerp_i((int32_t)(a->r), (int32_t)(b->r), t));
+                __casc_126->g = (int32_t)(lerp_i((int32_t)(a->g), (int32_t)(b->g), t));
+                __casc_126->b = (int32_t)(lerp_i((int32_t)(a->b), (int32_t)(b->b), t));
+                __casc_126->a = (int32_t)(lerp_i((int32_t)(a->a), (int32_t)(b->a), t));
             }
             Gs__pixel_at__Texture8(self, c, (int32_t)(x), (int32_t)(y), (&f), tex);
         }
@@ -5140,17 +5284,17 @@ static void Gs__sprite__Texture8(Gs *self, const State* c, const Vertex* a, cons
     double dt = ((float_bits((uint32_t)(b->t))) - (ta));
     Frag f = { .z = (int64_t)(((int64_t)((uint64_t)(b->z) & 0xFFFFFFFFULL))), .r = (int32_t)(b->r), .g = (int32_t)(b->g), .b = (int32_t)(b->b), .a = (int32_t)(b->a), .f = (int32_t)(b->f), .s = 0.0, .t = 0.0, .q = float_bits((uint32_t)(b->q)), .u = 0.0, .v = 0.0 };
     {
-        int32_t __lo_125 = (int32_t)(py0);
-        int32_t __hi_126 = (int32_t)(py1);
-        bool __step_128 = false;
-        for (int32_t __cur_127 = __lo_125; ; ) {
-            if (__step_128) {
-                if (__cur_127 >= __hi_126) break;
-                __cur_127 = (int32_t)(((uint64_t)(__cur_127) + 1ULL));
+        int32_t __lo_127 = (int32_t)(py0);
+        int32_t __hi_128 = (int32_t)(py1);
+        bool __step_130 = false;
+        for (int32_t __cur_129 = __lo_127; ; ) {
+            if (__step_130) {
+                if (__cur_129 >= __hi_128) break;
+                __cur_129 = (int32_t)(((uint64_t)(__cur_129) + 1ULL));
             }
-            __step_128 = true;
-            if (__cur_127 > __hi_126) break;
-            __attribute__((unused)) int32_t py = __cur_127;
+            __step_130 = true;
+            if (__cur_129 > __hi_128) break;
+            __attribute__((unused)) int32_t py = __cur_129;
             PixelRow row = Gs__pixel_row(self, c, (uint32_t)((uint32_t)(py)));
             if (c->tme) {
                 double ty = ((((double)((int32_t)(((uint64_t)((int32_t)(((uint64_t)(py) * (uint64_t)(((int32_t)16LL))))) - (uint64_t)(top)))))) / (height));
@@ -5161,17 +5305,17 @@ static void Gs__sprite__Texture8(Gs *self, const State* c, const Vertex* a, cons
                 }
             }
             {
-                int32_t __lo_129 = (int32_t)(px0);
-                int32_t __hi_130 = (int32_t)(px1);
-                bool __step_132 = false;
-                for (int32_t __cur_131 = __lo_129; ; ) {
-                    if (__step_132) {
-                        if (__cur_131 >= __hi_130) break;
-                        __cur_131 = (int32_t)(((uint64_t)(__cur_131) + 1ULL));
+                int32_t __lo_131 = (int32_t)(px0);
+                int32_t __hi_132 = (int32_t)(px1);
+                bool __step_134 = false;
+                for (int32_t __cur_133 = __lo_131; ; ) {
+                    if (__step_134) {
+                        if (__cur_133 >= __hi_132) break;
+                        __cur_133 = (int32_t)(((uint64_t)(__cur_133) + 1ULL));
                     }
-                    __step_132 = true;
-                    if (__cur_131 > __hi_130) break;
-                    __attribute__((unused)) int32_t px = __cur_131;
+                    __step_134 = true;
+                    if (__cur_133 > __hi_132) break;
+                    __attribute__((unused)) int32_t px = __cur_133;
                     if (c->tme) {
                         double tx = ((((double)((int32_t)(((uint64_t)((int32_t)(((uint64_t)(px) * (uint64_t)(((int32_t)16LL))))) - (uint64_t)(left)))))) / (width));
                         if (c->fst) {
@@ -5265,17 +5409,17 @@ static void Gs__triangle__Texture8(Gs *self, const State* c, const Vertex* a, co
     slc_vec_f64_2 half = slc_vec_f64_2_splat((double)(0.5));
     double two[2] = {0};
     {
-        int32_t __lo_133 = (int32_t)(min_y);
-        int32_t __hi_134 = (int32_t)(max_y);
-        bool __step_136 = false;
-        for (int32_t __cur_135 = __lo_133; ; ) {
-            if (__step_136) {
-                if (__cur_135 >= __hi_134) break;
-                __cur_135 = (int32_t)(((uint64_t)(__cur_135) + 1ULL));
+        int32_t __lo_135 = (int32_t)(min_y);
+        int32_t __hi_136 = (int32_t)(max_y);
+        bool __step_138 = false;
+        for (int32_t __cur_137 = __lo_135; ; ) {
+            if (__step_138) {
+                if (__cur_137 >= __hi_136) break;
+                __cur_137 = (int32_t)(((uint64_t)(__cur_137) + 1ULL));
             }
-            __step_136 = true;
-            if (__cur_135 > __hi_134) break;
-            __attribute__((unused)) int32_t py = __cur_135;
+            __step_138 = true;
+            if (__cur_137 > __hi_136) break;
+            __attribute__((unused)) int32_t py = __cur_137;
             int32_t qy = (int32_t)((int32_t)(((uint64_t)(py) * (uint64_t)(((int32_t)16LL)))));
             int32_t qx = (int32_t)((int32_t)(((uint64_t)(min_x) * (uint64_t)(((int32_t)16LL)))));
             int64_t eab0 = (int64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(bx) - (uint64_t)(ax)))), 32U))) * (uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(qy) - (uint64_t)(ay)))), 32U)))))) - (uint64_t)((int64_t)(((uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(by) - (uint64_t)(ay)))), 32U))) * (uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(qx) - (uint64_t)(ax)))), 32U))))))))) - (uint64_t)(min_ab))));
@@ -5297,17 +5441,17 @@ static void Gs__triangle__Texture8(Gs *self, const State* c, const Vertex* a, co
             int64_t eca = (int64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)(eca0) + (uint64_t)(min_ca)))) + (uint64_t)((int64_t)(((uint64_t)(d_ca) * (uint64_t)(from)))))));
             PixelRow row = Gs__pixel_row(self, c, (uint32_t)((uint32_t)(py)));
             {
-                int64_t __lo_137 = (int64_t)(from);
-                int64_t __hi_138 = (int64_t)(to);
-                bool __step_140 = false;
-                for (int64_t __cur_139 = __lo_137; ; ) {
-                    if (__step_140) {
-                        if (__cur_139 >= __hi_138) break;
-                        __cur_139 = (int64_t)(((uint64_t)(__cur_139) + 1ULL));
+                int64_t __lo_139 = (int64_t)(from);
+                int64_t __hi_140 = (int64_t)(to);
+                bool __step_142 = false;
+                for (int64_t __cur_141 = __lo_139; ; ) {
+                    if (__step_142) {
+                        if (__cur_141 >= __hi_140) break;
+                        __cur_141 = (int64_t)(((uint64_t)(__cur_141) + 1ULL));
                     }
-                    __step_140 = true;
-                    if (__cur_139 > __hi_138) break;
-                    __attribute__((unused)) int64_t k = __cur_139;
+                    __step_142 = true;
+                    if (__cur_141 > __hi_140) break;
+                    __attribute__((unused)) int64_t k = __cur_141;
                     uint32_t x = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(min_x)) + (uint64_t)((uint32_t)(k)))));
                     double wa = ((((double)(ebc))) * (inv));
                     double wb = ((((double)(eca))) * (inv));
@@ -5356,8 +5500,8 @@ static void Gs__primitive__Texture4(Gs *self, uint32_t kind, const State* c, con
     Vertex v0 = self->vert[self->order[((uint64_t)0ULL)]];
     Vertex v1 = self->vert[self->order[((uint64_t)1ULL)]];
     Vertex v2 = self->vert[self->order[((uint64_t)2ULL)]];
-    __attribute__((unused)) uint32_t __sc_141 = kind;
-    switch (((uint64_t)(__sc_141) & 0xFFFFFFFFULL)) {
+    __attribute__((unused)) uint32_t __sc_143 = kind;
+    switch (((uint64_t)(__sc_143) & 0xFFFFFFFFULL)) {
     case 0x0ULL: {
         {
             Gs__point__Texture4(self, c, (&v2), tex);
@@ -5442,8 +5586,8 @@ static void Gs__shade__Texture4(Gs *self, const State* c, const PixelRow* row, u
             g = (int32_t)(clamp8((int32_t)((int32_t)(((uint64_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(tg) * (uint64_t)(g)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL)))) + (uint64_t)(add))))));
             b = (int32_t)(clamp8((int32_t)((int32_t)(((uint64_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(tb) * (uint64_t)(b)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL)))) + (uint64_t)(add))))));
             if (c->tcc) {
-                __attribute__((unused)) uint32_t __sc_142 = c->tfx;
-                switch (((uint64_t)(__sc_142) & 0xFFFFFFFFULL)) {
+                __attribute__((unused)) uint32_t __sc_144 = c->tfx;
+                switch (((uint64_t)(__sc_144) & 0xFFFFFFFFULL)) {
                 case 0x0ULL: {
                     {
                         a = (int32_t)(clamp8((int32_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(ta) * (uint64_t)(a)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL))))));
@@ -5475,8 +5619,8 @@ static void Gs__shade__Texture4(Gs *self, const State* c, const PixelRow* row, u
     bool write_z = (!(c->zmsk));
     bool keep_alpha = false;
     if ((c->ate) && ((!(alpha_passes(c, (int32_t)(a)))))) {
-        __attribute__((unused)) uint32_t __sc_143 = c->afail;
-        switch (((uint64_t)(__sc_143) & 0xFFFFFFFFULL)) {
+        __attribute__((unused)) uint32_t __sc_145 = c->afail;
+        switch (((uint64_t)(__sc_145) & 0xFFFFFFFFULL)) {
         case 0x0ULL: {
             {
                 return;
@@ -5503,7 +5647,12 @@ static void Gs__shade__Texture4(Gs *self, const State* c, const PixelRow* row, u
         }
         }
     }
-    uint32_t fi = (uint32_t)(Gs__unit_in(self, (&c->flayout), (&row->frame), (uint32_t)(x)));
+    uint32_t fi = 0;
+    if (c->fword) {
+        fi = (uint32_t)(Gs__unit32(self, (&row->frame), (uint32_t)(x)));
+    } else {
+        fi = (uint32_t)(Gs__unit_in(self, (&c->flayout), (&row->frame), (uint32_t)(x)));
+    }
     bool blending = ((c->abe) && ((((!(c->pabe))) || (((((uint64_t)(a) >> (unsigned)((uint64_t)(((uint32_t)7ULL)) & 31ULL)) & 1ULL) != 0)))));
     uint32_t old = 0;
     if (!(((((blending) || (c->read_frame))) || (keep_alpha)))) {
@@ -5526,12 +5675,16 @@ static void Gs__shade__Texture4(Gs *self, const State* c, const PixelRow* row, u
         }
     }
     if (write_z) {
-        uint32_t zi = (uint32_t)(Gs__unit_in(self, (&c->zlayout), (&row->depth), (uint32_t)(x)));
         uint32_t z = (uint32_t)(clamp_depth(c, (int64_t)(p->z)));
-        if ((c->zpsm) == (Z32)) {
-            Gs__set_word(self, (uint32_t)(zi), (uint32_t)(z));
+        if (c->zword) {
+            uint32_t zi = (uint32_t)(Gs__unit32(self, (&row->depth), (uint32_t)(x)));
+            if ((c->zbits) == (((uint32_t)4294967295ULL))) {
+                Gs__set_word(self, (uint32_t)(zi), (uint32_t)(z));
+            } else {
+                Gs__merge(self, (uint32_t)(zi), (uint32_t)(c->zbits), (uint32_t)(z));
+            }
         } else {
-            Gs__write_at(self, (uint32_t)(c->zpsm), (uint32_t)(zi), (uint32_t)(z));
+            Gs__write_at(self, (uint32_t)(c->zpsm), (uint32_t)(Gs__unit_in(self, (&c->zlayout), (&row->depth), (uint32_t)(x))), (uint32_t)(z));
         }
     }
     if (!(write_color)) {
@@ -5679,49 +5832,45 @@ static uint32_t Gs__sample_mipmap__Texture4(const Gs* self, const State* c, doub
 }
 
 static uint32_t Gs__sample_level__Texture4(const Gs* self, const State* c, uint32_t n, double u0, double v0, bool linear, const Texture4* tex) {
-    Level l = c->level[n];
     double u = u0;
     double v = v0;
-    int32_t minu = (int32_t)(c->minu);
-    int32_t maxu = (int32_t)(c->maxu);
-    int32_t minv = (int32_t)(c->minv);
-    int32_t maxv = (int32_t)(c->maxv);
     if ((n) != (((uint32_t)0ULL))) {
         double scale = ((1.0) / (((double)((int32_t)(((uint64_t)(((int32_t)1LL)) << (unsigned)((uint64_t)(n) & 31ULL)))))));
         u = ((u) * (scale));
         v = ((v) * (scale));
-        if ((c->wms) == (((uint32_t)2ULL))) {
-            minu = (int32_t)((int32_t)((slc_sx((uint64_t)(minu), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-            maxu = (int32_t)((int32_t)((slc_sx((uint64_t)(maxu), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-        }
-        if ((c->wmt) == (((uint32_t)2ULL))) {
-            minv = (int32_t)((int32_t)((slc_sx((uint64_t)(minv), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-            maxv = (int32_t)((int32_t)((slc_sx((uint64_t)(maxv), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-        }
     }
-    int32_t width = (int32_t)(l.width);
-    int32_t height = (int32_t)(l.height);
     if (!(linear)) {
-        RowUnits row = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)(floor_i(v)), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-        return (uint32_t)(Texture4__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&row), (uint32_t)((uint32_t)(wrap((int32_t)(floor_i(u)), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu))))))));
+        RowUnits row = Gs__texel_row__Texture4(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)(floor_i(v)))), tex);
+        return (uint32_t)(Gs__texel__Texture4(self, c, (&row), (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)(floor_i(u)))), tex));
     }
     int32_t ui = (int32_t)(floor_i(((u) - (0.5))));
     int32_t vi = (int32_t)(floor_i(((v) - (0.5))));
     double fu = ((((u) - (0.5))) - (((double)(ui))));
     double fv = ((((v) - (0.5))) - (((double)(vi))));
-    int32_t ua = (int32_t)(wrap((int32_t)(ui), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu)));
-    int32_t ub = (int32_t)(wrap((int32_t)((int32_t)(((uint64_t)(ui) + (uint64_t)(((int32_t)1LL))))), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu)));
-    RowUnits ra = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)(vi), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-    RowUnits rb = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)((int32_t)(((uint64_t)(vi) + (uint64_t)(((int32_t)1LL))))), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-    uint32_t c00 = (uint32_t)(Texture4__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&ra), (uint32_t)((uint32_t)(ua))))));
-    uint32_t c10 = (uint32_t)(Texture4__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&ra), (uint32_t)((uint32_t)(ub))))));
-    uint32_t c01 = (uint32_t)(Texture4__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&rb), (uint32_t)((uint32_t)(ua))))));
-    uint32_t c11 = (uint32_t)(Texture4__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&rb), (uint32_t)((uint32_t)(ub))))));
+    uint32_t ua = (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)(ui)));
+    uint32_t ub = (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)((int32_t)(((uint64_t)(ui) + (uint64_t)(((int32_t)1LL)))))));
+    RowUnits ra = Gs__texel_row__Texture4(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)(vi))), tex);
+    RowUnits rb = Gs__texel_row__Texture4(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)((int32_t)(((uint64_t)(vi) + (uint64_t)(((int32_t)1LL))))))), tex);
+    uint32_t c00 = (uint32_t)(Gs__texel__Texture4(self, c, (&ra), (uint32_t)(ua), tex));
+    uint32_t c10 = (uint32_t)(Gs__texel__Texture4(self, c, (&ra), (uint32_t)(ub), tex));
+    uint32_t c01 = (uint32_t)(Gs__texel__Texture4(self, c, (&rb), (uint32_t)(ua), tex));
+    uint32_t c11 = (uint32_t)(Gs__texel__Texture4(self, c, (&rb), (uint32_t)(ub), tex));
     if ((((((c00) == (c10))) && (((c00) == (c01))))) && (((c00) == (c11)))) {
         return (uint32_t)(c00);
     } else {
         return (uint32_t)(bilinear((uint32_t)(c00), (uint32_t)(c10), (uint32_t)(c01), (uint32_t)(c11), fu, fv));
     }
+}
+
+static RowUnits Gs__texel_row__Texture4(const Gs* self, const State* c, uint32_t n, uint32_t v, const Texture4* tex) {
+    uint32_t yb = (uint32_t)(Texture4__y_bits(tex, c));
+    return ((RowUnits){ .base = (uint32_t)((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(v) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(yb) & 31ULL)))) * (uint64_t)(c->level[n].stride))))))), .table = (uint32_t)((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(v) & (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(yb) & 31ULL)))) - (uint64_t)(((uint32_t)1ULL)))))))) << (unsigned)((uint64_t)(Texture4__x_bits(tex, c)) & 31ULL))))))) });
+}
+
+static uint32_t Gs__texel__Texture4(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const Texture4* tex) {
+    uint32_t xb = (uint32_t)(Texture4__x_bits(tex, c));
+    uint32_t unit = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(r->base) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(u) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(xb) & 31ULL)))) << (unsigned)((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(Texture4__unit_shift(tex, c))))) & 31ULL))))))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[(uint32_t)(((uint64_t)(r->table) + (uint64_t)((uint32_t)(((uint64_t)(u) & (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(xb) & 31ULL)))) - (uint64_t)(((uint32_t)1ULL))))))))))]) & 0xFFFFULL))))));
+    return (uint32_t)(Texture4__fetch(tex, self, c, (uint32_t)(unit)));
 }
 
 static void Gs__line__Texture4(Gs *self, const State* c, const Vertex* a, const Vertex* b, const Texture4* tex) {
@@ -5740,16 +5889,16 @@ static void Gs__line__Texture4(Gs *self, const State* c, const Vertex* a, const 
     double ta = float_bits((uint32_t)(a->t));
     double qa = float_bits((uint32_t)(a->q));
     {
-        int32_t __lo_144 = (int32_t)(((int32_t)0LL));
-        int32_t __hi_145 = (int32_t)(steps);
-        bool __step_147 = false;
-        for (int32_t __cur_146 = __lo_144; ; ) {
-            if (__step_147) {
-                __cur_146 = (int32_t)(((uint64_t)(__cur_146) + 1ULL));
+        int32_t __lo_146 = (int32_t)(((int32_t)0LL));
+        int32_t __hi_147 = (int32_t)(steps);
+        bool __step_149 = false;
+        for (int32_t __cur_148 = __lo_146; ; ) {
+            if (__step_149) {
+                __cur_148 = (int32_t)(((uint64_t)(__cur_148) + 1ULL));
             }
-            __step_147 = true;
-            if (__cur_146 >= __hi_145) break;
-            __attribute__((unused)) int32_t i = __cur_146;
+            __step_149 = true;
+            if (__cur_148 >= __hi_147) break;
+            __attribute__((unused)) int32_t i = __cur_148;
             double t = ((((double)(i))) / (((double)(steps))));
             int32_t x = (int32_t)(floor_i(((x0) + (((dx) * (t))))));
             int32_t y = (int32_t)(floor_i(((y0) + (((dy) * (t))))));
@@ -5758,11 +5907,11 @@ static void Gs__line__Texture4(Gs *self, const State* c, const Vertex* a, const 
             }
             Frag f = { .z = (int64_t)(((int64_t)(round(((((double)(a->z))) + (((((((double)(b->z))) - (((double)(a->z))))) * (t)))))))), .r = (int32_t)(b->r), .g = (int32_t)(b->g), .b = (int32_t)(b->b), .a = (int32_t)(b->a), .f = (int32_t)(lerp_i((int32_t)(a->f), (int32_t)(b->f), t)), .s = ((sa) + (((((float_bits((uint32_t)(b->s))) - (sa))) * (t)))), .t = ((ta) + (((((float_bits((uint32_t)(b->t))) - (ta))) * (t)))), .q = ((qa) + (((((float_bits((uint32_t)(b->q))) - (qa))) * (t)))), .u = ((((((double)(a->u))) + (((((double)((int32_t)(((uint64_t)(b->u) - (uint64_t)(a->u)))))) * (t))))) / (16.0)), .v = ((((((double)(a->v))) + (((((double)((int32_t)(((uint64_t)(b->v) - (uint64_t)(a->v)))))) * (t))))) / (16.0)) };
             if (c->iip) {
-                Frag *__casc_148 = (&f);
-                __casc_148->r = (int32_t)(lerp_i((int32_t)(a->r), (int32_t)(b->r), t));
-                __casc_148->g = (int32_t)(lerp_i((int32_t)(a->g), (int32_t)(b->g), t));
-                __casc_148->b = (int32_t)(lerp_i((int32_t)(a->b), (int32_t)(b->b), t));
-                __casc_148->a = (int32_t)(lerp_i((int32_t)(a->a), (int32_t)(b->a), t));
+                Frag *__casc_150 = (&f);
+                __casc_150->r = (int32_t)(lerp_i((int32_t)(a->r), (int32_t)(b->r), t));
+                __casc_150->g = (int32_t)(lerp_i((int32_t)(a->g), (int32_t)(b->g), t));
+                __casc_150->b = (int32_t)(lerp_i((int32_t)(a->b), (int32_t)(b->b), t));
+                __casc_150->a = (int32_t)(lerp_i((int32_t)(a->a), (int32_t)(b->a), t));
             }
             Gs__pixel_at__Texture4(self, c, (int32_t)(x), (int32_t)(y), (&f), tex);
         }
@@ -5793,17 +5942,17 @@ static void Gs__sprite__Texture4(Gs *self, const State* c, const Vertex* a, cons
     double dt = ((float_bits((uint32_t)(b->t))) - (ta));
     Frag f = { .z = (int64_t)(((int64_t)((uint64_t)(b->z) & 0xFFFFFFFFULL))), .r = (int32_t)(b->r), .g = (int32_t)(b->g), .b = (int32_t)(b->b), .a = (int32_t)(b->a), .f = (int32_t)(b->f), .s = 0.0, .t = 0.0, .q = float_bits((uint32_t)(b->q)), .u = 0.0, .v = 0.0 };
     {
-        int32_t __lo_149 = (int32_t)(py0);
-        int32_t __hi_150 = (int32_t)(py1);
-        bool __step_152 = false;
-        for (int32_t __cur_151 = __lo_149; ; ) {
-            if (__step_152) {
-                if (__cur_151 >= __hi_150) break;
-                __cur_151 = (int32_t)(((uint64_t)(__cur_151) + 1ULL));
+        int32_t __lo_151 = (int32_t)(py0);
+        int32_t __hi_152 = (int32_t)(py1);
+        bool __step_154 = false;
+        for (int32_t __cur_153 = __lo_151; ; ) {
+            if (__step_154) {
+                if (__cur_153 >= __hi_152) break;
+                __cur_153 = (int32_t)(((uint64_t)(__cur_153) + 1ULL));
             }
-            __step_152 = true;
-            if (__cur_151 > __hi_150) break;
-            __attribute__((unused)) int32_t py = __cur_151;
+            __step_154 = true;
+            if (__cur_153 > __hi_152) break;
+            __attribute__((unused)) int32_t py = __cur_153;
             PixelRow row = Gs__pixel_row(self, c, (uint32_t)((uint32_t)(py)));
             if (c->tme) {
                 double ty = ((((double)((int32_t)(((uint64_t)((int32_t)(((uint64_t)(py) * (uint64_t)(((int32_t)16LL))))) - (uint64_t)(top)))))) / (height));
@@ -5814,17 +5963,17 @@ static void Gs__sprite__Texture4(Gs *self, const State* c, const Vertex* a, cons
                 }
             }
             {
-                int32_t __lo_153 = (int32_t)(px0);
-                int32_t __hi_154 = (int32_t)(px1);
-                bool __step_156 = false;
-                for (int32_t __cur_155 = __lo_153; ; ) {
-                    if (__step_156) {
-                        if (__cur_155 >= __hi_154) break;
-                        __cur_155 = (int32_t)(((uint64_t)(__cur_155) + 1ULL));
+                int32_t __lo_155 = (int32_t)(px0);
+                int32_t __hi_156 = (int32_t)(px1);
+                bool __step_158 = false;
+                for (int32_t __cur_157 = __lo_155; ; ) {
+                    if (__step_158) {
+                        if (__cur_157 >= __hi_156) break;
+                        __cur_157 = (int32_t)(((uint64_t)(__cur_157) + 1ULL));
                     }
-                    __step_156 = true;
-                    if (__cur_155 > __hi_154) break;
-                    __attribute__((unused)) int32_t px = __cur_155;
+                    __step_158 = true;
+                    if (__cur_157 > __hi_156) break;
+                    __attribute__((unused)) int32_t px = __cur_157;
                     if (c->tme) {
                         double tx = ((((double)((int32_t)(((uint64_t)((int32_t)(((uint64_t)(px) * (uint64_t)(((int32_t)16LL))))) - (uint64_t)(left)))))) / (width));
                         if (c->fst) {
@@ -5918,17 +6067,17 @@ static void Gs__triangle__Texture4(Gs *self, const State* c, const Vertex* a, co
     slc_vec_f64_2 half = slc_vec_f64_2_splat((double)(0.5));
     double two[2] = {0};
     {
-        int32_t __lo_157 = (int32_t)(min_y);
-        int32_t __hi_158 = (int32_t)(max_y);
-        bool __step_160 = false;
-        for (int32_t __cur_159 = __lo_157; ; ) {
-            if (__step_160) {
-                if (__cur_159 >= __hi_158) break;
-                __cur_159 = (int32_t)(((uint64_t)(__cur_159) + 1ULL));
+        int32_t __lo_159 = (int32_t)(min_y);
+        int32_t __hi_160 = (int32_t)(max_y);
+        bool __step_162 = false;
+        for (int32_t __cur_161 = __lo_159; ; ) {
+            if (__step_162) {
+                if (__cur_161 >= __hi_160) break;
+                __cur_161 = (int32_t)(((uint64_t)(__cur_161) + 1ULL));
             }
-            __step_160 = true;
-            if (__cur_159 > __hi_158) break;
-            __attribute__((unused)) int32_t py = __cur_159;
+            __step_162 = true;
+            if (__cur_161 > __hi_160) break;
+            __attribute__((unused)) int32_t py = __cur_161;
             int32_t qy = (int32_t)((int32_t)(((uint64_t)(py) * (uint64_t)(((int32_t)16LL)))));
             int32_t qx = (int32_t)((int32_t)(((uint64_t)(min_x) * (uint64_t)(((int32_t)16LL)))));
             int64_t eab0 = (int64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(bx) - (uint64_t)(ax)))), 32U))) * (uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(qy) - (uint64_t)(ay)))), 32U)))))) - (uint64_t)((int64_t)(((uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(by) - (uint64_t)(ay)))), 32U))) * (uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(qx) - (uint64_t)(ax)))), 32U))))))))) - (uint64_t)(min_ab))));
@@ -5950,17 +6099,17 @@ static void Gs__triangle__Texture4(Gs *self, const State* c, const Vertex* a, co
             int64_t eca = (int64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)(eca0) + (uint64_t)(min_ca)))) + (uint64_t)((int64_t)(((uint64_t)(d_ca) * (uint64_t)(from)))))));
             PixelRow row = Gs__pixel_row(self, c, (uint32_t)((uint32_t)(py)));
             {
-                int64_t __lo_161 = (int64_t)(from);
-                int64_t __hi_162 = (int64_t)(to);
-                bool __step_164 = false;
-                for (int64_t __cur_163 = __lo_161; ; ) {
-                    if (__step_164) {
-                        if (__cur_163 >= __hi_162) break;
-                        __cur_163 = (int64_t)(((uint64_t)(__cur_163) + 1ULL));
+                int64_t __lo_163 = (int64_t)(from);
+                int64_t __hi_164 = (int64_t)(to);
+                bool __step_166 = false;
+                for (int64_t __cur_165 = __lo_163; ; ) {
+                    if (__step_166) {
+                        if (__cur_165 >= __hi_164) break;
+                        __cur_165 = (int64_t)(((uint64_t)(__cur_165) + 1ULL));
                     }
-                    __step_164 = true;
-                    if (__cur_163 > __hi_162) break;
-                    __attribute__((unused)) int64_t k = __cur_163;
+                    __step_166 = true;
+                    if (__cur_165 > __hi_164) break;
+                    __attribute__((unused)) int64_t k = __cur_165;
                     uint32_t x = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(min_x)) + (uint64_t)((uint32_t)(k)))));
                     double wa = ((((double)(ebc))) * (inv));
                     double wb = ((((double)(eca))) * (inv));
@@ -6009,8 +6158,8 @@ static void Gs__primitive__AnyTexture(Gs *self, uint32_t kind, const State* c, c
     Vertex v0 = self->vert[self->order[((uint64_t)0ULL)]];
     Vertex v1 = self->vert[self->order[((uint64_t)1ULL)]];
     Vertex v2 = self->vert[self->order[((uint64_t)2ULL)]];
-    __attribute__((unused)) uint32_t __sc_165 = kind;
-    switch (((uint64_t)(__sc_165) & 0xFFFFFFFFULL)) {
+    __attribute__((unused)) uint32_t __sc_167 = kind;
+    switch (((uint64_t)(__sc_167) & 0xFFFFFFFFULL)) {
     case 0x0ULL: {
         {
             Gs__point__AnyTexture(self, c, (&v2), tex);
@@ -6095,8 +6244,8 @@ static void Gs__shade__AnyTexture(Gs *self, const State* c, const PixelRow* row,
             g = (int32_t)(clamp8((int32_t)((int32_t)(((uint64_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(tg) * (uint64_t)(g)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL)))) + (uint64_t)(add))))));
             b = (int32_t)(clamp8((int32_t)((int32_t)(((uint64_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(tb) * (uint64_t)(b)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL)))) + (uint64_t)(add))))));
             if (c->tcc) {
-                __attribute__((unused)) uint32_t __sc_166 = c->tfx;
-                switch (((uint64_t)(__sc_166) & 0xFFFFFFFFULL)) {
+                __attribute__((unused)) uint32_t __sc_168 = c->tfx;
+                switch (((uint64_t)(__sc_168) & 0xFFFFFFFFULL)) {
                 case 0x0ULL: {
                     {
                         a = (int32_t)(clamp8((int32_t)((int32_t)((slc_sx((uint64_t)((int32_t)(((uint64_t)(ta) * (uint64_t)(a)))), 32U) >> (unsigned)((uint64_t)(((int32_t)7LL)) & 31ULL))))));
@@ -6128,8 +6277,8 @@ static void Gs__shade__AnyTexture(Gs *self, const State* c, const PixelRow* row,
     bool write_z = (!(c->zmsk));
     bool keep_alpha = false;
     if ((c->ate) && ((!(alpha_passes(c, (int32_t)(a)))))) {
-        __attribute__((unused)) uint32_t __sc_167 = c->afail;
-        switch (((uint64_t)(__sc_167) & 0xFFFFFFFFULL)) {
+        __attribute__((unused)) uint32_t __sc_169 = c->afail;
+        switch (((uint64_t)(__sc_169) & 0xFFFFFFFFULL)) {
         case 0x0ULL: {
             {
                 return;
@@ -6156,7 +6305,12 @@ static void Gs__shade__AnyTexture(Gs *self, const State* c, const PixelRow* row,
         }
         }
     }
-    uint32_t fi = (uint32_t)(Gs__unit_in(self, (&c->flayout), (&row->frame), (uint32_t)(x)));
+    uint32_t fi = 0;
+    if (c->fword) {
+        fi = (uint32_t)(Gs__unit32(self, (&row->frame), (uint32_t)(x)));
+    } else {
+        fi = (uint32_t)(Gs__unit_in(self, (&c->flayout), (&row->frame), (uint32_t)(x)));
+    }
     bool blending = ((c->abe) && ((((!(c->pabe))) || (((((uint64_t)(a) >> (unsigned)((uint64_t)(((uint32_t)7ULL)) & 31ULL)) & 1ULL) != 0)))));
     uint32_t old = 0;
     if (!(((((blending) || (c->read_frame))) || (keep_alpha)))) {
@@ -6179,12 +6333,16 @@ static void Gs__shade__AnyTexture(Gs *self, const State* c, const PixelRow* row,
         }
     }
     if (write_z) {
-        uint32_t zi = (uint32_t)(Gs__unit_in(self, (&c->zlayout), (&row->depth), (uint32_t)(x)));
         uint32_t z = (uint32_t)(clamp_depth(c, (int64_t)(p->z)));
-        if ((c->zpsm) == (Z32)) {
-            Gs__set_word(self, (uint32_t)(zi), (uint32_t)(z));
+        if (c->zword) {
+            uint32_t zi = (uint32_t)(Gs__unit32(self, (&row->depth), (uint32_t)(x)));
+            if ((c->zbits) == (((uint32_t)4294967295ULL))) {
+                Gs__set_word(self, (uint32_t)(zi), (uint32_t)(z));
+            } else {
+                Gs__merge(self, (uint32_t)(zi), (uint32_t)(c->zbits), (uint32_t)(z));
+            }
         } else {
-            Gs__write_at(self, (uint32_t)(c->zpsm), (uint32_t)(zi), (uint32_t)(z));
+            Gs__write_at(self, (uint32_t)(c->zpsm), (uint32_t)(Gs__unit_in(self, (&c->zlayout), (&row->depth), (uint32_t)(x))), (uint32_t)(z));
         }
     }
     if (!(write_color)) {
@@ -6332,49 +6490,45 @@ static uint32_t Gs__sample_mipmap__AnyTexture(const Gs* self, const State* c, do
 }
 
 static uint32_t Gs__sample_level__AnyTexture(const Gs* self, const State* c, uint32_t n, double u0, double v0, bool linear, const AnyTexture* tex) {
-    Level l = c->level[n];
     double u = u0;
     double v = v0;
-    int32_t minu = (int32_t)(c->minu);
-    int32_t maxu = (int32_t)(c->maxu);
-    int32_t minv = (int32_t)(c->minv);
-    int32_t maxv = (int32_t)(c->maxv);
     if ((n) != (((uint32_t)0ULL))) {
         double scale = ((1.0) / (((double)((int32_t)(((uint64_t)(((int32_t)1LL)) << (unsigned)((uint64_t)(n) & 31ULL)))))));
         u = ((u) * (scale));
         v = ((v) * (scale));
-        if ((c->wms) == (((uint32_t)2ULL))) {
-            minu = (int32_t)((int32_t)((slc_sx((uint64_t)(minu), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-            maxu = (int32_t)((int32_t)((slc_sx((uint64_t)(maxu), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-        }
-        if ((c->wmt) == (((uint32_t)2ULL))) {
-            minv = (int32_t)((int32_t)((slc_sx((uint64_t)(minv), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-            maxv = (int32_t)((int32_t)((slc_sx((uint64_t)(maxv), 32U) >> (unsigned)((uint64_t)(n) & 31ULL))));
-        }
     }
-    int32_t width = (int32_t)(l.width);
-    int32_t height = (int32_t)(l.height);
     if (!(linear)) {
-        RowUnits row = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)(floor_i(v)), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-        return (uint32_t)(AnyTexture__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&row), (uint32_t)((uint32_t)(wrap((int32_t)(floor_i(u)), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu))))))));
+        RowUnits row = Gs__texel_row__AnyTexture(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)(floor_i(v)))), tex);
+        return (uint32_t)(Gs__texel__AnyTexture(self, c, (&row), (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)(floor_i(u)))), tex));
     }
     int32_t ui = (int32_t)(floor_i(((u) - (0.5))));
     int32_t vi = (int32_t)(floor_i(((v) - (0.5))));
     double fu = ((((u) - (0.5))) - (((double)(ui))));
     double fv = ((((v) - (0.5))) - (((double)(vi))));
-    int32_t ua = (int32_t)(wrap((int32_t)(ui), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu)));
-    int32_t ub = (int32_t)(wrap((int32_t)((int32_t)(((uint64_t)(ui) + (uint64_t)(((int32_t)1LL))))), (uint32_t)(c->wms), (int32_t)(width), (int32_t)(minu), (int32_t)(maxu)));
-    RowUnits ra = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)(vi), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-    RowUnits rb = Gs__row(self, (&c->tlayout), (uint32_t)(l.tbp), (uint32_t)(l.pages), (uint32_t)((uint32_t)(wrap((int32_t)((int32_t)(((uint64_t)(vi) + (uint64_t)(((int32_t)1LL))))), (uint32_t)(c->wmt), (int32_t)(height), (int32_t)(minv), (int32_t)(maxv)))));
-    uint32_t c00 = (uint32_t)(AnyTexture__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&ra), (uint32_t)((uint32_t)(ua))))));
-    uint32_t c10 = (uint32_t)(AnyTexture__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&ra), (uint32_t)((uint32_t)(ub))))));
-    uint32_t c01 = (uint32_t)(AnyTexture__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&rb), (uint32_t)((uint32_t)(ua))))));
-    uint32_t c11 = (uint32_t)(AnyTexture__fetch(tex, self, c, (uint32_t)(Gs__unit_in(self, (&c->tlayout), (&rb), (uint32_t)((uint32_t)(ub))))));
+    uint32_t ua = (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)(ui)));
+    uint32_t ub = (uint32_t)(wrap((&c->level[n].wrap_u), (int32_t)((int32_t)(((uint64_t)(ui) + (uint64_t)(((int32_t)1LL)))))));
+    RowUnits ra = Gs__texel_row__AnyTexture(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)(vi))), tex);
+    RowUnits rb = Gs__texel_row__AnyTexture(self, c, (uint32_t)(n), (uint32_t)(wrap((&c->level[n].wrap_v), (int32_t)((int32_t)(((uint64_t)(vi) + (uint64_t)(((int32_t)1LL))))))), tex);
+    uint32_t c00 = (uint32_t)(Gs__texel__AnyTexture(self, c, (&ra), (uint32_t)(ua), tex));
+    uint32_t c10 = (uint32_t)(Gs__texel__AnyTexture(self, c, (&ra), (uint32_t)(ub), tex));
+    uint32_t c01 = (uint32_t)(Gs__texel__AnyTexture(self, c, (&rb), (uint32_t)(ua), tex));
+    uint32_t c11 = (uint32_t)(Gs__texel__AnyTexture(self, c, (&rb), (uint32_t)(ub), tex));
     if ((((((c00) == (c10))) && (((c00) == (c01))))) && (((c00) == (c11)))) {
         return (uint32_t)(c00);
     } else {
         return (uint32_t)(bilinear((uint32_t)(c00), (uint32_t)(c10), (uint32_t)(c01), (uint32_t)(c11), fu, fv));
     }
+}
+
+static RowUnits Gs__texel_row__AnyTexture(const Gs* self, const State* c, uint32_t n, uint32_t v, const AnyTexture* tex) {
+    uint32_t yb = (uint32_t)(AnyTexture__y_bits(tex, c));
+    return ((RowUnits){ .base = (uint32_t)((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(v) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(yb) & 31ULL)))) * (uint64_t)(c->level[n].stride))))))), .table = (uint32_t)((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(v) & (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(yb) & 31ULL)))) - (uint64_t)(((uint32_t)1ULL)))))))) << (unsigned)((uint64_t)(AnyTexture__x_bits(tex, c)) & 31ULL))))))) });
+}
+
+static uint32_t Gs__texel__AnyTexture(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const AnyTexture* tex) {
+    uint32_t xb = (uint32_t)(AnyTexture__x_bits(tex, c));
+    uint32_t unit = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(r->base) + (uint64_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(u) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(xb) & 31ULL)))) << (unsigned)((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(AnyTexture__unit_shift(tex, c))))) & 31ULL))))))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[(uint32_t)(((uint64_t)(r->table) + (uint64_t)((uint32_t)(((uint64_t)(u) & (uint64_t)((uint32_t)(((uint64_t)((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << (unsigned)((uint64_t)(xb) & 31ULL)))) - (uint64_t)(((uint32_t)1ULL))))))))))]) & 0xFFFFULL))))));
+    return (uint32_t)(AnyTexture__fetch(tex, self, c, (uint32_t)(unit)));
 }
 
 static void Gs__line__AnyTexture(Gs *self, const State* c, const Vertex* a, const Vertex* b, const AnyTexture* tex) {
@@ -6393,16 +6547,16 @@ static void Gs__line__AnyTexture(Gs *self, const State* c, const Vertex* a, cons
     double ta = float_bits((uint32_t)(a->t));
     double qa = float_bits((uint32_t)(a->q));
     {
-        int32_t __lo_168 = (int32_t)(((int32_t)0LL));
-        int32_t __hi_169 = (int32_t)(steps);
-        bool __step_171 = false;
-        for (int32_t __cur_170 = __lo_168; ; ) {
-            if (__step_171) {
-                __cur_170 = (int32_t)(((uint64_t)(__cur_170) + 1ULL));
+        int32_t __lo_170 = (int32_t)(((int32_t)0LL));
+        int32_t __hi_171 = (int32_t)(steps);
+        bool __step_173 = false;
+        for (int32_t __cur_172 = __lo_170; ; ) {
+            if (__step_173) {
+                __cur_172 = (int32_t)(((uint64_t)(__cur_172) + 1ULL));
             }
-            __step_171 = true;
-            if (__cur_170 >= __hi_169) break;
-            __attribute__((unused)) int32_t i = __cur_170;
+            __step_173 = true;
+            if (__cur_172 >= __hi_171) break;
+            __attribute__((unused)) int32_t i = __cur_172;
             double t = ((((double)(i))) / (((double)(steps))));
             int32_t x = (int32_t)(floor_i(((x0) + (((dx) * (t))))));
             int32_t y = (int32_t)(floor_i(((y0) + (((dy) * (t))))));
@@ -6411,11 +6565,11 @@ static void Gs__line__AnyTexture(Gs *self, const State* c, const Vertex* a, cons
             }
             Frag f = { .z = (int64_t)(((int64_t)(round(((((double)(a->z))) + (((((((double)(b->z))) - (((double)(a->z))))) * (t)))))))), .r = (int32_t)(b->r), .g = (int32_t)(b->g), .b = (int32_t)(b->b), .a = (int32_t)(b->a), .f = (int32_t)(lerp_i((int32_t)(a->f), (int32_t)(b->f), t)), .s = ((sa) + (((((float_bits((uint32_t)(b->s))) - (sa))) * (t)))), .t = ((ta) + (((((float_bits((uint32_t)(b->t))) - (ta))) * (t)))), .q = ((qa) + (((((float_bits((uint32_t)(b->q))) - (qa))) * (t)))), .u = ((((((double)(a->u))) + (((((double)((int32_t)(((uint64_t)(b->u) - (uint64_t)(a->u)))))) * (t))))) / (16.0)), .v = ((((((double)(a->v))) + (((((double)((int32_t)(((uint64_t)(b->v) - (uint64_t)(a->v)))))) * (t))))) / (16.0)) };
             if (c->iip) {
-                Frag *__casc_172 = (&f);
-                __casc_172->r = (int32_t)(lerp_i((int32_t)(a->r), (int32_t)(b->r), t));
-                __casc_172->g = (int32_t)(lerp_i((int32_t)(a->g), (int32_t)(b->g), t));
-                __casc_172->b = (int32_t)(lerp_i((int32_t)(a->b), (int32_t)(b->b), t));
-                __casc_172->a = (int32_t)(lerp_i((int32_t)(a->a), (int32_t)(b->a), t));
+                Frag *__casc_174 = (&f);
+                __casc_174->r = (int32_t)(lerp_i((int32_t)(a->r), (int32_t)(b->r), t));
+                __casc_174->g = (int32_t)(lerp_i((int32_t)(a->g), (int32_t)(b->g), t));
+                __casc_174->b = (int32_t)(lerp_i((int32_t)(a->b), (int32_t)(b->b), t));
+                __casc_174->a = (int32_t)(lerp_i((int32_t)(a->a), (int32_t)(b->a), t));
             }
             Gs__pixel_at__AnyTexture(self, c, (int32_t)(x), (int32_t)(y), (&f), tex);
         }
@@ -6446,17 +6600,17 @@ static void Gs__sprite__AnyTexture(Gs *self, const State* c, const Vertex* a, co
     double dt = ((float_bits((uint32_t)(b->t))) - (ta));
     Frag f = { .z = (int64_t)(((int64_t)((uint64_t)(b->z) & 0xFFFFFFFFULL))), .r = (int32_t)(b->r), .g = (int32_t)(b->g), .b = (int32_t)(b->b), .a = (int32_t)(b->a), .f = (int32_t)(b->f), .s = 0.0, .t = 0.0, .q = float_bits((uint32_t)(b->q)), .u = 0.0, .v = 0.0 };
     {
-        int32_t __lo_173 = (int32_t)(py0);
-        int32_t __hi_174 = (int32_t)(py1);
-        bool __step_176 = false;
-        for (int32_t __cur_175 = __lo_173; ; ) {
-            if (__step_176) {
-                if (__cur_175 >= __hi_174) break;
-                __cur_175 = (int32_t)(((uint64_t)(__cur_175) + 1ULL));
+        int32_t __lo_175 = (int32_t)(py0);
+        int32_t __hi_176 = (int32_t)(py1);
+        bool __step_178 = false;
+        for (int32_t __cur_177 = __lo_175; ; ) {
+            if (__step_178) {
+                if (__cur_177 >= __hi_176) break;
+                __cur_177 = (int32_t)(((uint64_t)(__cur_177) + 1ULL));
             }
-            __step_176 = true;
-            if (__cur_175 > __hi_174) break;
-            __attribute__((unused)) int32_t py = __cur_175;
+            __step_178 = true;
+            if (__cur_177 > __hi_176) break;
+            __attribute__((unused)) int32_t py = __cur_177;
             PixelRow row = Gs__pixel_row(self, c, (uint32_t)((uint32_t)(py)));
             if (c->tme) {
                 double ty = ((((double)((int32_t)(((uint64_t)((int32_t)(((uint64_t)(py) * (uint64_t)(((int32_t)16LL))))) - (uint64_t)(top)))))) / (height));
@@ -6467,17 +6621,17 @@ static void Gs__sprite__AnyTexture(Gs *self, const State* c, const Vertex* a, co
                 }
             }
             {
-                int32_t __lo_177 = (int32_t)(px0);
-                int32_t __hi_178 = (int32_t)(px1);
-                bool __step_180 = false;
-                for (int32_t __cur_179 = __lo_177; ; ) {
-                    if (__step_180) {
-                        if (__cur_179 >= __hi_178) break;
-                        __cur_179 = (int32_t)(((uint64_t)(__cur_179) + 1ULL));
+                int32_t __lo_179 = (int32_t)(px0);
+                int32_t __hi_180 = (int32_t)(px1);
+                bool __step_182 = false;
+                for (int32_t __cur_181 = __lo_179; ; ) {
+                    if (__step_182) {
+                        if (__cur_181 >= __hi_180) break;
+                        __cur_181 = (int32_t)(((uint64_t)(__cur_181) + 1ULL));
                     }
-                    __step_180 = true;
-                    if (__cur_179 > __hi_178) break;
-                    __attribute__((unused)) int32_t px = __cur_179;
+                    __step_182 = true;
+                    if (__cur_181 > __hi_180) break;
+                    __attribute__((unused)) int32_t px = __cur_181;
                     if (c->tme) {
                         double tx = ((((double)((int32_t)(((uint64_t)((int32_t)(((uint64_t)(px) * (uint64_t)(((int32_t)16LL))))) - (uint64_t)(left)))))) / (width));
                         if (c->fst) {
@@ -6571,17 +6725,17 @@ static void Gs__triangle__AnyTexture(Gs *self, const State* c, const Vertex* a, 
     slc_vec_f64_2 half = slc_vec_f64_2_splat((double)(0.5));
     double two[2] = {0};
     {
-        int32_t __lo_181 = (int32_t)(min_y);
-        int32_t __hi_182 = (int32_t)(max_y);
-        bool __step_184 = false;
-        for (int32_t __cur_183 = __lo_181; ; ) {
-            if (__step_184) {
-                if (__cur_183 >= __hi_182) break;
-                __cur_183 = (int32_t)(((uint64_t)(__cur_183) + 1ULL));
+        int32_t __lo_183 = (int32_t)(min_y);
+        int32_t __hi_184 = (int32_t)(max_y);
+        bool __step_186 = false;
+        for (int32_t __cur_185 = __lo_183; ; ) {
+            if (__step_186) {
+                if (__cur_185 >= __hi_184) break;
+                __cur_185 = (int32_t)(((uint64_t)(__cur_185) + 1ULL));
             }
-            __step_184 = true;
-            if (__cur_183 > __hi_182) break;
-            __attribute__((unused)) int32_t py = __cur_183;
+            __step_186 = true;
+            if (__cur_185 > __hi_184) break;
+            __attribute__((unused)) int32_t py = __cur_185;
             int32_t qy = (int32_t)((int32_t)(((uint64_t)(py) * (uint64_t)(((int32_t)16LL)))));
             int32_t qx = (int32_t)((int32_t)(((uint64_t)(min_x) * (uint64_t)(((int32_t)16LL)))));
             int64_t eab0 = (int64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(bx) - (uint64_t)(ax)))), 32U))) * (uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(qy) - (uint64_t)(ay)))), 32U)))))) - (uint64_t)((int64_t)(((uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(by) - (uint64_t)(ay)))), 32U))) * (uint64_t)(((int64_t)slc_sx((uint64_t)((int32_t)(((uint64_t)(qx) - (uint64_t)(ax)))), 32U))))))))) - (uint64_t)(min_ab))));
@@ -6603,17 +6757,17 @@ static void Gs__triangle__AnyTexture(Gs *self, const State* c, const Vertex* a, 
             int64_t eca = (int64_t)((int64_t)(((uint64_t)((int64_t)(((uint64_t)(eca0) + (uint64_t)(min_ca)))) + (uint64_t)((int64_t)(((uint64_t)(d_ca) * (uint64_t)(from)))))));
             PixelRow row = Gs__pixel_row(self, c, (uint32_t)((uint32_t)(py)));
             {
-                int64_t __lo_185 = (int64_t)(from);
-                int64_t __hi_186 = (int64_t)(to);
-                bool __step_188 = false;
-                for (int64_t __cur_187 = __lo_185; ; ) {
-                    if (__step_188) {
-                        if (__cur_187 >= __hi_186) break;
-                        __cur_187 = (int64_t)(((uint64_t)(__cur_187) + 1ULL));
+                int64_t __lo_187 = (int64_t)(from);
+                int64_t __hi_188 = (int64_t)(to);
+                bool __step_190 = false;
+                for (int64_t __cur_189 = __lo_187; ; ) {
+                    if (__step_190) {
+                        if (__cur_189 >= __hi_188) break;
+                        __cur_189 = (int64_t)(((uint64_t)(__cur_189) + 1ULL));
                     }
-                    __step_188 = true;
-                    if (__cur_187 > __hi_186) break;
-                    __attribute__((unused)) int64_t k = __cur_187;
+                    __step_190 = true;
+                    if (__cur_189 > __hi_188) break;
+                    __attribute__((unused)) int64_t k = __cur_189;
                     uint32_t x = (uint32_t)((uint32_t)(((uint64_t)((uint32_t)(min_x)) + (uint64_t)((uint32_t)(k)))));
                     double wa = ((((double)(ebc))) * (inv));
                     double wb = ((((double)(eca))) * (inv));
