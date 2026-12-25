@@ -49,7 +49,12 @@ struct Layout {
     unit_shift u32
 }
 
-const TABLE_UNITS u32 = 45056
+/// The units of the pixels of a row: the base of its pages and the row of the
+/// page table.
+struct RowUnits {
+    base u32
+    table u32
+}
 
 /// The unit of pixel (x, y) in its page.
 fn page_unit(psm u32, x u32, y u32) u32 {
@@ -113,7 +118,7 @@ impl Gs {
         self.layouts[psm] = l
         for y in 0..<(1.u32 << y_bits) {
             for x in 0..<(1.u32 << x_bits) {
-                self.table[at + ((y << x_bits) | x)] = page_unit(psm, x, y)
+                self.table[at + ((y << x_bits) | x)] = page_unit(psm, x, y).u16
             }
         }
         at + (1.u32 << (x_bits + y_bits))
@@ -138,7 +143,19 @@ impl Gs {
     fn unit(self, l Layout, bp u32, pages u32, x u32, y u32) u32 =
         ((bp * 64 + ((y >> l.y_bits) * pages + (x >> l.x_bits)) * 2048) << l.unit_shift) +
             self.table[l.table + (((y & ((1.u32 << l.y_bits) - 1)) << l.x_bits) |
-                (x & ((1.u32 << l.x_bits) - 1)))]
+                (x & ((1.u32 << l.x_bits) - 1)))].u32
+
+    /// The part of a unit that depends on the row `y` only.
+    fn row(self, l Layout, bp u32, pages u32, y u32) RowUnits =
+        RowUnits{
+            base: (bp * 64 + (y >> l.y_bits) * pages * 2048) << l.unit_shift,
+            table: l.table + ((y & ((1.u32 << l.y_bits) - 1)) << l.x_bits),
+        }
+
+    /// The unit of the pixel `x` of the row `r`.
+    fn unit_in(self, l Layout, r RowUnits, x u32) u32 =
+        r.base + ((x >> l.x_bits) << (11 + l.unit_shift)) +
+            self.table[r.table + (x & ((1.u32 << l.x_bits) - 1))].u32
 
     fn word(self, i u32) u32 = self.mem[i & 0xfffff]
 

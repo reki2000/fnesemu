@@ -177,5 +177,6 @@ final class GsSilica implements Finalizable {
         v.u, v.v,
       ]);
     }
+    gsStateLoaded(_gs);
   }
 }

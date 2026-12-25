@@ -45,3 +45,8 @@ external int gsGetQ(Pointer<NativeGs> gs);
 @Native<Void Function(Pointer<NativeGs>, Uint32)>(
     symbol: 'ps2_gs_set_q', isLeaf: true)
 external void gsSetQ(Pointer<NativeGs> gs, int q);
+
+/// To call after the head of the state was written.
+@Native<Void Function(Pointer<NativeGs>)>(
+    symbol: 'ps2_gs_state_loaded', isLeaf: true)
+external void gsStateLoaded(Pointer<NativeGs> gs);

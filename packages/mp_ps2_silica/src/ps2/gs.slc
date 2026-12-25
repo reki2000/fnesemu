@@ -113,7 +113,14 @@ struct Gs {
     acc u64
     mem [1048576]u32
     layouts [64]Layout
-    table [45056]u32
+    table [45056]u16
+    /// the decoded entries of the CLUT of the last indexed texture, and what
+    /// they were made of
+    palette [256]u32
+    clut_changes u32
+    pal_changes u32
+    pal_source u32
+    pal_texa u64
 }
 
 fn field(v u64, shift u32, mask u32) u32 = (v >> shift).u32 & mask
@@ -346,6 +353,7 @@ impl Gs {
         let pages = l.pages_in_row(if csm2 { field(tc, 0, 63) } else { 1 })
         let cou = field(tc, 6, 63) * 16
         let cov = field(tc, 12, 0x3ff)
+        self.clut_changes += 1
         for i in 0..<count {
             // CSM1 swaps bits 3 and 4 in the 16x16 image, which gives the 8x2
             // image for the first 16 entries
@@ -420,6 +428,7 @@ pub fn ps2_gs_create() *mut Gs = unsafe {
     // larger than the struct, as the language has no sizeof
     let g = bitcast(*mut Gs, calloc(1, 5000000))
     (*g).init_layouts
+    g->clut_changes = 1
     g->reg[R_PRMODECONT] = 1
     g->reg[R_COLCLAMP] = 1
     g->reg[R_TRXDIR] = 3
@@ -428,6 +437,12 @@ pub fn ps2_gs_create() *mut Gs = unsafe {
     g->order[2] = 2
     g->order[3] = 3
     g
+}
+
+/// To call after the host wrote the state.
+@export(flutter)
+pub fn ps2_gs_state_loaded(g *mut Gs) {
+    unsafe { g->clut_changes += 1 }
 }
 
 @export(flutter)
