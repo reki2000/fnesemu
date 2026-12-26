@@ -7,9 +7,8 @@ import 'assembler.dart';
 /// Translates [IrBlock]s to x86-64 code.
 ///
 /// IR values use block-local registers, rematerialized constants or stack
-/// slots. Pinned registers:
-/// rbx = context, r12 = read page table, r13 = write page table,
-/// r14 = link slots, r15 = dynamic jump table.
+/// slots. rbx holds the context, which the page tables, the link slots and
+/// the dynamic jump table follow in the same allocation.
 abstract final class X64Backend {
   static const maxValues = 4096;
 
@@ -36,8 +35,9 @@ abstract final class X64Backend {
   static const dynEntries = DynTable.entries;
   static const dynEntryBits = DynTable.entryBits; // 16 bytes: pc, tag, entry
 
-  static const _pinned = [R.rbx, R.rbp, R.r12, R.r13, R.r14, R.r15];
-  static const _saved = [..._pinned, R.rsi, R.rdi];
+  static const _saved = [
+    R.rbx, R.rbp, R.r12, R.r13, R.r14, R.r15, R.rsi, R.rdi, //
+  ];
 
   // The MXCSR of the host: rounding to nearest, all exceptions masked. The
   // one of single precision vector code also truncates, and reads and writes
@@ -47,16 +47,12 @@ abstract final class X64Backend {
   static Mem _scratch(int i) => Mem(R.rsp, disp: _shadow + 8 * (maxValues + i));
   static Mem _ctx(int word) => Mem(R.rbx, disp: 4 * word);
 
-  /// the trampoline `int enter(void* entry)` which sets up the pinned
-  /// registers and jumps to a block, and at [exitOffset] the exit which
+  /// the trampoline `int enter(void* entry)` which sets up rbx
+  /// and jumps to a block, and at [exitOffset] the exit which
   /// returns the reason in eax to the caller
   static (List<int>, int exitOffset) trampoline(
       {required bool win64,
       required int ctx,
-      required int readTable,
-      required int writeTable,
-      required int slots,
-      required int dyn,
       bool avx2 = false,
       bool single = false}) {
     final a = Assembler(vexOnly: avx2);
@@ -88,10 +84,6 @@ abstract final class X64Backend {
       a.vldmxcsrRM(_scratch(0));
     }
     a.movRI64(R.rbx, ctx);
-    a.movRI64(R.r12, readTable);
-    a.movRI64(R.r13, writeTable);
-    a.movRI64(R.r14, slots);
-    a.movRI64(R.r15, dyn);
     a.jmpR(win64 ? R.rcx : R.rdi);
 
     final exitOffset = a.offset;
@@ -120,7 +112,7 @@ abstract final class X64Backend {
 
   /// compiles [block] to be placed at the native address [base]. A
   /// [function] is a helper instead, see [JitRuntime.addFunction]: it is
-  /// called from a block with the pinned registers set, keeps its own frame
+  /// called from a block with rbx set, keeps its own frame
   /// and returns after the stores of its exit term. With [single], which
   /// needs [avx2] and [fma], vector unit operations work on the register
   /// images in single precision; see [JitRuntime.native].
@@ -137,7 +129,7 @@ abstract final class X64Backend {
     final ymm = avx2 && insts.any((i) =>
         irIsVuArithmetic(i.op) || i.op == IrOp.vuItof || i.op == IrOp.vuFtoi);
     final a = Assembler(vexOnly: ymm);
-    final allocation = X64Allocation(block, win64: env.win64);
+    final allocation = X64Allocation(block, win64: env.win64, function: function);
     final registers = allocation.registers;
     // The slots are numbered densely, scalars and vectors apart, so that a
     // block touches few cache lines of its frame.
@@ -760,7 +752,7 @@ abstract final class X64Backend {
       final s = env.slotFor(pc, tag);
       final miss = stub(() => exitTo(JitReason.miss, pc, tag));
       leaveVectorCode();
-      a.movRM64(R.rax, Mem(R.r14, disp: 8 * s));
+      a.movRM64(R.rax, Mem(R.rbx, disp: env.slotsOffset + 8 * s));
       a.testRR64(R.rax, R.rax);
       a.jcc(Cc.e, miss);
       a.jmpR(R.rax);
@@ -872,13 +864,14 @@ abstract final class X64Backend {
     }
 
     // the page lookup of the address in eax: rdx = host page or 0,
-    // ecx = offset in the page; eax keeps the address
+    // ecx = offset in the page; eax keeps the address. The table is given by
+    // its distance from the context.
     void lookup(int table) {
       a.movRR(R.rcx, R.rax);
       if (env.addrMask != 0xffffffff) a.aluRI(Alu.and, R.rcx, env.addrMask);
       a.movRR(R.rdx, R.rcx);
       a.shiftRI(Shift.shr, R.rdx, env.pageShift);
-      a.movRM64(R.rdx, Mem(table, index: R.rdx, scale: 8));
+      a.movRM64(R.rdx, Mem(R.rbx, index: R.rdx, scale: 8, disp: table));
     }
 
     Mem localAccess(IrInst inst) {
@@ -943,7 +936,7 @@ abstract final class X64Backend {
       final pageMask = (1 << env.pageShift) - 1;
       if (t.isDirect(u)) {
         final mapped = u & env.addrMask;
-        a.movRM64(R.rdx, Mem(table, disp: 8 * (mapped >>> env.pageShift)));
+        a.movRM64(R.rdx, Mem(R.rbx, disp: table + 8 * (mapped >>> env.pageShift)));
         a.testRR64(R.rdx, R.rdx);
         a.jcc(Cc.e, miss);
         return Mem(R.rdx, disp: mapped & pageMask);
@@ -2077,7 +2070,7 @@ abstract final class X64Backend {
                 });
           dst = rawTarget(i);
           load(R.rax, inst.a);
-          lookup(R.r12);
+          lookup(env.readTableOffset);
           a.testRR64(R.rdx, R.rdx);
           a.jcc(Cc.e, slow);
           a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
@@ -2108,7 +2101,7 @@ abstract final class X64Backend {
                   a.jmp(done);
                 });
           load(R.rax, inst.a);
-          lookup(R.r13);
+          lookup(env.writeTableOffset);
           a.testRR64(R.rdx, R.rdx);
           a.jcc(Cc.e, slow);
           a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
@@ -2130,9 +2123,9 @@ abstract final class X64Backend {
           final address = wide(inst.a) ? null : constant(inst.a);
           if (inst.translation >= 0) {
             if (address != null) {
-              m = constTranslatedLookup(inst, address, R.r12, slow);
+              m = constTranslatedLookup(inst, address, env.readTableOffset, slow);
             } else {
-              translatedLookup(inst, R.r12, slow);
+              translatedLookup(inst, env.readTableOffset, slow);
               a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
               m = Mem(R.rdx, index: R.rcx);
             }
@@ -2140,12 +2133,12 @@ abstract final class X64Backend {
             // The page and the offset are known when the code is generated.
             final mapped = address.toUnsigned(32) & env.addrMask;
             a.movRM64(R.rdx,
-                Mem(R.r12, disp: 8 * (mapped >>> env.pageShift)));
+                Mem(R.rbx, disp: env.readTableOffset + 8 * (mapped >>> env.pageShift)));
             a.testRR64(R.rdx, R.rdx);
             a.jcc(Cc.e, slow);
             m = Mem(R.rdx, disp: mapped & ((1 << env.pageShift) - 1));
           } else {
-            lookup(R.r12);
+            lookup(env.readTableOffset);
             a.testRR64(R.rdx, R.rdx);
             a.jcc(Cc.e, slow);
             a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
@@ -2180,21 +2173,21 @@ abstract final class X64Backend {
           final address = wide(inst.a) ? null : constant(inst.a);
           if (inst.translation >= 0) {
             if (address != null) {
-              m = constTranslatedLookup(inst, address, R.r13, slow);
+              m = constTranslatedLookup(inst, address, env.writeTableOffset, slow);
             } else {
-              translatedLookup(inst, R.r13, slow);
+              translatedLookup(inst, env.writeTableOffset, slow);
               a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
               m = Mem(R.rdx, index: R.rcx);
             }
           } else if (address != null) {
             final mapped = address.toUnsigned(32) & env.addrMask;
             a.movRM64(R.rdx,
-                Mem(R.r13, disp: 8 * (mapped >>> env.pageShift)));
+                Mem(R.rbx, disp: env.writeTableOffset + 8 * (mapped >>> env.pageShift)));
             a.testRR64(R.rdx, R.rdx);
             a.jcc(Cc.e, slow);
             m = Mem(R.rdx, disp: mapped & ((1 << env.pageShift) - 1));
           } else {
-            lookup(R.r13);
+            lookup(env.writeTableOffset);
             a.testRR64(R.rdx, R.rdx);
             a.jcc(Cc.e, slow);
             a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
@@ -2287,7 +2280,7 @@ abstract final class X64Backend {
         case IrOp.guardMapped:
           final l = sideExit(block.exits[inst.aux], fault: true);
           load(R.rax, inst.a);
-          lookup(inst.imm != 0 ? R.r13 : R.r12);
+          lookup(inst.imm != 0 ? env.writeTableOffset : env.readTableOffset);
           a.testRR64(R.rdx, R.rdx);
           a.jcc(Cc.e, l);
       }
@@ -2323,20 +2316,20 @@ abstract final class X64Backend {
         if (tag != 0) a.aluRI(Alu.xor, R.rcx, tag);
         a.aluRI(Alu.and, R.rcx, DynTable.sets - 1);
         a.shiftRI(Shift.shl, R.rcx, DynTable.setBits);
-        a.aluRM(Alu.cmp, R.rax, Mem(R.r15, index: R.rcx));
+        a.aluRM(Alu.cmp, R.rax, Mem(R.rbx, index: R.rcx, disp: env.dynOffset));
         a.jcc(Cc.ne, way1);
-        a.aluMI(Alu.cmp, Mem(R.r15, index: R.rcx, disp: 4), tag);
+        a.aluMI(Alu.cmp, Mem(R.rbx, index: R.rcx, disp: env.dynOffset + 4), tag);
         a.jcc(Cc.ne, way1);
-        a.movRM64(R.rdx, Mem(R.r15, index: R.rcx, disp: 8));
+        a.movRM64(R.rdx, Mem(R.rbx, index: R.rcx, disp: env.dynOffset + 8));
         a.testRR64(R.rdx, R.rdx);
         a.jcc(Cc.e, way1);
         a.jmpR(R.rdx);
         a.bind(way1);
-        a.aluRM(Alu.cmp, R.rax, Mem(R.r15, index: R.rcx, disp: 16));
+        a.aluRM(Alu.cmp, R.rax, Mem(R.rbx, index: R.rcx, disp: env.dynOffset + 16));
         a.jcc(Cc.ne, miss);
-        a.aluMI(Alu.cmp, Mem(R.r15, index: R.rcx, disp: 20), tag);
+        a.aluMI(Alu.cmp, Mem(R.rbx, index: R.rcx, disp: env.dynOffset + 20), tag);
         a.jcc(Cc.ne, miss);
-        a.movRM64(R.rdx, Mem(R.r15, index: R.rcx, disp: 24));
+        a.movRM64(R.rdx, Mem(R.rbx, index: R.rcx, disp: env.dynOffset + 24));
         a.testRR64(R.rdx, R.rdx);
         a.jcc(Cc.e, miss);
         a.jmpR(R.rdx);

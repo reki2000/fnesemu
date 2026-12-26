@@ -132,19 +132,34 @@ final class _NativeRuntime extends JitRuntime
         _single = singleVectors && avx2 && fma {
     try {
       final pages = (addrMask >>> pageShift) + 1;
-      _ctxAddr = _alloc(ctxWords * 4);
+      // One allocation lets x86-64 address the tables from the context.
+      final parts = [
+        ctxWords * 4,
+        pages * 8,
+        pages * 8,
+        _maxSlots * 8,
+        X64Backend.dynEntries << X64Backend.dynEntryBits,
+      ];
+      final offsets = <int>[];
+      var size = 0;
+      for (final part in parts) {
+        offsets.add(size);
+        size += (part + 4095) & ~4095;
+      }
+      final tables = _alloc(size);
+      _ctxAddr = tables;
       _ctx = Pointer<Uint32>.fromAddress(_ctxAddr).asTypedList(ctxWords);
-      _readTable = _alloc(pages * 8);
-      _writeTable = _alloc(pages * 8);
+      _readTable = tables + offsets[1];
+      _writeTable = tables + offsets[2];
       _readTableView = Pointer<Uint64>.fromAddress(
         _readTable,
       ).asTypedList(pages);
       _writeTableView = Pointer<Uint64>.fromAddress(
         _writeTable,
       ).asTypedList(pages);
-      _slots = _alloc(_maxSlots * 8);
+      _slots = tables + offsets[3];
       _slotView = Pointer<Uint64>.fromAddress(_slots).asTypedList(_maxSlots);
-      _dyn = _alloc(X64Backend.dynEntries << X64Backend.dynEntryBits);
+      _dyn = tables + offsets[4];
       _dynView = Pointer<Uint64>.fromAddress(
         _dyn,
       ).asTypedList(X64Backend.dynEntries * 2);
@@ -161,9 +176,7 @@ final class _NativeRuntime extends JitRuntime
               win64: _os.win64, ctx: _ctxAddr, readTable: _readTable,
               writeTable: _writeTable, slots: _slots, dyn: _dyn)
           : X64Backend.trampoline(
-              win64: _os.win64, ctx: _ctxAddr, readTable: _readTable,
-              writeTable: _writeTable, slots: _slots, dyn: _dyn, avx2: _avx2,
-              single: _single);
+              win64: _os.win64, ctx: _ctxAddr, avx2: _avx2, single: _single);
       _write(_code, bytes);
       exitStub = _code + exitOffset;
       _codeStart = (bytes.length + 63) & ~63;
@@ -373,6 +386,18 @@ final class _NativeRuntime extends JitRuntime
   }
 
   // NativeEnv
+
+  @override
+  int get readTableOffset => _readTable - _ctxAddr;
+
+  @override
+  int get writeTableOffset => _writeTable - _ctxAddr;
+
+  @override
+  int get slotsOffset => _slots - _ctxAddr;
+
+  @override
+  int get dynOffset => _dyn - _ctxAddr;
 
   @override
   bool get win64 => _os.win64;

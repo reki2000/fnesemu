@@ -2,7 +2,8 @@ import '../ir.dart';
 import 'assembler.dart';
 
 /// Block-local linear scan over registers reserved from emitter temporaries.
-/// Values spanning a possible host call stay in their stack slots. Side exits
+/// Values spanning a possible host call take registers that the host keeps,
+/// which a compiled helper leaves alone, or stay in their stack slots. Side exits
 /// use the allocation at their branch point, before any later register reuse.
 final class X64Allocation {
   final List<int> registers;
@@ -15,7 +16,7 @@ final class X64Allocation {
   /// Deferred instructions in dependency order, indexed by exit instruction.
   final exitValues = <int, List<int>>{};
 
-  X64Allocation(IrBlock block, {bool win64 = false})
+  X64Allocation(IrBlock block, {bool win64 = false, bool function = false})
       : registers = List<int>.filled(block.insts.length, -1),
         lastUse = List<int>.filled(block.insts.length, -1),
         fused = irFusedCompareConsumers(block, selects: true),
@@ -76,20 +77,26 @@ final class X64Allocation {
     }
 
     _allocate(block, Iterable<int>.generate(n).where((i) => exitOwners[i] < 0),
-        calls, win64);
+        calls, win64, function);
     for (final MapEntry(key: exit, value: values) in exitValues.entries) {
       final reserved = <int, int>{};
       for (final MapEntry(key: value, value: end) in liveIns[exit]!.entries) {
         final reg = registers[value];
         if (reg >= 0 && end > (reserved[reg] ?? -1)) reserved[reg] = end;
       }
-      _allocate(block, values, calls, win64, reserved: reserved);
+      _allocate(block, values, calls, win64, function,
+          reserved: reserved);
     }
   }
 
   void _allocate(IrBlock block, Iterable<int> values, List<int> calls,
-      bool win64, {Map<int, int>? reserved}) {
-    const pool = [R.r9, R.r10, R.r11, R.r8, R.rbp, R.rsi, R.rdi];
+      bool win64, bool function, {Map<int, int>? reserved}) {
+    const kept = [R.rbp, R.r12, R.r13, R.r14, R.r15];
+    final pool = [
+      R.r9, R.r10, R.r11, R.r8,
+      if (!function || !win64) ...[R.rsi, R.rdi],
+      if (!function) ...kept, //
+    ];
     final active = <int>[];
     final n = block.insts.length;
     for (final i in values) {
@@ -98,9 +105,10 @@ final class X64Allocation {
           inst.type == IrType.v128 ||
           inst.op == IrOp.constant ||
           !irHasResult(inst.op) ||
-          (reserved == null ? calls[end] != calls[i + 1] : fused[i] >= 0)) {
+          reserved != null && fused[i] >= 0) {
         continue;
       }
+      final crosses = reserved == null && calls[end] != calls[i + 1];
       for (var j = active.length - 1; j >= 0; j--) {
         if (lastUse[active[j]] < i) active.removeAt(j);
       }
@@ -111,6 +119,9 @@ final class X64Allocation {
       // SysV argument setup writes RDI and RSI before later arguments load.
       bool allowed(int r) => reserved != null
           ? (reserved[r] ?? -1) < i
+          : crosses
+          ? !function &&
+              (kept.contains(r) || win64 && (r == R.rsi || r == R.rdi))
           : win64 ||
               (r != R.rsi && r != R.rdi) ||
               end >= n ||
