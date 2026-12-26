@@ -322,28 +322,6 @@ final class _NativeRuntime extends JitRuntime
     return _helperAddrs.length - 1;
   }
 
-  @override
-  int addNativeHelper(int address) {
-    _helperAddrs.add(address);
-    return _helperAddrs.length - 1;
-  }
-
-  @override
-  ({int enter, int context, int table, int epoch}) get nativeEntry =>
-      (enter: _code, context: _ctxAddr, table: _dyn, epoch: _epochAddr);
-
-  late final int _epochAddr = _alloc(8);
-  late final Uint64List _epoch =
-      Pointer<Uint64>.fromAddress(_epochAddr).asTypedList(1);
-
-  @override
-  bool publish(int pc, int tag) {
-    final entry = _blocks.get(jitKey(pc, tag));
-    if (entry == IntMap.absent) return false;
-    _writeDyn(pc, tag, pc | tag << 32, entry);
-    return true;
-  }
-
   /// the code of the functions, apart from the blocks, which [clear] drops
   static const _functionCodeSize = 1 << 20;
   int _functionCode = 0, _functionCodeEnd = 0;
@@ -549,7 +527,6 @@ final class _NativeRuntime extends JitRuntime
     final entry = _blocks.get(key);
     if (entry == IntMap.absent) return;
     _blocks.remove(key);
-    _epoch[0]++;
     final guards = _guardsOf.remove(key);
     if (retain && guards != null) {
       final versions = _retired[key] ??= [];
@@ -570,7 +547,6 @@ final class _NativeRuntime extends JitRuntime
   void clear() {
     compilationStats?.recordCacheClear(_blocks.length);
     _blocks.clear();
-    _epoch[0]++;
     _guardsOf.clear();
     _retired.clear();
     _slotsOf.clear();

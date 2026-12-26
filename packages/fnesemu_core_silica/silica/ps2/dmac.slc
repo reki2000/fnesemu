@@ -352,8 +352,8 @@ impl Ps2 {
         case 1:
             if self.vif[1].fdr {
                 for k in 0..<2.u32 {
-                    let low = ps2_gs_read_word(self.gs).u64
-                    self.dma.quad[k] = low | (ps2_gs_read_word(self.gs).u64 << 32)
+                    let low = unsafe { (*self.gs).read_word() }.u64
+                    self.dma.quad[k] = low | (unsafe { (*self.gs).read_word() }.u64 << 32)
                 }
             }
         case 3:

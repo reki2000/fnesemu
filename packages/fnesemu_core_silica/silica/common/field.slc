@@ -1,0 +1,283 @@
+package common
+
+// The output of a picture: a progressive one, or the fields of an interlaced
+// one with the missing rows woven, averaged, or chosen by the motion.
+
+const WEAVE u32 = 0
+const BOB u32 = 1
+const ADAPTIVE u32 = 2
+
+/// a pixel moves when its luma changes by more than this against the field of
+/// its parity before
+const MOVE_THRESHOLD i32 = 4
+
+const NO_PLANE u32 = 255
+const PLANES u32 = 8
+const NO_PARITY u32 = 2
+
+/// The planes of a parity: the latest completed field, the latest one of any
+/// kind, and the completed one before.
+struct Parity {
+    cur u32
+    raw u32
+    prev u32
+    /// `cur` is a part of the history of the filter, and so is `prev`
+    has_latest bool
+    prev_valid bool
+}
+
+struct Fields {
+    mode u32
+    /// `PLANES` planes of `width` * `rows` pixels, the woven or filtered
+    /// picture, and a byte of motion for each pixel of the two parities
+    px *mut u32
+    out *mut u32
+    motion *mut u8
+    width u32
+    rows u32
+    display_width u32
+    display_height u32
+    has_planes bool
+    side [2]Parity
+    stage u32
+    last_parity u32
+    /// a field has completed since the filter was cleared
+    shown bool
+    /// `out` is up to date
+    made bool
+
+    /// the progressive picture, which is shown when it is there
+    still *mut u32
+    still_room u32
+    still_width u32
+    still_height u32
+    still_display_width u32
+    still_display_height u32
+    has_still bool
+}
+
+fn luma(c u32) i32 = (((c >> 16) & 0xff) + ((c >> 7) & 0x1fe) + (c & 0xff)).i32 >> 2
+
+/// The average of two pixels, by channel.
+fn average(p u32, q u32) u32 = (p | q) - (((p ^ q) & 0xfefefefe) >> 1)
+
+impl Fields {
+    fn free_all(mut self) {
+        unsafe {
+            free(bitcast(*mut u8, self.px))
+            free(bitcast(*mut u8, self.out))
+            free(self.motion)
+            free(bitcast(*mut u8, self.still))
+        }
+    }
+
+    fn set_mode(mut self, mode u32) {
+        if mode == self.mode { return }
+        self.mode = mode
+        self.clear_filter()
+    }
+
+    fn clear_filter(mut self) {
+        self.shown = false
+        self.made = false
+        self.last_parity = NO_PARITY
+        for i in 0..<2.u32 {
+            self.side[i].has_latest = false
+            self.side[i].prev_valid = false
+        }
+    }
+
+    /// Forgets the fields and keeps the progressive picture.
+    fn drop_fields(mut self) {
+        self.has_planes = false
+        self.clear_filter()
+    }
+
+    fn reset(mut self) {
+        self.has_still = false
+        self.drop_fields()
+    }
+
+    fn plane(self, n u32) *mut u32 = unsafe { &mut self.px[n * self.width * self.rows] }
+
+    fn free_plane(self) u32 {
+        for n in 0..<PLANES {
+            var used = false
+            for i in 0..<2.u32 {
+                if self.side[i].cur == n || self.side[i].raw == n || self.side[i].prev == n { used = true }
+            }
+            if !used { return n }
+        }
+        NO_PLANE
+    }
+
+    /// Gives the plane of the next field, which the caller fills before it
+    /// commits or publishes it.
+    fn begin_field(mut self, width u32, rows u32, display_width u32, display_height u32) *mut u32 {
+        if !self.has_planes || width != self.width || rows != self.rows || display_width != self.display_width || display_height != self.display_height {
+            if width != self.width || rows != self.rows {
+                let size = width.usize * rows.usize
+                unsafe {
+                    free(bitcast(*mut u8, self.px))
+                    free(bitcast(*mut u8, self.out))
+                    free(self.motion)
+                    self.px = bitcast(*mut u32, calloc(size * PLANES.usize, 4))
+                    self.out = bitcast(*mut u32, calloc(size * 2, 4))
+                    self.motion = calloc(size * 2, 1)
+                }
+            }
+            self ..width = width ..rows = rows ..display_width = display_width ..display_height = display_height
+            self.clear_filter()
+            for i in 0..<2.u32 {
+                self.side[i] ..cur = i ..raw = i ..prev = NO_PLANE
+                // black until its field comes
+                let p = self.plane(i)
+                for k in 0..<width * rows { unsafe { p[k] = 0xff000000 } }
+            }
+            self.has_planes = true
+        }
+        self.stage = self.free_plane()
+        self.plane(self.stage)
+    }
+
+    /// The plane is the field of `parity` that the scanout has finished.
+    fn commit_field(mut self, parity u32) {
+        self.has_still = false
+        if parity == self.last_parity {
+            // twice the same parity is a gap
+            for i in 0..<2.u32 {
+                self.side[i].has_latest = false
+                self.side[i].prev_valid = false
+            }
+        }
+        let old = self.side[parity].cur
+        self.side[parity] ..prev = old ..cur = self.stage ..raw = self.stage
+        self.side[parity].prev_valid = self.side[parity].has_latest
+        self.side[parity].has_latest = true
+        self.last_parity = parity
+        self.shown = true
+        self.made = false
+        if self.mode == ADAPTIVE && self.side[parity].prev_valid { self.find_motion(parity) }
+    }
+
+    /// The plane answers a read before a field has completed.
+    fn publish_field(mut self, parity u32) {
+        self.has_still = false
+        self.side[parity].raw = self.stage
+        self.made = false
+    }
+
+    /// Gives the surface of a progressive picture, which is shown from now on.
+    fn picture(mut self, width u32, height u32, display_width u32, display_height u32) *mut u32 {
+        self.drop_fields()
+        let size = width * height
+        if size > self.still_room {
+            unsafe {
+                free(bitcast(*mut u8, self.still))
+                self.still = bitcast(*mut u32, calloc(size.usize, 4))
+            }
+            self.still_room = size
+        }
+        self ..still_width = width ..still_height = height ..still_display_width = display_width ..still_display_height = display_height
+        self.has_still = true
+        self.still
+    }
+
+    fn image_width(self) u32 = if self.has_still { self.still_width } else if self.has_planes { self.width } else { 0 }
+    fn image_height(self) u32 = if self.has_still { self.still_height } else if self.has_planes { self.rows * 2 } else { 0 }
+    fn shown_width(self) u32 = if self.has_still { self.still_display_width } else { self.display_width }
+    fn shown_height(self) u32 = if self.has_still { self.still_display_height } else { self.display_height }
+
+    fn image(mut self) *mut u32 {
+        if self.has_still { return self.still }
+        if !self.has_planes { return self.out }
+        if !self.made {
+            if self.mode == WEAVE || !self.shown { self.weave() } else { self.filter() }
+            self.made = true
+        }
+        self.out
+    }
+
+    fn weave(mut self) {
+        let w = self.width.usize
+        for parity in 0..<2.u32 {
+            let from = self.plane(self.side[parity].raw)
+            for k in 0..<self.rows.usize {
+                unsafe { let _ = memcpy(bitcast(*mut u8, &mut self.out[(k * 2 + parity.usize) * w]), bitcast(*const u8, &from[k * w]), w * 4) }
+            }
+        }
+    }
+
+    fn find_motion(mut self, parity u32) {
+        let size = self.width * self.rows
+        let now = self.plane(self.side[parity].cur)
+        let before = self.plane(self.side[parity].prev)
+        unsafe {
+            let to = &mut self.motion[parity * size]
+            for i in 0..<size {
+                let d = luma(now[i]) - luma(before[i])
+                to[i] = if d > MOVE_THRESHOLD || d < -MOVE_THRESHOLD { 1 } else { 0 }
+            }
+        }
+    }
+
+    /// Keeps the rows of the last field, and puts the average of the rows
+    /// around it into a missing one, or where nothing moves the other field.
+    fn filter(mut self) {
+        let parity = self.last_parity
+        let other = 1 - parity
+        let w = self.width
+        let size = w * self.rows
+        let fresh = self.plane(self.side[parity].cur)
+        let theirs = self.plane(self.side[other].raw)
+        let adaptive = self.mode == ADAPTIVE && self.side[parity].prev_valid
+        let both = adaptive && self.side[other].prev_valid
+        for k in 0..<self.rows {
+            let above = if parity == 0 { k } else if k == 0 { 0 } else { k - 1 }
+            let below = if parity == 1 { k } else if k + 1 == self.rows { k } else { k + 1 }
+            unsafe {
+                let _ = memcpy(bitcast(*mut u8, &mut self.out[(k * 2 + parity) * w]), bitcast(*const u8, &fresh[k * w]), w.usize * 4)
+                let to = &mut self.out[(k * 2 + other) * w]
+                let p = &fresh[above * w]
+                let q = &fresh[below * w]
+                if !adaptive {
+                    for x in 0..<w { to[x] = average(p[x], q[x]) }
+                    continue
+                }
+                let still = &theirs[k * w]
+                let a = &self.motion[parity * size + above * w]
+                let b = &self.motion[parity * size + below * w]
+                let c = &self.motion[other * size + k * w]
+                // a pixel moves when one beside it does
+                var left u8 = 0
+                var mid = a[0] | b[0] | (if both { c[0] } else { 0 })
+                for x in 0..<w {
+                    let right = if x + 1 < w { a[x + 1] | b[x + 1] | (if both { c[x + 1] } else { 0 }) } else { 0 }
+                    to[x] = if left | mid | right != 0 { average(p[x], q[x]) } else { still[x] }
+                    left = mid
+                    mid = right
+                }
+            }
+        }
+    }
+
+    /// Takes a woven picture as the rows of both parities, with no history.
+    /// The caller fills the picture that this returns, then calls `split`.
+    fn begin_woven(mut self, width u32, rows u32, display_width u32, display_height u32) *mut u32 {
+        self.has_still = false
+        self.has_planes = false
+        let _ = self.begin_field(width, rows, display_width, display_height)
+        self.out
+    }
+
+    fn split(mut self) {
+        let w = self.width.usize
+        for parity in 0..<2.u32 {
+            let to = self.plane(self.side[parity].raw)
+            for k in 0..<self.rows.usize {
+                unsafe { let _ = memcpy(bitcast(*mut u8, &mut to[k * w]), bitcast(*const u8, &self.out[(k * 2 + parity.usize) * w]), w * 4) }
+            }
+        }
+        self.made = false
+    }
+}

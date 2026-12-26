@@ -4,8 +4,6 @@ import 'dart:typed_data';
 
 import 'package:fnesemu_core/app_api.dart';
 import 'package:fnesemu_core/src/benchmark_metrics.dart';
-import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
-import 'package:fnesemu_core/src/core/ps2/ps2.dart';
 
 import 'bench.dart';
 import 'benchmark_lock.dart';
@@ -20,8 +18,6 @@ scene DIR [NAME...] [options]: times the scenes of DIR/bench.json (all when no
   the input of the scene, on the compute GPU. DIR holds bench.json and the
   files it names, as the benchmark archive unpacked. One JSON line per scene.
   --soft             draws in the cores instead of on the compute GPU
-  --silica           ps2: run the GS in the native code of mp_ps2_silica
-  --silica-core      ps2: run the whole machine but the display there
   --gpu-metrics      report per-frame compute, render and host wait diagnostics
   --checksum         also print the fnv-1a hash of the measured images
   --motion           also print how much the picture moves (see bench)
@@ -37,8 +33,7 @@ class _DirFiles implements BenchFiles {
   _DirFiles(this.dir)
       : names = [
           for (final f in Directory(dir).listSync(recursive: true))
-            if (f is File)
-              f.path.substring(dir.length + 1).replaceAll(r'\', '/')
+            if (f is File) f.path.substring(dir.length + 1)
         ];
 
   @override
@@ -47,7 +42,7 @@ class _DirFiles implements BenchFiles {
 
 Future<void> scene(List<String> args) async {
   final o = Options.parse(args,
-      valued: {"--lock", "--deinterlace"}, flags: {"--soft", "--silica", "--silica-core", "--checksum", "--motion", "--gpu-metrics"});
+      valued: {"--lock", "--deinterlace"}, flags: {"--soft", "--checksum", "--motion", "--gpu-metrics"});
   if (o.positional.isEmpty) throw UsageError("scene takes a directory");
   final files = _DirFiles(Directory(o.positional.first).absolute.path);
   final all =
@@ -61,8 +56,6 @@ Future<void> scene(List<String> args) async {
       if (names.isEmpty || names.contains(s.name)) s
   ];
 
-  Ps2.useSilica = o.flag('--silica-core');
-  Gs.useSilica = Ps2.useSilica || o.flag('--silica');
   final sink = o.flag("--soft")
       ? null
       : WgpuComputeSink.open(

@@ -75,16 +75,14 @@ final class IopJit extends JitAdapter {
     return IopJit._(runtime, native, compileThreshold, ram);
   }
 
-  /// The addresses [mfc0] and [div] are those of the helpers of a native
-  /// machine that runs the code.
-  void attach(Iop cpu, IopMemory memory, {int? mfc0, int? div}) {
+  void attach(Iop cpu, IopMemory memory) {
     this.cpu = cpu;
     this.memory = memory;
     _code.map(0, ram.length, ram);
     _translator = R3000Translator(
       fetch: _fetch,
       endsAfterStore: _endsAfterStore,
-      mfc0: _helper(mfc0, (reg, _, __) {
+      mfc0: rt.addHelper((reg, _, __) {
         // The interpreter mirrors the interrupt line into Cause.IP2 at
         // the start of every step; apply the same mirror to the read.
         if (reg == Iop.cop0Cause) {
@@ -93,7 +91,7 @@ final class IopJit extends JitAdapter {
         }
         return cpu.cop0[reg];
       }),
-      div: _helper(div, (a, b, signed) {
+      div: rt.addHelper((a, b, signed) {
         final (lo, hi) = signed != 0 ? _div(a, b) : _divu(a, b);
         rt.ctx[ctxHi] = hi;
         rt.ctx[ctxLo] = lo;
@@ -104,12 +102,6 @@ final class IopJit extends JitAdapter {
       clocksPerInstruction: 1,
     );
   }
-
-  int _helper(int? native, JitHelper f) =>
-      native == null ? rt.addHelper(f) : rt.addNativeHelper(native);
-
-  /// Tells of a store that left the code for a protected page.
-  void noteStoreExit(int address) => _code.noteStoreExit(address);
 
   /// The signed divide of the interpreter, including its results for a
   /// zero divisor and the overflowing pair.

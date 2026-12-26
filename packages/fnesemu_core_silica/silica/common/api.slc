@@ -1,0 +1,54 @@
+package common
+
+// The interface between the cores and the host. Every core exports the same
+// functions, which src/host.c collects in a table, and takes and gives its
+// numbers and memories by the constants below. lib/src/bindings.dart has them
+// too.
+
+/// numbers that the host reads
+const GET_CLOCKS u32 = 0
+const GET_LINES u32 = 1
+const GET_IMAGE_WIDTH u32 = 2
+const GET_IMAGE_HEIGHT u32 = 3
+const GET_DISPLAY_WIDTH u32 = 4
+const GET_DISPLAY_HEIGHT u32 = 5
+const GET_AUDIO u32 = 6
+const GET_SRAM_SIZE u32 = 7
+/// the range of the SRAM that the last run changed
+const GET_SRAM_FROM u32 = 8
+const GET_SRAM_TO u32 = 9
+/// whether the core still waits for sectors that tell what the disc is
+const GET_DISC_PENDING u32 = 10
+
+/// numbers that the host writes
+const SET_BUTTONS u32 = 0
+const SET_AXES u32 = 1
+const SET_UNIX_SECONDS u32 = 2
+const SET_DEINTERLACE u32 = 3
+const SET_DISC_DATA u32 = 4
+const SET_DISC_SECTORS u32 = 5
+const SET_DISC_READY u32 = 6
+const SET_STATE_VERSION u32 = 7
+
+/// memories
+const DATA_IMAGE u32 = 0
+const DATA_AUDIO u32 = 1
+const DATA_SRAM u32 = 2
+
+/// what a load takes from the buffer
+const LOAD_BIOS u32 = 0
+const LOAD_ROM u32 = 1
+const LOAD_STATE u32 = 2
+
+const RUN_DONE i32 = 0
+/// an instruction is not implemented
+const RUN_STOPPED i32 = 1
+
+extern "C" {
+    fn calloc(n usize, size usize) *mut u8
+    fn free(p *mut u8)
+    fn memset(p *mut u8, v i32, n usize) *mut u8
+    fn memcpy(to *mut u8, from *const u8, n usize) *mut u8
+    /// Reads a raw sector. Returns its bytes, or -1 while the drive reads it.
+    fn fsc_sector(host *mut u8, lba u32, to *mut u8) i32
+}

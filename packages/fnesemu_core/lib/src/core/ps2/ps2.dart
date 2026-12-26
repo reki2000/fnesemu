@@ -34,7 +34,6 @@ import 'jit/iop_jit.dart';
 import 'jit/ps2_jit.dart';
 import 'jit/vu_jit.dart';
 import 'r5900/r5900.dart';
-import 'silica_machine.dart';
 import 'state.dart';
 import 'vu.dart';
 import 'vu_disasm.dart';
@@ -91,84 +90,12 @@ class Ps2 extends Core {
             jit && _vuJit ? VuJit.create() : null,
             jit && _vuJit ? VuJit.create(index: 0) : null);
 
-  /// Whether a new Ps2 runs in the native code of mp_ps2_silica but for the
-  /// display. It needs [Gs.useSilica] too.
-  static bool useSilica = false;
-
-  /// the native machine, which then holds the state of the whole system
-  final SilicaMachine? _machine;
-
   static const _vuJit = bool.fromEnvironment('VU_JIT', defaultValue: true);
 
-  Ps2._(Ps2Jit? jit, IopJit? iopJit, VuJit? vuJit, VuJit? vu0Jit)
-      : this.__(jit, iopJit, vuJit, vu0Jit,
-            useSilica ? SilicaMachine() : null);
-
-  Ps2.__(this.jit, this.iopJit, this.vuJit, this.vu0Jit, this._machine)
-      : bus = Ps2Bus(
-            ram: jit?.ram ?? _machine?.memory(MachineMemory.ram),
-            scratch: jit?.scratch ?? _machine?.memory(MachineMemory.scratch)) {
-    final machine = _machine;
-    if (machine != null) {
-      vu0Jit?.nativeHelpers = [for (var i = 2; i < 5; i++) SilicaMachine.helper(i)];
-      vuJit?.nativeHelpers = [for (var i = 5; i < 8; i++) SilicaMachine.helper(i)];
-    }
-    jit?.attach(cpu, codePages: machine?.memory(MachineMemory.codePages));
-    iopJit?.attach(iop, iopMemory,
-        mfc0: machine == null ? null : SilicaMachine.helper(0),
-        div: machine == null ? null : SilicaMachine.helper(1));
-    if (machine != null) {
-      _shareWithCompiledCode(machine);
-      machine.reset(io.gs, entry);
-      machine.insertCard(_card);
-    }
-  }
-
-  /// Has [machine] keep its registers and memories where compiled code finds
-  /// them, and run that code.
-  void _shareWithCompiledCode(SilicaMachine machine) {
-    if (jit case final jit?) {
-      final vu0 = io.vu0;
-      machine
-        ..share(MachineMemory.ram, jit.ram)
-        ..share(MachineMemory.scratch, jit.scratch)
-        ..share(MachineMemory.gpr, jit.gpr)
-        ..share(MachineMemory.multiply, jit.multiply)
-        ..share(MachineMemory.cop0, jit.cop0)
-        ..share(MachineMemory.fpr, jit.fpr)
-        ..share(MachineMemory.fpuControl, jit.fpuControl)
-        ..share(MachineMemory.shiftAmount, jit.shiftAmount)
-        ..share(MachineMemory.vu0Vf, vu0.vf)
-        ..share(MachineMemory.vu0Acc, vu0.acc)
-        ..share(MachineMemory.vu0Vi, vu0.vi)
-        ..share(MachineMemory.vu0Scalars, jit.vu0Scalars)
-        ..attachJit(MachineJit.ee, jit.driver,
-            noteWrite: jit.noteWrite, noteStoreExit: jit.noteStoreExit);
-    }
-    if (iopJit case final jit?) {
-      machine
-        ..share(MachineMemory.iopRam, jit.ram)
-        ..share(MachineMemory.iopRegisters, jit.regs)
-        ..attachJit(MachineJit.iop, jit.driver,
-            noteStoreExit: jit.noteStoreExit);
-    }
-    if (vu0Jit case final jit?) {
-      machine
-        ..share(MachineMemory.vu0Code, jit.micro)
-        ..share(MachineMemory.vu0Data, jit.data)
-        ..share(MachineMemory.vu0Ready, jit.ready)
-        ..attachJit(MachineJit.vu0, jit.driver);
-    }
-    if (vuJit case final jit?) {
-      machine
-        ..share(MachineMemory.vu1Code, jit.micro)
-        ..share(MachineMemory.vu1Data, jit.data)
-        ..share(MachineMemory.vu1Ready, jit.ready)
-        ..share(MachineMemory.vu1Vf, jit.vf)
-        ..share(MachineMemory.vu1Acc, jit.acc)
-        ..share(MachineMemory.vu1Vi, jit.vi)
-        ..attachJit(MachineJit.vu1, jit.driver);
-    }
+  Ps2._(this.jit, this.iopJit, this.vuJit, this.vu0Jit)
+      : bus = Ps2Bus(ram: jit?.ram, scratch: jit?.scratch) {
+    jit?.attach(cpu);
+    iopJit?.attach(iop, iopMemory);
   }
 
   @override
@@ -197,17 +124,11 @@ class Ps2 extends Core {
     iopJit?.suspended = value;
     vuJit?.suspended = value;
     vu0Jit?.suspended = value;
-    _machine?.suspendJit(value);
   }
 
   @override
-  int get jitClocks {
-    if (_machine case final machine?) {
-      return machine.jitCounts(MachineJit.ee).$1 +
-          machine.jitCounts(MachineJit.iop).$1;
-    }
-    return (jit?.compiledClocks ?? 0) + (iopJit?.compiledClocks ?? 0);
-  }
+  int get jitClocks =>
+      (jit?.compiledClocks ?? 0) + (iopJit?.compiledClocks ?? 0);
 
   @override
   void dispose() {
@@ -216,7 +137,6 @@ class Ps2 extends Core {
     iopJit?.dispose();
     vuJit?.dispose();
     vu0Jit?.dispose();
-    _machine?.dispose();
   }
 
   late final IopMemory iopMemory = IopMemory(bus.bios, ram: iopJit?.ram);
@@ -253,7 +173,6 @@ class Ps2 extends Core {
         Ps2MemoryCard.formattedImage());
     _card = Ps2MemoryCard(sram.read8, sram.write8);
     iopIo.sio2.card = _card;
-    _machine?.insertCard(_card);
   }
 
   /// the IOP only runs when a BIOS provides its program
@@ -282,10 +201,6 @@ class Ps2 extends Core {
             ? bios.sublist(0, bus.bios.length)
             : bios);
     biosLoaded = true;
-    if (_machine case final machine?) {
-      machine.memory(MachineMemory.bios).setAll(0, bus.bios);
-      machine[MachineField.biosLoaded] = bus.bios.length;
-    }
     reset();
   }
 
@@ -319,7 +234,7 @@ class Ps2 extends Core {
   int get clocksInScanline => _busClocksInScanline * 2;
 
   @override
-  int get cpuClocks => _machine?[MachineField.clocks] ?? cpu.clocks;
+  int get cpuClocks => cpu.clocks;
 
   /// loads an ELF executable into main memory and points the CPU at it
   @override
@@ -383,7 +298,6 @@ class Ps2 extends Core {
   void setCdromDrive(CdromDrive drive) {
     _drive = drive;
     drive.clearEvents();
-    _machine?.drive = drive;
     iopIo.cdvd.drive = drive;
     _lookUpDisc();
   }
@@ -452,7 +366,6 @@ class Ps2 extends Core {
     _nextDeviceClock = _deviceQuantum;
     _busRemainder = 0;
     _line = 0;
-    _machine?.reset(io.gs, start);
   }
 
   // ---- state ----
@@ -484,10 +397,6 @@ class Ps2 extends Core {
     final w = StateWriter('ps2', _stateVersion, _media,
         frame: elapsedFrames);
     w.section('ps2');
-    if (_machine case final machine?) {
-      _saveNative(machine, w);
-      return w.take();
-    }
     w.ints([
       _nextScanlineClock, _lastDeviceClock, _nextDeviceClock, _busRemainder, //
       _iopFraction, _line, entry ?? -1,
@@ -522,15 +431,6 @@ class Ps2 extends Core {
     _line = v[5];
     entry = v[6] < 0 ? null : v[6];
     biosLoaded = s.boolean();
-    if (_machine case final machine?) {
-      // compiled code may hold the old memory
-      jit?.reset();
-      iopJit?.reset();
-      vuJit?.reset();
-      vu0Jit?.reset();
-      _loadNative(machine, s, v);
-      return;
-    }
     s.typed(bus.ram);
     s.typed(bus.scratch);
     s.typed(iopMemory.ram);
@@ -548,86 +448,6 @@ class Ps2 extends Core {
     io.intc.dirty = io.dmac.dirty = true;
     _updateInterruptLines();
     iop.setInterrupt(iopIo.asserted);
-  }
-
-  // ---- the native machine ----
-
-  static const _clockFields = [
-    MachineField.nextLine,
-    MachineField.lastDevice,
-    MachineField.nextDevice,
-    MachineField.busRest,
-    MachineField.iopRest,
-    MachineField.line,
-  ];
-
-  void _saveNative(SilicaMachine machine, StateWriter w) {
-    w.ints([for (final f in _clockFields) machine[f], entry ?? -1]);
-    w.boolean(biosLoaded);
-    w.typed(bus.ram);
-    w.typed(bus.scratch);
-    w.typed(machine.memory(MachineMemory.iopRam));
-    machine.saveState(0, w);
-    io.gs.saveNativeState(machine, w);
-    machine.saveState(1, w);
-  }
-
-  void _loadNative(SilicaMachine machine, StateReader s, List<int> clocks) {
-    for (final (i, f) in _clockFields.indexed) {
-      machine[f] = clocks[i];
-    }
-    s.typed(bus.ram);
-    s.typed(bus.scratch);
-    s.typed(machine.memory(MachineMemory.iopRam));
-    machine.loadState(0, s);
-    io.gs.loadNativeState(machine, s);
-    machine.loadState(1, s);
-    s.end();
-    machine.stateLoaded();
-  }
-
-  ExecResult _runNative(SilicaMachine machine, int scanlines) {
-    final drive = _drive;
-    if (drive != null) {
-      for (var event = drive.takeEvent();
-          event != null;
-          event = drive.takeEvent()) {
-        if (event.type == CdromDriveEventType.trayOpened ||
-            event.type == CdromDriveEventType.discReady &&
-                event.discId == drive.status.discId) {
-          _lookUpDisc();
-        }
-      }
-      machine.setDisc(dvd: _dvd, layer0: _layer0Sectors, id: _discId);
-    }
-    machine
-      ..setPad(_pad)
-      ..[MachineField.hostClock] = iopIo.cdvd.hostRtcSeconds;
-    final before = machine[MachineField.clocks];
-    var left = scanlines;
-    _result
-      ..stopped = false
-      ..scanlineRendered = true;
-    while (left > 0) {
-      final stop = machine.run(left);
-      left -= machine[MachineField.rendered];
-      if (stop == MachineStop.vblank && io.gs.vblankWait() == null) {
-        machine[MachineField.vblankReady] = 1;
-      } else if (stop == MachineStop.stopped || stop == MachineStop.vblank) {
-        _result
-          ..stopped = stop == MachineStop.stopped
-          ..scanlineRendered = false;
-        break;
-      }
-    }
-    _result
-      ..elapsedClocks = machine[MachineField.clocks] - before
-      ..linesLeft = left;
-    machine.storeCard(_card);
-    if (machine.takeAudio() case final samples?) {
-      _onAudio(AudioBuffer(Spu2.sampleHz, 2, samples));
-    }
-    return _result;
   }
 
   static const _maxDeviceQuantum = 2048;
@@ -770,7 +590,6 @@ class Ps2 extends Core {
   /// of instructions up to the nearer of them.
   @override
   ExecResult runFrame(int scanlines) {
-    if (_machine case final machine?) return _runNative(machine, scanlines);
     final cpu = this.cpu;
     var rendered = 0;
     final gs = io.gs;

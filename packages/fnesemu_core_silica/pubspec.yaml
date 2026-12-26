@@ -1,0 +1,27 @@
+name: fnesemu_core_silica
+description: The emulation cores of fnesemu written in Silica, behind the core API of fnesemu_core.
+version: 0.1.0
+
+publish_to: none
+
+environment:
+  sdk: ">=3.10.0 <4.0.0"
+
+dependencies:
+  code_assets: ^2.1.0
+  fnesemu_core:
+    path: ../fnesemu_core
+  hooks: ^2.0.2
+  native_toolchain_c: ^0.19.2
+
+dev_dependencies:
+  archive: ^4.4.0 # tool/ and those below: what the runner of fnesemu_core takes
+  cdrom_image:
+    path: ../cdrom_image
+  image: ^4.3.0
+  lints: ^5.0.0
+  mp_compute:
+    path: ../mp_compute
+  mp_media_decoder:
+    path: ../mp_media_decoder
+  test: ^1.21.1

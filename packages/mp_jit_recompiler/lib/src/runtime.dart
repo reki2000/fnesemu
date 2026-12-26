@@ -405,22 +405,6 @@ abstract class JitRuntime {
   /// registers [f] and returns its id for [IrBuilder.call]
   int addHelper(JitHelper f);
 
-  /// Registers the native function at [address], which takes and returns
-  /// what a [JitHelper] does, and returns its id for [IrBuilder.call].
-  int addNativeHelper(int address) =>
-      throw UnsupportedError('no native helpers');
-
-  /// The addresses that a native host needs to enter the compiled code by
-  /// itself: the function that enters a block and returns the reason, the
-  /// context, the 2-way table of the blocks ([DynTable]), and a 64-bit count
-  /// that changes when a block goes away, so that the host can keep a table
-  /// of its own. Null when the code is not native.
-  ({int enter, int context, int table, int epoch})? get nativeEntry => null;
-
-  /// Puts the installed block at ([pc], [tag]) into the table of
-  /// [nativeEntry]. Returns false when there is none.
-  bool publish(int pc, int tag) => contains(pc, tag);
-
   bool contains(int pc, int tag);
 
   /// Whether this runtime queues blocks for asynchronous batched compilation.

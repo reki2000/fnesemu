@@ -262,11 +262,6 @@ class StateReader {
   /// the bytes not read yet, for a reader of its own
   Uint8List get rest => Uint8List.sublistView(_data, _at);
 
-  void skip(int bytes) {
-    _need(bytes);
-    _at += bytes;
-  }
-
   /// Throws unless the whole state was read.
   void end() {
     if (_at != _data.lengthInBytes) {

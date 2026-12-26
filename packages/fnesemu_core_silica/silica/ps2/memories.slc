@@ -1,0 +1,106 @@
+package ps2
+
+// The memories of the machine by number, and its power on.
+
+/// The sizes of the memories, in the order of `memory`.
+const MEMORIES [26]u32 = [
+    // the memories of the EE and the IOP, the registers of the IOP
+    0x2000000, 0x4000, 0x200000, 128,
+    // the registers of the EE
+    512, 32, 128, 128, 8, 4,
+    // VU0
+    4096, 4096, 512, 16, 32, 32, 1024,
+    // VU1
+    16384, 16384, 512, 16, 32, 32, 1024,
+    // the BIOS and the memory card
+    0x400000, 8650752,
+]
+
+impl Ps2 {
+    fn memory(self, which u32) *mut u8 {
+        if which >= 10 && which < 24 {
+            let n = (which - 10) / 7
+            return if (which - 10) % 7 {
+            case 0: bitcast(*mut u8, self.vu[n].code)
+            case 1: bitcast(*mut u8, self.vu[n].data)
+            case 2: bitcast(*mut u8, self.vu[n].vf)
+            case 3: bitcast(*mut u8, self.vu[n].acc)
+            case 4: bitcast(*mut u8, self.vu[n].vi)
+            case 5: bitcast(*mut u8, self.vu[n].scalar)
+            else: bitcast(*mut u8, self.vu[n].ready)
+            }
+        }
+        if which {
+        case 0: self.bus.ram
+        case 1: self.bus.scratch
+        case 2: self.iop.ram
+        case 3: bitcast(*mut u8, self.iop.r)
+        case 4: bitcast(*mut u8, self.ee.gpr)
+        case 5: bitcast(*mut u8, self.ee.mul)
+        case 6: bitcast(*mut u8, self.ee.cop0)
+        case 7: bitcast(*mut u8, self.ee.fpr)
+        case 8: bitcast(*mut u8, self.ee.fctl)
+        case 9: bitcast(*mut u8, self.ee.sa)
+        case 24: self.bios
+        case 25: self.sio2.card_data
+        else: bitcast(*mut u8, 0.usize)
+        }
+    }
+
+    fn set_memory(mut self, which u32, p *mut u8) {
+        if which >= 10 && which < 24 {
+            let n = (which - 10) / 7
+            if (which - 10) % 7 {
+            case 0: self.vu[n].code = bitcast(*mut u32, p)
+            case 1: self.vu[n].data = bitcast(*mut u32, p)
+            case 2: self.vu[n].vf = bitcast(*mut u32, p)
+            case 3: self.vu[n].acc = bitcast(*mut u32, p)
+            case 4: self.vu[n].vi = bitcast(*mut u16, p)
+            case 5: self.vu[n].scalar = bitcast(*mut u32, p)
+            else: self.vu[n].ready = bitcast(*mut i64, p)
+            }
+            return
+        }
+        if which {
+        case 0: self.bus.ram = p
+        case 1: self.bus.scratch = p
+        case 2: self.iop.ram = p
+        case 3: self.iop.r = bitcast(*mut u32, p)
+        case 4: self.ee.gpr = bitcast(*mut i64, p)
+        case 5: self.ee.mul = bitcast(*mut i64, p)
+        case 6: self.ee.cop0 = bitcast(*mut u32, p)
+        case 7: self.ee.fpr = bitcast(*mut u32, p)
+        case 8: self.ee.fctl = bitcast(*mut u32, p)
+        case 9: self.ee.sa = bitcast(*mut u32, p)
+        case 24: self.bios = p
+        case 25: self.sio2.card_data = p
+        else: {}
+        }
+    }
+
+    /// What a power on sets in the cleared machine.
+    fn init(mut self) {
+        self.vu[0].words = 1024
+        self.vu[0].quads = 256
+        self.vu[1].words = 4096
+        self.vu[1].quads = 1024
+        for n in 0..<2.u32 {
+            self.vu[n].reset()
+            self.vu[n].changed = true
+            self.vif[n].reset()
+        }
+        self.gsp.reg[P_IMR] = 0xff00
+        self.gif_init()
+        self.ipu.init()
+        self.sys.rdram[0].put(0x21, 0x1f)
+        self.sys.rdram[1].put(0x21, 0x1f)
+        self.idle_reset()
+        self.ee_reset()
+        self.iop_reset()
+        self.iio_init()
+        self.sio2_init()
+        self.spu2_init()
+        self.next_line = LINE_CLOCKS
+        self.next_device = QUANTUM
+    }
+}

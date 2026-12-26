@@ -442,15 +442,7 @@ fn clut_start(t Tex0, cpsm u32) u32 =
         0
     }
 
-// ---- exports ----
-
-extern "C" {
-    fn calloc(n usize, size usize) *mut u8
-    fn free(p *mut u8)
-}
-
-@export(flutter)
-pub fn ps2_gs_create() *mut Gs = unsafe {
+fn gs_create() *mut Gs = unsafe {
     let g = bitcast(*mut Gs, calloc(1, size_of(Gs)))
     (*g).init_layouts()
     g->clut_changes = 1
@@ -464,56 +456,85 @@ pub fn ps2_gs_create() *mut Gs = unsafe {
     g
 }
 
-/// To call after the host wrote the state.
-@export(flutter)
-pub fn ps2_gs_state_loaded(g *mut Gs) {
-    unsafe {
-        g->clut_changes += 1
-        g->generation += 1
+/// The order of the registers of a context in a state, by that of the first.
+const CONTEXT_REGS [12]u32 = [0x06, 0x14, 0x08, 0x18, 0x40, 0x42, 0x47, 0x4a, 0x4c, 0x4e, 0x34, 0x36]
+/// The order of the other registers in a state.
+const STATE_REGS [15]u32 = [0x00, 0x1b, 0x1a, 0x1c, 0x22, 0x3b, 0x3d, 0x44, 0x45, 0x46, 0x49, 0x50, 0x51, 0x52, 0x53]
+
+impl Vertex {
+    fn state(mut self, mut s St) {
+        s.count(10)
+        s.vi32(mut self.x)
+        s.vi32(mut self.y)
+        s.vu32(mut self.z)
+        s.vi32(mut self.r)
+        s.vi32(mut self.g)
+        s.vi32(mut self.b)
+        s.vi32(mut self.a)
+        s.vi32(mut self.f)
+        s.vi32(mut self.u)
+        s.vi32(mut self.v)
+        s.count(3)
+        s.float(mut self.s)
+        s.float(mut self.t)
+        s.float(mut self.q)
     }
 }
 
-@export(flutter)
-pub fn ps2_gs_destroy(g *mut Gs) {
-    unsafe { free(bitcast(*mut u8, g)) }
-}
-
-@export(flutter)
-pub fn ps2_gs_memory(g *mut Gs) *mut u32 = unsafe { &mut g->mem[0] }
-
-@export(flutter)
-pub fn ps2_gs_write_register(g *mut Gs, r u32, data u64) {
-    unsafe { (*g).write_register(r, data) }
-}
-
-@export(flutter)
-pub fn ps2_gs_packed_run(g *mut Gs, src *const u32, start u32, quads u32, regs u64, nreg u32, index u32) {
-    unsafe { (*g).packed_run(&src[start], quads, regs, nreg, index) }
-}
-
-@export(flutter)
-pub fn ps2_gs_host_words(g *mut Gs, src *const u32, start u32, count u32) {
-    unsafe {
-        if has(g->rec) {
-            if g->reg[R_TRXDIR] == 0 && g->trx_left != 0 && (*g->rec).upload(&src[start], count) { g->trx_left = 0 }
+impl Gs {
+    fn words_in(mut self, src *const u32, count u32) {
+        if has(self.rec) {
+            if self.reg[R_TRXDIR] == 0 && self.trx_left != 0 {
+                let done = unsafe { (*self.rec).upload(src, count) }
+                if done { self.trx_left = 0 }
+            }
             return
         }
-        for i in 0..<count { (*g).host_word(src[start + i]) }
+        for i in 0..<count { self.host_word(unsafe { src[i] }) }
     }
-}
 
-@export(flutter)
-pub fn ps2_gs_host_word(g *mut Gs, word u32) {
-    unsafe { (*g).host_word(word) }
-}
+    /// The registers and the attributes of the next vertex.
+    fn state_registers(mut self, mut s St) {
+        for i in 0..<15.u32 { s.vu(mut self.reg[STATE_REGS[i]]) }
+        s.vi32(mut self.cur.r)
+        s.vi32(mut self.cur.g)
+        s.vi32(mut self.cur.b)
+        s.vi32(mut self.cur.a)
+        s.vi32(mut self.cur.u)
+        s.vi32(mut self.cur.v)
+        s.vi32(mut self.cur.f)
+        s.vu32(mut self.count)
+        s.vu32(mut self.trx_x)
+        s.vu32(mut self.trx_y)
+        s.vu32(mut self.trx_left)
+        s.vu(mut self.acc)
+        s.vu32(mut self.acc_bits)
+        s.count(3)
+        s.float(mut self.cur.q)
+        s.float(mut self.cur.s)
+        s.float(mut self.cur.t)
+    }
 
-@export(flutter)
-pub fn ps2_gs_read_word(g *mut Gs) u32 = unsafe { (*g).read_word() }
-
-@export(flutter)
-pub fn ps2_gs_get_q(g *const Gs) u32 = unsafe { g->cur.q }
-
-@export(flutter)
-pub fn ps2_gs_set_q(g *mut Gs, q u32) {
-    unsafe { g->cur.q = q }
+    /// The contexts, the vertices, the local memory and the CLUT.
+    fn state_memory(mut self, mut s St) {
+        for n in 0..<2.u32 {
+            s.count(12)
+            for i in 0..<12.u32 { s.vu(mut self.reg[CONTEXT_REGS[i] + n]) }
+        }
+        if s.load {
+            for i in 0..<4.u32 { self.order[i] = i }
+        }
+        for i in 0..<4.u32 { self.vert[self.order[i]].state(mut s) }
+        unsafe {
+            s.typed(bitcast(*mut u8, &mut self.mem[0]), 4194304)
+            s.typed(bitcast(*mut u8, &mut self.clut[0]), 2048)
+        }
+        s.count(2)
+        s.vu32(mut self.cbp0)
+        s.vu32(mut self.cbp1)
+        if s.load {
+            self.clut_changes += 1
+            self.generation += 1
+        }
+    }
 }

@@ -1,0 +1,68 @@
+package common
+
+// What the cores read of a disc before it runs. A sector may not have been
+// read yet; a lookup is then done again from the start.
+
+const DISC_WAIT i32 = -1
+const DISC_NONE i32 = 0
+const DISC_FOUND i32 = 1
+
+struct DiscFile {
+    lba u32
+    size u32
+}
+
+/// Reads the 2048 bytes of user data of the sector `lba` of the data track at
+/// `first`.
+fn disc_user(host *mut u8, first u32, lba u32, mut to [2048]u8) i32 {
+    var raw [2352]u8
+    let n = unsafe { fsc_sector(host, first + lba, &mut raw[0]) }
+    if n < 0 { return DISC_WAIT }
+    if n < 2352 { return DISC_NONE }
+    let at u32 = if raw[15] == 2 { 24 } else { 16 }
+    for i in 0..<2048.u32 { to[i] = raw[at + i] }
+    DISC_FOUND
+}
+
+fn disc_u32(b [2048]u8, at u32) u32 =
+    b[at].u32 | (b[at + 1].u32 << 8) | (b[at + 2].u32 << 16) | (b[at + 3].u32 << 24)
+
+fn disc_text(b [2048]u8, at u32, text Str) bool {
+    for i in 0..<text.len.u32 {
+        if at + i >= 2048 || b[at + i] != text.byte_at(i).u8 { return false }
+    }
+    true
+}
+
+/// Looks for the file `name` in the root directory of the ISO 9660 volume.
+fn disc_find(host *mut u8, first u32, name Str, mut file DiscFile) i32 {
+    var sector [2048]u8
+    let head = disc_user(host, first, 16, mut sector)
+    if head != DISC_FOUND { return head }
+    if !disc_text(sector, 1, "CD001") { return DISC_NONE }
+    let blocks = disc_u32(sector, 80)
+    let root = disc_u32(sector, 158)
+    let size = disc_u32(sector, 166)
+    // a root outside the volume is of another session
+    if sector[181] & 2 == 0 || root.u64 + (size.u64 + 2047) / 2048 > blocks.u64 { return DISC_NONE }
+    let n = name.len.u32
+    for k in 0..<(size + 2047) / 2048 {
+        let got = disc_user(host, first, root + k, mut sector)
+        if got != DISC_FOUND { return got }
+        var at u32 = 0
+        for at + 34 <= 2048 {
+            let length = sector[at].u32
+            if length == 0 { break }
+            let chars = sector[at + 32].u32
+            if length < 34 || at + length > 2048 || 33 + chars > length { return DISC_NONE }
+            let ends = chars == n || chars > n && sector[at + 33 + n] == ';'.u8
+            if ends && sector[at + 25] & 2 == 0 && disc_text(sector, at + 33, name) {
+                file.lba = disc_u32(sector, at + 2)
+                file.size = disc_u32(sector, at + 10)
+                return DISC_FOUND
+            }
+            at += length
+        }
+    }
+    DISC_NONE
+}

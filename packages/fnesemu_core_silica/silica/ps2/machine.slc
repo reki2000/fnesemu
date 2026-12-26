@@ -1,8 +1,6 @@
 package ps2
 
-// The machine: the clocks of the EE, the IOP and the devices, and the
-// functions for the host. The host keeps the display, the disc, the saved
-// states and the compilers.
+// The machine: the clocks of the EE, the IOP and the devices, and the state.
 
 const SCANLINES u32 = 262
 const LINE_CLOCKS i64 = 18740
@@ -12,20 +10,14 @@ const MOST_QUANTUM i64 = 2048
 /// the EE clocks of an uncached read of a register, see ps2.dart
 const READ_CLOCKS i64 = 32
 
-const RUN_DONE i32 = 0
-/// an instruction of the EE is not implemented
-const RUN_STOPPED i32 = 1
-/// a transfer from the GS waits for the host
-const RUN_SYNC i32 = 2
-/// the host must agree to the next vertical blank
-const RUN_VBLANK i32 = 3
-
 /// `host` stays the first field: its address is that of the machine.
 struct Ps2 {
     /// what the callbacks of the host take
     host *mut u8
-    /// the memories that the host did not replace
+    /// the memories of the machine
     own *mut u8
+    fields *mut Fields
+    outer *mut Outer
     gs *mut Gs
     bios *mut u8
     bios_mask u32
@@ -39,11 +31,7 @@ struct Ps2 {
     iop_rest i64
     line u32
     iop_quiet bool
-    /// set by the host in a callback: leave `ps2m_run` with RUN_SYNC
-    sync bool
-    /// the host has agreed to the vertical blank
-    vblank_ready bool
-    /// the scanlines that `ps2m_run` has finished
+    /// the scanlines that the last run has finished
     rendered u32
 
     ee Ee
@@ -186,29 +174,24 @@ impl Ps2 {
         self.ee_line(IP_DMAC, self.dma_asserted())
     }
 
-    /// Runs until `lines` scanlines are finished, or the host is needed.
+    /// Runs until `lines` scanlines are finished, or an instruction is
+    /// not implemented.
     fn run(mut self, lines u32) i32 {
         for self.rendered < lines {
-            if self.sync { return RUN_SYNC }
             let limit = if self.next_line < self.next_device { self.next_line } else { self.next_device }
             for self.ee.clocks < limit {
                 if self.idle_skip(limit, self.next_line - READ_CLOCKS) || self.idle_skip_spin(limit) { continue }
                 if self.ee_jit(limit - self.ee.clocks) {
                     if self.intc.dirty || self.dma.dirty { self.update_lines() }
-                    if self.sync { break }
                     continue
                 }
                 let at = self.ee.pc
                 if !self.ee_step() { return RUN_STOPPED }
                 self.idle_observe(at)
                 if self.intc.dirty || self.dma.dirty { self.update_lines() }
-                if self.next_device < limit || self.sync { break }
+                if self.next_device < limit { break }
             }
             if self.ee.clocks >= self.next_line {
-                if self.line + 1 == VBLANK_LINE {
-                    if !self.vblank_ready { return RUN_VBLANK }
-                    self.vblank_ready = false
-                }
                 self.next_line += LINE_CLOCKS
                 self.end_of_line()
                 self.rendered += 1

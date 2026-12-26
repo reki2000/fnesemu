@@ -69,9 +69,11 @@ const VU_BLOCK_PAIRS u32 = 64
 const TAG_LIMIT u32 = 64
 
 extern "C" {
-    fn ps2h_enter(m *mut u8, code *mut u8, entry u64) u32
-    fn ps2h_block(host *mut u8, which u32, what u32, pc u32, tag u32) u32
+    fn fsc_enter(m *mut u8, code *mut u8, entry u64) u32
 }
+
+/// Asks the compiler about a block. There is none yet.
+fn jit_block(m *mut Ps2, which u32, what u32, pc u32, tag u32) u32 = BLOCK_COLD
 
 struct Jit {
     /// the function that enters a block, or null without a compiler
@@ -273,7 +275,7 @@ impl Ps2 {
         let k = (pc ^ (pc >> 2)) & 1023
         unsafe {
             if why == WHY_MISS && j->refused[k] == key && j->refused_word[k] == self.jit_word(which, pc) { return false }
-            let answer = ps2h_block(self.host, which, why, pc, tag)
+            let answer = jit_block(bitcast(*mut Ps2, &mut self.host), which, why, pc, tag)
             if answer == BLOCK_REFUSED {
                 j->refused[k] = key
                 j->refused_word[k] = self.jit_word(which, pc)
@@ -307,7 +309,7 @@ impl Ps2 {
                     if entry == 0 { break }
                 }
                 j->entries += 1
-                why = ps2h_enter(me, j->enter, entry)
+                why = fsc_enter(me, j->enter, entry)
                 pc = x[X_PC]
                 tag = x[X_TAG]
                 if why == WHY_MISS { continue }
@@ -324,7 +326,7 @@ impl Ps2 {
     /// Compiled code of the page of the main memory at `o` is out of date.
     @inline(never)
     fn ee_code_write(mut self, o u32) {
-        unsafe { let _ = ps2h_block(self.host, J_EE, TELL_WRITE, o, 0) }
+        unsafe { let _ = jit_block(bitcast(*mut Ps2, &mut self.host), J_EE, TELL_WRITE, o, 0) }
     }
 
     /// Whether a load at an address leaves compiled code.
@@ -357,7 +359,7 @@ impl Ps2 {
         let x = self.jit_ctx(J_EE)
         let spent = unsafe { self.jit(J_EE)->spent }
         let to = unsafe { x[X_PC] }
-        if why == WHY_STORE { unsafe { let _ = ps2h_block(self.host, J_EE, TELL_STORE_EXIT, x[X_FAULT], 0) } }
+        if why == WHY_STORE { unsafe { let _ = jit_block(bitcast(*mut Ps2, &mut self.host), J_EE, TELL_STORE_EXIT, x[X_FAULT], 0) } }
         if spent == 0 {
             // remember a LW that left for its address
             if why == WHY_USER && to == pc && word >> 26 == 35 &&
@@ -416,7 +418,7 @@ impl Ps2 {
             self.iop.next_delay_val = x[IX_PENDING].i64
             self.iop.hi = x[IX_HI]
             self.iop.lo = x[IX_LO]
-            if why == WHY_STORE { let _ = ps2h_block(self.host, J_IOP, TELL_STORE_EXIT, x[X_FAULT], 0) }
+            if why == WHY_STORE { let _ = jit_block(bitcast(*mut Ps2, &mut self.host), J_IOP, TELL_STORE_EXIT, x[X_FAULT], 0) }
             spent.u32
         }
     }

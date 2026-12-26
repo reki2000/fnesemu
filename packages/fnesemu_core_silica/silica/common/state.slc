@@ -1,11 +1,7 @@
-package ps2
+package common
 
 // The saved states. The bytes are those of the StateWriter of the host, so
 // that a state of either core loads into the other.
-
-extern "C" {
-    fn memcpy(to *mut u8, from *const u8, n usize) *mut u8
-}
 
 /// Writes a state, or reads one when `load` is set, so that one function
 /// holds the layout of a part for both directions.

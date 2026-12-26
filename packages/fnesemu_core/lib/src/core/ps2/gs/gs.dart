@@ -1,19 +1,14 @@
-import 'dart:ffi' show Pointer;
 import 'dart:typed_data';
-
-import 'package:mp_ps2_silica/mp_ps2_silica.dart' show NativeGs;
 
 import '../../../compute_sink.dart';
 import '../../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../../types.dart';
 import '../../../util/debug.dart';
 import '../../../util/int.dart';
-import '../silica_machine.dart';
 import '../state.dart';
 import 'gs_compute.dart';
 import 'gs_memory.dart';
 import 'gs_raster.dart';
-import 'gs_silica.dart';
 
 void Function(int operation, int register, int value)? gsCommandRecorder;
 
@@ -224,17 +219,7 @@ class GsContext {
 class Gs {
   /// [output] is the output of the fields that the GS shares with the GS that
   /// it replaces, or a new one.
-  Gs({FieldProducer? output})
-      : _fields = output ?? createFieldOutput().producer,
-        _silica = useSilica ? GsSilica() : null;
-
-  /// Whether a new Gs runs its general registers, transfers and raster in the
-  /// native code of mp_ps2_silica.
-  static bool useSilica = false;
-
-  /// the native part, which then holds the general registers, the vertices
-  /// and the CLUT; the fields here follow it in [saveState] only
-  final GsSilica? _silica;
+  Gs({FieldProducer? output}) : _fields = output ?? createFieldOutput().producer;
 
   static const primPoint = 0, primLine = 1, primLineStrip = 2;
   static const primTriangle = 3, primTriangleStrip = 4, primTriangleFan = 5;
@@ -246,33 +231,11 @@ class Gs {
   /// the TEX0 fields that TEX2 replaces: PSM and the CLUT fields
   static const _tex2Mask = 0xffffffe003f00000;
 
-  late final _mem = GsMemory(_silica?.words);
+  final _mem = GsMemory();
   late final GsRaster raster = GsRaster(this);
 
   /// the sink that takes the work of the Gs; null draws in [raster]
   GsResidentSink? residentSink;
-
-  /// The recorder of the native part for the compute GS, or null without a
-  /// native part.
-  GsRecorder? nativeRecorder() => _silica?.createRecorder();
-
-  /// the CLUT buffer
-  Uint32List get clut => _silica?.clut ?? raster.residentClut;
-  set clut(Uint32List entries) {
-    if (_silica case final silica?) {
-      silica.clut = entries;
-    } else {
-      raster.residentClut = entries;
-    }
-  }
-
-  /// Brings the source of the local to host transfer of the native part up to
-  /// date.
-  void downloadNative() {
-    _silica!.pull(this);
-    residentSink?.beginDownload(_spsm, _sbp, _sbw, trxpos.mask11,
-        (trxpos >> 16).mask11, _rrw, _rrh);
-  }
 
   /// the GS on the GPU of [_computeSink], attached while the app gives one
   GsCompute? _compute;
@@ -383,40 +346,11 @@ class Gs {
   /// that it can tell an unchanged state without comparing the registers.
   int stateGeneration = 0;
 
-  /// The attributes of the next vertex and the state of the transfer, in the
-  /// order in which [GsSilica] copies them.
-  List<int> get nativeFields => [
-        _r, _g, _b, _a, _fog, _sBits, _tBits, _qBits, _u, _v, //
-        _vertexCount, _trxX, _trxY, _trxLeft, _accBits, _acc,
-      ];
-
-  set nativeFields(List<int> v) {
-    _r = v[0];
-    _g = v[1];
-    _b = v[2];
-    _a = v[3];
-    _fog = v[4];
-    _sBits = v[5];
-    _tBits = v[6];
-    _qBits = v[7];
-    _u = v[8];
-    _v = v[9];
-    _vertexCount = v[10];
-    _trxX = v[11];
-    _trxY = v[12];
-    _trxLeft = v[13];
-    _accBits = v[14];
-    _acc = v[15];
-  }
-
   // host <-> local transfer
   int _trxX = 0, _trxY = 0, _trxLeft = 0;
   int _acc = 0, _accBits = 0;
 
   void saveState(StateWriter w) {
-    // the native part takes the memory and the CLUT before it is copied here
-    if (_silica != null) _compute?.sync();
-    _silica?.pull(this);
     w.section('gs');
     w.ints([
       pmode, smode1, smode2, srfsh, synch1, synch2, syncv, dispfb1, //
@@ -548,7 +482,6 @@ class Gs {
     raster.loadState(s);
     _fields.loadState(s);
     final held = s.ints();
-    _silica?.push(this);
     _heldQ = held[0];
     _heldNext = _heldEnd = 0;
     _heldImageEnd = 0;
@@ -573,7 +506,6 @@ class Gs {
     _vertexCount = 0;
     _trxLeft = 0;
     trxdir = 3;
-    _silica?.reset();
     _heldNext = _heldEnd = 0;
     _heldImageEnd = 0;
   }
@@ -727,89 +659,6 @@ class Gs {
 
   /// called at the start of the vertical blank
   void vblank() {
-    _showField();
-    _field ^= 1;
-    _event(csrVsint);
-  }
-
-  // ---- as the display of a SilicaMachine ----
-
-  Pointer<NativeGs> get nativePart => _silica!.native;
-
-  /// Has the compute GS submit what the native part queued.
-  void drainNative() => _silica!.drain();
-
-  int _nativeScanChanges = 0, _nativeResets = 0;
-
-  /// The vertical blank of [machine], which flips the field itself.
-  void nativeVblank(SilicaMachine machine) {
-    _pullPrivileged(machine);
-    _showField();
-  }
-
-  void _pullPrivileged(SilicaMachine machine) {
-    final changes = machine[MachineField.scanChanges];
-    if (changes != _nativeScanChanges) {
-      _nativeScanChanges = changes;
-      _fields.dropFields();
-      _scanGeneration++;
-    }
-    final resets = machine[MachineField.resets];
-    if (resets != _nativeResets) {
-      _nativeResets = resets;
-      _fields.reset();
-      _pending = null;
-      _frozen = false;
-    }
-    _field = machine[MachineField.field];
-    final v = machine.privileged;
-    pmode = v[0];
-    smode1 = v[1];
-    smode2 = v[2];
-    srfsh = v[3];
-    synch1 = v[4];
-    synch2 = v[5];
-    syncv = v[6];
-    dispfb1 = v[7];
-    display1 = v[8];
-    dispfb2 = v[9];
-    display2 = v[10];
-    extbuf = v[11];
-    extdata = v[12];
-    extwrite = v[13];
-    bgcolor = v[14];
-    csr = v[15];
-    imr = v[16];
-    busdir = v[17];
-    siglblid = v[18];
-  }
-
-  /// Saves the state with the registers that [machine] holds.
-  void saveNativeState(SilicaMachine machine, StateWriter w) {
-    _pullPrivileged(machine);
-    _pendingInterrupts = machine[MachineField.interrupts];
-    _heldNext = _heldEnd = 0;
-    final held = machine.held;
-    for (var k = 0; k + 2 < held.length; k += 3) {
-      _hold(held[k], held[k + 1], held[k + 2]);
-    }
-    _heldQ = machine[MachineField.heldQ];
-    saveState(w);
-  }
-
-  void loadNativeState(SilicaMachine machine, StateReader s) {
-    loadState(s);
-    machine.setGs([
-      pmode, smode1, smode2, srfsh, synch1, synch2, syncv, dispfb1, //
-      display1, dispfb2, display2, extbuf, extdata, extwrite, bgcolor, csr,
-      imr, busdir, siglblid,
-    ], _field, _pendingInterrupts, _heldQ,
-        Int64List.sublistView(_held, _heldNext, _heldEnd));
-    _nativeScanChanges = machine[MachineField.scanChanges];
-    _nativeResets = machine[MachineField.resets];
-  }
-
-  void _showField() {
     gsCommandRecorder?.call(4, 0, 0);
     final compute = _compute;
     if (compute != null &&
@@ -829,6 +678,8 @@ class Gs {
       residentSink?.vblank(_field);
       if (smode2.bit0) _readImage(_field, _display, null, true);
     }
+    _field ^= 1;
+    _event(csrVsint);
   }
 
   // ---- general registers ----
@@ -849,7 +700,7 @@ class Gs {
   static final _convertFloat = Float32List.view(_convertBits.buffer);
 
   /// the current Q as register bits, for the packed RGBAQ format
-  int get qBits => _stopped ? _heldQ : (_silica?.q ?? _qBits);
+  int get qBits => _stopped ? _heldQ : _qBits;
 
   // The packed formats of the paths set the registers directly. While the
   // writes are held or recorded they take the general route.
@@ -883,10 +734,6 @@ class Gs {
 
   void _applyRun(
       Uint32List src, int start, int quads, int regs, int nreg, int index) {
-    if (_silica case final silica?) {
-      silica.packedRun(src, start, quads, regs, nreg, index);
-      return;
-    }
     for (var w = start, end = start + quads * 4; w < end; w += 4) {
       final desc = (regs >> (index * 4)).mask4;
       if (++index == nreg) index = 0;
@@ -974,7 +821,6 @@ class Gs {
   void _setQ(int bits) {
     gsCommandRecorder?.call(5, 0, bits);
     _qBits = bits.mask32;
-    _silica?.q = _qBits;
   }
 
   // ---- the stop at SIGNAL ----
@@ -1074,11 +920,6 @@ class Gs {
       }
       final resident = residentSink;
       if (kind == _heldImageRun) {
-        if (_silica case final silica?) {
-          silica.hostWords(_heldImage, a, b);
-          k += 3;
-          continue;
-        }
         if (resident != null &&
             gsCommandRecorder == null &&
             trxdir == 0 &&
@@ -1094,8 +935,7 @@ class Gs {
         k += 3;
         continue;
       }
-      if (resident != null && _silica == null &&
-          gsCommandRecorder == null &&
+      if (resident != null && gsCommandRecorder == null &&
           trxdir == 0 && _trxLeft > 0 &&
           (kind == _heldHostQuad || kind == _heldRegister && a == 0x54)) {
         // Registers between transfers remain barriers. Only consecutive
@@ -1151,11 +991,6 @@ class Gs {
 
   void _writeRegister(int reg, int data) {
     if (reg != 0x54) gsCommandRecorder?.call(0, reg, data);
-    final silica = _silica;
-    if (silica != null && reg < 0x60) {
-      silica.writeRegister(reg, data);
-      return;
-    }
     if (reg >= 0x14 && reg < 0x50 && reg != 0x1a && reg != 0x1b ||
         reg >= 0x06 && reg <= 0x09) {
       stateGeneration++;
@@ -1419,10 +1254,6 @@ class Gs {
 
   /// receives 32 bits of image data for a host to local transfer
   void hostWord(int word) {
-    if (_silica case final silica?) {
-      silica.hostWord(word.mask32);
-      return;
-    }
     if (trxdir != 0 || _trxLeft <= 0) return;
     gsCommandRecorder?.call(2, 0, word.mask32);
     final resident = residentSink;
@@ -1473,10 +1304,6 @@ class Gs {
       }
       return true;
     }
-    if (_silica case final silica? when gsCommandRecorder == null) {
-      silica.hostWords(src, start, quads * 4);
-      return true;
-    }
     if (trxdir != 0 || _trxLeft <= 0 || gsCommandRecorder != null) {
       return false;
     }
@@ -1509,7 +1336,6 @@ class Gs {
   }
 
   int _readWords() {
-    if (_silica case final silica?) return silica.readWord();
     if (trxdir != 1) return 0;
     final mem = this.mem;
     final psm = _spsm;

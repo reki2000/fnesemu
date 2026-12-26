@@ -1,0 +1,102 @@
+package ps2
+
+// The picture of the GS: the read circuit that is enabled, 2 before 1, at the
+// size of its display rectangle. The merge of both circuits is not there.
+
+const P_PMODE u32 = 0
+const P_DISPFB1 u32 = 7
+const VISIBLE_LINES u32 = 240
+
+/// What the picture reads from the local memory.
+struct Scan {
+    width u32
+    height u32
+    psm u32
+    bp u32
+    bw u32
+    x u32
+    y u32
+    magv u32
+    interlaced bool
+    consecutive bool
+}
+
+fn color16(h u32) u32 = 0xff000000 | (((h >> 10) & 31) << 19) | (((h >> 5) & 31) << 11) | ((h & 31) << 3)
+
+impl Gs {
+    /// Reads a row of the picture as RGBA pixels.
+    fn read_row(self, c Scan, y u32, to *mut u32) {
+        let l = self.layouts[c.psm]
+        let r = self.row(l, c.bp, l.pages_in_row(c.bw), y)
+        if c.psm == CT32 || c.psm == CT24 {
+            for i in 0..<c.width { unsafe { to[i] = 0xff000000 | (self.word(self.unit32(r, c.x + i)) & 0xffffff) } }
+            return
+        }
+        let narrow = c.psm == CT16 || c.psm == CT16S
+        for i in 0..<c.width {
+            let v = self.read_at(c.psm, self.unit_in(l, r, c.x + i))
+            unsafe { to[i] = if narrow { color16(v) } else { 0xff000000 | (v & 0xffffff) } }
+        }
+    }
+}
+
+impl Ps2 {
+    fn scan(self, mut c Scan) bool {
+        let mode = self.gsp.reg[P_PMODE]
+        if mode & 3 == 0 { return false }
+        let second u32 = if mode & 2 != 0 { 2 } else { 0 }
+        let fb = self.gsp.reg[P_DISPFB1 + second]
+        let area = self.gsp.reg[P_DISPFB1 + 1 + second]
+        let smode2 = self.gsp.reg[P_SMODE2]
+        c.interlaced = smode2 & 1 != 0
+        c.consecutive = smode2 & 2 != 0
+        c.magv = field(area, 27, 3)
+        c.width = (field(area, 32, 0xfff) + 1) / (field(area, 23, 15) + 1)
+        // the CRT shows at most the visible lines of an NTSC frame
+        let visible = if c.interlaced { VISIBLE_LINES * 2 } else { VISIBLE_LINES }
+        let lines = field(area, 44, 0x7ff) + 1
+        let shown = if lines < visible { lines } else { visible }
+        c.height = if c.interlaced { (shown + 1) / 2 } else { shown / (c.magv + 1) }
+        c.psm = field(fb, 15, 31)
+        c.bp = field(fb, 0, 0x1ff) * 32
+        c.bw = field(fb, 9, 63)
+        c.x = field(fb, 32, 0x7ff)
+        c.y = field(fb, 43, 0x7ff)
+        c.width != 0 && c.height != 0 && c.width <= 2048
+    }
+
+    /// Makes the picture of the display, or the field that ends when it is
+    /// interlaced. A field that has not `completed` only answers a read.
+    fn read_picture(mut self, completed bool) {
+        var c Scan
+        let f = self.fields
+        unsafe {
+            if !self.scan(mut c) {
+                let _ = (*f).picture(0, 0, 0, 0)
+                return
+            }
+            let known = c.psm == CT32 || c.psm == CT24 || c.psm == CT16 || c.psm == CT16S || c.psm == T8 || c.psm == T4 || c.psm == T8H
+            if !known {
+                let p = (*f).picture(c.width, c.height, c.width, c.height)
+                let _ = memset(bitcast(*mut u8, p), 0, c.width.usize * c.height.usize * 4)
+                return
+            }
+            let to = if c.interlaced { (*f).begin_field(c.width, c.height, 320, c.height) } else { (*f).picture(c.width, c.height, 320, c.height) }
+            for y in 0..<c.height {
+                // FFMD tells whether the field takes every row or every other
+                let row = if c.interlaced && !c.consecutive { y * 2 + self.gsp.field } else { y }
+                let at = c.y + (if c.interlaced { row / (c.magv + 1) } else { row })
+                (*self.gs).read_row(c, at, &mut to[y * c.width])
+            }
+            if c.interlaced {
+                if completed { (*f).commit_field(self.gsp.field) } else { (*f).publish_field(self.gsp.field) }
+            }
+        }
+    }
+
+    /// Makes the picture for the host when no field has completed.
+    fn show(mut self) {
+        let fields = unsafe { (*self.fields).has_planes }
+        if self.gsp.reg[P_SMODE2] & 1 == 0 || !fields { self.read_picture(false) }
+    }
+}

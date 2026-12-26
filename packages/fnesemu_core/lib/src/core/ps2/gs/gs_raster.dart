@@ -813,13 +813,6 @@ class GsRaster {
   Uint32List get residentClut => Uint32List.fromList(_clutBuffer);
   set residentClut(Uint32List entries) => _clutBuffer.setAll(0, entries);
 
-  /// the base pointers that CLD compares with
-  (int, int) get clutBases => (_cbp0, _cbp1);
-  set clutBases((int, int) v) {
-    _cbp0 = v.$1;
-    _cbp1 = v.$2;
-  }
-
   /// The CLUT buffer is the only state kept between primitives.
   void saveState(StateWriter w) {
     w.typed(_clutBuffer);
