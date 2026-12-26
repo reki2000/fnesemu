@@ -39,6 +39,9 @@ bench <core> <media...> [options]: times the frames after a warmup
   --profile-cpu      CPU dispatch, idle clocks and CPU-side bus requests;
                      requires --jit on|off and an available compiled backend
   --profile-exits    diagnostic return reasons, budgets and hot PCs; timing is perturbed
+  --jit-map FILE     write the CPU, pc, tag, native address and code of each
+                     block that is compiled, one JSON object per line, for a
+                     sampling profiler of the host; includes the warmup
   --gpu-metrics      report per-frame compute, render and host wait diagnostics
   --silica           ps2: run the GS in the native code of mp_ps2_silica
   --silica-core      ps2: run the whole machine but the display there
@@ -77,6 +80,7 @@ Future<void> bench(List<String> args) async {
     "--lock",
     "--sync",
     "--hashes",
+    "--jit-map",
     "--out",
     "--every",
     "--image-every",
@@ -129,6 +133,34 @@ Future<void> bench(List<String> args) async {
   final core = s.core;
   if (warmupJit != null) core.jitSuspended = warmupJit == "off";
   final loadState = o["--load-state"], saveState = o["--save-state"];
+  if (o["--jit-map"] case final path?) {
+    if (jitRuntimes(core).isEmpty) {
+      throw UsageError("--jit-map requires native JIT");
+    }
+    // unbuffered, as the profiler may end the process
+    final map = File(path).openSync(mode: FileMode.write);
+    final runtimes = [
+      ...jitRuntimes(core),
+      if (core is Ps2) ...[core.vu0Jit?.rt, core.vuJit?.rt].nonNulls,
+    ];
+    for (final (cpu, rt) in runtimes.indexed) {
+      rt.onNativeInstall = (block, address, code) =>
+          map.writeStringSync("${jsonEncode({
+                "cpu": cpu,
+                "pc": block.pc,
+                "tag": block.tag,
+                "cost": block.cost,
+                "address": address,
+                "code": base64Encode(code),
+                "ir": [
+                  for (final (n, i) in block.insts.indexed)
+                    "$n ${i.op.name}.${i.type.name} ${i.a} ${i.b} ${i.c} "
+                        "imm=${i.imm} aux=${i.aux} exit=${i.exit}",
+                  "${block.term.runtimeType}",
+                ],
+              })}\n");
+    }
+  }
   final saveDisc = o["--save-disc"];
   final initSectors = s.drive?.accessedSectors ?? const <int>{};
   final initSubcodes = s.drive?.accessedSubcodes ?? const <int>{};

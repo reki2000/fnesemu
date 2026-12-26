@@ -522,6 +522,10 @@ final class Assembler {
     _rel32(l);
   }
 
+  /// Loads MXCSR from memory.
+  void vldmxcsrRM(Mem m) => vexRM(0, 1, 0xae, 2, 0, m, y: false);
+  void vldmxcsrRL(Label l) => vexRL(0, 1, 0xae, 2, 0, l, y: false);
+
   void vzeroupper() {
     u8(0xc5);
     u8(0xf8);

@@ -87,7 +87,7 @@ final bool supported = () {
 }();
 
 JitRuntime? create(int ctxWords, int addrMask, JitRead read, JitWrite write,
-        int pageShift) =>
+        int pageShift, {bool singleVectors = false}) =>
     supported ? _WasmRuntime(ctxWords, addrMask, read, write, pageShift) : null;
 
 /// The runtimes currently sharing the linear memory.
