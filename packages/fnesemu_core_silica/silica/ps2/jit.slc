@@ -1,46 +1,36 @@
 package ps2
 
-// The entry of compiled code. The host compiles the blocks and publishes
-// them in a table, which this searches as the compiled code does. The host is
-// asked about a block that is not there, and about a changed one.
+// Runs the three processors with compiled code: what they share with it, and when
+// it may run. silica/jit has the recompiler, and jit_ee.slc, jit_vu.slc and
+// jit_iop.slc translate the code.
 
 const J_EE u32 = 0
 const J_IOP u32 = 1
 const J_VU0 u32 = 2
 const J_VU1 u32 = 3
 
-// The words of a context that every compiler has, and the reasons of a return.
-const X_PC u32 = 1
-const X_TAG u32 = 2
-const X_BUDGET u32 = 3
-const X_STOP u32 = 4
-const X_FAULT u32 = 5
-const X_USER u32 = 8
+// The context of the EE: the registers as `Ee` and `Vu` have them.
+const EX_GPR u32 = CTX_USER
+/// HI, LO, HI1 and LO1
+const EX_HI u32 = EX_GPR + 128
+const EX_FPR u32 = EX_HI + 8
+const EX_FACC u32 = EX_FPR + 32
+const EX_FCR31 u32 = EX_FACC + 1
+const EX_VF u32 = EX_FCR31 + 1
+const EX_VI u32 = EX_VF + 132
+const EX_SCALARS u32 = EX_VI + 8
+const EX_COP0 u32 = EX_SCALARS + 6
+const EX_SA u32 = EX_COP0 + 32
+const EX_WORDS u32 = EX_SA + 1
 
-const WHY_MISS u32 = 2
-const WHY_INVALID u32 = 3
-const WHY_USER u32 = 16
-const WHY_STORE u32 = 17
-
-// What the host is told besides the reasons.
-const TELL_STORE_EXIT u32 = 100
-const TELL_WRITE u32 = 101
-
-// The answers of the host about a block.
-const BLOCK_COLD u32 = 0
-const BLOCK_READY u32 = 1
-const BLOCK_REFUSED u32 = 2
-
-// The words of the context of the IOP and of a VU, as R3000Translator and
-// VuCtx have them.
-const IX_HI u32 = 40
-const IX_LO u32 = 41
-const IX_PENDING u32 = 42
-
-const VX_VF u32 = 8
-const VX_ACC u32 = 136
-const VX_VI u32 = 140
-const VX_CYCLES u32 = 404
+// The context of a VU. While VX_STATUS_DIRTY is set, VX_STATUS is that before the
+// latest MAC flags, which VX_MAC and, ORed, VX_MAC_OR have. Flag slot k has the
+// result of the pair k + 1 before the next one.
+const VX_VF u32 = CTX_USER
+const VX_ACC u32 = VX_VF + 128
+const VX_VI u32 = VX_ACC + 4
+const VX_READY u32 = VX_VI + 8
+const VX_CYCLES u32 = VX_READY + 256
 const VX_Q_READY u32 = 406
 const VX_P_READY u32 = 408
 const VX_FLAG_READY u32 = 410
@@ -60,54 +50,38 @@ const VX_CLIP u32 = 428
 const VX_FLAG_MAC u32 = 429
 const VX_FLAG_CLIP u32 = 432
 const VX_KICK u32 = 435
+const VX_WORDS u32 = 436
 const VX_FLAGS u32 = 3
+/// the ready cycle of an empty flag slot, after every real one
 const VX_FLAG_NONE i64 = 0x4000000000000000
 
-/// a block of a VU takes at most this many pairs past its budget, plus one
-const VU_BLOCK_PAIRS u32 = 64
+/// where the guards of the blocks find the micro memory
+const VU_CODE u32 = 0x8000
+
+const HELP_KICK u32 = 0
+const HELP_TOP u32 = 1
+const HELP_ITOP u32 = 2
 
 const TAG_LIMIT u32 = 64
 
-extern "C" {
-    fn fsc_enter(m *mut u8, code *mut u8, entry u64) u32
-}
-
-/// Asks the compiler about a block. There is none yet.
-fn jit_block(m *mut Ps2, which u32, what u32, pc u32, tag u32) u32 = BLOCK_COLD
-
-struct Jit {
-    /// the function that enters a block, or null without a compiler
-    enter *mut u8
-    ctx *mut u32
-    /// the entries of the blocks, by pairs of the pc with the tag, and the code
-    table *mut u64
-    /// changes when the host drops a block
-    epoch *mut u64
-    // The blocks found so far, as `table` keeps only two of those with the same
-    // low bits, each with the epoch that it was found in.
-    keys [8192]u64
-    codes [8192]u64
-    found [8192]u64
-    off bool
-    /// what the last run took
-    spent i32
-    entries i64
-    clocks i64
-    // The blocks that the host has refused, by the low bits of their pc, with
-    // the code word.
-    refused [1024]u64
-    refused_word [1024]u64
-    // The tags of the latest contents of the micro memory of a VU by their
-    // hashes, and when each was last in use.
-    hashes [64]u64
-    tags [64]u32
-    used [64]u32
-    tag_count u32
-    tag u32
+/// The tags of the latest contents of the micro memory of a VU by their hashes,
+/// and when each was last in use.
+struct Tags {
+    hash [TAG_LIMIT]u64
+    tag [TAG_LIMIT]u32
+    used [TAG_LIMIT]u32
+    count u32
+    current u32
     now u32
 }
 
-struct JitSet { of [4]Jit }
+struct JitSet {
+    rt [4]*mut Runtime
+    tags [2]Tags
+    ee *mut EeCode
+    iop *mut IopCode
+    vu *mut VuCode
+}
 
 fn ld_ctx64(ctx *mut u32, w u32) i64 = unsafe { ctx[w].i64 | (ctx[w + 1].i64 << 32) }
 
@@ -118,16 +92,10 @@ fn st_ctx64(ctx *mut u32, w u32, v i64) {
     }
 }
 
-/// Whether a pair of these words reads the status flag.
-fn reads_status(low u32, high u32) bool {
-    if high >> 31 != 0 { return false }
-    let op = low >> 25
-    op == 0x14 || op == 0x16 || op == 0x17
-}
 
 impl Vu {
     /// Writes the pipeline state that compiled code keeps in its context,
-    /// before compiled code runs. See exportPipeline in vu.dart.
+    /// before compiled code runs.
     fn give(mut self, x *mut u32) {
         st_ctx64(x, VX_CYCLES, self.cycles)
         st_ctx64(x, VX_Q_READY, self.q_ready)
@@ -203,122 +171,162 @@ impl Vu {
     }
 }
 
+// ---- what the recompiler asks ----
+
+fn jit_translate(core *mut u8, which u32, pc u32, tag u32) *mut Ir = unsafe {
+    let m = bitcast(*mut Ps2, core)
+    let j = m->jits
+    let nothing = bitcast(*mut Ir, 0.usize)
+    if which {
+    case J_EE: if (*j->ee).translate(pc, tag) { &mut j->ee->b } else { nothing }
+    case J_IOP: if (*j->iop).translate(pc, tag) { &mut j->iop->b } else { nothing }
+    else: if (*j->vu).translate(which - J_VU0, pc, tag) { &mut j->vu->b } else { nothing }
+    }
+}
+
+fn jit_word(core *mut u8, which u32, pc u32) u64 = unsafe { (*bitcast(*mut Ps2, core)).jit_code_word(which, pc) }
+
+// ---- what compiled code calls ----
+
+fn core_of(ctx *mut u32) *mut Ps2 = unsafe { *bitcast(*mut *mut Ps2, &mut ctx[CTX_CORE]) }
+
+/// The value of a COP0 register of the IOP, with the interrupt line in Cause.
+fn help_mfc0(n u32, b u32, c u32, ctx *mut u32) u32 = unsafe {
+    let m = core_of(ctx)
+    let v = m->iop.cop0[n & 31]
+    if n != IOP_CAUSE { v } else { (v & ~0x400) | (if m->iop.line { 0x400.u32 } else { 0 }) }
+}
+
+/// Divides for the IOP, with the results in its context.
+fn help_div(a u32, b u32, signed u32, ctx *mut u32) u32 {
+    unsafe {
+        let m = core_of(ctx)
+        if signed != 0 { (*m).iop_div(a, b) } else { (*m).iop_divu(a, b) }
+        ctx[IX_HI] = m->iop.hi
+        ctx[IX_LO] = m->iop.lo
+    }
+    0
+}
+
+fn help_kick(quad u32, b u32, c u32, ctx *mut u32) u32 {
+    unsafe { (*core_of(ctx)).vu_kick(1, quad) }
+    0
+}
+
+fn help_top(a u32, b u32, c u32, ctx *mut u32) u32 = unsafe { core_of(ctx)->vu[1].top }
+fn help_itop0(a u32, b u32, c u32, ctx *mut u32) u32 = unsafe { core_of(ctx)->vu[0].itop }
+fn help_itop1(a u32, b u32, c u32, ctx *mut u32) u32 = unsafe { core_of(ctx)->vu[1].itop }
+
+/// Whether compiled code can be made of the EE code at `pc`, which is in a segment
+/// that needs no TLB.
+fn ee_can_fetch(pc u32) bool = (0x33.u32 >> (pc >> 29)) & 1 != 0 && pc & 3 == 0 && pc & 0x1fffffff < EE_RAM
+
 impl Ps2 {
-    /// The compiler of `which`, in memory that a reset keeps.
-    @inline(always)
-    fn jit(self, which u32) *mut Jit = unsafe { &mut self.jits->of[which] }
-
-    @inline(always)
-    fn jit_on(self, which u32) bool = unsafe { !is_null(self.jit(which)->enter) && !self.jit(which)->off }
-
-    /// The code of the block at `pc`, or 0.
-    @inline(always)
-    fn jit_entry(self, which u32, pc u32, tag u32) u64 = unsafe {
-        let key = pc.u64 | (tag.u64 << 32)
-        let t = self.jit(which)->table
-        let k = (((pc >> 2) ^ tag) & 2047) * 4
-        if t[k] == key && t[k + 1] != 0 { t[k + 1] } else if t[k + 2] == key { t[k + 3] } else { 0 }
-    }
-
-    /// The code of the block at `pc`, or 0, for one that is not in the table.
-    fn jit_find(mut self, which u32, pc u32, tag u32) u64 {
-        let j = self.jit(which)
-        let key = pc.u64 | (tag.u64 << 32)
-        let k = ((pc >> 2) ^ (pc >> 15) ^ (tag * 97)) & 8191
+    /// Makes the runtimes, and moves the registers into their contexts.
+    fn jit_create(mut self) {
+        if !jit_supported() { return }
         unsafe {
-            if j->keys[k] == key && j->found[k] == j->epoch[0] && j->codes[k] != 0 {
-                // compiled code looks there next time
-                self.jit_publish(which, pc, tag, j->codes[k])
-                return j->codes[k]
+            let j = self.jits
+            let me = bitcast(*mut u8, &mut self.host)
+            j->ee = bitcast(*mut EeCode, calloc(1, size_of(EeCode)))
+            j->iop = bitcast(*mut IopCode, calloc(1, size_of(IopCode)))
+            j->vu = bitcast(*mut VuCode, calloc(1, size_of(VuCode)))
+
+            let e = runtime_create(me, J_EE, EX_WORDS, 0xffffffff, CODE_SHIFT, true)
+            j->rt[J_EE] = e
+            if !is_null(bitcast(*mut u8, e)) {
+                e->flags = &mut self.bus.code[0]
+                e->flag_base = bitcast(u64, self.bus.ram)
+                // the user segment with its uncached and UCAB views, and the kernel
+                // segments
+                let views = [0.u32, 0x20000000, 0x30000000, 0x80000000, 0xa0000000]
+                for n in 0..<5.u32 { (*e).map_code(views[n], EE_RAM, self.bus.ram) }
+                (*e).map(SCRATCH, 0x4000, self.bus.scratch, true)
+                j->ee->core = bitcast(*mut Ps2, me)
+                j->ee->rt = e
+                j->ee->vectors = e->avx
+                let parts = [EX_GPR, EX_HI, EX_COP0, EX_FPR, EX_FACC, EX_SA]
+                for n in 0..<6.u32 { self.set_memory(4 + n, bitcast(*mut u8, &mut e->ctx[parts[n]])) }
+                self.set_memory(12, bitcast(*mut u8, &mut e->ctx[EX_VF]))
+                self.set_memory(13, bitcast(*mut u8, &mut e->ctx[EX_VF + 128]))
+                self.set_memory(14, bitcast(*mut u8, &mut e->ctx[EX_VI]))
+                self.set_memory(15, bitcast(*mut u8, &mut e->ctx[EX_SCALARS]))
             }
-            if !self.jit_ask(which, WHY_MISS, pc, tag) { return 0 }
-            let code = self.jit_entry(which, pc, tag)
-            j->keys[k] = key
-            j->codes[k] = code
-            j->found[k] = j->epoch[0]
-            code
-        }
-    }
 
-    /// Puts a block into the first place of its set, as the host does.
-    fn jit_publish(mut self, which u32, pc u32, tag u32, code u64) {
-        unsafe {
-            let t = self.jit(which)->table
-            let k = (((pc >> 2) ^ tag) & 2047) * 4
-            if t[k + 1] != 0 {
-                t[k + 2] = t[k]
-                t[k + 3] = t[k + 1]
+            let i = runtime_create(me, J_IOP, IX_WORDS, 0x1fffffff, 12, false)
+            j->rt[J_IOP] = i
+            if !is_null(bitcast(*mut u8, i)) {
+                i->eager = true
+                (*i).map_code(0, IOP_RAM, self.iop.ram)
+                i->functions[HELP_MFC0] = bitcast(u64, &help_mfc0)
+                i->functions[HELP_DIV] = bitcast(u64, &help_div)
+                j->iop->core = bitcast(*mut Ps2, me)
+                j->iop->rt = i
+                self.set_memory(3, bitcast(*mut u8, &mut i->ctx[IX_REGS]))
             }
-            t[k] = pc.u64 | (tag.u64 << 32)
-            t[k + 1] = code
-        }
-    }
 
-    /// The code word at `pc`, for the blocks that the host has refused.
-    fn jit_word(self, which u32, pc u32) u64 {
-        if which >= J_VU0 {
-            let v = which - J_VU0
-            return unsafe { self.vu[v].code[pc * 2].u64 | (self.vu[v].code[pc * 2 + 1].u64 << 32) }
-        }
-        let phys = pc & 0x1fffffff
-        if which == J_EE { return ld32(self.bus.ram, phys).u64 }
-        if phys < 0x800000 { return ld32(self.iop.ram, phys & 0x1fffff).u64 }
-        if phys >= 0x1fc00000 { return ld32(self.bios, (phys - 0x1fc00000) & self.bios_mask).u64 }
-        0x100000000
-    }
-
-    /// Has the host compile the block that compiled code left for `why`.
-    /// Returns whether it can run.
-    fn jit_ask(mut self, which u32, why u32, pc u32, tag u32) bool {
-        let j = self.jit(which)
-        let key = pc.u64 | (tag.u64 << 32)
-        let k = (pc ^ (pc >> 2)) & 1023
-        unsafe {
-            if why == WHY_MISS && j->refused[k] == key && j->refused_word[k] == self.jit_word(which, pc) { return false }
-            let answer = jit_block(bitcast(*mut Ps2, &mut self.host), which, why, pc, tag)
-            if answer == BLOCK_REFUSED {
-                j->refused[k] = key
-                j->refused_word[k] = self.jit_word(which, pc)
-            }
-            answer == BLOCK_READY
-        }
-    }
-
-    @inline
-    fn jit_ready(mut self, which u32, pc u32, tag u32) bool =
-        self.jit_entry(which, pc, tag) != 0 || self.jit_find(which, pc, tag) != 0
-
-    /// Runs compiled code from `from` for about `budget` clocks. Returns why
-    /// it left it, with the next pc and tag in the context.
-    fn jit_run(mut self, which u32, from u32, from_tag u32, budget i32) u32 {
-        let j = self.jit(which)
-        let me = bitcast(*mut u8, &mut self.host)
-        var pc = from
-        var tag = from_tag
-        var why = WHY_MISS
-        unsafe {
-            let x = j->ctx
-            x[X_BUDGET] = budget.u32
-            x[X_STOP] = 0
-            x[X_PC] = pc
-            x[X_TAG] = tag
-            for {
-                var entry = self.jit_entry(which, pc, tag)
-                if entry == 0 {
-                    entry = self.jit_find(which, pc, tag)
-                    if entry == 0 { break }
+            // the translator of the VUs needs the vectors
+            if !jit_vectors() { return }
+            j->vu->core = bitcast(*mut Ps2, me)
+            for n in 0..<2.u32 {
+                let v = runtime_create(me, J_VU0 + n, VX_WORDS, 0xffff, 12, true)
+                j->rt[J_VU0 + n] = v
+                if is_null(bitcast(*mut u8, v)) { continue }
+                v->functions[HELP_KICK] = bitcast(u64, &help_kick)
+                v->functions[HELP_TOP] = bitcast(u64, &help_top)
+                v->functions[HELP_ITOP] = if n == 0 { bitcast(u64, &help_itop0) } else { bitcast(u64, &help_itop1) }
+                v->local = bitcast(u64, self.vu[n].data)
+                v->local_mask = MEMORIES[11 + 7 * n] - 1
+                (*v).map(VU_CODE, MEMORIES[10 + 7 * n], bitcast(*mut u8, self.vu[n].code), false)
+                self.set_memory(16 + 7 * n, bitcast(*mut u8, &mut v->ctx[VX_READY]))
+                if n == 1 {
+                    self.set_memory(19, bitcast(*mut u8, &mut v->ctx[VX_VF]))
+                    self.set_memory(20, bitcast(*mut u8, &mut v->ctx[VX_ACC]))
+                    self.set_memory(21, bitcast(*mut u8, &mut v->ctx[VX_VI]))
                 }
-                j->entries += 1
-                why = fsc_enter(me, j->enter, entry)
-                pc = x[X_PC]
-                tag = x[X_TAG]
-                if why == WHY_MISS { continue }
-                if why != WHY_INVALID || !self.jit_ask(which, WHY_INVALID, pc, tag) { break }
             }
-            j->spent = budget - x[X_BUDGET].i32
-            j->clocks += j->spent.i64
         }
-        why
+    }
+
+    fn jit_free(mut self) {
+        unsafe {
+            let j = self.jits
+            for n in 0..<4.u32 { runtime_free(j->rt[n]) }
+            free(bitcast(*mut u8, j->ee))
+            free(bitcast(*mut u8, j->iop))
+            free(bitcast(*mut u8, j->vu))
+            free(bitcast(*mut u8, j))
+        }
+    }
+
+    /// Drops the compiled code, for a machine with other memories.
+    fn jit_clear(mut self) {
+        unsafe {
+            for n in 0..<4.u32 {
+                if self.jit_on(n) { (*self.jit(n)).clear() }
+            }
+        }
+        self.unmapped_pc = 1
+        for n in 0..<2.u32 { self.vu[n].changed = true }
+    }
+
+    @inline(always)
+    fn jit(self, which u32) *mut Runtime = unsafe { self.jits->rt[which] }
+
+    @inline(always)
+    fn jit_on(self, which u32) bool = !is_null(bitcast(*mut u8, self.jit(which)))
+
+    @inline(always)
+    fn jit_ctx(self, which u32) *mut u32 = unsafe { self.jit(which)->ctx }
+
+    /// The code word at `pc`, or NO_WORD.
+    fn jit_code_word(self, which u32, pc u32) u64 {
+        if which >= J_VU0 { return ld64(bitcast(*const u8, self.vu[which - J_VU0].code), pc * 8) }
+        let phys = pc & 0x1fffffff
+        if which == J_EE { return if ee_can_fetch(pc) { ld32(self.bus.ram, phys).u64 } else { NO_WORD } }
+        if phys < 0x800000 { return ld32(self.iop.ram, phys & (IOP_RAM - 1)).u64 }
+        if phys >= 0x1fc00000 { return ld32(self.bios, (phys - 0x1fc00000) & self.bios_mask).u64 }
+        NO_WORD
     }
 
     // ---- the EE ----
@@ -326,7 +334,7 @@ impl Ps2 {
     /// Compiled code of the page of the main memory at `o` is out of date.
     @inline(never)
     fn ee_code_write(mut self, o u32) {
-        unsafe { let _ = jit_block(bitcast(*mut Ps2, &mut self.host), J_EE, TELL_WRITE, o, 0) }
+        unsafe { (*self.jit(J_EE)).note_write(o) }
     }
 
     /// Whether a load at an address leaves compiled code.
@@ -341,9 +349,9 @@ impl Ps2 {
     fn ee_jit(mut self, budget i64) bool {
         if !self.jit_on(J_EE) { return false }
         let pc = self.ee.pc
-        if (0x33.u32 >> (pc >> 29)) & 1 == 0 || pc & 3 != 0 || pc & 0x1fffffff >= EE_RAM { return false }
+        if !ee_can_fetch(pc) { return false }
         if !self.bus.user_identity { return false }
-        // which coprocessors are usable, see ps2_jit.dart
+        // which coprocessors are usable
         let status = self.c0(C0_STATUS)
         var tag = (status >> 29) & 3
         if self.bus.ucab_identity { tag |= 4 }
@@ -352,14 +360,16 @@ impl Ps2 {
         if pc == self.unmapped_pc && word == self.unmapped_word &&
             self.ee_outside((word >> 21) & 31, word.i16.i32.u32) { return false }
         if self.ee.branch_pending || self.ee.next_pc != pc + 4 || self.ee_interrupt_ready() { return false }
-        if !self.jit_ready(J_EE, pc, tag) { return false }
+        let j = self.jit(J_EE)
+        let entry = unsafe { (*j).ready(pc, tag) }
+        if entry == 0 { return false }
         let until = self.c0(C0_COMPARE) - self.c0(C0_COUNT)
         let most = if until != 0 && until.i64 < budget { until.i64 } else { budget }
-        let why = self.jit_run(J_EE, pc, tag, most.i32)
+        let why = unsafe { (*j).run(entry, pc, tag, most.i32) }
         let x = self.jit_ctx(J_EE)
-        let spent = unsafe { self.jit(J_EE)->spent }
-        let to = unsafe { x[X_PC] }
-        if why == WHY_STORE { unsafe { let _ = jit_block(bitcast(*mut Ps2, &mut self.host), J_EE, TELL_STORE_EXIT, x[X_FAULT], 0) } }
+        let spent = unsafe { j->spent }
+        let to = unsafe { x[CTX_PC] }
+        if why == WHY_STORE { unsafe { (*j).store_exit(x[CTX_FAULT]) } }
         if spent == 0 {
             // remember a LW that left for its address
             if why == WHY_USER && to == pc && word >> 26 == 35 &&
@@ -376,9 +386,6 @@ impl Ps2 {
         self.ee.next_pc = to + 4
         true
     }
-
-    @inline(always)
-    fn jit_ctx(self, which u32) *mut u32 = unsafe { self.jit(which)->ctx }
 
     // ---- the IOP ----
 
@@ -399,26 +406,29 @@ impl Ps2 {
     /// ran; zero leaves the next one to the interpreter.
     fn iop_jit(mut self, budget u32) u32 {
         let tag = self.iop.next_delay_reg
-        if !self.iop_prepare() || !self.jit_ready(J_IOP, self.iop.pc, tag) { return 0 }
+        if !self.iop_prepare() { return 0 }
+        let j = self.jit(J_IOP)
+        let entry = unsafe { (*j).ready(self.iop.pc, tag) }
+        if entry == 0 { return 0 }
         let x = self.jit_ctx(J_IOP)
         unsafe {
             x[IX_PENDING] = self.iop.next_delay_val.u32
             x[IX_HI] = self.iop.hi
             x[IX_LO] = self.iop.lo
         }
-        let why = self.jit_run(J_IOP, self.iop.pc, tag, budget.i32)
+        let why = unsafe { (*j).run(entry, self.iop.pc, tag, budget.i32) }
         unsafe {
-            let spent = self.jit(J_IOP)->spent
+            let spent = j->spent
             self.iop.clocks += spent.i64
             if spent > 0 {
-                self.iop.pc = x[X_PC]
-                self.iop.next_pc = x[X_PC] + 4
+                self.iop.pc = x[CTX_PC]
+                self.iop.next_pc = x[CTX_PC] + 4
             }
-            self.iop.next_delay_reg = x[X_TAG]
+            self.iop.next_delay_reg = x[CTX_TAG]
             self.iop.next_delay_val = x[IX_PENDING].i64
             self.iop.hi = x[IX_HI]
             self.iop.lo = x[IX_LO]
-            if why == WHY_STORE { let _ = jit_block(bitcast(*mut Ps2, &mut self.host), J_IOP, TELL_STORE_EXIT, x[X_FAULT], 0) }
+            if why == WHY_STORE { (*j).store_exit(x[CTX_FAULT]) }
             spent.u32
         }
     }
@@ -426,11 +436,12 @@ impl Ps2 {
     // ---- the VUs ----
 
     /// The tag of the contents of the micro memory. It tells whether they read
-    /// the status flag; the EE can read the one of VU0 between programs.
+    /// the status flag; the EE can read the one of VU0 between programs. Contents
+    /// that come back after they left the table take a new tag.
     fn vu_tag(mut self, n u32) u32 {
-        let j = self.jit(J_VU0 + n)
         unsafe {
-            if !self.vu[n].changed { return j->tag }
+            let j = &mut self.jits->tags[n]
+            if !self.vu[n].changed { return j->current }
             self.vu[n].changed = false
             let code = self.vu[n].code
             var h u64 = 0
@@ -447,19 +458,19 @@ impl Ps2 {
             j->now += 1
             var oldest u32 = 0
             for i in 0..<TAG_LIMIT {
-                if j->hashes[i] == h {
+                if j->hash[i] == h {
                     j->used[i] = j->now
-                    j->tag = j->tags[i]
-                    return j->tag
+                    j->current = j->tag[i]
+                    return j->current
                 }
                 if j->used[i] < j->used[oldest] { oldest = i }
             }
-            let tag = (j->tag_count << 1) | (if status { 1.u32 } else { 0 })
-            j->tag_count += 1
-            j->hashes[oldest] = h
-            j->tags[oldest] = tag
+            let tag = (j->count << 1) | (if status { 1.u32 } else { 0 })
+            j->count += 1
+            j->hash[oldest] = h
+            j->tag[oldest] = tag
             j->used[oldest] = j->now
-            j->tag = tag
+            j->current = tag
             tag
         }
     }
@@ -475,19 +486,22 @@ impl Ps2 {
             return
         }
         let tag = self.vu_tag(n)
+        let j = self.jit(which)
         let x = self.jit_ctx(which)
         for self.vu[n].running && left > 0 {
             // the pairs that a block can take past the budget
             let budget = left - (VU_BLOCK_PAIRS - 1).i32
-            if budget > 0 && self.vu[n].pending < 0 && !self.vu[n].ending && self.vu[n].kick < 0 &&
-                self.jit_ready(which, self.vu[n].pc, tag) {
+            let entry = if budget > 0 && self.vu[n].pending < 0 && !self.vu[n].ending && self.vu[n].kick < 0 {
+                unsafe { (*j).ready(self.vu[n].pc, tag) }
+            } else { 0 }
+            if entry != 0 {
                 self.vu[n].give(x)
                 // the registers of VU0 are in the context of the EE
                 if n == 0 { self.vu0_copy(x, true) }
-                let why = self.jit_run(which, self.vu[n].pc, tag, budget)
+                let why = unsafe { (*j).run(entry, self.vu[n].pc, tag, budget) }
                 if n == 0 { self.vu0_copy(x, false) }
-                self.vu[n].take(x, unsafe { x[X_PC] })
-                let spent = unsafe { self.jit(which)->spent }
+                self.vu[n].take(x, unsafe { x[CTX_PC] })
+                let spent = unsafe { j->spent }
                 left -= spent
                 if why == WHY_USER {
                     self.vu[n].running = false
@@ -511,78 +525,4 @@ impl Ps2 {
             }
         }
     }
-}
-
-// ---- what compiled code calls, by way of src/host.c ----
-
-/// The value of a COP0 register of the IOP, with the interrupt line in Cause.
-@export(flutter)
-pub fn ps2m_help_mfc0(m *mut Ps2, n u32) u32 = unsafe {
-    let v = m->iop.cop0[n & 31]
-    if n != IOP_CAUSE { v } else { (v & ~0x400) | (if m->iop.line { 0x400.u32 } else { 0 }) }
-}
-
-/// Divides for the IOP, with the results in its context.
-@export(flutter)
-pub fn ps2m_help_div(m *mut Ps2, a u32, b u32, signed u32) {
-    unsafe {
-        if signed != 0 {
-            (*m).iop_div(a, b)
-        } else {
-            m->iop.lo = if b == 0 { 0xffffffff } else { a / b }
-            m->iop.hi = if b == 0 { a } else { a % b }
-        }
-        let x = (*m).jit_ctx(J_IOP)
-        x[IX_HI] = m->iop.hi
-        x[IX_LO] = m->iop.lo
-    }
-}
-
-@export(flutter)
-pub fn ps2m_help_kick(m *mut Ps2, quad u32) {
-    unsafe { (*m).vu_kick(1, quad) }
-}
-
-@export(flutter)
-pub fn ps2m_help_top(m *mut Ps2, n u32) u32 = unsafe { m->vu[n].top }
-
-@export(flutter)
-pub fn ps2m_help_itop(m *mut Ps2, n u32) u32 = unsafe { m->vu[n].itop }
-
-// ---- for the host ----
-
-/// Has compiled code run the processor `which`.
-@export(flutter)
-pub fn ps2m_jit(m *mut Ps2, which u32, enter *mut u8, ctx *mut u32, table *mut u64, epoch *mut u64) {
-    unsafe {
-        let j = (*m).jit(which)
-        j->enter = enter
-        j->ctx = ctx
-        j->table = table
-        j->epoch = epoch
-        for i in 0..<8192.u32 { j->codes[i] = 0 }
-        j->off = false
-        ps2m_jit_forget(m, which)
-    }
-}
-
-/// Forgets the blocks that the host has refused, when it forgets them too.
-@export(flutter)
-pub fn ps2m_jit_forget(m *mut Ps2, which u32) {
-    unsafe {
-        let j = (*m).jit(which)
-        for i in 0..<1024.u32 { j->refused[i] = 0xffffffffffffffff }
-        m->unmapped_pc = 1
-    }
-}
-
-@export(flutter)
-pub fn ps2m_jit_suspend(m *mut Ps2, which u32, off bool) {
-    unsafe { (*m).jit(which)->off = off }
-}
-
-/// How often compiled code of `which` was entered, or its clocks.
-@export(flutter)
-pub fn ps2m_jit_count(m *mut Ps2, which u32, clocks bool) i64 = unsafe {
-    if clocks { (*m).jit(which)->clocks } else { (*m).jit(which)->entries }
 }

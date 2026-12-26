@@ -8,7 +8,7 @@ unit=$(mktemp -d)
 trap 'rm -r "$unit"' EXIT
 for core in ps2; do
   mkdir "$unit/$core"
-  for dir in common "$core"; do
+  for dir in common jit "$core"; do
     for file in silica/$dir/*.slc; do
       sed "s/^package .*/package $core/" "$file" > "$unit/$core/${dir}_$(basename "$file")"
     done

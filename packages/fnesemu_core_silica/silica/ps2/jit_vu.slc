@@ -1,0 +1,10 @@
+package ps2
+struct VuCode {
+    b Ir
+    core *mut Ps2
+}
+const VU_BLOCK_PAIRS u32 = 64
+fn reads_status(low u32, high u32) bool = false
+impl VuCode {
+    fn translate(mut self, unit u32, pc u32, tag u32) bool = false
+}

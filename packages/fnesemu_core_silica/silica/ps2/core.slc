@@ -75,6 +75,7 @@ impl Ps2 {
         unsafe {
             var keep [26]*mut u8
             for i in 0..<26.u32 { keep[i] = self.memory(i) }
+            self.jit_clear()
             let host = self.host
             let own = self.own
             let jits = self.jits
@@ -245,6 +246,7 @@ pub fn ps2_create(host *mut u8) *mut Ps2 = unsafe {
         (*m).set_memory(i, &mut m->own[at])
         at += (MEMORIES[i].usize + 63) & ~63
     }
+    (*m).jit_create()
     card_format(m->sio2.card_data)
     (*m).power()
     m
@@ -257,7 +259,7 @@ pub fn ps2_destroy(m *mut Ps2) {
         free(bitcast(*mut u8, m->fields))
         free(m->outer->buffer)
         free(bitcast(*mut u8, m->outer))
-        free(bitcast(*mut u8, m->jits))
+        (*m).jit_free()
         free(bitcast(*mut u8, m->gs))
         free(m->own)
         free(bitcast(*mut u8, m->gsp.held))
@@ -307,6 +309,7 @@ pub fn ps2_load(m *mut Ps2, what u32, size u64) i32 = unsafe {
         var s = St{buf: from, at: 0, cap: size, load: true, old: m->outer->state_version == 4, fail: false}
         (*m).state(mut s)
         (*m).state_loaded()
+        (*m).jit_clear()
         if s.fail || s.at != size { 1 } else { 0 }
     else: 1
     }

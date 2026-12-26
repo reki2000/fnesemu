@@ -9,7 +9,7 @@ void main(List<String> args) async {
     await CBuilder.library(
       name: 'fnesemu_core_silica',
       assetName: 'src/bindings.dart',
-      sources: ['src/host.c', 'src/ps2.c'],
+      sources: ['src/host.c', 'src/jit_host.c', 'src/ps2.c'],
       // the memories are read by other types than those of their storage
       flags: ['-O2', '-fno-strict-aliasing'],
     ).run(input: input, output: output);

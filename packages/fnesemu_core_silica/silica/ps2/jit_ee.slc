@@ -1,0 +1,10 @@
+package ps2
+struct EeCode {
+    b Ir
+    core *mut Ps2
+    rt *mut Runtime
+    vectors bool
+}
+impl EeCode {
+    fn translate(mut self, pc u32, tag u32) bool = false
+}

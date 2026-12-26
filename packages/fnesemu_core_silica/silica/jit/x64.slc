@@ -1375,9 +1375,9 @@ impl X64 {
         case .Store: self.emit_store(n, i)
         case .Call:
             self.spill_homes()
-            self.load(self.arg(0), i.a)
-            self.load(self.arg(1), i.b)
-            self.load(self.arg(2), i.c)
+            if i.a != NO { self.load(self.arg(0), i.a) }
+            if i.b != NO { self.load(self.arg(1), i.b) }
+            if i.c != NO { self.load(self.arg(2), i.c) }
             self.call_host(unsafe { self.rt->functions[i.imm.u32] })
             self.save(n, RAX)
         case .ExitIf:

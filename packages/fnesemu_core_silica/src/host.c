@@ -53,18 +53,3 @@ EXPORT const CoreApi *fsc_core(uint32_t n) {
 int32_t fsc_sector(uint8_t *host, uint32_t lba, uint8_t *to) {
     return ((int32_t (*)(uint32_t, uint8_t *))(intptr_t)host)(lba, to);
 }
-
-/* The functions that compiled code calls work on the core that entered it. */
-#if defined(_MSC_VER)
-static __declspec(thread) void *current;
-#else
-static _Thread_local void *current;
-#endif
-
-uint32_t fsc_enter(uint8_t *core, uint8_t *code, uint64_t entry) {
-    void *before = current;
-    current = core;
-    uint32_t why = ((uint32_t (*)(intptr_t))(intptr_t)code)((intptr_t)entry);
-    current = before;
-    return why;
-}

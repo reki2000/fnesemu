@@ -142,7 +142,6 @@ struct Runtime {
     flags *mut u8
     flag_base u64
 
-    ir *mut Ir
     optimizer *mut Optimizer
     x64 *mut X64
 
@@ -264,7 +263,6 @@ fn runtime_create(core *mut u8, which u32, words u32, addr_mask u32, page_shift 
     t->ctx = bitcast(*mut u32, tables)
     *bitcast(*mut u64, &mut t->ctx[CTX_CORE]) = bitcast(u64, core)
     t->slot_next = bitcast(*mut u32, calloc(MAX_SLOTS.usize, 4))
-    t->ir = bitcast(*mut Ir, calloc(1, size_of(Ir)))
     t->optimizer = bitcast(*mut Optimizer, calloc(1, size_of(Optimizer)))
     t->x64 = bitcast(*mut X64, calloc(1, size_of(X64)))
     t->x64->a.code = calloc(1, X64_CODE_MOST.usize)
@@ -289,7 +287,6 @@ fn runtime_free(t *mut Runtime) {
         free(bitcast(*mut u8, t->guards))
         free(bitcast(*mut u8, t->pages))
         free(bitcast(*mut u8, t->links))
-        free(bitcast(*mut u8, t->ir))
         free(bitcast(*mut u8, t->optimizer))
         free(t->x64->a.code)
         free(bitcast(*mut u8, t->x64))
@@ -339,7 +336,8 @@ impl Runtime {
 
     /// The page of the code at `addr`, or NO. Adds it with `make`.
     fn code_page(mut self, addr u32, make bool) u32 {
-        let host = self.host_of(addr) & ~((1.u64 << self.page_shift) - 1)
+        // the memory need not start at a page of the host
+        let host = unsafe { self.page_table(false)[(addr & self.addr_mask) >> self.page_shift] }
         if host == 0 { return NO }
         let found = self.page_index.find(host)
         if found != NO || !make { return found }
@@ -454,27 +452,6 @@ impl Runtime {
             }
             d[1] = entry
         }
-    }
-
-    /// The code of the block at (pc, tag), or 0.
-    @inline
-    fn entry_of(mut self, pc u32, tag u32) u64 {
-        let key = pc.u64 | (tag.u64 << 32)
-        let d = self.dyn_set(pc, tag)
-        unsafe {
-            if d[0] == key && d[1] != 0 { return d[1] }
-            if d[2] == key && d[3] != 0 { return d[3] }
-        }
-        self.entry_find(pc, tag)
-    }
-
-    fn entry_find(mut self, pc u32, tag u32) u64 {
-        let n = self.index.find(pc.u64 | (tag.u64 << 32))
-        if n == NO { return 0 }
-        let entry = unsafe { self.blocks[n].entry }
-        // compiled code finds it next time
-        if entry != 0 { self.publish_dyn(pc, tag, entry) }
-        entry
     }
 
     fn block_of(mut self, pc u32, tag u32) u32 {
@@ -604,11 +581,10 @@ impl Runtime {
         if self.code_end + X64_CODE_MOST > CODE_SIZE || self.slot_count + X64_LABELS > MAX_SLOTS || self.block_count > 0x40000 {
             self.clear()
         }
-        let b = self.ir
         unsafe {
-            (*b).begin(pc, tag)
+            let b = jit_translate(self.core, self.which, pc, tag)
             var size u32 = 0
-            if jit_translate(self.core, self.which, pc, tag, mut *b) && !b->full {
+            if !is_null(bitcast(*mut u8, b)) && !b->full {
                 (*self.optimizer).run(b)
                 if !b->full {
                     let to = &mut self.code[self.code_end]
@@ -642,14 +618,29 @@ impl Runtime {
 
     /// The code of the block at (pc, tag), which counts as an entry of it, or 0
     /// when the interpreter has to go on.
+    @inline
     fn ready(mut self, pc u32, tag u32) u64 {
-        let entry = self.entry_of(pc, tag)
-        if entry != 0 { return entry }
-        let word = jit_word(self.core, self.which, pc)
-        if word == NO_WORD { return 0 }
+        let key = pc.u64 | (tag.u64 << 32)
+        let d = self.dyn_set(pc, tag)
+        unsafe {
+            if d[0] == key && d[1] != 0 { return d[1] }
+            if d[2] == key && d[3] != 0 { return d[3] }
+        }
+        self.look_up(pc, tag)
+    }
+
+    fn look_up(mut self, pc u32, tag u32) u64 {
+        if self.off { return 0 }
         let n = self.block_of(pc, tag)
         unsafe {
-            if self.blocks[n].refused == word { return 0 }
+            let entry = self.blocks[n].entry
+            if entry != 0 {
+                // compiled code finds it next time
+                self.publish_dyn(pc, tag, entry)
+                return entry
+            }
+            let word = jit_word(self.core, self.which, pc)
+            if word == NO_WORD || self.blocks[n].refused == word { return 0 }
             if self.blocks[n].old_count > 0 && self.restore(n) { return self.blocks[n].entry }
             self.blocks[n].entries += 1
             if self.blocks[n].entries < HOT { return 0 }
