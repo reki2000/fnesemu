@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:fnesemu_core/src/benchmark_metrics.dart';
 import 'package:fnesemu_core/src/core/n64/n64.dart';
 import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
+import 'package:fnesemu_core/src/core/ps2/ps2.dart';
 import 'package:fnesemu_core/src/types.dart';
 import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
@@ -39,7 +40,8 @@ bench <core> <media...> [options]: times the frames after a warmup
                      requires --jit on|off and an available compiled backend
   --profile-exits    diagnostic return reasons, budgets and hot PCs; timing is perturbed
   --gpu-metrics      report per-frame compute, render and host wait diagnostics
-  --silica           ps2: run the parts that mp_ps2_silica has in native code
+  --silica           ps2: run the GS in the native code of mp_ps2_silica
+  --silica-core      ps2: run the whole machine but the display there
   --checksum         also print fnv-1a hashes of the frame images and the audio
   --motion           also print how much the picture moves in each timed block:
                      the mean percentage of pixels that change from frame to
@@ -87,7 +89,8 @@ Future<void> bench(List<String> args) async {
     "--profile-exits",
     "--profile-cpu",
     "--profile-compile",
-    "--silica"
+    "--silica",
+    "--silica-core"
   }, aliases: {
     ...mediaAliases,
     "-o": "--out",
@@ -119,7 +122,8 @@ Future<void> bench(List<String> args) async {
   }
 
   final measured = gpuMetricsEnabled || o.flag('--gpu-metrics');
-  Gs.useSilica = o.flag('--silica');
+  Ps2.useSilica = o.flag('--silica-core');
+  Gs.useSilica = Ps2.useSilica || o.flag('--silica');
   final s = await Session.open(name, files, o,
       recordAudio: outDir != null, computeMetrics: measured);
   final core = s.core;

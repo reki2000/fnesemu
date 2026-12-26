@@ -1,10 +1,14 @@
+import 'dart:ffi' show Pointer;
 import 'dart:typed_data';
+
+import 'package:mp_ps2_silica/mp_ps2_silica.dart' show NativeGs;
 
 import '../../../compute_sink.dart';
 import '../../../field_output.dart' show FieldProducer, createFieldOutput;
 import '../../../types.dart';
 import '../../../util/debug.dart';
 import '../../../util/int.dart';
+import '../silica_machine.dart';
 import '../state.dart';
 import 'gs_compute.dart';
 import 'gs_memory.dart';
@@ -723,6 +727,89 @@ class Gs {
 
   /// called at the start of the vertical blank
   void vblank() {
+    _showField();
+    _field ^= 1;
+    _event(csrVsint);
+  }
+
+  // ---- as the display of a SilicaMachine ----
+
+  Pointer<NativeGs> get nativePart => _silica!.native;
+
+  /// Has the compute GS submit what the native part queued.
+  void drainNative() => _silica!.drain();
+
+  int _nativeScanChanges = 0, _nativeResets = 0;
+
+  /// The vertical blank of [machine], which flips the field itself.
+  void nativeVblank(SilicaMachine machine) {
+    _pullPrivileged(machine);
+    _showField();
+  }
+
+  void _pullPrivileged(SilicaMachine machine) {
+    final changes = machine[MachineField.scanChanges];
+    if (changes != _nativeScanChanges) {
+      _nativeScanChanges = changes;
+      _fields.dropFields();
+      _scanGeneration++;
+    }
+    final resets = machine[MachineField.resets];
+    if (resets != _nativeResets) {
+      _nativeResets = resets;
+      _fields.reset();
+      _pending = null;
+      _frozen = false;
+    }
+    _field = machine[MachineField.field];
+    final v = machine.privileged;
+    pmode = v[0];
+    smode1 = v[1];
+    smode2 = v[2];
+    srfsh = v[3];
+    synch1 = v[4];
+    synch2 = v[5];
+    syncv = v[6];
+    dispfb1 = v[7];
+    display1 = v[8];
+    dispfb2 = v[9];
+    display2 = v[10];
+    extbuf = v[11];
+    extdata = v[12];
+    extwrite = v[13];
+    bgcolor = v[14];
+    csr = v[15];
+    imr = v[16];
+    busdir = v[17];
+    siglblid = v[18];
+  }
+
+  /// Saves the state with the registers that [machine] holds.
+  void saveNativeState(SilicaMachine machine, StateWriter w) {
+    _pullPrivileged(machine);
+    _pendingInterrupts = machine[MachineField.interrupts];
+    _heldNext = _heldEnd = 0;
+    final held = machine.held;
+    for (var k = 0; k + 2 < held.length; k += 3) {
+      _hold(held[k], held[k + 1], held[k + 2]);
+    }
+    _heldQ = machine[MachineField.heldQ];
+    saveState(w);
+  }
+
+  void loadNativeState(SilicaMachine machine, StateReader s) {
+    loadState(s);
+    machine.setGs([
+      pmode, smode1, smode2, srfsh, synch1, synch2, syncv, dispfb1, //
+      display1, dispfb2, display2, extbuf, extdata, extwrite, bgcolor, csr,
+      imr, busdir, siglblid,
+    ], _field, _pendingInterrupts, _heldQ,
+        Int64List.sublistView(_held, _heldNext, _heldEnd));
+    _nativeScanChanges = machine[MachineField.scanChanges];
+    _nativeResets = machine[MachineField.resets];
+  }
+
+  void _showField() {
     gsCommandRecorder?.call(4, 0, 0);
     final compute = _compute;
     if (compute != null &&
@@ -742,8 +829,6 @@ class Gs {
       residentSink?.vblank(_field);
       if (smode2.bit0) _readImage(_field, _display, null, true);
     }
-    _field ^= 1;
-    _event(csrVsint);
   }
 
   // ---- general registers ----

@@ -21,7 +21,8 @@ struct St {
 
 impl St {
     fn raw(mut self, p *mut u8, n u64) {
-        if self.fail || self.at + n > self.cap {
+        if self.fail { return }
+        if self.at + n > self.cap {
             self.fail = true
             return
         }

@@ -60,6 +60,9 @@ class Cdvd {
       clock().millisecondsSinceEpoch ~/ 1000 - _unixTo2000Seconds +
       _jstSeconds;
 
+  /// the clock of the host as the RTC counts it, in seconds from 2000
+  int get hostRtcSeconds => _hostRtcSeconds;
+
   /// the sectors at the start of a PS2 disc that hold the boot logo
   static const _logoSectors = 12;
 

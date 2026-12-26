@@ -82,3 +82,74 @@ external void recStep(Pointer<NativeRecorder> recorder, int kind, int threads,
 @Native<Void Function(Pointer<NativeRecorder>)>(
     symbol: 'ps2_rec_submit', isLeaf: true)
 external void recSubmit(Pointer<NativeRecorder> recorder);
+
+// ---- the whole machine, src/ps2/host.slc and src/host.c ----
+
+final class NativeMachine extends Opaque {}
+
+@Native<
+    Pointer<Void> Function(
+        Pointer<NativeFunction<Void Function()>>,
+        Pointer<NativeFunction<Void Function()>>,
+        Pointer<NativeFunction<Int32 Function(Uint32, Pointer<Uint8>)>>)>(
+    symbol: 'ps2h_create', isLeaf: true)
+external Pointer<Void> hostCreate(
+    Pointer<NativeFunction<Void Function()>> gsPending,
+    Pointer<NativeFunction<Void Function()>> vblank,
+    Pointer<NativeFunction<Int32 Function(Uint32, Pointer<Uint8>)>> sector);
+
+@Native<Void Function(Pointer<Void>)>(symbol: 'ps2h_destroy', isLeaf: true)
+external void hostDestroy(Pointer<Void> host);
+
+@Native<Pointer<NativeMachine> Function(Pointer<Void>)>(symbol: 'ps2m_create')
+external Pointer<NativeMachine> machineCreate(Pointer<Void> host);
+
+@Native<Void Function(Pointer<NativeMachine>)>(symbol: 'ps2m_destroy')
+external void machineDestroy(Pointer<NativeMachine> m);
+
+@Native<Void Function(Pointer<NativeMachine>, Pointer<NativeGs>)>(
+    symbol: 'ps2m_reset')
+external void machineReset(Pointer<NativeMachine> m, Pointer<NativeGs> gs);
+
+@Native<Pointer<Uint8> Function(Pointer<NativeMachine>, Uint32)>(
+    symbol: 'ps2m_memory', isLeaf: true)
+external Pointer<Uint8> machineMemory(Pointer<NativeMachine> m, int which);
+
+@Native<Void Function(Pointer<NativeMachine>, Uint32, Pointer<Uint8>)>(
+    symbol: 'ps2m_set_memory', isLeaf: true)
+external void machineSetMemory(
+    Pointer<NativeMachine> m, int which, Pointer<Uint8> memory);
+
+@Native<Int32 Function(Pointer<NativeMachine>, Uint32)>(symbol: 'ps2m_run')
+external int machineRun(Pointer<NativeMachine> m, int lines);
+
+@Native<
+    Int64 Function(Pointer<NativeMachine>, Uint32, Pointer<Uint8>, Uint64,
+        Bool, Bool)>(symbol: 'ps2m_state', isLeaf: true)
+external int machineState(Pointer<NativeMachine> m, int part,
+    Pointer<Uint8> buffer, int room, bool load, bool old);
+
+@Native<Void Function(Pointer<NativeMachine>)>(
+    symbol: 'ps2m_state_loaded', isLeaf: true)
+external void machineStateLoaded(Pointer<NativeMachine> m);
+
+@Native<Void Function(Pointer<NativeMachine>, Uint32)>(
+    symbol: 'ps2m_jump', isLeaf: true)
+external void machineJump(Pointer<NativeMachine> m, int pc);
+
+@Native<Uint32 Function(Pointer<NativeMachine>, Pointer<Float>)>(
+    symbol: 'ps2m_audio', isLeaf: true)
+external int machineAudio(Pointer<NativeMachine> m, Pointer<Float> to);
+
+@Native<Void Function(Pointer<NativeMachine>, Uint32, Pointer<Uint64>, Uint32)>(
+    symbol: 'ps2m_hold', isLeaf: true)
+external void machineHold(
+    Pointer<NativeMachine> m, int q, Pointer<Uint64> triples, int count);
+
+@Native<Int64 Function(Pointer<NativeMachine>, Uint32)>(
+    symbol: 'ps2m_get', isLeaf: true)
+external int machineGet(Pointer<NativeMachine> m, int what);
+
+@Native<Void Function(Pointer<NativeMachine>, Uint32, Int64)>(
+    symbol: 'ps2m_set', isLeaf: true)
+external void machineSet(Pointer<NativeMachine> m, int what, int value);

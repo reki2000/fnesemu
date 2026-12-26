@@ -42,7 +42,11 @@ final class GsSilica implements Finalizable {
   /// Makes a recorder that takes the work of this GS once it is attached.
   GsRecorder createRecorder() => _recorder = GsRecorder._(this);
 
+  Pointer<NativeGs> get native => _gs;
+
   /// Has the host submit what the recorder queued.
+  void drain() => _drain();
+
   @pragma('vm:prefer-inline')
   void _drain() {
     final recorder = _recorder;

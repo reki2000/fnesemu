@@ -102,6 +102,13 @@ class StateWriter {
     _length += length;
   }
 
+  /// Appends bytes that are a part of a state already.
+  void raw(Uint8List value) {
+    _reserve(value.length);
+    _buffer.setRange(_length, _length + value.length, value);
+    _length += value.length;
+  }
+
   void ints(List<int> values) {
     int32(values.length);
     for (final v in values) {
@@ -251,6 +258,14 @@ class StateReader {
   }
 
   List<double> floats() => List.generate(int32(), (_) => float64());
+
+  /// the bytes not read yet, for a reader of its own
+  Uint8List get rest => Uint8List.sublistView(_data, _at);
+
+  void skip(int bytes) {
+    _need(bytes);
+    _at += bytes;
+  }
 
   /// Throws unless the whole state was read.
   void end() {

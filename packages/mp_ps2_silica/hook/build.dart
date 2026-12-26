@@ -9,8 +9,9 @@ void main(List<String> args) async {
     await CBuilder.library(
       name: 'mp_ps2_silica',
       assetName: 'mp_ps2_silica.dart',
-      sources: ['src/ps2.c'],
-      flags: ['-O2'],
+      sources: ['src/ps2.c', 'src/host.c'],
+      // the memories are read by other types than those of their storage
+      flags: ['-O2', '-fno-strict-aliasing'],
     ).run(input: input, output: output);
   });
 }

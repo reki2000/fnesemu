@@ -110,6 +110,14 @@ class Ps2Pad {
     return (0x80 + c * 127).round();
   }
 
+  /// the bytes of the right and the left stick
+  (int, int, int, int) get sticks => (
+        _stick(PadAxis.rightX),
+        _stick(PadAxis.rightY),
+        _stick(PadAxis.leftX),
+        _stick(PadAxis.leftY),
+      );
+
   /// the data of a poll: the buttons, then the sticks (right X, right Y,
   /// left X, left Y) in the analog mode, then the pressure bytes
   List<int> _poll({bool pressure = true}) {

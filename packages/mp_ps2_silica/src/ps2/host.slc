@@ -41,7 +41,7 @@ const N_STICKS u32 = 33
 const N_PRIV u32 = 64
 
 /// The storage that the host may replace, in the order of `ps2m_memory`.
-const MEMORIES [24]u32 = [
+const MEMORIES [26]u32 = [
     // the memories of the EE and the IOP, the registers of the IOP
     0x2000000, 0x4000, 0x200000, 128,
     // the registers of the EE
@@ -50,6 +50,8 @@ const MEMORIES [24]u32 = [
     4096, 4096, 512, 16, 32, 32, 1024,
     // VU1
     16384, 16384, 512, 16, 32, 32, 1024,
+    // the BIOS and the memory card
+    0x400000, 8650752,
 ]
 
 impl Ps2 {
@@ -154,11 +156,12 @@ pub fn ps2m_create(host *mut u8) *mut Ps2 = unsafe {
     m->host = host
     // one block for the parts that the host does not replace
     var total usize = 0
-    for i in 0..<24.u32 { total += (MEMORIES[i].usize + 63) & ~63 }
+    for i in 0..<26.u32 { total += (MEMORIES[i].usize + 63) & ~63 }
     let own = calloc(1, total)
     m->own = own
+    m->bios_mask = 0x3fffff
     var at usize = 0
-    for i in 0..<24.u32 {
+    for i in 0..<26.u32 {
         (*m).set_memory(i, &mut own[at])
         at += (MEMORIES[i].usize + 63) & ~63
     }
@@ -233,12 +236,12 @@ pub fn ps2m_run(m *mut Ps2, lines u32) i32 = unsafe {
 }
 
 /// Writes part 0 or 1 of a saved state to `buf`, or reads it with `load`.
-/// Returns the bytes taken, or -1.
+/// Returns the bytes taken, or the complement of the place of a mismatch.
 @export(flutter)
 pub fn ps2m_state(m *mut Ps2, part u32, buf *mut u8, room u64, load bool, old bool) i64 = unsafe {
     var s = St{buf: buf, at: 0, cap: room, load: load, old: old, fail: false}
     if part == 0 { (*m).state_head(mut s) } else { (*m).state_tail(mut s) }
-    if s.fail { -1 } else { s.at.i64 }
+    if s.fail { ~s.at.i64 } else { s.at.i64 }
 }
 
 /// To call after both parts of a state were read.
@@ -316,7 +319,10 @@ pub fn ps2m_set(m *mut Ps2, what u32, v i64) {
         case N_LINE: m->line = v.u32
         case N_FIELD: m->gsp.field = v.u32
         case N_INTERRUPTS: m->gsp.interrupts = v.u32
-        case N_CARD_DIRTY: m->sio2.card_dirty = v != 0
+        // 2 tells that the memory holds a card
+        case N_CARD_DIRTY:
+            if v == 2 { m->sio2.card = true }
+            m->sio2.card_dirty = v == 1
         // the size of the BIOS, a power of two, or 0 for none
         case N_BIOS_LOADED:
             m->bios_loaded = v != 0

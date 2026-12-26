@@ -14,6 +14,7 @@ import 'package:fnesemu_core/src/core/ng/ng.dart';
 import 'package:fnesemu_core/src/core/ng/rom.dart';
 import 'package:fnesemu_core/src/core/ps/ps.dart';
 import 'package:fnesemu_core/src/core/ps2/ps2.dart';
+import 'package:fnesemu_core/src/core/ps2/ps2.dart';
 import 'package:fnesemu_core/src/core/psp/psp.dart';
 import 'package:fnesemu_core/src/core/ss/ss.dart';
 import 'package:fnesemu_core/src/field_output.dart';
@@ -84,7 +85,7 @@ const mediaUsage = """
                      (a diagnostic boot from a bios state saved without a disc;
                      the drive format defaults to 80; resume later states
                      without this option)
-  --jit on|off      select native compilation for ps, n64, ss, 32x, dc, psp or gc
+  --jit on|off      select native compilation for ps, ps2, n64, ss, 32x, dc, psp or gc
   -r, --frame-runner run whole frames inside the core instead of exec()
   --media-decoder    decodes the movies and music of the media with
                      mp_media_decoder (psp)
@@ -241,6 +242,7 @@ class Session {
             "ss" => Ss(jit: enabled, sliceClocks: slice),
             "psp" => Psp(jit: enabled),
             "gc" => Gc(jit: enabled),
+            "ps2" => Ps2(jit: enabled),
             "32x" => Md(
                 expansionBoot: true,
                 sh2Jit: enabled,
@@ -250,7 +252,7 @@ class Session {
                     defaultValue: true),
                 jit: enabled),
             _ => throw UsageError(
-                "--jit supports ps, n64, ss, 32x, dc, psp and gc"),
+                "--jit supports ps, ps2, n64, ss, 32x, dc, psp and gc"),
           };
     if (profileCpu && mode == 'off') core.jitSuspended = true;
     if (core is Dc) {
