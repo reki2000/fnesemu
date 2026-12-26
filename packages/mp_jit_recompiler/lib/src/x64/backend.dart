@@ -1622,9 +1622,10 @@ abstract final class X64Backend {
             break;
           }
           final dst = rawTarget(i);
-          load(R.rax, inst.a);
+          final source = registers[inst.a];
+          if (!ymm || source < 0) load(R.rax, inst.a);
           if (ymm) {
-            a.vmovdXR(dst, R.rax);
+            a.vmovdXR(dst, source < 0 ? R.rax : source);
             a.vpbroadcastdRR(dst, dst, y: false);
           } else {
             a.movdXR(dst, R.rax);
@@ -1891,11 +1892,25 @@ abstract final class X64Backend {
             a.movMR(_ctx(inst.imm), R.rax, w: w);
           }
         case IrOp.add:
-          alu(Alu.add);
+          final dst = registers[i], x = registers[inst.a], y = registers[inst.b];
+          final c = constant(inst.b);
+          if (dst >= 0 && x >= 0 && dst != x && c != null && immediate(c, w)) {
+            a.lea(dst, Mem(x, disp: c), w: w);
+          } else if (dst >= 0 && x >= 0 && dst != x && c == null && y >= 0) {
+            a.lea(dst, Mem(x, index: y), w: w);
+          } else {
+            alu(Alu.add);
+          }
         case IrOp.sub:
           alu(Alu.sub);
         case IrOp.and:
-          if (fused[i] < 0) alu(Alu.and);
+          if (fused[i] >= 0) break;
+          final dst = registers[i], x = registers[inst.a];
+          if (dst >= 0 && x >= 0 && constant(inst.b) == 0xffff) {
+            a.movzx16RR(dst, x);
+          } else {
+            alu(Alu.and);
+          }
         case IrOp.or:
           alu(Alu.or);
         case IrOp.xor:
@@ -2112,12 +2127,18 @@ abstract final class X64Backend {
         case IrOp.load:
           final done = label();
           final (spill, reload) = homeCallSaves();
+          // A plain word goes straight to the register of the value.
+          final direct = registers[i] >= 0 &&
+              inst.endian == IrEndian.little &&
+              (inst.imm == 8 || inst.imm == 4 && !(w && inst.aux != 0));
+          final dst = direct ? registers[i] : R.rax;
           final slow = inst.exit >= 0
               ? sideExit(block.exits[inst.exit], fault: true)
               : stub(() {
                   spill();
                   readCallback(inst);
                   reload();
+                  if (direct) a.movRR(dst, R.rax, w: true);
                   a.jmp(done);
                 });
           load(R.rax, inst.a);
@@ -2152,13 +2173,15 @@ abstract final class X64Backend {
             case 2:
               a.movzx16RM(R.rax, m);
             case 4:
-              a.movRM(R.rax, m);
+              a.movRM(dst, m);
             case 8:
-              a.movRM64(R.rax, m);
+              a.movRM64(dst, m);
           }
           a.bind(done);
-          finishLoad(inst);
-          save(i, R.rax);
+          if (!direct) {
+            finishLoad(inst);
+            save(i, R.rax);
+          }
         case IrOp.store:
           final done = label();
           final (spill, reload) = homeCallSaves();
@@ -2195,17 +2218,22 @@ abstract final class X64Backend {
             a.aluRI(Alu.and, R.rcx, (1 << env.pageShift) - 1);
             m = Mem(R.rdx, index: R.rcx);
           }
-          load(R.rax, inst.b);
-          swap(R.rax, inst.imm, inst.endian);
+          final direct = registers[inst.b] >= 0 &&
+              inst.endian == IrEndian.little && inst.imm >= 4;
+          final value = direct ? registers[inst.b] : R.rax;
+          if (!direct) {
+            load(R.rax, inst.b);
+            swap(R.rax, inst.imm, inst.endian);
+          }
           switch (inst.imm) {
             case 1:
               a.mov8MR(m, R.rax);
             case 2:
               a.mov16MR(m, R.rax);
             case 4:
-              a.movMR(m, R.rax);
+              a.movMR(m, value);
             case 8:
-              a.movMR(m, R.rax, w: true);
+              a.movMR(m, value, w: true);
           }
           a.bind(done);
         case IrOp.floatAdd || IrOp.floatSub || IrOp.floatMul || IrOp.floatDiv:
