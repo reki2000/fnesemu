@@ -12,9 +12,12 @@
 ## x86-64
 
 - Immediate arithmetic and shifts are used, and constants are rematerialized.
-- Block-local values are assigned to seven general-purpose registers (R8-R11, RBP, RSI, RDI) with a linear scan. Both widths use the same allocator and eight-byte spill slots. Values spanning possible helper calls remain in stack slots, and side exits retain values at their branch point. No register state is shared across block boundaries.
+- RBX holds the context. The page tables, the link slots and the dynamic jump table follow the context in one allocation and are addressed from RBX.
+- Block-local values are assigned to eleven general-purpose registers (R8-R15, RBP, RSI, RDI) with a linear scan. Both widths use the same allocator and eight-byte spill slots. Values spanning possible helper calls take registers that the host ABI preserves or remain in stack slots, and side exits retain values at their branch point. No register state is shared across block boundaries.
 - The frame reserves 4,096 scalar value slots and 1,024 v128 value slots, which bound the block length. Scalar and v128 values are numbered separately. A v128 slot is 64 bytes: the images, two decoded binary64 halves and the flags.
 - Vector operations use SSE2 in XMM0-XMM5, which are caller-saved on every x64 ABI. XMM8-XMM15 keep copies of the slots that later uses read, and the slots are still written for stubs and exits. A stub that calls the host reloads the copies before it rejoins the block, and the trampoline saves XMM8-XMM15 on Win64, where they are callee-saved. Their constants are in a pool after the code and are addressed relative to RIP. Decoding converts an image with CVTPS2PD and takes an out-of-line integer path when a lane has exponent 255.
+- With AVX2 and FMA, `JitRuntime.native(singleVectors: true)` runs the vector unit operations and binary32 division and square root in binary32. MXCSR rounds toward zero and flushes denormals inside compiled code, and host calls run with the default value. A result with an exponent of 255, and a zero result whose flags are needed, takes an out-of-line path in binary64. The results differ from the reference in the last unit for some sums and in the sign of some zeros, so the option is off by default. Other backends ignore it, and `JitRuntime.singleVectors` tells whether it is active.
+- An `IrExit` with `deferStores: true` lets the backend calculate the scalar values that only this exit stores in the stub of the exit. It works for `exitIf` and for loads and stores with an exit.
 - Guards are sorted by host address, and four adjacent words are compared with one SSE2 comparison.
 - The trampoline probes its stack frame only on Windows.
 
