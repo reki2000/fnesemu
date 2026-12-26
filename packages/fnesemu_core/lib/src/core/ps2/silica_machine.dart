@@ -148,7 +148,8 @@ final class SilicaMachine {
       forget?.call();
       machineJitForget(_m, which.index);
     };
-    machineJit(_m, which.index, entry.enter, entry.context, entry.table);
+    machineJit(_m, which.index, entry.enter, entry.context, entry.table,
+        entry.epoch);
   }
 
   void suspendJit(bool value) {
@@ -244,7 +245,7 @@ final class SilicaMachine {
   Float32List? takeAudio() {
     if (this[MachineField.audio] == 0) return null;
     final n = machineAudio(_m, _samples.address);
-    return Float32List.sublistView(Float32List.fromList(_samples), 0, n);
+    return Float32List.fromList(Float32List.sublistView(_samples, 0, n));
   }
 
   // ---- the privileged registers of the GS ----

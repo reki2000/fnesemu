@@ -165,10 +165,12 @@ external void machineSet(Pointer<NativeMachine> m, int what, int value);
 
 // ---- its compiled code, src/ps2/jit.slc ----
 
-@Native<Void Function(Pointer<NativeMachine>, Uint32, IntPtr, IntPtr, IntPtr)>(
-    symbol: 'ps2m_jit', isLeaf: true)
+@Native<
+    Void Function(Pointer<NativeMachine>, Uint32, IntPtr, IntPtr, IntPtr,
+        IntPtr)>(symbol: 'ps2m_jit', isLeaf: true)
 external void machineJit(
-    Pointer<NativeMachine> m, int which, int enter, int context, int table);
+    Pointer<NativeMachine> m, int which, int enter, int context, int table,
+    int epoch);
 
 @Native<Void Function(Pointer<NativeMachine>, Uint32)>(
     symbol: 'ps2m_jit_forget', isLeaf: true)

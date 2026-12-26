@@ -79,6 +79,13 @@ struct Jit {
     ctx *mut u32
     /// the entries of the blocks, by pairs of the pc with the tag, and the code
     table *mut u64
+    /// changes when the host drops a block
+    epoch *mut u64
+    // The blocks found so far, as `table` keeps only two of those with the same
+    // low bits, each with the epoch that it was found in.
+    keys [8192]u64
+    codes [8192]u64
+    found [8192]u64
     off bool
     /// what the last run took
     spent i32
@@ -211,6 +218,40 @@ impl Ps2 {
         if t[k] == key && t[k + 1] != 0 { t[k + 1] } else if t[k + 2] == key { t[k + 3] } else { 0 }
     }
 
+    /// The code of the block at `pc`, or 0, for one that is not in the table.
+    fn jit_find(mut self, which u32, pc u32, tag u32) u64 {
+        let j = self.jit(which)
+        let key = pc.u64 | (tag.u64 << 32)
+        let k = ((pc >> 2) ^ (pc >> 15) ^ (tag * 97)) & 8191
+        unsafe {
+            if j->keys[k] == key && j->found[k] == j->epoch[0] && j->codes[k] != 0 {
+                // compiled code looks there next time
+                self.jit_publish(which, pc, tag, j->codes[k])
+                return j->codes[k]
+            }
+            if !self.jit_ask(which, WHY_MISS, pc, tag) { return 0 }
+            let code = self.jit_entry(which, pc, tag)
+            j->keys[k] = key
+            j->codes[k] = code
+            j->found[k] = j->epoch[0]
+            code
+        }
+    }
+
+    /// Puts a block into the first place of its set, as the host does.
+    fn jit_publish(mut self, which u32, pc u32, tag u32, code u64) {
+        unsafe {
+            let t = self.jit(which)->table
+            let k = (((pc >> 2) ^ tag) & 2047) * 4
+            if t[k + 1] != 0 {
+                t[k + 2] = t[k]
+                t[k + 3] = t[k + 1]
+            }
+            t[k] = pc.u64 | (tag.u64 << 32)
+            t[k + 1] = code
+        }
+    }
+
     /// The code word at `pc`, for the blocks that the host has refused.
     fn jit_word(self, which u32, pc u32) u64 {
         if which >= J_VU0 {
@@ -243,7 +284,7 @@ impl Ps2 {
 
     @inline
     fn jit_ready(mut self, which u32, pc u32, tag u32) bool =
-        self.jit_entry(which, pc, tag) != 0 || self.jit_ask(which, WHY_MISS, pc, tag)
+        self.jit_entry(which, pc, tag) != 0 || self.jit_find(which, pc, tag) != 0
 
     /// Runs compiled code from `from` for about `budget` clocks. Returns why
     /// it left it, with the next pc and tag in the context.
@@ -262,8 +303,7 @@ impl Ps2 {
             for {
                 var entry = self.jit_entry(which, pc, tag)
                 if entry == 0 {
-                    if !self.jit_ask(which, WHY_MISS, pc, tag) { break }
-                    entry = self.jit_entry(which, pc, tag)
+                    entry = self.jit_find(which, pc, tag)
                     if entry == 0 { break }
                 }
                 j->entries += 1
@@ -511,12 +551,14 @@ pub fn ps2m_help_itop(m *mut Ps2, n u32) u32 = unsafe { m->vu[n].itop }
 
 /// Has compiled code run the processor `which`.
 @export(flutter)
-pub fn ps2m_jit(m *mut Ps2, which u32, enter *mut u8, ctx *mut u32, table *mut u64) {
+pub fn ps2m_jit(m *mut Ps2, which u32, enter *mut u8, ctx *mut u32, table *mut u64, epoch *mut u64) {
     unsafe {
         let j = (*m).jit(which)
         j->enter = enter
         j->ctx = ctx
         j->table = table
+        j->epoch = epoch
+        for i in 0..<8192.u32 { j->codes[i] = 0 }
         j->off = false
         ps2m_jit_forget(m, which)
     }

@@ -307,8 +307,12 @@ final class _NativeRuntime extends JitRuntime
   }
 
   @override
-  ({int enter, int context, int table}) get nativeEntry =>
-      (enter: _code, context: _ctxAddr, table: _dyn);
+  ({int enter, int context, int table, int epoch}) get nativeEntry =>
+      (enter: _code, context: _ctxAddr, table: _dyn, epoch: _epochAddr);
+
+  late final int _epochAddr = _alloc(8);
+  late final Uint64List _epoch =
+      Pointer<Uint64>.fromAddress(_epochAddr).asTypedList(1);
 
   @override
   bool publish(int pc, int tag) {
@@ -510,6 +514,7 @@ final class _NativeRuntime extends JitRuntime
     final entry = _blocks.get(key);
     if (entry == IntMap.absent) return;
     _blocks.remove(key);
+    _epoch[0]++;
     final guards = _guardsOf.remove(key);
     if (retain && guards != null) {
       final versions = _retired[key] ??= [];
@@ -530,6 +535,7 @@ final class _NativeRuntime extends JitRuntime
   void clear() {
     compilationStats?.recordCacheClear(_blocks.length);
     _blocks.clear();
+    _epoch[0]++;
     _guardsOf.clear();
     _retired.clear();
     _slotsOf.clear();

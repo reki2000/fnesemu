@@ -395,9 +395,10 @@ abstract class JitRuntime {
 
   /// The addresses that a native host needs to enter the compiled code by
   /// itself: the function that enters a block and returns the reason, the
-  /// context, and the 2-way table of the blocks ([DynTable]). Null when the
-  /// code is not native.
-  ({int enter, int context, int table})? get nativeEntry => null;
+  /// context, the 2-way table of the blocks ([DynTable]), and a 64-bit count
+  /// that changes when a block goes away, so that the host can keep a table
+  /// of its own. Null when the code is not native.
+  ({int enter, int context, int table, int epoch})? get nativeEntry => null;
 
   /// Puts the installed block at ([pc], [tag]) into the table of
   /// [nativeEntry]. Returns false when there is none.
