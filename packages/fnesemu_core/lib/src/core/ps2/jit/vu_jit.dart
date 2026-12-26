@@ -63,8 +63,13 @@ final class VuJit extends JitAdapter implements VuCompiler {
 
   /// The recompiler of VU [index] on this host, or null when it has none.
   /// It does not reset the shared runtime pool, as the EE recompiler did.
+  /// With [exact] its results equal those of the interpreter; without it the
+  /// runtime may use the faster [JitRuntime.native] `singleVectors`.
   static VuJit? create(
-      {int index = 1, bool native = true, int? compileThreshold}) {
+      {int index = 1,
+      bool native = true,
+      bool exact = false,
+      int? compileThreshold}) {
     final pairs = index == 0 ? 512 : 2048;
     final dataQuads = index == 0 ? 256 : 1024;
     if (Endian.host != Endian.little) return null;
@@ -73,7 +78,11 @@ final class VuJit extends JitAdapter implements VuCompiler {
         throw StateError('Unmapped compiled write');
     final runtime = native
         ? JitRuntime.native(
-            ctxWords: VuCtx.words, addrMask: 0xffff, read: read, write: write)
+            ctxWords: VuCtx.words,
+            addrMask: 0xffff,
+            read: read,
+            write: write,
+            singleVectors: !exact)
         : JitRuntime.interpreter(
             ctxWords: VuCtx.words, addrMask: 0xffff, read: read, write: write);
     if (runtime == null) return null;
