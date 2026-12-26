@@ -127,7 +127,7 @@ fn field(v u64, shift u32, mask u32) u32 = (v >> shift).u32 & mask
 
 impl Gs {
     fn write_register(mut self, r u32, data u64) {
-        switch r {
+        if r {
         case 0x00:
             self.reg[R_PRIM] = data & 0x7ff
             self.count = 0
@@ -155,7 +155,7 @@ impl Gs {
         case 0x54:
             self.host_word(data.u32)
             self.host_word((data >> 32).u32)
-        default: self.reg[r & 0x7f] = data
+        else: self.reg[r & 0x7f] = data
         }
     }
 
@@ -193,11 +193,11 @@ impl Gs {
             if self.count < 3 { self.count += 1 }
         }
         // the vertices that a primitive takes; a list starts again after it
-        let need u32 = switch kind {
+        let need u32 = if kind {
         case 0: 1
         case 1, 2, 6: 2
         case 3, 4, 5: 3
-        default: 4
+        else: 4
         }
         if self.count < need { return }
         if !drawing {
@@ -210,10 +210,10 @@ impl Gs {
         }
         let attrs = if self.reg[R_PRMODECONT] != 0 { self.reg[R_PRIM].u32 } else { self.reg[R_PRMODE].u32 }
         self.draw(kind, attrs)
-        switch kind {
+        if kind {
         case 0, 1, 3, 6: self.count = 0
         case 4: self.count = 2
-        default: {}
+        else: {}
         }
     }
 
@@ -274,7 +274,7 @@ impl Gs {
         let mask = (1.u64 << bits) - 1
         var acc = self.acc | (word.u64 << self.acc_bits)
         var acc_bits = self.acc_bits + 32
-        while acc_bits >= bits && self.trx_left > 0 {
+        for acc_bits >= bits && self.trx_left > 0 {
             let at = self.unit(l, blt.dbp.u32, pages, (dx + self.trx_x) & 0x7ff, (dy + self.trx_y) & 0x7ff)
             self.write_at(psm, at, (acc & mask).u32)
             acc = acc >> bits
@@ -306,7 +306,7 @@ impl Gs {
         let sx = field(pos, 0, 0x7ff)
         let sy = field(pos, 16, 0x7ff)
         let w = field(self.reg[R_TRXREG], 0, 0xfff)
-        while self.acc_bits < 32 && self.trx_left > 0 {
+        for self.acc_bits < 32 && self.trx_left > 0 {
             let at = self.unit(l, blt.sbp.u32, pages, (sx + self.trx_x) & 0x7ff, (sy + self.trx_y) & 0x7ff)
             self.acc = self.acc | (self.read_at(psm, at).u64 << self.acc_bits)
             self.acc_bits += bits
@@ -332,7 +332,7 @@ impl Gs {
         let psm = t.psm.u32
         if !is_indexed(psm) { return }
         let cbp = t.cbp.u32
-        switch t.cld {
+        if t.cld {
         case 1: {}
         case 2: self.cbp0 = cbp
         case 3: self.cbp1 = cbp
@@ -342,7 +342,7 @@ impl Gs {
         case 5:
             if cbp == self.cbp1 { return }
             self.cbp1 = cbp
-        default: return
+        else: return
         }
         let cpsm = clut_format(t)
         let start = clut_start(t, cpsm)
@@ -376,7 +376,7 @@ impl Gs {
             let desc = (regs >> (index * 4)).u32 & 15
             index += 1
             if index == nreg { index = 0 }
-            switch desc {
+            if desc {
             case 1:
                 self.cur ..r = (d0 & 0xff).i32 ..g = (d1 & 0xff).i32 ..b = (d2 & 0xff).i32 ..a = (d3 & 0xff).i32
             case 2:
@@ -389,7 +389,7 @@ impl Gs {
                 let f = ((d3 >> 4) & 0xff).u64 << 56
                 let xy = ((d0 & 0xffff) | (d1 << 16)).u64
                 self.vertex(xy | z | f, true, desc < 6 && !d3.bit(15))
-            default:
+            else:
                 let xy = ((d0 & 0xffff) | (d1 << 16)).u64
                 self.vertex(xy | (d2.u64 << 32), false, desc < 6 && !d3.bit(15))
             }
@@ -398,11 +398,11 @@ impl Gs {
 }
 
 fn clut_format(t Tex0) u32 =
-    switch t.cpsm {
+    if t.cpsm {
     case 0: CT32
     case 1: CT24
     case 10: CT16S
-    default: CT16
+    else: CT16
     }
 
 /// The first buffer entry of the texture: CSA selects a group of 16 entries
@@ -427,7 +427,7 @@ extern "C" {
 pub fn ps2_gs_create() *mut Gs = unsafe {
     // larger than the struct, as the language has no sizeof
     let g = bitcast(*mut Gs, calloc(1, 5000000))
-    (*g).init_layouts
+    (*g).init_layouts()
     g->clut_changes = 1
     g->reg[R_PRMODECONT] = 1
     g->reg[R_COLCLAMP] = 1
@@ -476,7 +476,7 @@ pub fn ps2_gs_host_word(g *mut Gs, word u32) {
 }
 
 @export(flutter)
-pub fn ps2_gs_read_word(g *mut Gs) u32 = unsafe { (*g).read_word }
+pub fn ps2_gs_read_word(g *mut Gs) u32 = unsafe { (*g).read_word() }
 
 @export(flutter)
 pub fn ps2_gs_get_q(g *const Gs) u32 = unsafe { g->cur.q }

@@ -193,11 +193,11 @@ fn float_bits(v u32) f64 = bitcast(f32, v).f64
 fn top_left(dx i32, dy i32) bool = (dy == 0 && dx > 0) || dy < 0
 
 fn make_wrap(mode u32, size i32, lo i32, hi i32) Wrap =
-    switch mode {
+    if mode {
     case 0: Wrap{and: size - 1, or: 0, lo: 0, hi: size - 1}
     case 1: Wrap{and: -1, or: 0, lo: 0, hi: size - 1}
     case 2: Wrap{and: -1, or: 0, lo: lo, hi: hi}
-    default: Wrap{and: lo, or: hi, lo: 0, hi: 0x7fffffff}
+    else: Wrap{and: lo, or: hi, lo: 0, hi: 0x7fffffff}
     }
 
 fn wrap(w Wrap, c0 i32) u32 {
@@ -234,7 +234,7 @@ fn blend(c State, cs i32, cd i32, coef i32) i32 {
 fn clamp_depth(c State, z i64) u32 = (if z > c.zmax { c.zmax } else if z < 0 { 0 } else { z }).u32
 
 fn alpha_passes(c State, a i32) bool =
-    switch c.atst {
+    if c.atst {
     case 0: false
     case 1: true
     case 2: a < c.aref
@@ -242,7 +242,7 @@ fn alpha_passes(c State, a i32) bool =
     case 4: a == c.aref
     case 5: a >= c.aref
     case 6: a > c.aref
-    default: a != c.aref
+    else: a != c.aref
     }
 
 /// Reads the texels of a group of formats. A type stands for the format, so the
@@ -325,10 +325,10 @@ impl Gs {
         c.zpsm = 0x30 | field(zbuf, 24, 15)
         // a draw with ZTE=0, which the manual prohibits, writes no depth
         c.zmsk = zbuf.bit(32) || !test.bit(16)
-        c.zmax = switch c.zpsm {
+        c.zmax = if c.zpsm {
         case 0x31: 0xffffff
         case 0x32, 0x3a: 0xffff
-        default: 0xffffffff
+        else: 0xffffffff
         }
         c.flayout = self.layouts[c.fpsm]
         c.fpages = c.flayout.pages_in_row(fbw)
@@ -467,11 +467,11 @@ impl Gs {
         if !c.tme {
             self.primitive(kind, c, NoTexture{})
         } else {
-            switch c.tpsm {
+            if c.tpsm {
             case 0x00: self.primitive(kind, c, Texture32{})
             case 0x13: self.primitive(kind, c, Texture8{})
             case 0x14: self.primitive(kind, c, Texture4{})
-            default: self.primitive(kind, c, AnyTexture{psm: c.tpsm, color: c.tcolor, indexed: is_indexed(c.tpsm)})
+            else: self.primitive(kind, c, AnyTexture{psm: c.tpsm, color: c.tcolor, indexed: is_indexed(c.tpsm)})
             }
         }
     }
@@ -480,11 +480,11 @@ impl Gs {
         let v0 = self.vert[self.order[0]]
         let v1 = self.vert[self.order[1]]
         let v2 = self.vert[self.order[2]]
-        switch kind {
+        if kind {
         case 0: self.point(c, v2, tex)
         case 1, 2: self.line(c, v1, v2, tex)
         case 6: self.sprite(c, v1, v2, tex)
-        default: self.triangle(c, v0, v1, v2, tex)
+        else: self.triangle(c, v0, v1, v2, tex)
         }
     }
 
@@ -749,10 +749,10 @@ impl Gs {
                 g = clamp8(((tg * g) >> 7) + add)
                 b = clamp8(((tb * b) >> 7) + add)
                 if c.tcc {
-                    a = switch c.tfx {
+                    a = if c.tfx {
                     case 0: clamp8((ta * a) >> 7)
                     case 2: clamp8(ta + a)
-                    default: ta
+                    else: ta
                     }
                 }
             }
@@ -766,11 +766,11 @@ impl Gs {
         var write_z = !c.zmsk
         var keep_alpha = false
         if c.ate && !alpha_passes(c, a) {
-            switch c.afail {
+            if c.afail {
             case 0: return
             case 1: write_z = false
             case 2: write_color = false
-            default:
+            else:
                 write_z = false
                 keep_alpha = true
             }
