@@ -35,7 +35,8 @@ class _DirFiles implements BenchFiles {
   _DirFiles(this.dir)
       : names = [
           for (final f in Directory(dir).listSync(recursive: true))
-            if (f is File) f.path.substring(dir.length + 1)
+            if (f is File)
+              f.path.substring(dir.length + 1).replaceAll(r'\', '/')
         ];
 
   @override
