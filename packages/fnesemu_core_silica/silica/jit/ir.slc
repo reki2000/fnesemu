@@ -1,0 +1,541 @@
+package jit
+
+// The intermediate code of the recompiler. A frontend builds a block of it with
+// the functions of Ir, optimize() simplifies it, and a backend translates it.
+//
+// A block is a list of instructions without branches inside. A value is the
+// number of the instruction that defines it. A block can leave at a side exit,
+// which stores values to the context, and ends with a terminator.
+
+/// no value or no exit
+const NO u32 = 0xffffffff
+
+enum Ty {
+    I32
+    I64
+    /// four 32-bit lanes; lane 0 is at the lowest address
+    V128
+}
+
+enum Op {
+    Const
+    /// the words of the context from `imm` on
+    CtxLoad
+    CtxStore
+
+    Add
+    Sub
+    Mul
+    // A zero divisor gives 0, and the least value by -1 gives itself with the
+    // remainder 0.
+    DivS
+    DivU
+    RemS
+    RemU
+
+    // Floating point arithmetic on the bits of a binary32 (I32) or a binary64
+    // (I64). Without single precision a binary32 operation is one of binary64
+    // that is converted once.
+    FAdd
+    FSub
+    FMul
+    FDiv
+    FSqrt
+    /// to the other width
+    FConv
+    /// to an i32 with the rounding of the block, or by truncation for `imm` 1
+    FToInt
+
+    /// the upper half of the product
+    MulHiS
+    MulHiU
+    And
+    Or
+    Xor
+    // The amount is an i32 taken modulo the width.
+    Shl
+    ShrU
+    ShrS
+    Eq
+    Ne
+    LtS
+    LtU
+    /// `b` when `a` is not 0, else `c`
+    Select
+    SExt8
+    SExt16
+    ZExt8
+    ZExt16
+    SExt32
+    ZExt32
+    Trunc32
+
+    /// `imm` bytes at the guest address `a`
+    Load
+    /// `b` to `imm` bytes at the guest address `a`
+    Store
+    /// the function `imm` with `a`, `b` and `c`
+    Call
+    /// leaves by the exit `aux` when `a` is not 0
+    ExitIf
+    /// leaves by the exit `aux` unless the page of `a` is mapped; `imm` is 1 for
+    /// a write
+    GuardMapped
+
+    // ---- vectors ----
+    Splat
+    /// lane `imm` as an i32
+    Extract
+    /// `a` with lane `imm` replaced by `b`
+    Insert
+    /// lane k is lane (imm >> 2k) & 3 of `a`
+    Shuffle
+    /// lane k is that of `b` when bit k of `imm` is set, else that of `a`
+    Blend
+
+    // Arithmetic on the images of the registers of a vector unit, which have no
+    // infinity, no NaN and no denormal: results round toward zero, too small
+    // ones become a zero of their sign, and too large ones the largest image.
+    // The low byte of `imm` shuffles `a`, the high byte `b`. VMadd is
+    // c + a * b, and VMsub c - a * b.
+    VAdd
+    VSub
+    VMul
+    VMadd
+    VMsub
+    /// The MAC flags of the vector operation `a`: from bit 0 the zero, sign,
+    /// underflow and overflow flags, each with lane 3 first.
+    VMac
+    /// from integers with `imm` fraction bits
+    VItof
+    VFtoi
+    // The images are compared as integers of sign and magnitude.
+    VMax
+    VMin
+    /// The six CLIP results of the lanes 0 to 2 of `a` against the magnitude of
+    /// lane 3 of `b`: above, then below its negative, for each lane.
+    VClip
+}
+
+fn has_result(op Op) bool = op != .CtxStore && op != .Store && op != .ExitIf && op != .GuardMapped
+
+fn is_compare(op Op) bool = op == .Eq || op == .Ne || op == .LtS || op == .LtU
+
+fn is_vector_arithmetic(op Op) bool = op.u32 >= Op.VAdd.u32 && op.u32 <= Op.VMsub.u32
+
+struct Inst {
+    op Op
+    ty Ty
+    /// bytes of a memory access in big-endian order
+    big bool
+    /// an access to the local memory, which has no pages
+    local bool
+    a u32
+    b u32
+    c u32
+    imm i32
+    /// the upper word of an i64 constant
+    high i32
+    /// 1 for a load with sign extension; the exit of ExitIf and GuardMapped
+    aux u32
+    /// where a memory access leaves on an unmapped page
+    exit u32
+}
+
+/// An instruction with no operands.
+fn inst(op Op, ty Ty) Inst =
+    Inst{op, ty, big: false, local: false, a: NO, b: NO, c: NO, imm: 0, high: 0, aux: 0, exit: NO}
+
+// Why compiled code returned.
+/// the clocks are spent or a stop was asked for
+const WHY_BUDGET u32 = 1
+/// there is no code for the pc and the tag
+const WHY_MISS u32 = 2
+/// a code word has changed
+const WHY_INVALID u32 = 3
+/// the first reason that a frontend gives
+const WHY_USER u32 = 16
+
+// The words of the context that every core has.
+const CTX_WHY u32 = 0
+const CTX_PC u32 = 1
+const CTX_TAG u32 = 2
+/// the clocks left, signed
+const CTX_BUDGET u32 = 3
+/// a value other than 0 ends the run at the next block
+const CTX_STOP u32 = 4
+const CTX_FAULT u32 = 5
+/// a pointer to the core, for the functions that compiled code calls
+const CTX_CORE u32 = 6
+const CTX_USER u32 = 8
+
+/// A way out of a block. It continues at (pc, tag).
+struct Exit {
+    why u32
+    pc u32
+    tag u32
+    /// the clocks that were spent there, or NO for those of the block
+    spent u32
+    /// goes on in the block at the target when there is one
+    link bool
+    /// lets the values that only this exit uses be computed there
+    defer bool
+    /// its number of `Ir.exit`
+    id u32
+    /// its stores in Ir.stores
+    first u32
+    count u32
+}
+
+struct ExitStore {
+    word u32
+    v u32
+}
+
+/// A code word that the block was made of.
+struct Guard {
+    addr u32
+    value u32
+    big bool
+    /// compared at each entry, for a page without write protection
+    entry bool
+}
+
+/// The word of a guard as the host reads it.
+fn memory_word(g Guard) u32 =
+    if g.big { g.value >> 24 | (g.value >> 8 & 0xff00) | (g.value & 0xff00) << 8 | g.value << 24 } else { g.value }
+
+enum Term {
+    /// to (pc, tag)
+    Jump
+    /// to (pc, tag) when `v` is not 0, else to (pc2, tag2)
+    Branch
+    /// to the pc in `v`, with `tag`
+    Dyn
+    /// by `Ir.last`
+    Exit
+}
+
+const MAX_INSTS u32 = 8192
+const MAX_EXITS u32 = 4096
+const MAX_STORES u32 = 65536
+const MAX_GUARDS u32 = 512
+const CONST_SLOTS u32 = 4096
+
+/// A block and its builder.
+struct Ir {
+    pc u32
+    tag u32
+    /// the clocks of the whole block
+    cost u32
+    /// something did not fit, and the block cannot be used
+    full bool
+    count u32
+    exit_count u32
+    store_count u32
+    guard_count u32
+    /// the number of vector values
+    vectors u32
+    exit_ids u32
+
+    term Term
+    v u32
+    to u32
+    to_tag u32
+    to2 u32
+    to2_tag u32
+    last Exit
+
+    // The values of the constants by a hash; one is valid when its round is that
+    // of the block.
+    round u32
+    const_round [CONST_SLOTS]u32
+    const_value [CONST_SLOTS]u32
+
+    insts [MAX_INSTS]Inst
+    exits [MAX_EXITS]Exit
+    stores [MAX_STORES]ExitStore
+    guards [MAX_GUARDS]Guard
+}
+
+impl Ir {
+    fn begin(mut self, pc u32, tag u32) {
+        self ..pc = pc ..tag = tag ..cost = 0 ..full = false
+        self ..count = 0 ..exit_count = 0 ..store_count = 0 ..guard_count = 0
+        self ..vectors = 0 ..exit_ids = 0
+        self.round += 1
+    }
+
+    fn push(mut self, i Inst) u32 {
+        if self.count >= MAX_INSTS {
+            self.full = true
+            return 0
+        }
+        if i.ty == .V128 { self.vectors += 1 }
+        self.insts[self.count] = i
+        self.count += 1
+        self.count - 1
+    }
+
+    @inline(always)
+    fn ty(self, v u32) Ty = self.insts[v].ty
+
+    // ---- constants ----
+
+    fn constant(mut self, ty Ty, low i32, high i32) u32 {
+        var k = ((low.u32 ^ (high.u32 * 0x9e3779b1) ^ ty.u32) * 0x85ebca6b) >> 20
+        for n in 0..<CONST_SLOTS {
+            if self.const_round[k] != self.round { break }
+            let v = self.const_value[k]
+            if self.insts[v].imm == low && self.insts[v].high == high && self.insts[v].ty == ty { return v }
+            k = (k + 1) & (CONST_SLOTS - 1)
+        }
+        let v = self.push(inst(.Const, ty) ..imm = low ..high = high)
+        self.const_round[k] = self.round
+        self.const_value[k] = v
+        v
+    }
+
+    fn c(mut self, v i32) u32 = self.constant(.I32, v, 0)
+    fn cu(mut self, v u32) u32 = self.constant(.I32, v.i32, 0)
+    fn c64(mut self, v i64) u32 = self.constant(.I64, v.i32, (v >> 32).i32)
+
+    /// Whether `v` is the i32 constant `k`.
+    fn is_const(self, v u32, k i32) bool =
+        self.insts[v].op == .Const && self.insts[v].ty == .I32 && self.insts[v].imm == k
+
+    // ---- the context ----
+
+    fn ctx(mut self, word u32) u32 = self.push(inst(.CtxLoad, .I32) ..imm = word.i32)
+    fn ctx64(mut self, word u32) u32 = self.push(inst(.CtxLoad, .I64) ..imm = word.i32)
+    fn ctx128(mut self, word u32) u32 = self.push(inst(.CtxLoad, .V128) ..imm = word.i32)
+
+    fn put(mut self, word u32, v u32) {
+        let _ = self.push(inst(.CtxStore, self.ty(v)) ..a = v ..imm = word.i32)
+    }
+
+    // ---- integers ----
+
+    fn bin(mut self, op Op, a u32, b u32) u32 = self.push(inst(op, self.ty(a)) ..a = a ..b = b)
+
+    fn add(mut self, a u32, b u32) u32 = self.bin(.Add, a, b)
+    fn sub(mut self, a u32, b u32) u32 = self.bin(.Sub, a, b)
+    fn mul(mut self, a u32, b u32) u32 = self.bin(.Mul, a, b)
+    fn div_s(mut self, a u32, b u32) u32 = self.bin(.DivS, a, b)
+    fn div_u(mut self, a u32, b u32) u32 = self.bin(.DivU, a, b)
+    fn rem_s(mut self, a u32, b u32) u32 = self.bin(.RemS, a, b)
+    fn rem_u(mut self, a u32, b u32) u32 = self.bin(.RemU, a, b)
+    fn mul_hi_s(mut self, a u32, b u32) u32 = self.bin(.MulHiS, a, b)
+    fn mul_hi_u(mut self, a u32, b u32) u32 = self.bin(.MulHiU, a, b)
+    fn and(mut self, a u32, b u32) u32 = self.bin(.And, a, b)
+    fn or(mut self, a u32, b u32) u32 = self.bin(.Or, a, b)
+    fn xor(mut self, a u32, b u32) u32 = self.bin(.Xor, a, b)
+    fn shl(mut self, a u32, b u32) u32 = self.bin(.Shl, a, b)
+    fn shr_u(mut self, a u32, b u32) u32 = self.bin(.ShrU, a, b)
+    fn shr_s(mut self, a u32, b u32) u32 = self.bin(.ShrS, a, b)
+
+    fn not(mut self, a u32) u32 {
+        let ones = if self.ty(a) == .I32 { self.c(-1) } else { self.c64(-1) }
+        self.xor(a, ones)
+    }
+
+    // With a constant as the second operand.
+    fn addc(mut self, a u32, k i32) u32 {
+        let v = self.c(k)
+        self.add(a, v)
+    }
+    fn andc(mut self, a u32, k u32) u32 {
+        let v = self.cu(k)
+        self.and(a, v)
+    }
+    fn shlc(mut self, a u32, k u32) u32 {
+        let v = self.cu(k)
+        self.shl(a, v)
+    }
+    fn shr_uc(mut self, a u32, k u32) u32 {
+        let v = self.cu(k)
+        self.shr_u(a, v)
+    }
+    fn shr_sc(mut self, a u32, k u32) u32 {
+        let v = self.cu(k)
+        self.shr_s(a, v)
+    }
+
+    fn compare(mut self, op Op, a u32, b u32) u32 {
+        let y = self.insts[b]
+        if (op == .Eq || op == .Ne) && y.op == .Const && y.imm == 0 && y.high == 0 {
+            // a condition against zero is that condition or its inverse
+            let x = self.insts[a]
+            if op == .Ne && is_compare(x.op) { return a }
+            if x.op == .Eq || x.op == .Ne {
+                return self.push(inst(if x.op == .Eq { Op.Ne } else { Op.Eq }, .I32) ..a = x.a ..b = x.b)
+            }
+        }
+        self.push(inst(op, .I32) ..a = a ..b = b)
+    }
+
+    fn eq(mut self, a u32, b u32) u32 = self.compare(.Eq, a, b)
+    fn ne(mut self, a u32, b u32) u32 = self.compare(.Ne, a, b)
+    fn lt_s(mut self, a u32, b u32) u32 = self.compare(.LtS, a, b)
+    fn lt_u(mut self, a u32, b u32) u32 = self.compare(.LtU, a, b)
+
+    /// Whether an i32 is 0, and whether it is not.
+    fn is0(mut self, a u32) u32 {
+        let zero = self.c(0)
+        self.eq(a, zero)
+    }
+    fn not0(mut self, a u32) u32 {
+        let zero = self.c(0)
+        self.ne(a, zero)
+    }
+
+    fn select(mut self, cond u32, a u32, b u32) u32 =
+        self.push(inst(.Select, self.ty(a)) ..a = cond ..b = a ..c = b)
+
+    fn unary(mut self, op Op, ty Ty, a u32) u32 = self.push(inst(op, ty) ..a = a)
+
+    fn sext8(mut self, a u32) u32 = self.unary(.SExt8, self.ty(a), a)
+    fn sext16(mut self, a u32) u32 = self.unary(.SExt16, self.ty(a), a)
+    fn zext8(mut self, a u32) u32 = self.unary(.ZExt8, self.ty(a), a)
+    fn zext16(mut self, a u32) u32 = self.unary(.ZExt16, self.ty(a), a)
+    fn sext32(mut self, a u32) u32 = self.unary(.SExt32, .I64, a)
+    fn zext32(mut self, a u32) u32 = self.unary(.ZExt32, .I64, a)
+    fn trunc32(mut self, a u32) u32 = self.unary(.Trunc32, .I32, a)
+
+    // ---- floating point ----
+
+    fn fadd(mut self, a u32, b u32) u32 = self.bin(.FAdd, a, b)
+    fn fsub(mut self, a u32, b u32) u32 = self.bin(.FSub, a, b)
+    fn fmul(mut self, a u32, b u32) u32 = self.bin(.FMul, a, b)
+    fn fdiv(mut self, a u32, b u32) u32 = self.bin(.FDiv, a, b)
+    fn fsqrt(mut self, a u32) u32 = self.unary(.FSqrt, self.ty(a), a)
+
+    fn fconv(mut self, a u32) u32 {
+        let to = if self.ty(a) == .I32 { Ty.I64 } else { Ty.I32 }
+        self.unary(.FConv, to, a)
+    }
+
+    fn ftoint(mut self, a u32, truncate bool) u32 =
+        self.push(inst(.FToInt, .I32) ..a = a ..imm = if truncate { 1 } else { 0 })
+
+    // ---- vectors ----
+
+    fn splat(mut self, a u32) u32 = self.unary(.Splat, .V128, a)
+    fn extract(mut self, a u32, lane u32) u32 = self.push(inst(.Extract, .I32) ..a = a ..imm = lane.i32)
+    fn insert(mut self, a u32, v u32, lane u32) u32 =
+        self.push(inst(.Insert, .V128) ..a = a ..b = v ..imm = lane.i32)
+    fn shuffle(mut self, a u32, lanes u32) u32 = self.push(inst(.Shuffle, .V128) ..a = a ..imm = lanes.i32)
+    fn blend(mut self, a u32, b u32, mask u32) u32 =
+        self.push(inst(.Blend, .V128) ..a = a ..b = b ..imm = mask.i32)
+
+    /// A vector operation of `a` and `b` in the lanes that the bytes of `lanes`
+    /// select, with the accumulator `c` or NO.
+    fn arithmetic(mut self, op Op, a u32, b u32, c u32, lanes u32) u32 =
+        self.push(inst(op, .V128) ..a = a ..b = b ..c = c ..imm = lanes.i32)
+
+    fn mac(mut self, result u32) u32 = self.unary(.VMac, .I32, result)
+    fn vitof(mut self, a u32, shift u32) u32 = self.push(inst(.VItof, .V128) ..a = a ..imm = shift.i32)
+    fn vftoi(mut self, a u32, shift u32) u32 = self.push(inst(.VFtoi, .V128) ..a = a ..imm = shift.i32)
+    fn vmax(mut self, a u32, b u32) u32 = self.push(inst(.VMax, .V128) ..a = a ..b = b)
+    fn vmin(mut self, a u32, b u32) u32 = self.push(inst(.VMin, .V128) ..a = a ..b = b)
+    fn vclip(mut self, a u32, b u32) u32 = self.push(inst(.VClip, .I32) ..a = a ..b = b)
+
+    // ---- memory and calls ----
+
+    /// Loads `size` bytes at `addr`, leaving by `out` on an unmapped page.
+    fn load(mut self, size u32, addr u32, signed bool, ty Ty, out Exit) u32 {
+        let e = self.use_exit(out)
+        self.push(inst(.Load, ty) ..a = addr ..imm = size.i32 ..aux = if signed { 1 } else { 0 } ..exit = e)
+    }
+
+    fn store(mut self, size u32, addr u32, v u32, out Exit) {
+        let e = self.use_exit(out)
+        let _ = self.push(inst(.Store, self.ty(v)) ..a = addr ..b = v ..imm = size.i32 ..exit = e)
+    }
+
+    fn local_load(mut self, addr u32, ty Ty) u32 =
+        self.push(inst(.Load, ty) ..a = addr ..imm = if ty == .V128 { 16 } else { 4 } ..local = true)
+
+    fn local_store(mut self, addr u32, v u32) {
+        let ty = self.ty(v)
+        let _ = self.push(inst(.Store, ty) ..a = addr ..b = v ..imm = if ty == .V128 { 16 } else { 4 } ..local = true)
+    }
+
+    fn call(mut self, function u32, a u32, b u32, c u32) u32 =
+        self.push(inst(.Call, .I32) ..a = a ..b = b ..c = c ..imm = function.i32)
+
+    // ---- exits ----
+
+    /// Begins an exit; `exit_store` adds the stores of the last one.
+    fn exit(mut self, why u32, pc u32, tag u32, spent u32) Exit {
+        self.exit_ids += 1
+        Exit{why, pc, tag, spent, link: false, defer: false, id: self.exit_ids, first: self.store_count, count: 0}
+    }
+
+    fn exit_store(mut self, mut e Exit, word u32, v u32) {
+        if self.store_count >= MAX_STORES {
+            self.full = true
+            return
+        }
+        self.stores[self.store_count] = ExitStore{word, v}
+        self.store_count += 1
+        e.count += 1
+    }
+
+    /// The number of `e` in the block; uses in a row share it.
+    fn use_exit(mut self, e Exit) u32 {
+        if e.id == 0 { return NO }
+        let n = self.exit_count
+        if n > 0 && self.exits[n - 1].id == e.id { return n - 1 }
+        if n >= MAX_EXITS {
+            self.full = true
+            return 0
+        }
+        self.exits[n] = e
+        self.exit_count = n + 1
+        n
+    }
+
+    fn exit_if(mut self, cond u32, e Exit) {
+        let n = self.use_exit(e)
+        let _ = self.push(inst(.ExitIf, .I32) ..a = cond ..aux = n)
+    }
+
+    fn guard_mapped(mut self, addr u32, e Exit, write bool) {
+        let n = self.use_exit(e)
+        let _ = self.push(inst(.GuardMapped, .I32) ..a = addr ..aux = n ..imm = if write { 1 } else { 0 })
+    }
+
+    fn guard(mut self, addr u32, value u32, entry bool) {
+        if self.guard_count >= MAX_GUARDS {
+            self.full = true
+            return
+        }
+        self.guards[self.guard_count] = Guard{addr, value, big: false, entry}
+        self.guard_count += 1
+    }
+
+    // ---- the end ----
+
+    fn end_jump(mut self, pc u32, tag u32, cost u32) {
+        self ..term = .Jump ..to = pc ..to_tag = tag ..cost = cost
+    }
+
+    fn end_branch(mut self, cond u32, pc u32, other u32, tag u32, cost u32) {
+        self ..term = .Branch ..v = cond ..to = pc ..to_tag = tag ..to2 = other ..to2_tag = tag ..cost = cost
+    }
+
+    fn end_dyn(mut self, pc u32, tag u32, cost u32) {
+        self ..term = .Dyn ..v = pc ..to_tag = tag ..cost = cost
+    }
+
+    fn end_exit(mut self, e Exit, cost u32) {
+        self ..term = .Exit ..last = e ..cost = cost
+    }
+
+    /// The clocks to give back at `e`.
+    fn refund(self, e Exit) u32 = if e.spent == NO { 0 } else { self.cost - e.spent }
+
+    /// The exit whose values the instruction `i` uses, or NO.
+    fn exit_of(self, i Inst) u32 = if i.op == .ExitIf || i.op == .GuardMapped { i.aux } else { i.exit }
+}

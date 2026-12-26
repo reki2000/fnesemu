@@ -1,0 +1,377 @@
+package jit
+
+// An encoder of x86-64 instructions: 32 and 64-bit integers, SSE scalars, the
+// VEX forms of vectors, and jumps to labels.
+
+const X64_CODE_MOST u32 = 0x100000
+const X64_LABELS u32 = 32768
+const X64_USES u32 = 65536
+
+// the condition codes
+const CC_B u32 = 2
+const CC_AE u32 = 3
+const CC_E u32 = 4
+const CC_NE u32 = 5
+const CC_A u32 = 7
+const CC_L u32 = 12
+const CC_LE u32 = 14
+
+// the /digit of an arithmetic instruction, whose opcode is digit * 8 + 3
+const ALU_ADD u32 = 0
+const ALU_OR u32 = 1
+const ALU_AND u32 = 4
+const ALU_SUB u32 = 5
+const ALU_XOR u32 = 6
+const ALU_CMP u32 = 7
+
+const SH_SHL u32 = 4
+const SH_SHR u32 = 5
+const SH_SAR u32 = 7
+
+/// `[base + index * scale + disp]`; `index` is NO for none
+struct Mem {
+    base u32
+    index u32
+    /// the logarithm of the scale
+    scale u32
+    disp i32
+}
+
+fn mem(base u32, disp i32) Mem = Mem{base, index: NO, scale: 0, disp}
+fn mem_at(base u32, index u32) Mem = Mem{base, index, scale: 0, disp: 0}
+
+fn is_i8(v i64) bool = v >= -128 && v < 128
+
+struct Asm {
+    code *mut u8
+    at u32
+    /// something did not fit
+    full bool
+    label_count u32
+    use_count u32
+    labels [X64_LABELS]u32
+    // the 32-bit distances to labels
+    use_at [X64_USES]u32
+    use_label [X64_USES]u32
+}
+
+impl Asm {
+    fn begin(mut self) {
+        self ..at = 0 ..full = false ..label_count = 0 ..use_count = 0
+    }
+
+    @inline(always)
+    fn u8(mut self, v u32) {
+        unsafe { self.code[self.at] = v.u8 }
+        self.at += 1
+    }
+
+    fn u32(mut self, v u32) {
+        st32(self.code, self.at, v)
+        self.at += 4
+    }
+
+    /// Keeps room for the next instructions.
+    fn check(mut self) {
+        if self.at > X64_CODE_MOST - 4096 {
+            self.full = true
+            self.at = 0
+        }
+    }
+
+    // ---- the parts of an instruction ----
+
+    @inline(always)
+    fn rex(mut self, w bool, reg u32, index u32, base u32, force bool) {
+        let v = 0x40 | (if w { 8.u32 } else { 0 }) | ((reg >> 3) & 1) << 2 | ((index >> 3) & 1) << 1 | ((base >> 3) & 1)
+        if v != 0x40 || force { self.u8(v) }
+    }
+
+    /// An opcode; 0x0f00 marks one of two bytes.
+    @inline(always)
+    fn op(mut self, op u32) {
+        if op >= 0x100 { self.u8(0x0f) }
+        self.u8(op)
+    }
+
+    @inline(always)
+    fn rm(mut self, reg u32, rm u32) { self.u8(0xc0 | (reg & 7) << 3 | (rm & 7)) }
+
+    fn modrm(mut self, reg u32, m Mem) {
+        let base = m.base & 7
+        let mode = if m.disp == 0 && base != RBP { 0.u32 } else if is_i8(m.disp.i64) { 1 } else { 2 }
+        if m.index != NO || base == RSP {
+            self.u8(mode << 6 | (reg & 7) << 3 | 4)
+            self.u8(m.scale << 6 | (if m.index == NO { 4 } else { m.index & 7 }) << 3 | base)
+        } else {
+            self.u8(mode << 6 | (reg & 7) << 3 | base)
+        }
+        if mode == 1 { self.u8(m.disp.u32) }
+        if mode == 2 { self.u32(m.disp.u32) }
+    }
+
+    fn op_m(mut self, op u32, reg u32, m Mem, w bool) {
+        self.rex(w, reg, if m.index == NO { 0 } else { m.index }, m.base, false)
+        self.op(op)
+        self.modrm(reg, m)
+    }
+
+    fn op_r(mut self, op u32, reg u32, rm u32, w bool) {
+        self.rex(w, reg, 0, rm, false)
+        self.op(op)
+        self.rm(reg, rm)
+    }
+
+    /// The same with `rm` as a byte register.
+    fn op_r8(mut self, op u32, reg u32, rm u32, w bool) {
+        self.rex(w, reg, 0, rm, rm >= 4)
+        self.op(op)
+        self.rm(reg, rm)
+    }
+
+    // ---- moves ----
+
+    fn mov_rm(mut self, to u32, m Mem, w bool) { self.op_m(0x8b, to, m, w) }
+    fn mov_mr(mut self, m Mem, from u32, w bool) { self.op_m(0x89, from, m, w) }
+    fn mov_rr(mut self, to u32, from u32, w bool) { self.op_r(0x89, from, to, w) }
+    fn lea(mut self, to u32, m Mem, w bool) { self.op_m(0x8d, to, m, w) }
+
+    fn mov_mi(mut self, m Mem, v u32) {
+        self.op_m(0xc7, 0, m, false)
+        self.u32(v)
+    }
+
+    fn mov_ri(mut self, to u32, v u32) {
+        self.rex(false, 0, 0, to, false)
+        self.u8(0xb8 + (to & 7))
+        self.u32(v)
+    }
+
+    fn mov_ri64(mut self, to u32, v u64) {
+        self.rex(true, 0, 0, to, false)
+        self.u8(0xb8 + (to & 7))
+        self.u32(v.u32)
+        self.u32((v >> 32).u32)
+    }
+
+    /// The shortest move of a 64-bit value.
+    fn mov_rv(mut self, to u32, v i64) {
+        if v.u64 <= 0xffffffff {
+            self.mov_ri(to, v.u32)
+        } else if v == v.i32.i64 {
+            self.op_r(0xc7, 0, to, true)
+            self.u32(v.u32)
+        } else {
+            self.mov_ri64(to, v.u64)
+        }
+    }
+
+    fn mov8_mr(mut self, m Mem, from u32) {
+        self.rex(false, from, if m.index == NO { 0 } else { m.index }, m.base, from >= 4)
+        self.u8(0x88)
+        self.modrm(from, m)
+    }
+
+    fn mov16_mr(mut self, m Mem, from u32) {
+        self.u8(0x66)
+        self.op_m(0x89, from, m, false)
+    }
+
+    fn movsxd(mut self, to u32, from u32) { self.op_r(0x63, to, from, true) }
+    fn movzx8(mut self, to u32, from u32) { self.op_r8(0x0fb6, to, from, false) }
+    fn movzx16(mut self, to u32, from u32) { self.op_r(0x0fb7, to, from, false) }
+    fn movsx8(mut self, to u32, from u32, w bool) { self.op_r8(0x0fbe, to, from, w) }
+    fn movsx16(mut self, to u32, from u32, w bool) { self.op_r(0x0fbf, to, from, w) }
+
+    /// Swaps the bytes of a value of `size` bytes.
+    fn swap(mut self, reg u32, size u32) {
+        if size == 1 { return }
+        if size == 2 {
+            self.u8(0x66)
+            self.op_r(0xc1, 1, reg, false)
+            self.u8(8)
+            return
+        }
+        self.rex(size == 8, 0, 0, reg, false)
+        self.u8(0x0f)
+        self.u8(0xc8 + (reg & 7))
+    }
+
+    // ---- integers ----
+
+    fn alu_rm(mut self, alu u32, to u32, m Mem, w bool) { self.op_m(alu * 8 + 3, to, m, w) }
+    fn alu_rr(mut self, alu u32, to u32, from u32, w bool) { self.op_r(alu * 8 + 3, to, from, w) }
+
+    fn alu_ri(mut self, alu u32, to u32, v i64, w bool) {
+        if alu == ALU_CMP && v == 0 {
+            self.test_rr(to, to, w)
+            return
+        }
+        self.rex(w, 0, 0, to, false)
+        self.u8(if is_i8(v) { 0x83 } else { 0x81 })
+        self.rm(alu, to)
+        if is_i8(v) { self.u8(v.u32) } else { self.u32(v.u32) }
+    }
+
+    fn alu_mi(mut self, alu u32, m Mem, v i64) {
+        self.op_m(if is_i8(v) { 0x83 } else { 0x81 }, alu, m, false)
+        if is_i8(v) { self.u8(v.u32) } else { self.u32(v.u32) }
+    }
+
+    fn test_rr(mut self, a u32, b u32, w bool) { self.op_r(0x85, b, a, w) }
+
+    fn test_ri(mut self, reg u32, v u32, w bool) {
+        self.op_r(0xf7, 0, reg, w)
+        self.u32(v)
+    }
+
+    fn shift_cl(mut self, kind u32, to u32, w bool) { self.op_r(0xd3, kind, to, w) }
+
+    fn shift_ri(mut self, kind u32, to u32, n u32, w bool) {
+        self.op_r(0xc1, kind, to, w)
+        self.u8(n)
+    }
+
+    fn imul_ri(mut self, to u32, v i64, w bool) {
+        self.op_r(if is_i8(v) { 0x6b } else { 0x69 }, to, to, w)
+        if is_i8(v) { self.u8(v.u32) } else { self.u32(v.u32) }
+    }
+
+    fn setcc(mut self, cc u32, to u32) { self.op_r8(0x0f90 + cc, 0, to, false) }
+
+    // ---- legacy SSE scalars ----
+
+    fn sse(mut self, prefix u32, op u32, reg u32, rm u32, w bool) {
+        self.u8(prefix)
+        self.op_r(0x0f00 | op, reg, rm, w)
+    }
+
+    // ---- VEX vectors ----
+
+    fn vex(mut self, pp u32, map u32, reg u32, index u32, base u32, v u32, wide bool, w bool) {
+        let r = ((reg >> 3) & 1) ^ 1
+        let x = ((index >> 3) & 1) ^ 1
+        let b = ((base >> 3) & 1) ^ 1
+        let rest = (~v & 15) << 3 | (if wide { 4.u32 } else { 0 }) | pp
+        if map == 1 && !w && x == 1 && b == 1 {
+            self.u8(0xc5)
+            self.u8(r << 7 | rest)
+            return
+        }
+        self.u8(0xc4)
+        self.u8(r << 7 | x << 6 | b << 5 | map)
+        self.u8((if w { 0x80.u32 } else { 0 }) | rest)
+    }
+
+    /// `reg = v op rm` for the opcode 0xPMOO: the prefix, the map and the opcode.
+    fn v(mut self, op u32, reg u32, v u32, rm u32) {
+        self.vex(op >> 12, (op >> 8) & 15, reg, 0, rm, v, false, false)
+        self.u8(op)
+        self.rm(reg, rm)
+    }
+
+    /// The same on eight lanes of 32 bits or four of 64 bits.
+    fn vy(mut self, op u32, reg u32, v u32, rm u32) {
+        self.vex(op >> 12, (op >> 8) & 15, reg, 0, rm, v, true, false)
+        self.u8(op)
+        self.rm(reg, rm)
+    }
+
+    /// The same with the W bit.
+    fn vw(mut self, op u32, reg u32, v u32, rm u32, wide bool) {
+        self.vex(op >> 12, (op >> 8) & 15, reg, 0, rm, v, wide, true)
+        self.u8(op)
+        self.rm(reg, rm)
+    }
+
+    /// A move between the low lane of `reg` and the general register `rm`.
+    fn vw_if(mut self, op u32, reg u32, rm u32, w bool) {
+        if w { self.vw(op, reg, 0, rm, false) } else { self.v(op, reg, 0, rm) }
+    }
+
+    fn vm(mut self, op u32, reg u32, v u32, m Mem) {
+        self.vex(op >> 12, (op >> 8) & 15, reg, if m.index == NO { 0 } else { m.index }, m.base, v, false, false)
+        self.u8(op)
+        self.modrm(reg, m)
+    }
+
+    /// The same with the data at a label.
+    fn vl(mut self, op u32, reg u32, v u32, l u32) { self.v_label(op, reg, v, l, false) }
+    fn vyl(mut self, op u32, reg u32, v u32, l u32) { self.v_label(op, reg, v, l, true) }
+
+    fn v_label(mut self, op u32, reg u32, v u32, l u32, wide bool) {
+        self.vex(op >> 12, (op >> 8) & 15, reg, 0, 0, v, wide, false)
+        self.u8(op)
+        self.u8((reg & 7) << 3 | 5)
+        self.rel(l)
+    }
+
+    /// A shift of the lanes by a constant, whose /digit is `kind`.
+    fn v_shift(mut self, op u32, kind u32, to u32, from u32, n u32, wide bool) {
+        self.vex(op >> 12, (op >> 8) & 15, kind, 0, from, to, wide, false)
+        self.u8(op)
+        self.rm(kind, from)
+        self.u8(n)
+    }
+
+    // ---- control flow ----
+
+    fn label(mut self) u32 {
+        if self.label_count >= X64_LABELS {
+            self.full = true
+            return 0
+        }
+        self.label_count += 1
+        self.label_count - 1
+    }
+
+    fn bind(mut self, l u32) { self.labels[l] = self.at }
+
+    fn rel(mut self, l u32) {
+        if self.use_count >= X64_USES {
+            self.full = true
+        } else {
+            self.use_at[self.use_count] = self.at
+            self.use_label[self.use_count] = l
+            self.use_count += 1
+        }
+        self.u32(0)
+    }
+
+    fn jmp(mut self, l u32) {
+        self.u8(0xe9)
+        self.rel(l)
+    }
+
+    fn jcc(mut self, cc u32, l u32) {
+        self.u8(0x0f)
+        self.u8(0x80 + cc)
+        self.rel(l)
+    }
+
+    /// A jump to `target` in code that is placed at `base`.
+    fn jmp_to(mut self, target u64, base u64) {
+        self.u8(0xe9)
+        self.u32((target - (base + self.at.u64 + 4)).u32)
+    }
+
+    fn jmp_r(mut self, r u32) { self.op_r(0xff, 4, r, false) }
+    fn call_r(mut self, r u32) { self.op_r(0xff, 2, r, false) }
+
+    fn push(mut self, r u32) {
+        self.rex(false, 0, 0, r, false)
+        self.u8(0x50 + (r & 7))
+    }
+
+    fn pop(mut self, r u32) {
+        self.rex(false, 0, 0, r, false)
+        self.u8(0x58 + (r & 7))
+    }
+
+    fn link(mut self) {
+        for n in 0..<self.use_count {
+            let at = self.use_at[n]
+            st32(self.code, at, self.labels[self.use_label[n]] - (at + 4))
+        }
+    }
+}

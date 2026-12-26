@@ -1,0 +1,690 @@
+package jit
+
+// The compiled blocks of a processor, and how it runs them.
+//
+// Blocks are found by their pc and a tag, which holds what else the code depends
+// on. A core gives two functions: jit_translate() makes the block at a pc, and
+// jit_word() tells the code word there. A block is compiled at its fourth entry;
+// one that does not translate is left to the interpreter until its word changes.
+
+const DYN_SETS u32 = 2048
+const CODE_SIZE u32 = 0x4000000
+const MAX_SLOTS u32 = 0x80000
+/// the entries before a block is compiled
+const HOT u32 = 4
+/// store exits, or writes of the interpreter, before a code page is given up
+const PAGE_LIMIT u32 = 16
+const RETIRED u32 = 4
+/// what jit_word gives for a pc without code
+const NO_WORD u64 = 0x8000000000000000
+
+extern "C" {
+    /// bit 0 for AVX2, bit 1 for FMA, bit 2 for Win64, bit 3 for x86-64
+    fn fsc_host_features() u32
+    fn fsc_pages(size u64, code bool) *mut u8
+    fn fsc_free_pages(p *mut u8, size u64)
+    /// copies code to its place and makes it executable
+    fn fsc_publish(to *mut u8, from *const u8, size u64) bool
+    fn fsc_enter(code *mut u8, entry u64) u32
+}
+
+/// A map from numbers to numbers.
+struct Table {
+    keys *mut u64
+    /// the value plus 1, or 0 for a free place
+    vals *mut u32
+    size u32
+    count u32
+}
+
+/// Older code of a block, which can come back.
+struct Version {
+    entry u64
+    guards u32
+    guard_count u32
+}
+
+struct Block {
+    pc u32
+    tag u32
+    /// the address of the code, or 0
+    entry u64
+    guards u32
+    guard_count u32
+    /// the first link slot plus 1
+    slots u32
+    entries u32
+    /// the code word with which it did not translate, or NO_WORD
+    refused u64
+    old_count u32
+    old [RETIRED]Version
+}
+
+/// A page of the host that holds code.
+struct CodePage {
+    host u64
+    protected bool
+    released bool
+    exits u32
+    writes u32
+    /// the first of its blocks in Runtime.links plus 1
+    blocks u32
+}
+
+/// A block that was made of a page.
+struct PageLink {
+    pc u32
+    tag u32
+    next u32
+}
+
+/// Guest memory that can hold code.
+struct Mapping {
+    guest u32
+    size u32
+    host u64
+}
+
+struct Runtime {
+    core *mut u8
+    /// which processor of the core it is
+    which u32
+    win64 bool
+    single bool
+    avx bool
+    off bool
+    /// compiles a block again at once after its code changed
+    eager bool
+    addr_mask u32
+    page_shift u32
+
+    // The context, the page tables, the link slots and the table of the blocks, in
+    // one allocation. The tables are given by their distance.
+    ctx *mut u32
+    size u64
+    read_at u32
+    write_at u32
+    slots_at u32
+    dyn_at u32
+
+    code *mut u8
+    code_start u32
+    code_end u32
+    exit_stub u64
+    read_fn u64
+    write_fn u64
+    functions [32]u64
+    /// memory without pages for the local accesses
+    local u64
+    local_mask u32
+
+    index Table
+    blocks *mut Block
+    block_count u32
+    block_room u32
+    slot_next *mut u32
+    slot_count u32
+    guards *mut Guard
+    guard_count u32
+    guard_room u32
+
+    maps [8]Mapping
+    map_count u32
+    page_index Table
+    pages *mut CodePage
+    page_count u32
+    page_room u32
+    links *mut PageLink
+    link_count u32
+    link_room u32
+    /// a byte for each page of the mapped memory from `flag_base` on, which is 1
+    /// while it is protected, or null
+    flags *mut u8
+    flag_base u64
+
+    ir *mut Ir
+    optimizer *mut Optimizer
+    x64 *mut X64
+
+    /// the clocks of the last run
+    spent i32
+    clocks i64
+    installs u32
+}
+
+fn hash64(k u64) u32 = ((k * 0x9e3779b97f4a7c15) >> 32).u32
+
+impl Table {
+    fn find(self, key u64) u32 {
+        if self.count == 0 { return NO }
+        let mask = self.size - 1
+        var k = hash64(key) & mask
+        unsafe {
+            for self.vals[k] != 0 {
+                if self.keys[k] == key { return self.vals[k] - 1 }
+                k = (k + 1) & mask
+            }
+        }
+        NO
+    }
+
+    fn add(mut self, key u64, v u32) {
+        if self.count * 2 >= self.size { self.grow() }
+        let mask = self.size - 1
+        var k = hash64(key) & mask
+        unsafe {
+            for self.vals[k] != 0 { k = (k + 1) & mask }
+            self.keys[k] = key
+            self.vals[k] = v + 1
+        }
+        self.count += 1
+    }
+
+    fn grow(mut self) {
+        let keys = self.keys
+        let vals = self.vals
+        let size = self.size
+        self.size = if size == 0 { 1024 } else { size * 2 }
+        self.count = 0
+        self.keys = unsafe { bitcast(*mut u64, calloc(self.size.usize, 8)) }
+        self.vals = unsafe { bitcast(*mut u32, calloc(self.size.usize, 4)) }
+        for k in 0..<size {
+            unsafe {
+                if vals[k] != 0 { self.add(keys[k], vals[k] - 1) }
+            }
+        }
+        unsafe {
+            free(bitcast(*mut u8, keys))
+            free(bitcast(*mut u8, vals))
+        }
+    }
+
+    fn clear(mut self) {
+        if self.count == 0 { return }
+        self.count = 0
+        unsafe { let _ = memset(bitcast(*mut u8, self.vals), 0, self.size.usize * 4) }
+    }
+
+    fn free_all(mut self) {
+        unsafe {
+            free(bitcast(*mut u8, self.keys))
+            free(bitcast(*mut u8, self.vals))
+        }
+    }
+}
+
+/// Makes room for one more item of `size` bytes. Returns the memory.
+fn room_for(p *mut u8, count u32, mut room u32, size usize) *mut u8 {
+    if count < room { return p }
+    let old = room
+    room = if old == 0 { 256 } else { old * 2 }
+    unsafe {
+        let to = calloc(room.usize, size)
+        if old > 0 { let _ = memcpy(to, p, old.usize * size) }
+        free(p)
+        to
+    }
+}
+
+/// Whether this host runs compiled code, and with vectors.
+fn jit_supported() bool = unsafe { fsc_host_features() & 8 != 0 }
+fn jit_vectors() bool = unsafe { fsc_host_features() & 11 == 11 }
+
+/// Makes the runtime of the processor `which` of `core`, whose context has `words`
+/// words, or null. `single` selects the single precision mode.
+fn runtime_create(core *mut u8, which u32, words u32, addr_mask u32, page_shift u32, single bool) *mut Runtime = unsafe {
+    let nothing = bitcast(*mut Runtime, 0.usize)
+    let features = fsc_host_features()
+    if features & 8 == 0 { return nothing }
+    let t = bitcast(*mut Runtime, calloc(1, size_of(Runtime)))
+    let pages = (addr_mask >> page_shift).u64 + 1
+    t->core = core
+    t->which = which
+    t->win64 = features & 4 != 0
+    t->avx = features & 1 != 0
+    t->single = single
+    t->addr_mask = addr_mask
+    t->page_shift = page_shift
+    var at = (words.u64 * 4 + 4095) & ~4095
+    t->read_at = at.u32
+    at += (pages * 8 + 4095) & ~4095
+    t->write_at = at.u32
+    at += (pages * 8 + 4095) & ~4095
+    t->slots_at = at.u32
+    at += MAX_SLOTS.u64 * 8
+    t->dyn_at = at.u32
+    at += DYN_SETS.u64 * 32
+    t->size = at
+    let tables = fsc_pages(at, false)
+    t->code = fsc_pages(CODE_SIZE.u64, true)
+    if is_null(tables) || is_null(t->code) {
+        free(bitcast(*mut u8, t))
+        return nothing
+    }
+    t->ctx = bitcast(*mut u32, tables)
+    *bitcast(*mut u64, &mut t->ctx[CTX_CORE]) = bitcast(u64, core)
+    t->slot_next = bitcast(*mut u32, calloc(MAX_SLOTS.usize, 4))
+    t->ir = bitcast(*mut Ir, calloc(1, size_of(Ir)))
+    t->optimizer = bitcast(*mut Optimizer, calloc(1, size_of(Optimizer)))
+    t->x64 = bitcast(*mut X64, calloc(1, size_of(X64)))
+    t->x64->a.code = calloc(1, X64_CODE_MOST.usize)
+    let end = (*t->x64).trampoline(bitcast(u64, tables), t->win64, single)
+    let size = t->x64->a.at
+    if !fsc_publish(t->code, t->x64->a.code, size.u64) { t->off = true }
+    t->exit_stub = bitcast(u64, t->code) + end.u64
+    t->code_start = (size + 63) & ~63
+    t->code_end = t->code_start
+    t
+}
+
+fn runtime_free(t *mut Runtime) {
+    unsafe {
+        if is_null(bitcast(*mut u8, t)) { return }
+        fsc_free_pages(bitcast(*mut u8, t->ctx), t->size)
+        fsc_free_pages(t->code, CODE_SIZE.u64)
+        t->index.free_all()
+        t->page_index.free_all()
+        free(bitcast(*mut u8, t->blocks))
+        free(bitcast(*mut u8, t->slot_next))
+        free(bitcast(*mut u8, t->guards))
+        free(bitcast(*mut u8, t->pages))
+        free(bitcast(*mut u8, t->links))
+        free(bitcast(*mut u8, t->ir))
+        free(bitcast(*mut u8, t->optimizer))
+        free(t->x64->a.code)
+        free(bitcast(*mut u8, t->x64))
+        free(bitcast(*mut u8, t))
+    }
+}
+
+impl Runtime {
+    // ---- guest memory ----
+
+    @inline(always)
+    fn page_table(self, write bool) *mut u64 =
+        unsafe { bitcast(*mut u64, &mut bitcast(*mut u8, self.ctx)[if write { self.write_at } else { self.read_at }]) }
+
+    /// The host address of a guest address that compiled code can read, or 0.
+    fn host_of(self, addr u32) u64 {
+        let at = addr & self.addr_mask
+        let page = unsafe { self.page_table(false)[at >> self.page_shift] }
+        if page == 0 { 0 } else { page + (at & ((1.u32 << self.page_shift) - 1)).u64 }
+    }
+
+    /// Maps `size` bytes at `guest` to `host`.
+    fn map(mut self, guest u32, size u32, host *mut u8, write bool) {
+        let page = 1.u32 << self.page_shift
+        for n in 0..<size >> self.page_shift {
+            let at = ((guest + n * page) & self.addr_mask) >> self.page_shift
+            let to = bitcast(u64, host) + (n * page).u64
+            unsafe {
+                self.page_table(false)[at] = to
+                if write { self.page_table(true)[at] = to }
+            }
+        }
+    }
+
+    /// The same for memory that holds code, whose pages can be protected.
+    fn map_code(mut self, guest u32, size u32, host *mut u8) {
+        self.map(guest, size, host, true)
+        self.maps[self.map_count] = Mapping{guest, size, host: bitcast(u64, host)}
+        self.map_count += 1
+    }
+
+    // ---- the protection of code ----
+    //
+    // A page with code is not mapped for writes, so that a store to it leaves
+    // compiled code, and the core tells of the other writes. A page that is written
+    // often is released: its blocks compare their code at each entry instead.
+
+    /// The page of the code at `addr`, or NO. Adds it with `make`.
+    fn code_page(mut self, addr u32, make bool) u32 {
+        let host = self.host_of(addr) & ~((1.u64 << self.page_shift) - 1)
+        if host == 0 { return NO }
+        let found = self.page_index.find(host)
+        if found != NO || !make { return found }
+        let n = self.page_count
+        unsafe {
+            self.pages = bitcast(*mut CodePage, room_for(bitcast(*mut u8, self.pages), n, mut self.page_room, size_of(CodePage)))
+            self.pages[n] = CodePage{host, protected: false, released: false, exits: 0, writes: 0, blocks: 0}
+        }
+        self.page_count = n + 1
+        self.page_index.add(host, n)
+        n
+    }
+
+    fn set_writes(mut self, host u64, write bool) {
+        unsafe {
+            if !is_null(self.flags) { self.flags[(host - self.flag_base) >> self.page_shift] = if write { 0 } else { 1 } }
+            for n in 0..<self.map_count {
+                let m = self.maps[n]
+                if host < m.host || host - m.host >= m.size.u64 { continue }
+                let at = ((m.guest + (host - m.host).u32) & self.addr_mask) >> self.page_shift
+                self.page_table(true)[at] = if write { host } else { 0 }
+            }
+        }
+    }
+
+    /// Protects the page of the code at `addr`, of which the block at (pc, tag) is
+    /// made. Returns false for a released page.
+    fn protect(mut self, addr u32, pc u32, tag u32) bool {
+        let n = self.code_page(addr, true)
+        if n == NO { return false }
+        unsafe {
+            if self.pages[n].released { return false }
+            if !self.pages[n].protected {
+                self.pages[n].protected = true
+                self.set_writes(self.pages[n].host, false)
+            }
+            let head = self.pages[n].blocks
+            if head != 0 && self.links[head - 1].pc == pc && self.links[head - 1].tag == tag { return true }
+            let k = self.link_count
+            self.links = bitcast(*mut PageLink, room_for(bitcast(*mut u8, self.links), k, mut self.link_room, size_of(PageLink)))
+            self.links[k] = PageLink{pc, tag, next: head}
+            self.link_count = k + 1
+            self.pages[n].blocks = k + 1
+        }
+        true
+    }
+
+    fn is_released(mut self, addr u32) bool {
+        let n = self.code_page(addr, false)
+        n != NO && unsafe { self.pages[n].released }
+    }
+
+    /// Drops the blocks of a page and lets writes to it pass.
+    fn unprotect(mut self, n u32) {
+        unsafe {
+            if !self.pages[n].protected { return }
+            self.pages[n].protected = false
+            var k = self.pages[n].blocks
+            self.pages[n].blocks = 0
+            for k != 0 {
+                let l = self.links[k - 1]
+                self.invalidate(l.pc, l.tag, false)
+                k = l.next
+            }
+            self.set_writes(self.pages[n].host, true)
+        }
+    }
+
+    /// Counts a store of compiled code into the protected page of `addr`.
+    fn store_exit(mut self, addr u32) {
+        let n = self.code_page(addr, false)
+        if n == NO { return }
+        unsafe {
+            if !self.pages[n].protected { return }
+            self.pages[n].exits += 1
+            if self.pages[n].exits < PAGE_LIMIT { return }
+            self.pages[n].exits = 0
+            self.unprotect(n)
+            self.pages[n].released = true
+        }
+    }
+
+    /// Tells of a write to the page of `addr` that is not one of compiled code.
+    fn note_write(mut self, addr u32) {
+        let n = self.code_page(addr, false)
+        if n == NO { return }
+        unsafe {
+            if !self.pages[n].protected { return }
+            self.pages[n].writes += 1
+            self.unprotect(n)
+            if self.pages[n].writes >= PAGE_LIMIT { self.pages[n].released = true }
+        }
+    }
+
+    // ---- the blocks ----
+
+    /// The place of (pc, tag) in the table that compiled code searches.
+    @inline(always)
+    fn dyn_set(self, pc u32, tag u32) *mut u64 =
+        unsafe { bitcast(*mut u64, &mut bitcast(*mut u8, self.ctx)[self.dyn_at + (((pc >> 2) ^ tag) & (DYN_SETS - 1)) * 32]) }
+
+    fn publish_dyn(mut self, pc u32, tag u32, entry u64) {
+        let key = pc.u64 | (tag.u64 << 32)
+        let d = self.dyn_set(pc, tag)
+        unsafe {
+            if d[0] != key {
+                if d[1] != 0 {
+                    d[2] = d[0]
+                    d[3] = d[1]
+                }
+                d[0] = key
+            }
+            d[1] = entry
+        }
+    }
+
+    /// The code of the block at (pc, tag), or 0.
+    @inline
+    fn entry_of(mut self, pc u32, tag u32) u64 {
+        let key = pc.u64 | (tag.u64 << 32)
+        let d = self.dyn_set(pc, tag)
+        unsafe {
+            if d[0] == key && d[1] != 0 { return d[1] }
+            if d[2] == key && d[3] != 0 { return d[3] }
+        }
+        self.entry_find(pc, tag)
+    }
+
+    fn entry_find(mut self, pc u32, tag u32) u64 {
+        let n = self.index.find(pc.u64 | (tag.u64 << 32))
+        if n == NO { return 0 }
+        let entry = unsafe { self.blocks[n].entry }
+        // compiled code finds it next time
+        if entry != 0 { self.publish_dyn(pc, tag, entry) }
+        entry
+    }
+
+    fn block_of(mut self, pc u32, tag u32) u32 {
+        let key = pc.u64 | (tag.u64 << 32)
+        let found = self.index.find(key)
+        if found != NO { return found }
+        let n = self.block_count
+        unsafe {
+            self.blocks = bitcast(*mut Block, room_for(bitcast(*mut u8, self.blocks), n, mut self.block_room, size_of(Block)))
+            let _ = memset(bitcast(*mut u8, &mut self.blocks[n]), 0, size_of(Block))
+            self.blocks[n].pc = pc
+            self.blocks[n].tag = tag
+            self.blocks[n].refused = NO_WORD
+        }
+        self.block_count = n + 1
+        self.index.add(key, n)
+        n
+    }
+
+    @inline(always)
+    fn slots(self) *mut u64 = unsafe { bitcast(*mut u64, &mut bitcast(*mut u8, self.ctx)[self.slots_at]) }
+
+    /// A link slot, which holds the code of the block at (pc, tag) while there is
+    /// one.
+    fn slot_for(mut self, pc u32, tag u32) u32 {
+        let n = self.block_of(pc, tag)
+        let s = self.slot_count
+        self.slot_count = s + 1
+        unsafe {
+            self.slot_next[s] = self.blocks[n].slots
+            self.blocks[n].slots = s + 1
+            self.slots()[s] = self.blocks[n].entry
+        }
+        s
+    }
+
+    fn publish(mut self, n u32, entry u64) {
+        unsafe {
+            self.blocks[n].entry = entry
+            var s = self.blocks[n].slots
+            for s != 0 {
+                self.slots()[s - 1] = entry
+                s = self.slot_next[s - 1]
+            }
+            self.publish_dyn(self.blocks[n].pc, self.blocks[n].tag, entry)
+        }
+    }
+
+    /// Drops the code of a block. With `retain` it can come back.
+    fn invalidate(mut self, pc u32, tag u32, retain bool) {
+        let key = pc.u64 | (tag.u64 << 32)
+        let n = self.index.find(key)
+        if n == NO { return }
+        unsafe {
+            let b = &mut self.blocks[n]
+            b->entries = 0
+            b->refused = NO_WORD
+            if !retain { b->old_count = 0 }
+            if b->entry == 0 { return }
+            if retain && b->guard_count > 0 {
+                if b->old_count == RETIRED {
+                    for k in 1..<RETIRED { b->old[k - 1] = b->old[k] }
+                    b->old_count -= 1
+                }
+                b->old[b->old_count] = Version{entry: b->entry, guards: b->guards, guard_count: b->guard_count}
+                b->old_count += 1
+            }
+            b->entry = 0
+            var s = b->slots
+            for s != 0 {
+                self.slots()[s - 1] = 0
+                s = self.slot_next[s - 1]
+            }
+            let d = self.dyn_set(pc, tag)
+            if d[0] == key { d[1] = 0 }
+            if d[2] == key { d[3] = 0 }
+        }
+    }
+
+    /// Brings back older code of a block whose words are in memory again.
+    fn restore(mut self, n u32) bool {
+        unsafe {
+            let b = &mut self.blocks[n]
+            for back in 0..<b->old_count {
+                let k = b->old_count - 1 - back
+                let old = b->old[k]
+                var same = true
+                for g in 0..<old.guard_count {
+                    let guard = self.guards[old.guards + g]
+                    let at = self.host_of(guard.addr)
+                    if at == 0 || *bitcast(*const u32, at.usize) != memory_word(guard) {
+                        same = false
+                        break
+                    }
+                }
+                if !same { continue }
+                for m in k + 1..<b->old_count { b->old[m - 1] = b->old[m] }
+                b->old_count -= 1
+                b->guards = old.guards
+                b->guard_count = old.guard_count
+                self.publish(n, old.entry)
+                return true
+            }
+        }
+        false
+    }
+
+    /// Drops all code, and the protection of the pages.
+    fn clear(mut self) {
+        unsafe {
+            for n in 0..<self.page_count {
+                if self.pages[n].protected { self.set_writes(self.pages[n].host, true) }
+            }
+            let _ = memset(bitcast(*mut u8, self.slots()), 0, self.slot_count.usize * 8)
+            let _ = memset(&mut bitcast(*mut u8, self.ctx)[self.dyn_at], 0, DYN_SETS.usize * 32)
+        }
+        self ..page_count = 0 ..link_count = 0 ..block_count = 0 ..slot_count = 0 ..guard_count = 0
+        self.page_index.clear()
+        self.index.clear()
+        self.code_end = self.code_start
+    }
+
+    /// Compiles the block at (pc, tag). Returns its code, or 0 when it is left to
+    /// the interpreter.
+    fn compile(mut self, pc u32, tag u32) u64 {
+        // a block needs at most this much
+        if self.code_end + X64_CODE_MOST > CODE_SIZE || self.slot_count + X64_LABELS > MAX_SLOTS || self.block_count > 0x40000 {
+            self.clear()
+        }
+        let b = self.ir
+        unsafe {
+            (*b).begin(pc, tag)
+            var size u32 = 0
+            if jit_translate(self.core, self.which, pc, tag, mut *b) && !b->full {
+                (*self.optimizer).run(b)
+                if !b->full {
+                    let to = &mut self.code[self.code_end]
+                    size = (*self.x64).compile(b, &mut self, bitcast(u64, to))
+                    if size != 0 && !fsc_publish(to, self.x64->a.code, size.u64) {
+                        // the pages may have lost their code
+                        self.off = true
+                        return 0
+                    }
+                }
+            }
+            let n = self.block_of(pc, tag)
+            if size == 0 {
+                self.blocks[n].refused = jit_word(self.core, self.which, pc)
+                return 0
+            }
+            let entry = bitcast(u64, self.code) + self.code_end.u64
+            self.code_end = (self.code_end + size + 15) & ~15
+            self.blocks[n].guards = self.guard_count
+            self.blocks[n].guard_count = b->guard_count
+            for g in 0..<b->guard_count {
+                self.guards = bitcast(*mut Guard, room_for(bitcast(*mut u8, self.guards), self.guard_count, mut self.guard_room, size_of(Guard)))
+                self.guards[self.guard_count] = b->guards[g]
+                self.guard_count += 1
+            }
+            self.installs += 1
+            self.publish(n, entry)
+            entry
+        }
+    }
+
+    /// The code of the block at (pc, tag), which counts as an entry of it, or 0
+    /// when the interpreter has to go on.
+    fn ready(mut self, pc u32, tag u32) u64 {
+        let entry = self.entry_of(pc, tag)
+        if entry != 0 { return entry }
+        let word = jit_word(self.core, self.which, pc)
+        if word == NO_WORD { return 0 }
+        let n = self.block_of(pc, tag)
+        unsafe {
+            if self.blocks[n].refused == word { return 0 }
+            if self.blocks[n].old_count > 0 && self.restore(n) { return self.blocks[n].entry }
+            self.blocks[n].entries += 1
+            if self.blocks[n].entries < HOT { return 0 }
+            self.blocks[n].entries = 0
+        }
+        self.compile(pc, tag)
+    }
+
+    /// Runs compiled code from `entry`, that of (from, from_tag), for about `budget`
+    /// clocks. Returns why it left, with the next pc and tag in the context.
+    fn run(mut self, entry u64, from u32, from_tag u32, budget i32) u32 {
+        let x = self.ctx
+        var code = entry
+        var why = WHY_MISS
+        unsafe {
+            x[CTX_BUDGET] = budget.u32
+            x[CTX_STOP] = 0
+            x[CTX_PC] = from
+            x[CTX_TAG] = from_tag
+            for code != 0 {
+                why = fsc_enter(self.code, code)
+                let pc = x[CTX_PC]
+                let tag = x[CTX_TAG]
+                if why == WHY_INVALID {
+                    self.invalidate(pc, tag, true)
+                    // the next entry can find older code
+                    if self.eager { self.blocks[self.block_of(pc, tag)].entries = HOT - 1 }
+                } else if why != WHY_MISS {
+                    break
+                }
+                code = self.ready(pc, tag)
+            }
+            self.spent = budget - x[CTX_BUDGET].i32
+            self.clocks += self.spent.i64
+        }
+        why
+    }
+}

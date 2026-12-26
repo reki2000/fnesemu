@@ -51,7 +51,6 @@ struct Bus {
     dirty [4096]u8
 }
 
-fn is_null(p *const u8) bool = bitcast(usize, p) == 0
 
 impl Bus {
     fn clear_pages(mut self) {

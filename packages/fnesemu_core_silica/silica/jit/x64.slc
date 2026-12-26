@@ -1,0 +1,1664 @@
+package jit
+
+// Translates a block to x86-64 code.
+//
+// rbx holds the context, which the page tables, the link slots and the table of
+// the blocks follow in one allocation. rax, rcx and rdx are temporary, as are
+// xmm0 to xmm5. A value is in a register of Registers, or in its slot in the
+// frame. A vector is in one of the home registers, the last of them, and goes to
+// its slot when the home is needed or a call loses it.
+//
+// Vector operations need a host with AVX2 and FMA, and the single precision mode:
+// the code rounds toward zero, and reads and writes denormals as zeros. An
+// operation on register images in binary32 then gives the image of the result at
+// once. An operand with the exponent 255, and an overflow, give a magnitude of
+// 0x7f7fffff or more, for which a stub repeats the operation in binary64.
+
+const X64_MOST u32 = 4096
+const X64_MOST_VECTORS u32 = 1024
+/// what a function of Win64 may write below its return address
+const X64_SHADOW u32 = 32
+const X64_VECTOR_SLOTS u32 = X64_SHADOW + 8 * X64_MOST + 32
+/// a vector and its MAC flags
+const X64_VECTOR_SLOT u32 = 32
+/// xmm8 to xmm15, which Win64 keeps
+const X64_HOME_SAVE u32 = X64_VECTOR_SLOTS + X64_VECTOR_SLOT * X64_MOST_VECTORS
+/// the frame below the pushed registers, which leaves rsp aligned to 16 bytes
+const X64_FRAME u32 = X64_HOME_SAVE + 16 * 8 + 8
+const X64_SAVED [8]u32 = [3, 5, 12, 13, 14, 15, 6, 7]
+
+// MXCSR as hosts have it, and that of the single precision mode.
+const MXCSR_HOST u32 = 0x1f80
+const MXCSR_SINGLE u32 = 0xffc0
+
+// VEX opcodes, see Asm.v.
+const V_LDMXCSR u32 = 0x01ae
+const V_MOVE u32 = 0x116f
+const V_LOAD u32 = 0x216f
+const V_STORE u32 = 0x217f
+const V_MOVD u32 = 0x116e
+const V_MOVD_OUT u32 = 0x117e
+const V_SHUFD u32 = 0x1170
+const V_SHUFPS u32 = 0x01c6
+const V_BROADCASTD u32 = 0x1258
+const V_AND u32 = 0x11db
+const V_ANDN u32 = 0x11df
+const V_OR u32 = 0x11eb
+const V_XOR u32 = 0x11ef
+const V_TEST u32 = 0x1217
+const V_EQD u32 = 0x1176
+const V_GTD u32 = 0x1166
+const V_GTQ u32 = 0x1237
+const V_ADDD u32 = 0x11fe
+const V_ADDQ u32 = 0x11d4
+const V_SUBD u32 = 0x11fa
+const V_SHIFTD u32 = 0x1172
+const V_SHIFTQ u32 = 0x1173
+const V_WIDEN u32 = 0x1225
+const V_PACKDW u32 = 0x116b
+const V_PACKWB u32 = 0x1163
+const V_SHUFB u32 = 0x1200
+const V_MASKB u32 = 0x11d7
+const V_MASKPS u32 = 0x0150
+const V_EXTRACT_HIGH u32 = 0x1339
+const V_CMPPS u32 = 0x01c2
+const V_MULPS u32 = 0x0159
+
+enum StubKind {
+    /// leaves with a reason for (pc, tag)
+    Leave
+    /// the exit of an instruction
+    Side
+    /// a memory access to an unmapped page by the functions of the core
+    Slow
+    /// a vector operation on special values
+    Special
+    /// an indirect jump whose target is not in the table
+    DynMiss
+}
+
+/// Code that is placed behind the block.
+struct Stub {
+    kind StubKind
+    label u32
+    why u32
+    pc u32
+    tag u32
+    /// the instruction
+    i u32
+    exit u32
+    /// the address is in rax
+    fault bool
+    back u32
+    // the homes at the branch
+    first u32
+    count u32
+    // the operands of a vector operation
+    x u32
+    y u32
+    c u32
+}
+
+/// 16 or 32 bytes of constants
+struct PoolEntry {
+    label u32
+    size u32
+    words [8]u32
+}
+
+struct HomeAt {
+    home u32
+    v u32
+    dirty bool
+}
+
+struct X64 {
+    a Asm
+    r Registers
+    b *mut Ir
+    rt *mut Runtime
+    base u64
+    win64 bool
+    single bool
+    avx bool
+
+    slot [MAX_INSTS]u32
+    /// the instruction that uses the lanes of a vector last, or -1, and that which
+    /// uses its flags
+    last_lanes [MAX_INSTS]i32
+    last_flags [MAX_INSTS]i32
+
+    // the homes: the vector in each, when it was used, and whether its slot is old
+    first_home u32
+    home_count u32
+    home_v [10]u32
+    home_time [10]u32
+    home_dirty [10]bool
+    home_of [MAX_INSTS]u32
+    time u32
+    /// the instruction being translated
+    i u32
+
+    stubs [X64_LABELS]Stub
+    stub_count u32
+    homes_at [X64_USES]HomeAt
+    homes_count u32
+    exit_stub [MAX_EXITS]u32
+    pool [1024]PoolEntry
+    pool_count u32
+}
+
+impl X64 {
+    @inline(always)
+    fn inst(self, v u32) Inst = unsafe { self.b->insts[v] }
+
+    @inline(always)
+    fn is_wide(self, v u32) bool = self.inst(v).ty == .I64
+
+    @inline(always)
+    fn is_k(self, v u32) bool = self.inst(v).op == .Const
+
+    /// The constant `v`.
+    fn k(self, v u32) i64 {
+        let i = self.inst(v)
+        if i.ty == .I64 { i.imm.u32.i64 | (i.high.i64 << 32) } else { i.imm.i64 }
+    }
+
+    /// Whether the constant `v` fits an instruction.
+    fn fits(self, v u32) bool = !self.is_wide(v) || self.k(v) == self.k(v).i32.i64
+
+    @inline(always)
+    fn reg(self, v u32) u32 = self.r.reg[v]
+
+    /// The register that the instruction `i` writes, or rax.
+    @inline(always)
+    fn target(self, i u32) u32 = if self.r.reg[i] != NO { self.r.reg[i] } else { RAX }
+
+    fn slot_of(self, v u32) Mem = mem(RSP, (X64_SHADOW + 8 * self.slot[v]).i32)
+    fn vector_slot(self, v u32) Mem = mem(RSP, (X64_VECTOR_SLOTS + X64_VECTOR_SLOT * self.slot[v]).i32)
+    fn flag_slot(self, v u32) Mem = mem(RSP, (X64_VECTOR_SLOTS + X64_VECTOR_SLOT * self.slot[v] + 16).i32)
+    fn scratch(self, n u32) Mem = mem(RSP, (X64_SHADOW + 8 * (X64_MOST + n)).i32)
+    fn ctx(self, word u32) Mem = mem(RBX, (4 * word).i32)
+
+    // ---- values ----
+
+    fn load(mut self, to u32, v u32) {
+        let w = self.is_wide(v)
+        let from = self.reg(v)
+        if self.is_k(v) {
+            let k = self.k(v)
+            if w { self.a.mov_rv(to, k) } else { self.a.mov_ri(to, k.u32) }
+        } else if from == NO {
+            let m = self.slot_of(v)
+            self.a.mov_rm(to, m, w)
+        } else if from != to {
+            self.a.mov_rr(to, from, w)
+        }
+    }
+
+    fn save(mut self, v u32, from u32) {
+        if self.r.last[v] < 0 { return }
+        let to = self.reg(v)
+        let w = self.is_wide(v)
+        if to == NO {
+            let m = self.slot_of(v)
+            self.a.mov_mr(m, from, w)
+        } else if to != from {
+            self.a.mov_rr(to, from, w)
+        }
+    }
+
+    fn alu(mut self, op u32, to u32, v u32, w bool) {
+        if self.is_k(v) {
+            if self.fits(v) {
+                self.a.alu_ri(op, to, self.k(v), w)
+            } else {
+                self.load(RCX, v)
+                self.a.alu_rr(op, to, RCX, w)
+            }
+        } else if self.reg(v) != NO {
+            self.a.alu_rr(op, to, self.reg(v), w)
+        } else {
+            let m = self.slot_of(v)
+            self.a.alu_rm(op, to, m, w)
+        }
+    }
+
+    /// The register of `v`, or rax after a load.
+    fn operand(mut self, v u32) u32 {
+        if !self.is_k(v) && self.reg(v) != NO { return self.reg(v) }
+        self.load(RAX, v)
+        RAX
+    }
+
+    /// Sets the flags for `v` and returns the condition code that holds when it is
+    /// not 0. A comparison for this use alone sets them itself.
+    fn condition(mut self, v u32) u32 {
+        if self.r.fused[v] == NO {
+            if self.is_k(v) {
+                self.a.mov_ri(RDX, self.k(v).u32)
+                self.a.alu_ri(ALU_CMP, RDX, 0, false)
+            } else if self.reg(v) != NO {
+                self.a.alu_ri(ALU_CMP, self.reg(v), 0, false)
+            } else {
+                let m = self.slot_of(v)
+                self.a.alu_mi(ALU_CMP, m, 0)
+            }
+            return CC_NE
+        }
+        let i = self.inst(v)
+        let w = self.is_wide(i.a)
+        if i.op == .LtU && self.is_k(i.a) && !self.is_k(i.b) && !w {
+            // k < x is x > k
+            let x = self.operand(i.b)
+            self.a.alu_ri(ALU_CMP, x, self.k(i.a), false)
+            return CC_A
+        }
+        let test = i.op == .And
+        if !self.is_k(i.a) && self.is_k(i.b) && self.fits(i.b) {
+            let x = self.operand(i.a)
+            if test { self.a.test_ri(x, self.k(i.b).u32, w) } else { self.a.alu_ri(ALU_CMP, x, self.k(i.b), w) }
+        } else if !self.is_k(i.a) && !self.is_k(i.b) && self.reg(i.b) != NO {
+            let x = self.operand(i.a)
+            let y = self.reg(i.b)
+            if test { self.a.test_rr(x, y, w) } else { self.a.alu_rr(ALU_CMP, x, y, w) }
+        } else {
+            self.load(RAX, i.a)
+            self.alu(if test { ALU_AND } else { ALU_CMP }, RAX, i.b, w)
+        }
+        if i.op {
+        case .Eq: CC_E
+        case .LtS: CC_L
+        case .LtU: CC_B
+        else: CC_NE
+        }
+    }
+
+    // ---- constants in memory ----
+
+    fn words(mut self, w [8]u32, size u32) u32 {
+        for n in 0..<self.pool_count {
+            if self.pool[n].size != size { continue }
+            var same = true
+            for k in 0..<size {
+                if self.pool[n].words[k] != w[k] { same = false }
+            }
+            if same { return self.pool[n].label }
+        }
+        if self.pool_count >= 1024 {
+            self.a.full = true
+            return 0
+        }
+        let l = self.a.label()
+        self.pool[self.pool_count] = PoolEntry{label: l, size, words: w}
+        self.pool_count += 1
+        l
+    }
+
+    fn words4(mut self, a u32, b u32, c u32, d u32) u32 = self.words([a, b, c, d, 0, 0, 0, 0], 4)
+    fn all32(mut self, v u32) u32 = self.words4(v, v, v, v)
+    fn all64(mut self, v u64) u32 {
+        let l = v.u32
+        let h = (v >> 32).u32
+        self.words([l, h, l, h, l, h, l, h], 8)
+    }
+
+    // ---- the homes of the vectors ----
+
+    fn vload(mut self, x u32, m Mem) { self.a.vm(V_LOAD, x, 0, m) }
+    fn vstore(mut self, m Mem, x u32) { self.a.vm(V_STORE, x, 0, m) }
+    fn vmove(mut self, to u32, from u32) { self.a.v(V_MOVE, to, 0, from) }
+
+    fn wanted(self, v u32) bool = self.last_lanes[v] >= 0
+
+    fn spill(mut self, h u32, v u32) {
+        let m = self.vector_slot(v)
+        self.vstore(m, self.first_home + h)
+    }
+
+    /// The register of the vector `v`, or NO.
+    fn home(mut self, v u32) u32 {
+        let h = self.home_of[v]
+        if h == NO { return NO }
+        self.time += 1
+        self.home_time[h] = self.time
+        self.first_home + h
+    }
+
+    /// A register for `v`: its own, a free one, one of a vector without further
+    /// uses, or the one that was used least recently.
+    fn claim(mut self, v u32) u32 {
+        var h = self.home_of[v]
+        if h == NO {
+            h = 0
+            for n in 0..<self.home_count {
+                let other = self.home_v[n]
+                if other == NO || self.last_lanes[other] < self.i.i32 {
+                    h = n
+                    break
+                }
+                if self.home_time[n] < self.home_time[h] { h = n }
+            }
+            let old = self.home_v[h]
+            if old != NO {
+                // another operand of this instruction may still need it
+                if self.home_dirty[h] && self.last_lanes[old] >= self.i.i32 { self.spill(h, old) }
+                self.home_of[old] = NO
+            }
+            self.home_dirty[h] = false
+            self.home_v[h] = v
+            self.home_of[v] = h
+        }
+        self.time += 1
+        self.home_time[h] = self.time
+        self.first_home + h
+    }
+
+    fn define(mut self, v u32) u32 {
+        let x = self.claim(v)
+        self.home_dirty[x - self.first_home] = true
+        x
+    }
+
+    /// Where the instruction `i` writes its vector.
+    fn vtarget(mut self, i u32) u32 = if self.wanted(i) { self.define(i) } else { 0 }
+
+    fn vsave(mut self, v u32, x u32) {
+        if self.wanted(v) {
+            let to = self.define(v)
+            self.vmove(to, x)
+        }
+    }
+
+    /// Copies `v` into `x`, and with `keep` gives it a home for its later uses.
+    fn fetch(mut self, x u32, v u32, keep bool) {
+        let h = self.home(v)
+        if h != NO {
+            if h != x { self.vmove(x, h) }
+            return
+        }
+        let m = self.vector_slot(v)
+        self.vload(x, m)
+        if keep && self.last_lanes[v] > self.i.i32 {
+            let to = self.claim(v)
+            self.vmove(to, x)
+        }
+    }
+
+    /// The register of `v`, or `x` after a load.
+    fn source(mut self, v u32, x u32) u32 {
+        let h = self.home(v)
+        if h != NO { return h }
+        let m = self.vector_slot(v)
+        self.vload(x, m)
+        x
+    }
+
+    /// Writes the homes that a call loses to their slots, and forgets them. Win64
+    /// keeps all of them.
+    fn spill_homes(mut self) {
+        if self.win64 { return }
+        for h in 0..<self.home_count {
+            let v = self.home_v[h]
+            if v == NO { continue }
+            if self.home_dirty[h] && self.last_lanes[v] > self.i.i32 { self.spill(h, v) }
+            self.home_dirty[h] = false
+            self.home_v[h] = NO
+            self.home_of[v] = NO
+        }
+    }
+
+    fn note_home(mut self, home u32, v u32, dirty bool) {
+        if self.homes_count >= X64_USES {
+            self.a.full = true
+            return
+        }
+        self.homes_at[self.homes_count] = HomeAt{home, v, dirty}
+        self.homes_count += 1
+    }
+
+    // ---- leaving the block ----
+
+    fn stub(mut self, s Stub) u32 {
+        let l = self.a.label()
+        if self.stub_count >= X64_LABELS {
+            self.a.full = true
+            return l
+        }
+        self.stubs[self.stub_count] = s
+        self.stubs[self.stub_count].label = l
+        self.stub_count += 1
+        l
+    }
+
+    fn leave_stub(mut self, why u32, pc u32, tag u32) u32 =
+        self.stub(Stub{kind: .Leave, label: 0, why, pc, tag, i: 0, exit: NO, fault: false, back: 0, first: 0, count: 0, x: 0, y: 0, c: 0})
+
+    /// Notes where the vectors of the exit are now, as the code that follows can
+    /// take their registers.
+    fn exit_homes(mut self, e Exit) u32 {
+        let first = self.homes_count
+        for n in 0..<e.count {
+            let v = unsafe { self.b->stores[e.first + n].v }
+            self.note_home(if self.inst(v).ty == .V128 { self.home_of[v] } else { NO }, v, false)
+        }
+        first
+    }
+
+    fn exit_stores(mut self, e Exit, homes u32) {
+        for n in 0..<e.count {
+            let s = unsafe { self.b->stores[e.first + n] }
+            let to = self.ctx(s.word)
+            if self.inst(s.v).ty == .V128 {
+                let h = self.homes_at[homes + n].home
+                if h == NO {
+                    let m = self.vector_slot(s.v)
+                    self.vload(0, m)
+                }
+                self.vstore(to, if h == NO { 0 } else { self.first_home + h })
+            } else {
+                self.load(RCX, s.v)
+                self.a.mov_mr(to, RCX, self.is_wide(s.v))
+            }
+        }
+    }
+
+    fn leave(mut self, why u32, pc u32, tag u32) {
+        self.a.mov_mi(mem(RBX, 4 * CTX_PC.i32), pc)
+        self.a.mov_mi(mem(RBX, 4 * CTX_TAG.i32), tag)
+        self.a.mov_ri(RAX, why)
+        self.a.jmp_to(unsafe { self.rt->exit_stub }, self.base)
+    }
+
+    /// Jumps to the block at (pc, tag) through its link slot.
+    fn link_to(mut self, pc u32, tag u32) {
+        let s = unsafe { (*self.rt).slot_for(pc, tag) }
+        let miss = self.leave_stub(WHY_MISS, pc, tag)
+        self.a.mov_rm(RAX, mem(RBX, unsafe { self.rt->slots_at + 8 * s }.i32), true)
+        self.a.test_rr(RAX, RAX, true)
+        self.a.jcc(CC_E, miss)
+        self.a.jmp_r(RAX)
+    }
+
+    fn take_exit(mut self, e Exit, homes u32) {
+        self.exit_stores(e, homes)
+        let refund = unsafe { (*self.b).refund(e) }
+        if refund != 0 { self.a.alu_mi(ALU_ADD, mem(RBX, 4 * CTX_BUDGET.i32), refund.i64) }
+        if e.link { self.link_to(e.pc, e.tag) } else { self.leave(e.why, e.pc, e.tag) }
+    }
+
+    fn side_exit(mut self, i u32, exit u32, fault bool) u32 {
+        let homes = self.exit_homes(unsafe { self.b->exits[exit] })
+        self.stub(Stub{kind: .Side, label: 0, why: 0, pc: 0, tag: 0, i, exit, fault, back: 0, first: homes, count: 0, x: 0, y: 0, c: 0})
+    }
+
+    fn emit_stub(mut self, s Stub) {
+        self.a.bind(s.label)
+        if s.kind {
+        case .Leave: self.leave(s.why, s.pc, s.tag)
+        case .Side:
+            if s.fault { self.a.mov_mr(mem(RBX, 4 * CTX_FAULT.i32), RAX, false) }
+            if self.inst(s.i).op == .ExitIf {
+                var v = self.owned(s.i)
+                for v != NO {
+                    self.emit(v)
+                    v = self.r.next_owned[v]
+                }
+            }
+            self.take_exit(unsafe { self.b->exits[s.exit] }, s.first)
+        case .Slow: self.slow_access(s)
+        case .Special: self.special(s)
+        case .DynMiss:
+            self.a.mov_mr(mem(RBX, 4 * CTX_PC.i32), RAX, false)
+            self.a.mov_mi(mem(RBX, 4 * CTX_TAG.i32), s.tag)
+            self.a.mov_ri(RAX, WHY_MISS)
+            self.a.jmp_to(unsafe { self.rt->exit_stub }, self.base)
+        }
+    }
+
+    /// The first value that the stub of the exit at `i` computes, or NO.
+    fn owned(self, i u32) u32 = if self.r.deferred { self.r.first_owned[i] } else { NO }
+
+    // ---- calls ----
+
+    /// The register of argument `n`.
+    fn arg(self, n u32) u32 = if self.win64 {
+        if n {
+        case 0: RCX
+        case 1: RDX
+        case 2: R8
+        else: R9
+        }
+    } else {
+        if n {
+        case 0: RDI
+        case 1: RSI
+        case 2: RDX
+        else: RCX
+        }
+    }
+
+    /// Calls `f` with the arguments 0 to 2 in place and the context as the last.
+    fn call_host(mut self, f u64) {
+        self.a.mov_rr(self.arg(3), RBX, true)
+        self.a.mov_ri64(RAX, f)
+        if self.single {
+            let l = self.words4(MXCSR_HOST, 0, 0, 0)
+            self.a.vl(V_LDMXCSR, 2, 0, l)
+        }
+        self.a.call_r(RAX)
+        if self.single {
+            let l = self.words4(MXCSR_SINGLE, 0, 0, 0)
+            self.a.vl(V_LDMXCSR, 2, 0, l)
+        }
+    }
+
+    // ---- memory ----
+
+    fn page_mask(self) u32 = unsafe { (1.u32 << self.rt->page_shift) - 1 }
+
+    /// The host address of the guest address `v`, which stays in rax. Goes to
+    /// `slow` for an unmapped page.
+    fn mapped(mut self, v u32, write bool, slow u32) Mem {
+        let table = unsafe { if write { self.rt->write_at } else { self.rt->read_at } }
+        let mask = unsafe { self.rt->addr_mask }
+        let shift = unsafe { self.rt->page_shift }
+        if self.is_k(v) {
+            let at = self.k(v).u32 & mask
+            self.a.mov_rm(RDX, mem(RBX, (table + 8 * (at >> shift)).i32), true)
+            self.a.test_rr(RDX, RDX, true)
+            self.a.jcc(CC_E, slow)
+            return mem(RDX, (at & self.page_mask()).i32)
+        }
+        self.lookup(table)
+        self.a.test_rr(RDX, RDX, true)
+        self.a.jcc(CC_E, slow)
+        self.a.alu_ri(ALU_AND, RCX, self.page_mask().i64, false)
+        mem_at(RDX, RCX)
+    }
+
+    /// Loads the host page of the address in rax, or 0, into rdx.
+    fn lookup(mut self, table u32) {
+        let mask = unsafe { self.rt->addr_mask }
+        self.a.mov_rr(RCX, RAX, false)
+        if mask != 0xffffffff { self.a.alu_ri(ALU_AND, RCX, mask.i64, false) }
+        self.a.mov_rr(RDX, RCX, false)
+        self.a.shift_ri(SH_SHR, RDX, unsafe { self.rt->page_shift }, false)
+        self.a.mov_rm(RDX, Mem{base: RBX, index: RDX, scale: 3, disp: table.i32}, true)
+    }
+
+    fn local(mut self, i Inst) Mem {
+        let base = unsafe { self.rt->local }
+        let mask = unsafe { self.rt->local_mask } & ~(i.imm.u32 - 1)
+        if self.is_k(i.a) {
+            self.a.mov_ri64(RDX, base + (self.k(i.a).u32 & mask).u64)
+            return mem(RDX, 0)
+        }
+        self.load(RCX, i.a)
+        self.a.alu_ri(ALU_AND, RCX, mask.i64, false)
+        self.a.mov_ri64(RDX, base)
+        mem_at(RDX, RCX)
+    }
+
+    /// Where the access `i` goes for an unmapped page.
+    fn slow_label(mut self, n u32, i Inst, done u32) u32 {
+        if i.exit != NO { return self.side_exit(n, i.exit, true) }
+        let first = self.homes_count
+        if !self.win64 {
+            for h in 0..<self.home_count {
+                let v = self.home_v[h]
+                if v != NO && self.last_lanes[v] > self.i.i32 { self.note_home(h, v, self.home_dirty[h]) }
+            }
+        }
+        self.stub(Stub{kind: .Slow, label: 0, why: 0, pc: 0, tag: 0, i: n, exit: NO, fault: false, back: done, first, count: self.homes_count - first, x: 0, y: 0, c: 0})
+    }
+
+    /// Whether a load goes straight to the register of its value.
+    fn direct(self, n u32, i Inst) bool =
+        self.reg(n) != NO && !i.big && (i.imm == 8 || i.imm == 4 && !(i.ty == .I64 && i.aux != 0))
+
+    fn slow_access(mut self, s Stub) {
+        let i = self.inst(s.i)
+        for n in 0..<s.count {
+            let h = self.homes_at[s.first + n]
+            if h.dirty { self.spill(h.home, h.v) }
+        }
+        self.a.mov_mr(self.scratch(0), RAX, false)
+        let long = i.imm == 8
+        let size = if long { 4.u32 } else { i.imm.u32 }
+        if i.op == .Store {
+            self.load(RAX, i.b)
+            if i.big { self.a.swap(RAX, i.imm.u32) }
+            self.a.mov_mr(self.scratch(1), RAX, true)
+        }
+        for part in 0..<(if long { 2.u32 } else { 1 }) {
+            self.a.mov_rm(self.arg(0), self.scratch(0), false)
+            if part == 1 { self.a.alu_ri(ALU_ADD, self.arg(0), 4, false) }
+            if i.op == .Store {
+                var from = self.scratch(1)
+                from.disp += (4 * part).i32
+                self.a.mov_rm(self.arg(1), from, false)
+                self.a.mov_ri(self.arg(2), size)
+                self.call_host(unsafe { self.rt->write_fn })
+            } else {
+                self.a.mov_ri(self.arg(1), size)
+                self.a.mov_ri(self.arg(2), 0)
+                self.call_host(unsafe { self.rt->read_fn })
+                self.a.mov_rr(RAX, RAX, false)
+                if part == 0 && long { self.a.mov_mr(self.scratch(1), RAX, true) }
+                if part == 1 {
+                    self.a.shift_ri(SH_SHL, RAX, 32, true)
+                    self.a.alu_rm(ALU_OR, RAX, self.scratch(1), true)
+                }
+            }
+        }
+        for n in 0..<s.count {
+            let h = self.homes_at[s.first + n]
+            let m = self.vector_slot(h.v)
+            self.vload(self.first_home + h.home, m)
+        }
+        if i.op == .Load && self.direct(s.i, i) { self.a.mov_rr(self.reg(s.i), RAX, true) }
+        self.a.jmp(s.back)
+    }
+
+    fn emit_load(mut self, n u32, i Inst) {
+        if i.local {
+            let m = self.local(i)
+            if i.ty == .V128 {
+                let to = self.vtarget(n)
+                self.vload(to, m)
+            } else {
+                let to = self.target(n)
+                self.a.mov_rm(to, m, false)
+                self.save(n, to)
+            }
+            return
+        }
+        let done = self.a.label()
+        if i.ty == .V128 {
+            let slow = self.slow_label(n, i, done)
+            let to = self.vtarget(n)
+            self.load(RAX, i.a)
+            let m = self.mapped_vector(false, slow)
+            self.vload(to, m)
+            self.a.bind(done)
+            return
+        }
+        let direct = self.direct(n, i)
+        let to = if direct { self.reg(n) } else { RAX }
+        let slow = self.slow_label(n, i, done)
+        self.load(RAX, i.a)
+        let m = self.mapped(i.a, false, slow)
+        if i.imm {
+        case 1: self.a.op_m(0x0fb6, RAX, m, false)
+        case 2: self.a.op_m(0x0fb7, RAX, m, false)
+        case 4: self.a.mov_rm(to, m, false)
+        else: self.a.mov_rm(to, m, true)
+        }
+        self.a.bind(done)
+        if direct { return }
+        let w = i.ty == .I64
+        let signed = i.aux != 0
+        if i.big { self.a.swap(RAX, i.imm.u32) }
+        if i.imm {
+        case 1: if signed { self.a.movsx8(RAX, RAX, w) } else { self.a.movzx8(RAX, RAX) }
+        case 2: if signed { self.a.movsx16(RAX, RAX, w) } else { self.a.movzx16(RAX, RAX) }
+        case 4: if w && signed { self.a.movsxd(RAX, RAX) }
+        else: {}
+        }
+        self.save(n, RAX)
+    }
+
+    /// Like `mapped`, for the address in rax.
+    fn mapped_vector(mut self, write bool, slow u32) Mem {
+        self.lookup(unsafe { if write { self.rt->write_at } else { self.rt->read_at } })
+        self.a.test_rr(RDX, RDX, true)
+        self.a.jcc(CC_E, slow)
+        self.a.alu_ri(ALU_AND, RCX, self.page_mask().i64, false)
+        mem_at(RDX, RCX)
+    }
+
+    fn emit_store(mut self, n u32, i Inst) {
+        if i.local {
+            let m = self.local(i)
+            if i.ty == .V128 {
+                let x = self.source(i.b, 0)
+                self.vstore(m, x)
+            } else {
+                let from = self.operand(i.b)
+                self.a.mov_mr(m, from, false)
+            }
+            return
+        }
+        let done = self.a.label()
+        if i.ty == .V128 {
+            // fetched before the jump, so that both ways keep the same homes
+            let x = self.source(i.b, 0)
+            let slow = self.slow_label(n, i, done)
+            self.load(RAX, i.a)
+            let m = self.mapped_vector(true, slow)
+            self.vstore(m, x)
+            self.a.bind(done)
+            return
+        }
+        let slow = self.slow_label(n, i, done)
+        self.load(RAX, i.a)
+        let m = self.mapped(i.a, true, slow)
+        // storing from the register of the value was slower than by way of rax
+        self.load(RAX, i.b)
+        if i.big { self.a.swap(RAX, i.imm.u32) }
+        if i.imm {
+        case 1: self.a.mov8_mr(m, RAX)
+        case 2: self.a.mov16_mr(m, RAX)
+        else: self.a.mov_mr(m, RAX, i.imm == 8)
+        }
+        self.a.bind(done)
+    }
+
+    // ---- vector arithmetic ----
+
+    /// Collects the low or the high words of the lanes of ymm `x`.
+    fn gather(mut self, to u32, x u32, temp u32, words u32) {
+        self.a.vy(V_EXTRACT_HIGH, x, 0, temp)
+        self.a.u8(1)
+        self.a.v(V_SHUFPS, to, x, temp)
+        self.a.u8(words)
+    }
+
+    /// The binary64 values of the images in `x`, in ymm `to`; uses ymm4 and ymm5.
+    fn decode(mut self, to u32, x u32) {
+        self.a.vy(V_WIDEN, 4, 0, x)
+        let magnitude = self.all64(0x7fffffff)
+        self.a.vyl(V_AND, 5, 4, magnitude)
+        let sign = self.all64(0x8000000000000000)
+        self.a.vyl(V_AND, 4, 4, sign)
+        // an exponent of 0 gives +0
+        let fraction = self.all64(0x007fffff)
+        self.a.vyl(V_GTQ, to, 5, fraction)
+        self.a.v_shift(V_SHIFTQ, 6, 5, 5, 29, true)
+        let bias = self.all64(896.u64 << 52)
+        self.a.vyl(V_ADDQ, 5, 5, bias)
+        self.a.vy(V_OR, 4, 4, 5)
+        self.a.vy(V_AND, to, to, 4)
+    }
+
+    /// Makes from the high words of a binary64 result in xmm2 the masks of the
+    /// underflows in xmm4, of the overflows in xmm5, and for the flags of the
+    /// underflows other than 0 in xmm3. A result other than 0 has an exponent.
+    fn masks(mut self, flags bool) {
+        let magnitude = self.all32(0x7fffffff)
+        self.a.vl(V_AND, 1, 2, magnitude)
+        let least = self.all32(897.u32 << 20)
+        self.a.vl(V_MOVE, 4, 0, least)
+        self.a.v(V_GTD, 4, 4, 1)
+        let most = self.all32((1152.u32 << 20) - 1)
+        self.a.vl(V_GTD, 5, 1, most)
+        if flags {
+            self.a.v(V_XOR, 3, 3, 3)
+            self.a.v(V_EQD, 3, 3, 1)
+            self.a.v(V_ANDN, 3, 3, 4)
+        }
+    }
+
+    /// The images of the binary64 result in ymm0, in xmm0, after `masks`.
+    fn encode(mut self) {
+        self.a.v_shift(V_SHIFTQ, 2, 0, 0, 29, true)
+        self.gather(0, 0, 1, 0x88)
+        let bias = self.all32(896.u32 << 23)
+        self.a.vl(V_SUBD, 0, 0, bias)
+        self.a.v(V_OR, 1, 4, 5)
+        self.a.v(V_ANDN, 0, 1, 0)
+        let sign = self.all32(0x80000000)
+        self.a.vl(V_AND, 1, 2, sign)
+        self.a.v(V_OR, 0, 0, 1)
+        self.a.v_shift(V_SHIFTD, 2, 1, 5, 1, false)
+        self.a.v(V_OR, 0, 0, 1)
+    }
+
+    /// Reverses the lanes within each group of four flags.
+    fn reverse_flags(mut self, x u32) {
+        let order = self.words4(0x00010203, 0x04050607, 0x08090a0b, 0x0c0d0e0f)
+        self.a.vl(V_SHUFB, x, x, order)
+        self.a.v(V_MASKB, RAX, 0, x)
+    }
+
+    /// Repeats the operation in binary64: the image goes to xmm0, the flags to eax.
+    fn special(mut self, s Stub) {
+        let i = self.inst(s.i)
+        let flags = self.last_flags[s.i] >= 0
+        if flags { self.exact_zeros(i, s) }
+        // xmm1 to xmm3 hold an operand only when it is the one of their number
+        self.decode(0, s.x)
+        self.decode(1, s.y)
+        if s.c != NO { self.decode(2, s.c) }
+        if i.op {
+        case .VAdd: self.a.vy(0x1158, 0, 0, 1)
+        case .VSub: self.a.vy(0x115c, 0, 0, 1)
+        case .VMul: self.a.vy(0x1159, 0, 0, 1)
+        case .VMadd: self.a.vw(0x12b8, 2, 0, 1, true)
+        else: self.a.vw(0x12bc, 2, 0, 1, true)
+        }
+        if s.c != NO { self.a.vy(V_MOVE, 0, 0, 2) }
+        self.gather(2, 0, 1, 0xdd)
+        self.masks(flags)
+        self.encode()
+        if flags {
+            self.a.v(V_PACKDW, 4, 4, 2)
+            self.a.v(V_PACKDW, 3, 3, 5)
+            self.a.v(V_PACKWB, 4, 4, 3)
+            self.reverse_flags(4)
+        }
+        // the code without wide vectors must not find their upper halves in use
+        self.a.u8(0xc5)
+        self.a.u8(0xf8)
+        self.a.u8(0x77)
+        self.a.jmp(s.back)
+    }
+
+    /// Goes back with the flags in eax when every special lane, whose mask is in
+    /// xmm4, is an exact zero: a product with a zero, or a sum of equal magnitudes.
+    fn exact_zeros(mut self, i Inst, s Stub) {
+        if i.op {
+        case .VMul:
+            self.a.v(V_XOR, 3, 3, 3)
+            self.equal(5, s.x, 3)
+            self.equal(3, s.y, 3)
+            self.a.v(V_OR, 5, 5, 3)
+        case .VSub: self.equal(5, s.x, s.y)
+        case .VAdd:
+            let sign = self.all32(0x80000000)
+            self.a.vl(V_XOR, 3, s.y, sign)
+            self.equal(5, s.x, 3)
+        else: return
+        }
+        self.a.v(V_XOR, 3, 3, 3)
+        self.equal(3, 0, 3)
+        self.a.v(V_AND, 5, 5, 3)
+        let other = self.a.label()
+        // sets the carry flag when xmm5 covers xmm4
+        self.a.v(V_TEST, 5, 0, 4)
+        self.a.jcc(CC_AE, other)
+        self.a.v(V_PACKDW, 3, 3, 0)
+        self.a.v(V_XOR, 5, 5, 5)
+        self.a.v(V_PACKWB, 3, 3, 5)
+        self.reverse_flags(3)
+        self.a.jmp(s.back)
+        self.a.bind(other)
+    }
+
+    fn equal(mut self, to u32, x u32, y u32) {
+        self.a.v(V_CMPPS, to, x, y)
+        self.a.u8(0)
+    }
+
+    fn lanes_of(mut self, v u32, x u32, lanes u32) u32 {
+        let from = self.source(v, x)
+        if lanes == 0xe4 || self.inst(v).op == .Splat { return from }
+        self.shuffle(x, from, lanes)
+        x
+    }
+
+    fn shuffle(mut self, to u32, from u32, lanes u32) {
+        self.a.v(V_SHUFD, to, 0, from)
+        self.a.u8(lanes)
+    }
+
+    /// The operation `n` in binary32. For the flags a zero is special too, as it
+    /// can be an underflow, so that only the signs are left here.
+    fn arithmetic(mut self, n u32, i Inst) {
+        let flags = self.last_flags[n] >= 0
+        if !self.wanted(n) && !flags { return }
+        let x = self.lanes_of(i.a, 1, i.imm.u32 & 0xff)
+        let y = self.lanes_of(i.b, 2, i.imm.u32 >> 8)
+        let c = if i.c == NO { NO } else { self.source(i.c, 3) }
+        if i.op {
+        case .VAdd: self.a.v(0x0158, 0, x, y)
+        case .VSub: self.a.v(0x015c, 0, x, y)
+        case .VMul: self.a.v(V_MULPS, 0, x, y)
+        else:
+            self.vmove(0, c)
+            self.a.v(if i.op == .VMadd { 0x12b8 } else { 0x12bc }, 0, x, y)
+        }
+        let magnitude = self.all32(0x7fffffff)
+        self.a.vl(V_AND, 4, 0, magnitude)
+        // 0 becomes the largest signed value, and 1 the smallest
+        if flags { self.a.vl(V_ADDD, 4, 4, magnitude) }
+        let most = self.all32(if flags { 0xff7ffffd } else { 0x7f7ffffe })
+        self.a.vl(V_GTD, 4, 4, most)
+        self.a.v(V_TEST, 4, 0, 4)
+        let back = self.a.label()
+        let special = self.stub(Stub{kind: .Special, label: 0, why: 0, pc: 0, tag: 0, i: n, exit: NO, fault: false, back, first: 0, count: 0, x, y, c})
+        self.a.jcc(CC_NE, special)
+        if flags {
+            self.shuffle(4, 0, 0x1b)
+            self.a.v(V_MASKPS, RAX, 0, 4)
+            self.a.shift_ri(SH_SHL, RAX, 4, false)
+        }
+        self.a.bind(back)
+        self.vsave(n, 0)
+        if flags {
+            let user = self.last_flags[n].u32
+            if user == n + 1 {
+                self.save(user, RAX)
+            } else {
+                let m = self.flag_slot(n)
+                self.a.mov_mr(m, RAX, false)
+            }
+        }
+    }
+
+    /// The key that sorts the images in `x` as signed integers, in `to`.
+    fn sort_key(mut self, to u32, x u32) {
+        self.a.v_shift(V_SHIFTD, 4, to, x, 31, false)
+        self.a.v_shift(V_SHIFTD, 2, to, to, 1, false)
+        self.a.v(V_XOR, to, to, x)
+    }
+
+    fn clip(mut self, n u32, i Inst) {
+        let to = self.target(n)
+        self.fetch(0, i.a, true)
+        self.fetch(1, i.b, true)
+        self.shuffle(1, 1, 0xff)
+        // the magnitude of the limit in xmm3, and the keys of the lanes in xmm2:
+        // the magnitude, negated for a sign, and 0 for an exponent of 0
+        self.clear_small(3, 1, 2)
+        self.a.v_shift(V_SHIFTD, 4, 4, 0, 31, false)
+        self.clear_small(2, 0, 5)
+        self.a.v(V_XOR, 2, 2, 4)
+        self.a.v(V_SUBD, 2, 2, 4)
+        self.a.v(V_XOR, 4, 4, 4)
+        self.a.v(V_SUBD, 4, 4, 3)
+        self.a.v(V_GTD, 5, 2, 3)
+        self.a.v(V_GTD, 4, 4, 2)
+        // above and below in turn
+        self.a.v(0x1162, 1, 5, 4)
+        self.a.v(0x116a, 5, 5, 4)
+        self.a.v(V_MASKPS, to, 0, 1)
+        self.a.v(V_MASKPS, RCX, 0, 5)
+        self.a.alu_ri(ALU_AND, RCX, 3, false)
+        self.a.shift_ri(SH_SHL, RCX, 4, false)
+        self.a.alu_rr(ALU_OR, to, RCX, false)
+        self.save(n, to)
+    }
+
+    /// The magnitudes of the images in `x`, or 0 for an exponent of 0.
+    fn clear_small(mut self, to u32, x u32, temp u32) {
+        let magnitude = self.all32(0x7fffffff)
+        self.a.vl(V_AND, temp, x, magnitude)
+        let fraction = self.all32(0x007fffff)
+        self.a.vl(V_GTD, to, temp, fraction)
+        self.a.v(V_AND, to, to, temp)
+    }
+
+    fn emit_vector(mut self, n u32, i Inst) {
+        if i.op {
+        case .Splat:
+            if self.is_k(i.a) {
+                if self.wanted(n) {
+                    let to = self.vtarget(n)
+                    let l = self.all32(self.k(i.a).u32)
+                    self.a.vl(V_LOAD, to, 0, l)
+                }
+                return
+            }
+            let to = self.vtarget(n)
+            let from = self.operand(i.a)
+            self.a.v(V_MOVD, to, 0, from)
+            self.a.v(V_BROADCASTD, to, 0, to)
+        case .Extract:
+            let to = self.target(n)
+            let from = self.home(i.a)
+            if from == NO {
+                var m = self.vector_slot(i.a)
+                m.disp += i.imm * 4
+                self.a.mov_rm(to, m, false)
+            } else {
+                if i.imm != 0 { self.shuffle(0, from, i.imm.u32) }
+                self.a.v(V_MOVD_OUT, if i.imm == 0 { from } else { 0 }, 0, to)
+            }
+            self.save(n, to)
+        case .Insert:
+            let to = self.vtarget(n)
+            self.fetch(to, i.a, false)
+            self.load(RAX, i.b)
+            self.a.v(0x1322, to, to, RAX)
+            self.a.u8(i.imm.u32)
+        case .Shuffle:
+            if !self.wanted(n) { return }
+            let to = self.vtarget(n)
+            let from = self.source(i.a, 0)
+            self.shuffle(to, from, i.imm.u32)
+        case .Blend:
+            if !self.wanted(n) { return }
+            let to = self.vtarget(n)
+            let left = self.source(i.a, 0)
+            let right = self.source(i.b, 1)
+            self.a.v(0x1302, to, left, right)
+            self.a.u8(i.imm.u32)
+        case .VMac:
+            // the operation just before has written it
+            if self.last_flags[i.a] == i.a.i32 + 1 { return }
+            let to = self.target(n)
+            let m = self.flag_slot(i.a)
+            self.a.mov_rm(to, m, false)
+            self.save(n, to)
+        case .VItof:
+            let from = self.source(i.a, 0)
+            self.a.v(0x015b, 0, 0, from)
+            if i.imm != 0 {
+                let scale = self.all32((127 - i.imm).u32 << 23)
+                self.a.vl(V_MULPS, 0, 0, scale)
+            }
+            self.vsave(n, 0)
+        case .VFtoi:
+            let from = self.source(i.a, 1)
+            var scaled = from
+            if i.imm != 0 {
+                scaled = 0
+                let scale = self.all32((127 + i.imm).u32 << 23)
+                self.a.vl(V_MULPS, 0, from, scale)
+            }
+            self.a.v(0x215b, 0, 0, scaled)
+            // A value out of range gives 0x80000000, which the complement of the
+            // sign mask turns into 0x7fffffff for a positive one.
+            let least = self.all32(0x80000000)
+            self.a.vl(V_EQD, 2, 0, least)
+            self.a.v_shift(V_SHIFTD, 4, 3, from, 31, false)
+            self.a.v(V_ANDN, 2, 3, 2)
+            self.a.v(V_XOR, 0, 0, 2)
+            self.vsave(n, 0)
+        case .VMax, .VMin:
+            let x = self.source(i.a, 0)
+            let y = self.source(i.b, 1)
+            self.sort_key(2, x)
+            self.sort_key(3, y)
+            if i.op == .VMax { self.a.v(V_GTD, 2, 3, 2) } else { self.a.v(V_GTD, 2, 2, 3) }
+            self.a.v(0x134c, 0, x, y)
+            self.a.u8(2 << 4)
+            self.vsave(n, 0)
+        case .VClip: self.clip(n, i)
+        else: self.arithmetic(n, i)
+        }
+    }
+
+    // ---- floating point of scalars ----
+
+    /// Moves the bits in the register `from` to xmm `x`, as a binary64 unless the
+    /// code is in single precision.
+    fn to_float(mut self, x u32, from u32, w bool) {
+        if self.single {
+            self.a.vw_if(V_MOVD, x, from, w)
+            return
+        }
+        self.a.sse(0x66, 0x6e, x, from, w)
+        if !w { self.a.sse(0xf3, 0x5a, x, x, false) }
+    }
+
+    fn from_float(mut self, w bool) {
+        if self.single {
+            self.a.vw_if(V_MOVD_OUT, 0, RAX, w)
+            return
+        }
+        if !w { self.a.sse(0xf2, 0x5a, 0, 0, false) }
+        self.a.sse(0x66, 0x7e, 0, RAX, w)
+    }
+
+    /// `xmm0 = xmm0 op xmm x`
+    fn float_op(mut self, op u32, x u32, w bool) {
+        if self.single { self.a.v((if w { 0x3100.u32 } else { 0x2100 }) | op, 0, 0, x) } else { self.a.sse(0xf2, op, 0, x, false) }
+    }
+
+    fn emit_float(mut self, n u32, i Inst) {
+        let w = self.is_wide(i.a)
+        self.load(RAX, i.a)
+        if i.op {
+        case .FSqrt:
+            self.to_float(0, RAX, w)
+            self.float_op(0x51, 0, w)
+            self.from_float(w)
+        case .FConv:
+            if self.single {
+                self.a.vw_if(V_MOVD, 0, RAX, w)
+                self.a.v(if w { 0x315a } else { 0x215a }, 0, 0, 0)
+                self.a.vw_if(V_MOVD_OUT, 0, RAX, !w)
+            } else {
+                self.a.sse(0x66, 0x6e, 0, RAX, w)
+                self.a.sse(if w { 0xf2 } else { 0xf3 }, 0x5a, 0, 0, false)
+                self.a.sse(0x66, 0x7e, 0, RAX, !w)
+            }
+        case .FToInt:
+            let op = if i.imm == 1 { 0x2c.u32 } else { 0x2d }
+            self.to_float(0, RAX, w)
+            if self.single { self.a.v((if w { 0x3100.u32 } else { 0x2100 }) | op, RAX, 0, 0) } else { self.a.sse(0xf2, op, RAX, 0, false) }
+        else:
+            self.load(RCX, i.b)
+            self.to_float(0, RAX, w)
+            self.to_float(1, RCX, w)
+            let op = if i.op {
+            case .FAdd: 0x58.u32
+            case .FSub: 0x5c
+            case .FMul: 0x59
+            else: 0x5e
+            }
+            self.float_op(op, 1, w)
+            self.from_float(w)
+        }
+        self.save(n, RAX)
+    }
+
+    // ---- the other instructions ----
+
+    fn emit_alu(mut self, op u32, n u32, i Inst) {
+        let to = self.target(n)
+        self.load(to, i.a)
+        self.alu(op, to, i.b, i.ty == .I64)
+        self.save(n, to)
+    }
+
+    fn emit_compare(mut self, cc u32, n u32, i Inst) {
+        if self.r.fused[n] != NO { return }
+        let to = self.target(n)
+        self.load(to, i.a)
+        self.alu(ALU_CMP, to, i.b, self.is_wide(i.a))
+        self.a.setcc(cc, to)
+        self.a.movzx8(to, to)
+        self.save(n, to)
+    }
+
+    fn emit_shift(mut self, kind u32, n u32, i Inst) {
+        let w = i.ty == .I64
+        let to = self.target(n)
+        self.load(to, i.a)
+        if self.is_k(i.b) {
+            self.a.shift_ri(kind, to, self.k(i.b).u32 & (if w { 63 } else { 31 }), w)
+        } else {
+            self.load(RCX, i.b)
+            self.a.shift_cl(kind, to, w)
+        }
+        self.save(n, to)
+    }
+
+    fn emit_divide(mut self, n u32, i Inst) {
+        let w = i.ty == .I64
+        let signed = i.op == .DivS || i.op == .RemS
+        let zero = self.a.label()
+        let normal = self.a.label()
+        let done = self.a.label()
+        self.load(RCX, i.b)
+        self.load(RAX, i.a)
+        self.a.alu_ri(ALU_CMP, RCX, 0, w)
+        self.a.jcc(CC_E, zero)
+        if signed {
+            // IDIV traps on the least value by -1
+            self.a.alu_ri(ALU_CMP, RCX, -1, w)
+            self.a.jcc(CC_NE, normal)
+            if w {
+                self.a.mov_ri64(RDX, 0x8000000000000000)
+                self.a.alu_rr(ALU_CMP, RAX, RDX, true)
+            } else {
+                self.a.alu_ri(ALU_CMP, RAX, 0x80000000, false)
+            }
+            self.a.jcc(CC_NE, normal)
+            self.a.mov_ri(RDX, 0)
+            self.a.jmp(done)
+        }
+        self.a.bind(normal)
+        if signed {
+            if w { self.a.u8(0x48) }
+            self.a.u8(0x99)
+        } else {
+            self.a.mov_ri(RDX, 0)
+        }
+        self.a.op_r(0xf7, if signed { 7 } else { 6 }, RCX, w)
+        self.a.jmp(done)
+        self.a.bind(zero)
+        self.a.mov_ri(RAX, 0)
+        self.a.mov_ri(RDX, 0)
+        self.a.bind(done)
+        self.save(n, if i.op == .RemS || i.op == .RemU { RDX } else { RAX })
+    }
+
+    /// An extension of a narrower value in a register or in its slot.
+    fn emit_extend(mut self, op u32, n u32, i Inst, w bool) {
+        if self.is_k(i.a) || self.reg(i.a) != NO {
+            self.load(RAX, i.a)
+            if op & 1 == 0 { self.a.op_r8(op, RAX, RAX, w) } else { self.a.op_r(op, RAX, RAX, w) }
+        } else {
+            let m = self.slot_of(i.a)
+            self.a.op_m(op, RAX, m, w)
+        }
+        self.save(n, RAX)
+    }
+
+    fn emit_add(mut self, n u32, i Inst) {
+        let w = i.ty == .I64
+        let to = self.reg(n)
+        let x = self.reg(i.a)
+        let y = self.reg(i.b)
+        if to != NO && x != NO && to != x {
+            if self.is_k(i.b) && self.fits(i.b) {
+                self.a.lea(to, mem(x, self.k(i.b).i32), w)
+                return
+            }
+            if !self.is_k(i.b) && y != NO {
+                self.a.lea(to, mem_at(x, y), w)
+                return
+            }
+        }
+        self.emit_alu(ALU_ADD, n, i)
+    }
+
+    fn emit_mul(mut self, n u32, i Inst) {
+        let w = i.ty == .I64
+        let to = self.target(n)
+        self.load(to, i.a)
+        if self.is_k(i.b) && self.fits(i.b) {
+            self.a.imul_ri(to, self.k(i.b), w)
+        } else if self.is_k(i.b) {
+            self.load(RCX, i.b)
+            self.a.op_r(0x0faf, to, RCX, w)
+        } else if self.reg(i.b) != NO {
+            self.a.op_r(0x0faf, to, self.reg(i.b), w)
+        } else {
+            let m = self.slot_of(i.b)
+            self.a.op_m(0x0faf, to, m, w)
+        }
+        self.save(n, to)
+    }
+
+    fn emit_select(mut self, n u32, i Inst) {
+        let w = i.ty == .I64
+        // before an operand that ends here is written over; moves keep the flags
+        let cc = self.condition(i.a)
+        let to = self.target(n)
+        let keep = self.reg(i.c) == to
+        self.load(to, if keep { i.c } else { i.b })
+        let other = if keep { i.b } else { i.c }
+        let op = 0x0f40 + (if keep { cc } else { cc ^ 1 })
+        if self.is_k(other) {
+            self.load(RCX, other)
+            self.a.op_r(op, to, RCX, w)
+        } else if self.reg(other) != NO {
+            self.a.op_r(op, to, self.reg(other), w)
+        } else {
+            let m = self.slot_of(other)
+            self.a.op_m(op, to, m, w)
+        }
+        self.save(n, to)
+    }
+
+    fn emit_ctx_store(mut self, i Inst) {
+        let m = self.ctx(i.imm.u32)
+        if i.ty == .V128 {
+            let x = self.source(i.a, 0)
+            self.vstore(m, x)
+        } else if self.is_k(i.a) && i.ty == .I32 {
+            self.a.mov_mi(m, self.k(i.a).u32)
+        } else {
+            let from = self.operand(i.a)
+            self.a.mov_mr(m, from, i.ty == .I64)
+        }
+    }
+
+    fn emit(mut self, n u32) {
+        let i = self.inst(n)
+        let w = i.ty == .I64
+        self.i = n
+        self.a.check()
+        if i.op {
+        case .Const: {}
+        case .CtxLoad:
+            let m = self.ctx(i.imm.u32)
+            if i.ty == .V128 {
+                let x = self.vtarget(n)
+                self.vload(x, m)
+            } else {
+                let to = self.target(n)
+                self.a.mov_rm(to, m, w)
+                self.save(n, to)
+            }
+        case .CtxStore: self.emit_ctx_store(i)
+        case .Add: self.emit_add(n, i)
+        case .Sub: self.emit_alu(ALU_SUB, n, i)
+        case .And:
+            if self.r.fused[n] != NO { return }
+            if self.reg(n) != NO && self.reg(i.a) != NO && self.is_k(i.b) && self.k(i.b) == 0xffff {
+                self.a.movzx16(self.reg(n), self.reg(i.a))
+            } else {
+                self.emit_alu(ALU_AND, n, i)
+            }
+        case .Or: self.emit_alu(ALU_OR, n, i)
+        case .Xor: self.emit_alu(ALU_XOR, n, i)
+        case .Mul: self.emit_mul(n, i)
+        case .DivS, .DivU, .RemS, .RemU: self.emit_divide(n, i)
+        case .MulHiS, .MulHiU:
+            let digit = if i.op == .MulHiS { 5.u32 } else { 4 }
+            self.load(RAX, i.a)
+            if self.reg(i.b) != NO || self.is_k(i.b) {
+                self.load(RCX, i.b)
+                self.a.op_r(0xf7, digit, RCX, w)
+            } else {
+                let m = self.slot_of(i.b)
+                self.a.op_m(0xf7, digit, m, w)
+            }
+            self.save(n, RDX)
+        case .Shl: self.emit_shift(SH_SHL, n, i)
+        case .ShrU: self.emit_shift(SH_SHR, n, i)
+        case .ShrS: self.emit_shift(SH_SAR, n, i)
+        case .Eq: self.emit_compare(CC_E, n, i)
+        case .Ne: self.emit_compare(CC_NE, n, i)
+        case .LtS: self.emit_compare(CC_L, n, i)
+        case .LtU: self.emit_compare(CC_B, n, i)
+        case .Select: self.emit_select(n, i)
+        case .SExt8: self.emit_extend(0x0fbe, n, i, w)
+        case .SExt16: self.emit_extend(0x0fbf, n, i, w)
+        case .ZExt8: self.emit_extend(0x0fb6, n, i, false)
+        case .ZExt16: self.emit_extend(0x0fb7, n, i, false)
+        case .SExt32:
+            self.load(RAX, i.a)
+            self.a.movsxd(RAX, RAX)
+            self.save(n, RAX)
+        case .ZExt32, .Trunc32:
+            // a 32-bit move clears the upper half
+            let to = self.target(n)
+            if self.is_k(i.a) {
+                self.a.mov_ri(to, self.k(i.a).u32)
+            } else if self.reg(i.a) != NO {
+                self.a.mov_rr(to, self.reg(i.a), false)
+            } else {
+                let m = self.slot_of(i.a)
+                self.a.mov_rm(to, m, false)
+            }
+            self.save(n, to)
+        case .FAdd, .FSub, .FMul, .FDiv, .FSqrt, .FConv, .FToInt: self.emit_float(n, i)
+        case .Load: self.emit_load(n, i)
+        case .Store: self.emit_store(n, i)
+        case .Call:
+            self.spill_homes()
+            self.load(self.arg(0), i.a)
+            self.load(self.arg(1), i.b)
+            self.load(self.arg(2), i.c)
+            self.call_host(unsafe { self.rt->functions[i.imm.u32] })
+            self.save(n, RAX)
+        case .ExitIf:
+            // exits without vectors can share a stub
+            var l = NO
+            if self.owned(n) != NO || self.exit_has_vectors(i.aux) {
+                l = self.side_exit(n, i.aux, false)
+            } else {
+                l = self.exit_stub[i.aux]
+                if l == NO {
+                    l = self.side_exit(n, i.aux, false)
+                    self.exit_stub[i.aux] = l
+                }
+            }
+            let cc = self.condition(i.a)
+            self.a.jcc(cc, l)
+        case .GuardMapped:
+            let l = self.side_exit(n, i.aux, true)
+            self.load(RAX, i.a)
+            self.lookup(unsafe { if i.imm != 0 { self.rt->write_at } else { self.rt->read_at } })
+            self.a.test_rr(RDX, RDX, true)
+            self.a.jcc(CC_E, l)
+        else: self.emit_vector(n, i)
+        }
+    }
+
+    fn exit_has_vectors(self, exit u32) bool {
+        unsafe {
+            let e = self.b->exits[exit]
+            for n in 0..<e.count {
+                if self.inst(self.b->stores[e.first + n].v).ty == .V128 { return true }
+            }
+        }
+        false
+    }
+
+    // ---- the block ----
+
+    fn use_lanes(mut self, v u32, at u32) {
+        if self.last_lanes[v] < 0 { self.last_lanes[v] = at.i32 }
+    }
+
+    fn use_exit_lanes(mut self, e Exit, at u32) {
+        for n in 0..<e.count {
+            let v = unsafe { self.b->stores[e.first + n].v }
+            if self.inst(v).ty == .V128 { self.use_lanes(v, at) }
+        }
+    }
+
+    /// Gives the values their slots, and finds the last uses of the vectors.
+    fn prepare(mut self, count u32) bool {
+        var scalars u32 = 0
+        var vectors u32 = 0
+        for v in 0..<count {
+            self.last_lanes[v] = -1
+            self.last_flags[v] = -1
+            self.home_of[v] = NO
+            let i = self.inst(v)
+            if i.op == .Const { continue }
+            if i.ty == .V128 {
+                self.slot[v] = vectors
+                vectors += 1
+            } else {
+                self.slot[v] = scalars
+                scalars += 1
+            }
+        }
+        if scalars > X64_MOST || vectors > X64_MOST_VECTORS || vectors > 0 && !self.single { return false }
+        unsafe {
+            if self.b->term == .Exit { self.use_exit_lanes(self.b->last, count) }
+            for back in 0..<count {
+                let n = count - 1 - back
+                let i = self.inst(n)
+                let e = (*self.b).exit_of(i)
+                if e != NO { self.use_exit_lanes(self.b->exits[e], n) }
+                if i.op {
+                case .CtxStore: if i.ty == .V128 { self.use_lanes(i.a, n) }
+                case .Store: if i.ty == .V128 { self.use_lanes(i.b, n) }
+                case .Extract, .Insert, .VItof, .VFtoi: self.use_lanes(i.a, n)
+                case .Shuffle: if self.wanted(n) { self.use_lanes(i.a, n) }
+                case .Blend:
+                    if self.wanted(n) {
+                        self.use_lanes(i.a, n)
+                        self.use_lanes(i.b, n)
+                    }
+                case .VMax, .VMin, .VClip, .VAdd, .VSub, .VMul, .VMadd, .VMsub:
+                    self.use_lanes(i.a, n)
+                    self.use_lanes(i.b, n)
+                    if i.c != NO { self.use_lanes(i.c, n) }
+                case .VMac: if self.last_flags[i.a] < 0 { self.last_flags[i.a] = n.i32 }
+                else: {}
+                }
+            }
+        }
+        true
+    }
+
+    /// Compares the code words of pages without write protection.
+    fn check_guards(mut self) {
+        // by their host addresses, so that words in a row are compared at once
+        var host [MAX_GUARDS]u64
+        var word [MAX_GUARDS]u32
+        var count u32 = 0
+        var any = false
+        unsafe {
+            for n in 0..<self.b->guard_count {
+                let g = self.b->guards[n]
+                if !g.entry { continue }
+                any = true
+                let at = (*self.rt).host_of(g.addr)
+                if at == 0 { continue }
+                var k = count
+                for k > 0 && host[k - 1] > at {
+                    host[k] = host[k - 1]
+                    word[k] = word[k - 1]
+                    k -= 1
+                }
+                host[k] = at
+                word[k] = memory_word(g)
+                count += 1
+            }
+        }
+        if !any { return }
+        let invalid = self.leave_stub(WHY_INVALID, unsafe { self.b->pc }, unsafe { self.b->tag })
+        var base u64 = 0
+        var groups u32 = 0
+        var k u32 = 0
+        for k < count {
+            let at = host[k]
+            if base == 0 || at - base >= 0x7ffffff0 {
+                base = at
+                self.a.mov_ri64(RAX, base)
+            }
+            let m = mem(RAX, (at - base).i32)
+            if self.avx && k + 3 < count && host[k + 1] == at + 4 && host[k + 2] == at + 8 && host[k + 3] == at + 12 {
+                let x = if groups == 0 { 1.u32 } else { 0 }
+                self.vload(x, m)
+                let l = self.words4(word[k], word[k + 1], word[k + 2], word[k + 3])
+                self.a.vl(V_XOR, x, x, l)
+                if groups > 0 { self.a.v(V_OR, 1, 1, 0) }
+                groups += 1
+                k += 4
+                continue
+            }
+            self.a.alu_mi(ALU_CMP, m, word[k].i32.i64)
+            self.a.jcc(CC_NE, invalid)
+            k += 1
+        }
+        if groups > 0 {
+            self.a.v(V_TEST, 1, 0, 1)
+            self.a.jcc(CC_NE, invalid)
+        }
+    }
+
+    /// Compares an entry of the table of the blocks with the pc in rax.
+    fn check_dyn(mut self, way u32, miss u32, tag u32) {
+        let at = unsafe { self.rt->dyn_at + 16 * way }.i32
+        self.a.alu_rm(ALU_CMP, RAX, Mem{base: RBX, index: RCX, scale: 0, disp: at}, false)
+        self.a.jcc(CC_NE, miss)
+        self.a.alu_mi(ALU_CMP, Mem{base: RBX, index: RCX, scale: 0, disp: at + 4}, tag.i64)
+        self.a.jcc(CC_NE, miss)
+        self.a.mov_rm(RDX, Mem{base: RBX, index: RCX, scale: 0, disp: at + 8}, true)
+        self.a.test_rr(RDX, RDX, true)
+        self.a.jcc(CC_E, miss)
+        self.a.jmp_r(RDX)
+    }
+
+    fn emit_term(mut self) {
+        let b = self.b
+        unsafe {
+            if b->term {
+            case .Jump: self.link_to(b->to, b->to_tag)
+            case .Branch:
+                let not_taken = self.a.label()
+                let cc = self.condition(b->v)
+                self.a.jcc(cc ^ 1, not_taken)
+                self.link_to(b->to, b->to_tag)
+                self.a.bind(not_taken)
+                self.link_to(b->to2, b->to2_tag)
+            case .Dyn:
+                let miss = self.stub(Stub{kind: .DynMiss, label: 0, why: 0, pc: 0, tag: b->to_tag, i: 0, exit: NO, fault: false, back: 0, first: 0, count: 0, x: 0, y: 0, c: 0})
+                let second = self.a.label()
+                self.load(RAX, b->v)
+                self.a.mov_rr(RCX, RAX, false)
+                self.a.shift_ri(SH_SHR, RCX, 2, false)
+                if b->to_tag != 0 { self.a.alu_ri(ALU_XOR, RCX, b->to_tag.i64, false) }
+                self.a.alu_ri(ALU_AND, RCX, (DYN_SETS - 1).i64, false)
+                self.a.shift_ri(SH_SHL, RCX, 5, false)
+                self.check_dyn(0, second, b->to_tag)
+                self.a.bind(second)
+                self.check_dyn(1, miss, b->to_tag)
+            case .Exit:
+                let homes = self.exit_homes(b->last)
+                self.take_exit(b->last, homes)
+            }
+        }
+    }
+
+    /// Translates the block for the address `base` into `a.code`. Returns its bytes,
+    /// or 0 when it does not fit.
+    fn compile(mut self, b *mut Ir, rt *mut Runtime, base u64) u32 {
+        self ..b = b ..rt = rt ..base = base
+        unsafe { self ..win64 = rt->win64 ..single = rt->single ..avx = rt->avx }
+        self.a.begin()
+        self ..stub_count = 0 ..homes_count = 0 ..pool_count = 0 ..time = 0 ..i = 0
+        self.first_home = if self.win64 { 8 } else { 6 }
+        self.home_count = 16 - self.first_home
+        for h in 0..<10.u32 {
+            self.home_v[h] = NO
+            self.home_time[h] = 0
+            self.home_dirty[h] = false
+        }
+        let count = unsafe { b->count }
+        self.r.run(b, self.win64)
+        if !self.prepare(count) { return 0 }
+        unsafe {
+            for e in 0..<b->exit_count { self.exit_stub[e] = NO }
+            let out = self.leave_stub(WHY_BUDGET, b->pc, b->tag)
+            self.a.alu_mi(ALU_CMP, mem(RBX, 4 * CTX_STOP.i32), 0)
+            self.a.jcc(CC_NE, out)
+            self.a.alu_mi(ALU_CMP, mem(RBX, 4 * CTX_BUDGET.i32), 0)
+            self.a.jcc(CC_LE, out)
+            self.check_guards()
+            self.a.alu_mi(ALU_SUB, mem(RBX, 4 * CTX_BUDGET.i32), b->cost.i64)
+        }
+        for n in 0..<count {
+            if self.r.owner[n] == NO { self.emit(n) }
+        }
+        self.i = count
+        self.emit_term()
+        // a stub can add another one
+        for var n = 0.u32; n < self.stub_count; n += 1 {
+            self.a.check()
+            let s = self.stubs[n]
+            self.emit_stub(s)
+        }
+        if self.pool_count > 0 {
+            for self.a.at & 15 != 0 { self.a.u8(0xcc) }
+            for n in 0..<self.pool_count {
+                self.a.bind(self.pool[n].label)
+                for k in 0..<self.pool[n].size { self.a.u32(self.pool[n].words[k]) }
+                self.a.check()
+            }
+        }
+        if self.a.full { return 0 }
+        self.a.link()
+        self.a.at
+    }
+
+    /// Writes the function that enters the code at its argument. Returns the offset
+    /// of its end, to which blocks jump with the reason in eax.
+    fn trampoline(mut self, ctx u64, win64 bool, single bool) u32 {
+        self.a.begin()
+        for r in X64_SAVED { self.a.push(r) }
+        if win64 {
+            // the stack grows only by its guard page
+            for var p = 4096.u32; p <= X64_FRAME; p += 4096 { self.a.mov_mr(mem(RSP, -p.i32), RAX, false) }
+            self.a.mov_mr(mem(RSP, -X64_FRAME.i32), RAX, false)
+        }
+        self.a.alu_ri(ALU_SUB, RSP, X64_FRAME.i64, true)
+        if win64 && single {
+            for h in 0..<8.u32 { self.vstore(mem(RSP, (X64_HOME_SAVE + 16 * h).i32), 8 + h) }
+        }
+        if single {
+            self.a.mov_mi(self.scratch(0), MXCSR_SINGLE)
+            self.a.vm(V_LDMXCSR, 2, 0, self.scratch(0))
+        }
+        self.a.mov_ri64(RBX, ctx)
+        self.a.jmp_r(if win64 { RCX } else { RDI })
+        let end = self.a.at
+        self.a.mov_mr(mem(RBX, 0), RAX, false)
+        if single {
+            self.a.mov_mi(self.scratch(0), MXCSR_HOST)
+            self.a.vm(V_LDMXCSR, 2, 0, self.scratch(0))
+        }
+        if win64 && single {
+            for h in 0..<8.u32 { self.vload(8 + h, mem(RSP, (X64_HOME_SAVE + 16 * h).i32)) }
+        }
+        self.a.alu_ri(ALU_ADD, RSP, X64_FRAME.i64, true)
+        for n in 0..<8.u32 { self.a.pop(X64_SAVED[7 - n]) }
+        self.a.u8(0xc3)
+        end
+    }
+}

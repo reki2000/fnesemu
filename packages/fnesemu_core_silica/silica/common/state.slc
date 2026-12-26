@@ -143,5 +143,7 @@ fn st16(p *mut u8, at u32, v u32) { unsafe { *bitcast(*mut u16, &mut p[at]) = v.
 fn st32(p *mut u8, at u32, v u32) { unsafe { *bitcast(*mut u32, &mut p[at]) = v } }
 fn st64(p *mut u8, at u32, v u64) { unsafe { *bitcast(*mut u64, &mut p[at]) = v } }
 
+fn is_null(p *const u8) bool = bitcast(usize, p) == 0
+
 /// Bit `n` of `v`.
 fn on(v u32, n u32) bool = (v >> n) & 1 != 0
