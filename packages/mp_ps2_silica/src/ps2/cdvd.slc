@@ -1,0 +1,427 @@
+package ps2
+
+// The CDVD controller. N commands complete asynchronously through I_STAT and
+// the CDVD interrupt; S commands return data through a FIFO. See cdvd.dart for
+// the sources of the timing.
+
+const IOP_CLOCK i64 = 36864000
+
+const CD_SPIN_UP i64 = 12275712
+const CD_FAST_SEEK i64 = 1105920
+const CD_FULL_SEEK i64 = 3686400
+const CD_STOP i64 = 6119424
+
+extern "C" {
+    /// Copies the raw sector `lba` of the disc. Returns its size, or -1 while
+    /// the drive reads it.
+    fn ps2h_sector(host *mut u8, lba u32, dst *mut u8) i32
+}
+
+struct Cdvd {
+    istat u32
+    key [15]u8
+    key_valid u32
+    n_params [256]u32
+    n_count u32
+    s_params [256]u32
+    s_count u32
+    results [64]u32
+    r_at u32
+    r_count u32
+    last_command u32
+    /// seconds from the clock of the host
+    rtc i64
+    /// the sector under the head
+    pos u32
+    spinning bool
+    drive u32
+    sticky u32
+    error u32
+    busy i64
+    reading bool
+    lba u32
+    left u32
+    block u32
+    wait i64
+    data [2400]u8
+    data_pos u32
+    data_len u32
+    raw [2400]u8
+    first [2400]u8
+
+    // the disc, set by the host
+    ready bool
+    dvd bool
+    layer0 u32
+    sectors u32
+    id_valid bool
+    id [4]u8
+    id_number u32
+    /// the clock of the host in seconds from 2000, JST
+    host_clock i64
+}
+
+/// The days from 2000-01-01 to a date, where the month may be out of range.
+fn days_of(y i64, m i64, d i64) i64 {
+    let m0 = m - 1
+    let ym = y * 12 + m0
+    let year = ym / 12
+    let month = ym % 12 + 1
+    let y1 = if month <= 2 { year - 1 } else { year }
+    let era = y1 / 400
+    let yoe = y1 - era * 400
+    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + d - 1
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 730425
+}
+
+fn bcd(v i64) u32 = ((v / 10) * 16 + v % 10).u32
+
+fn from_bcd(v u32) i64 = ((v >> 4) * 10 + (v & 15)).i64
+
+impl Ps2 {
+    fn cdvd_state(mut self, mut s St) {
+        s.section("cdvd")
+        s.count(14)
+        s.vu32(mut self.cdvd.istat)
+        s.vu32(mut self.cdvd.key_valid)
+        s.vu32(mut self.cdvd.last_command)
+        s.vi(mut self.cdvd.rtc)
+        s.vu32(mut self.cdvd.drive)
+        s.vu32(mut self.cdvd.sticky)
+        s.vu32(mut self.cdvd.error)
+        s.vi(mut self.cdvd.busy)
+        s.vu32(mut self.cdvd.lba)
+        s.vu32(mut self.cdvd.left)
+        s.vu32(mut self.cdvd.block)
+        s.vi(mut self.cdvd.wait)
+        s.vu32(mut self.cdvd.data_pos)
+        s.vu32(mut self.cdvd.pos)
+        s.flag(mut self.cdvd.reading)
+        s.flag(mut self.cdvd.spinning)
+        s.typed(&mut self.cdvd.key[0], 15)
+        self.cdvd.n_count = s.length(self.cdvd.n_count, 256)
+        for i in 0..<self.cdvd.n_count { s.vu32(mut self.cdvd.n_params[i]) }
+        self.cdvd.s_count = s.length(self.cdvd.s_count, 256)
+        for i in 0..<self.cdvd.s_count { s.vu32(mut self.cdvd.s_params[i]) }
+        let n = s.length(self.cdvd.r_count - self.cdvd.r_at, 64)
+        if s.load {
+            self.cdvd.r_at = 0
+            self.cdvd.r_count = n
+        }
+        for i in 0..<n { s.vu32(mut self.cdvd.results[self.cdvd.r_at + i]) }
+        self.cdvd.data_len = s.length(self.cdvd.data_len, 2400)
+        s.raw(&mut self.cdvd.data[0], self.cdvd.data_len.u64)
+    }
+
+    fn cdvd_read(mut self, a u32) u32 {
+        if a {
+        case 0x1f402005: return if self.cdvd.busy > 0 || self.cdvd.reading { 0xce } else { 0x4e }
+        case 0x1f402006: return self.cdvd.error
+        case 0x1f402008: return self.cdvd.istat
+        case 0x1f40200a: return self.cdvd_drive_status()
+        case 0x1f40200b:
+            self.cdvd.sticky |= self.cdvd_drive_status()
+            return self.cdvd.sticky
+        case 0x1f40200f: return if self.cdvd.ready { if self.cdvd.dvd { 0x14 } else { 0x12 } } else { 0 }
+        case 0x1f402017: return if self.cdvd.r_at == self.cdvd.r_count { 0x40 } else { 0 }
+        case 0x1f402018:
+            if self.cdvd.r_at == self.cdvd.r_count { return 0 }
+            self.cdvd.r_at += 1
+            return self.cdvd.results[self.cdvd.r_at - 1]
+        case 0x1f402016: return self.cdvd.last_command
+        case 0x1f402038: return self.cdvd.key_valid
+        case 0x1f402039: return 0
+        else: {}
+        }
+        if a >= 0x1f402020 && a < 0x1f402038 {
+            // three groups of five bytes
+            let o = a - 0x1f402020
+            if o & 7 < 5 { return self.cdvd.key[(o >> 3) * 5 + (o & 7)].u32 }
+        }
+        0
+    }
+
+    fn cdvd_drive_status(self) u32 {
+        if !self.cdvd.ready { return self.cdvd.drive }
+        if !self.cdvd.spinning { return 0 }
+        if self.cdvd.busy > 0 { return 0x12 }
+        if self.cdvd.reading { 0x06 } else { 0x0a }
+    }
+
+    /// the IOP clocks to read one block
+    fn cdvd_block_cycles(self, size u32) i64 = IOP_CLOCK * size.i64 / (if self.cdvd.dvd { 5529600.i64 } else { 3686400 })
+
+    /// The IOP clocks to move the head, at least 1. A stopped drive spins up
+    /// first, and a short way is read through.
+    fn cdvd_seek(mut self, to u32, size u32) i64 {
+        let d = to.i64 - self.cdvd.pos.i64
+        let delta = if d < 0 { -d } else { d }
+        self.cdvd.pos = to
+        if !self.cdvd.spinning {
+            self.cdvd.spinning = true
+            return CD_SPIN_UP
+        }
+        let through = delta * self.cdvd_block_cycles(size)
+        if through < CD_FAST_SEEK { return if through < 1 { 1 } else { through } }
+        if delta < (if self.cdvd.dvd { 14764.i64 } else { 4371 }) { CD_FAST_SEEK } else { CD_FULL_SEEK }
+    }
+
+    fn cdvd_write(mut self, a u32, v u32) {
+        if a {
+        case 0x1f402005:
+            if self.cdvd.n_count < 256 {
+                self.cdvd.n_params[self.cdvd.n_count] = v
+                self.cdvd.n_count += 1
+            }
+        case 0x1f402004: self.cdvd_command(v)
+        case 0x1f402007:
+            self.cdvd.reading = false
+            self.cdvd.busy = 0
+        case 0x1f402008: self.cdvd.istat &= ~v
+        case 0x1f402017:
+            if self.cdvd.s_count < 256 {
+                self.cdvd.s_params[self.cdvd.s_count] = v
+                self.cdvd.s_count += 1
+            }
+        case 0x1f402016: self.cdvd_s_command(v)
+        else: {}
+        }
+    }
+
+    fn cdvd_param(self, at u32) u32 {
+        var v u32 = 0
+        for i in 0..<4.u32 {
+            if at + i < self.cdvd.n_count { v |= self.cdvd.n_params[at + i] << (i * 8) }
+        }
+        v
+    }
+
+    fn cdvd_command(mut self, command u32) {
+        let lba = self.cdvd_param(0)
+        let count = self.cdvd_param(4)
+        let selector = if self.cdvd.n_count > 10 { self.cdvd.n_params[10] } else { 0 }
+        self.cdvd.n_count = 0
+        self.cdvd.reading = false
+        self.cdvd.error = 0
+        let whole u32 = if self.cdvd.dvd { 2064 } else { 2048 }
+        if command {
+        case 0x06, 0x07, 0x08:
+            if !self.cdvd.ready {
+                self.cdvd.error = 1
+                self.cdvd_complete()
+                return
+            }
+            self.cdvd.lba = lba
+            self.cdvd.left = count
+            self.cdvd.block = if command {
+            case 7: 2352.u32
+            case 8: 2064
+            else: if selector == 1 { 2328 } else if selector == 2 { 2340 } else { 2048 }
+            }
+            self.cdvd.data_pos = 0
+            self.cdvd.data_len = 0
+            self.cdvd.busy = self.cdvd_seek(lba, self.cdvd.block)
+            self.cdvd.reading = true
+            self.cdvd.wait = 0
+        case 0x09:
+            self.cdvd_toc()
+            self.cdvd.data_pos = 0
+            self.cdvd.busy = self.cdvd_seek(0, 2064)
+        case 0x05:
+            self.cdvd.lba = lba
+            self.cdvd.busy = self.cdvd_seek(lba, whole)
+        case 0x02: self.cdvd.busy = self.cdvd_seek(0, whole)
+        case 0x03:
+            self.cdvd.pos = 0
+            self.cdvd.spinning = false
+            self.cdvd.busy = CD_STOP
+        case 0x0c:
+            self.cdvd_read_key()
+            self.cdvd.busy = CD_FAST_SEEK
+        else: self.cdvd.busy = 1000
+        }
+    }
+
+    /// Makes a disc key of the disc ID that the BIOS browser accepts: four
+    /// 7-bit letters and a 17-bit number.
+    fn cdvd_read_key(mut self) {
+        for i in 0..<15.u32 { self.cdvd.key[i] = 0 }
+        self.cdvd.key_valid = 0
+        if !self.cdvd.id_valid { return }
+        let c0 = self.cdvd.id[0].u32
+        let c1 = self.cdvd.id[1].u32
+        let c2 = self.cdvd.id[2].u32
+        let c3 = self.cdvd.id[3].u32
+        let n = self.cdvd.id_number
+        self.cdvd.key[0] = (((n >> 10) & 0x7f) | ((c3 & 1) << 7)).u8
+        self.cdvd.key[1] = (((c3 >> 1) & 0x3f) | ((c2 & 3) << 6)).u8
+        self.cdvd.key[2] = (((c2 >> 2) & 0x1f) | ((c1 & 7) << 5)).u8
+        self.cdvd.key[3] = (((c1 >> 3) & 15) | ((c0 & 15) << 4)).u8
+        self.cdvd.key[4] = (((c0 >> 4) & 7) | ((n & 31) << 3)).u8
+        self.cdvd.key[14] = (((n >> 5) & 31) << 3).u8
+        self.cdvd.key_valid = 7
+    }
+
+    fn cdvd_complete(mut self) {
+        self.cdvd.istat |= 2
+        self.iop_raise(IRQ_CDVD)
+    }
+
+    fn cdvd_active(self) bool = self.cdvd.busy > 0 || self.cdvd.reading
+
+    /// Advances the drive by IOP clocks.
+    fn cdvd_advance(mut self, cycles i64) {
+        self.cdvd.sticky |= self.cdvd_drive_status()
+        if self.cdvd.busy > 0 {
+            self.cdvd.busy -= cycles
+            if self.cdvd.busy > 0 { return }
+            self.cdvd.busy = 0
+            if !self.cdvd.reading { self.cdvd_complete() }
+            return
+        }
+        if !self.cdvd.reading || self.cdvd.data_pos < self.cdvd.data_len { return }
+        if self.cdvd.left == 0 {
+            self.cdvd.reading = false
+            self.cdvd.istat |= 1
+            self.cdvd_complete()
+            return
+        }
+        self.cdvd.wait += cycles
+        if self.cdvd.wait < self.cdvd_block_cycles(self.cdvd.block) { return }
+        let lba = self.cdvd.lba
+        // -1: the drive has not read it yet
+        let n = unsafe { ps2h_sector(self.host, lba, &mut self.cdvd.raw[0]) }
+        if n < 0 { return }
+        var n0 i32 = 0
+        if lba < 12 {
+            n0 = unsafe { ps2h_sector(self.host, 0, &mut self.cdvd.first[0]) }
+            if n0 < 0 { return }
+        }
+        self.cdvd.wait = 0
+        if n < 2352 {
+            self.cdvd.reading = false
+            self.cdvd.error = 1
+            self.cdvd_complete()
+            return
+        }
+        self.cdvd_user_bytes(lba)
+        if n0 >= 2352 {
+            self.cdvd_decrypt(self.cdvd.first[if self.cdvd.first[15] == 2 { 24.u32 } else { 16 }].u32)
+        }
+        self.cdvd.data_pos = 0
+        self.cdvd.lba += 1
+        self.cdvd.pos = self.cdvd.lba
+        self.cdvd.left -= 1
+    }
+
+    /// The boot logo of sectors 0 to 11 is stored XORed with `key` and rotated
+    /// right by 3; the drive returns it plain.
+    fn cdvd_decrypt(mut self, key u32) {
+        var start u32 = 0
+        if self.cdvd.block == 2064 { start = 12 } else if self.cdvd.block != 2048 { return }
+        for i in start..<start + 2048 {
+            let v = self.cdvd.data[i].u32 ^ key
+            self.cdvd.data[i] = ((v << 3) | (v >> 5)).u8
+        }
+    }
+
+    fn cdvd_copy(mut self, to u32, from u32, n u32) {
+        for i in 0..<n { self.cdvd.data[to + i] = self.cdvd.raw[from + i] }
+    }
+
+    fn cdvd_be32(mut self, at u32, v u32) {
+        self.cdvd.data[at] = (v >> 24).u8
+        self.cdvd.data[at + 1] = (v >> 16).u8
+        self.cdvd.data[at + 2] = (v >> 8).u8
+        self.cdvd.data[at + 3] = v.u8
+    }
+
+    /// Makes the block of a read from the raw sector. A block of ReadDvd has
+    /// the layer plus 0x20 and the physical sector number in front, where each
+    /// layer starts at 0x30000.
+    fn cdvd_user_bytes(mut self, lba u32) {
+        let mode2 u32 = if self.cdvd.raw[15] == 2 { 24 } else { 16 }
+        let size = self.cdvd.block
+        self.cdvd.data_len = size
+        if size {
+        case 2064:
+            for i in 0..<2064.u32 { self.cdvd.data[i] = 0 }
+            let second = self.cdvd.layer0 > 0 && lba >= self.cdvd.layer0
+            let sector = (if second { lba - self.cdvd.layer0 } else { lba }) + 0x30000
+            self.cdvd_be32(0, (if second { 0x21000000.u32 } else { 0x20000000 }) | sector)
+            self.cdvd_copy(12, mode2, 2048)
+        case 2352: self.cdvd_copy(0, 0, 2352)
+        case 2328: self.cdvd_copy(0, 24, 2328)
+        case 2340: self.cdvd_copy(0, 12, 2340)
+        else: self.cdvd_copy(0, mode2, size)
+        }
+    }
+
+    /// The GetToc block: for a DVD the physical format information from byte
+    /// 12, for a CD zeros.
+    fn cdvd_toc(mut self) {
+        for i in 0..<2064.u32 { self.cdvd.data[i] = 0 }
+        self.cdvd.data_len = if self.cdvd.dvd { 2064 } else { 1024 }
+        if !self.cdvd.dvd { return }
+        let sectors = self.cdvd.sectors
+        let layer0 = if self.cdvd.layer0 > 0 && self.cdvd.layer0 < sectors { self.cdvd.layer0 } else { sectors }
+        let last = 0x30000 + (if layer0 > 0 { layer0 - 1 } else { 0 })
+        self.cdvd.data[12] = 1
+        self.cdvd.data[13] = 2
+        self.cdvd.data[14] = if layer0 < sectors { 0x21 } else { 0x01 }
+        self.cdvd_be32(16, 0x30000)
+        self.cdvd_be32(20, last)
+        self.cdvd_be32(24, last)
+    }
+
+    fn cdvd_result(mut self, v u32) {
+        self.cdvd.results[self.cdvd.r_count] = v
+        self.cdvd.r_count += 1
+    }
+
+    fn cdvd_s_param(self, i u32) i64 = if i < self.cdvd.s_count { from_bcd(self.cdvd.s_params[i]) } else { 0 }
+
+    fn cdvd_s_command(mut self, command u32) {
+        self.cdvd.last_command = command
+        let version = self.cdvd.s_count > 0 && self.cdvd.s_params[0] == 0
+        self.cdvd.r_at = 0
+        self.cdvd.r_count = 0
+        // the commands without another answer give a zero status byte
+        if command == 3 && version {
+            self.cdvd_result(3)
+            self.cdvd_result(6)
+            self.cdvd_result(2)
+        }
+        self.cdvd_result(0)
+        if command {
+        case 0x05: self.cdvd.sticky = self.cdvd_drive_status()
+        case 0x84, 0x85: for i in 0..<12.u32 { self.cdvd_result(0) }
+        case 0x41: for i in 0..<15.u32 { self.cdvd_result(0) }
+        case 0x08:
+            let t = self.cdvd.host_clock + self.cdvd.rtc
+            var days = t / 86400
+            var rest = t % 86400
+            if rest < 0 {
+                rest += 86400
+                days -= 1
+            }
+            var y i64 = 2000 + days / 366
+            for days_of(y + 1, 1, 1) <= days { y += 1 }
+            var m i64 = 1
+            for m < 12 && days_of(y, m + 1, 1) <= days { m += 1 }
+            self.cdvd_result(bcd(rest % 60))
+            self.cdvd_result(bcd(rest / 60 % 60))
+            self.cdvd_result(bcd(rest / 3600))
+            self.cdvd_result(0)
+            self.cdvd_result(bcd(days - days_of(y, m, 1) + 1))
+            self.cdvd_result(bcd(m))
+            self.cdvd_result(bcd(y % 100))
+        case 0x09:
+            let days = days_of(2000 + self.cdvd_s_param(7), self.cdvd_s_param(6), self.cdvd_s_param(5))
+            let t = days * 86400 + self.cdvd_s_param(3) * 3600 + self.cdvd_s_param(2) * 60 + self.cdvd_s_param(1)
+            self.cdvd.rtc = t - self.cdvd.host_clock
+        else: {}
+        }
+        self.cdvd.s_count = 0
+    }
+}

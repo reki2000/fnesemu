@@ -1,0 +1,856 @@
+package ps2
+
+// The IPU: decodes MPEG-1 and MPEG-2 using ISO/IEC 11172-2 and 13818-2. The
+// sources of its behavior are named in ipu.dart. Commands wait for missing
+// input and retry when it arrives: a step that runs out of data sets `under`
+// and returns, and its effects on the stream are taken back.
+
+const DCT_END u32 = 0xfe
+const DCT_ESCAPE u32 = 0xff
+const IPU_IN u32 = 65536
+const IPU_OUT u32 = 524288
+
+const ZIGZAG [64]u32 = [
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
+    12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+    58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+]
+const ALTERNATE [64]u32 = [
+    0, 8, 16, 24, 1, 9, 2, 10, 17, 25, 32, 40, 48, 56, 57, 49,
+    41, 33, 26, 18, 3, 11, 4, 12, 19, 27, 34, 42, 50, 58, 35, 43,
+    51, 59, 20, 28, 5, 13, 6, 14, 21, 29, 36, 44, 52, 60, 37, 45,
+    53, 61, 22, 30, 7, 15, 23, 31, 38, 46, 54, 62, 39, 47, 55, 63,
+]
+const NONLINEAR [32]i32 = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22,
+    24, 28, 32, 36, 40, 44, 48, 52, 56, 64, 72, 80, 88, 96, 104, 112,
+]
+const DITHER [16]i32 = [-4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2]
+
+/// C(u) / 2 * cos((2x + 1) u pi / 16) at x * 8 + u
+const BASIS [64]f64 = [
+    0.3535533905932738, 0.4903926402016152, 0.46193976625564337, 0.4157348061512726,
+    0.3535533905932738, 0.27778511650980114, 0.19134171618254492, 0.09754516100806417,
+    0.3535533905932738, 0.4157348061512726, 0.19134171618254492, -0.0975451610080641,
+    -0.35355339059327373, -0.4903926402016152, -0.4619397662556434, -0.2777851165098011,
+    0.3535533905932738, 0.27778511650980114, -0.19134171618254486, -0.4903926402016152,
+    -0.35355339059327384, 0.09754516100806415, 0.46193976625564326, 0.41573480615127273,
+    0.3535533905932738, 0.09754516100806417, -0.46193976625564337, -0.2777851165098011,
+    0.3535533905932737, 0.41573480615127273, -0.19134171618254495, -0.4903926402016153,
+    0.3535533905932738, -0.0975451610080641, -0.4619397662556434, 0.2777851165098009,
+    0.35355339059327384, -0.41573480615127256, -0.19134171618254528, 0.4903926402016152,
+    0.3535533905932738, -0.277785116509801, -0.19134171618254517, 0.4903926402016152,
+    -0.35355339059327334, -0.09754516100806401, 0.46193976625564337, -0.4157348061512725,
+    0.3535533905932738, -0.4157348061512727, 0.191341716182545, 0.09754516100806439,
+    -0.35355339059327356, 0.4903926402016153, -0.4619397662556432, 0.27778511650980076,
+    0.3535533905932738, -0.4903926402016152, 0.46193976625564326, -0.41573480615127256,
+    0.3535533905932733, -0.27778511650980076, 0.19134171618254478, -0.09754516100806429,
+]
+
+struct Ipu {
+    idp u32
+    cbp u32
+    picture u32
+    command u32
+    option u32
+    result u32
+    in_len u32
+    bit i64
+    step_bit i64
+    want_quads u32
+    read_high u64
+    th0 i32
+    th1 i32
+    left u32
+    qsc u32
+    alternate bool
+    vlc1 bool
+    nonlinear bool
+    mpeg1 bool
+    ecd bool
+    scd bool
+    busy bool
+    running bool
+    idle bool
+    skip bool
+    /// the bits from `bit` that the last step ran out of data before
+    stall i64
+    need_end i64
+    reach i64
+    /// the running step ran out of data
+    under bool
+    in_cap u32
+    dc [3]i32
+    intra_q [64]u8
+    inter_q [64]u8
+    vq [16]u16
+    block [64]i32
+    mb [384]i16
+    fifo Quad
+    pending [256]u64
+    pending_count u32
+    out_at u32
+    out_count u32
+    input [65552]u8
+    out [524288]u64
+    /// the tables of the codes by the next bits
+    vlc [13]u32
+    codes [409600]u32
+}
+
+/// Assembles a quadword from the 32-bit or 64-bit writes to a FIFO window.
+struct Quad {
+    q [2]u64
+}
+
+impl Quad {
+    /// Returns true when the write completed a quadword.
+    fn write(mut self, a u32, size u32, v u64) bool {
+        if size == 4 {
+            let w = (a >> 2) & 3
+            let shift = (w & 1) * 32
+            self.q[w >> 1] = (self.q[w >> 1] & ~(0xffffffff.u64 << shift)) | ((v & 0xffffffff) << shift)
+            return w == 3
+        }
+        if size == 8 {
+            self.q[(a >> 3) & 1] = v
+            return a & 8 != 0
+        }
+        false
+    }
+
+    fn state(mut self, mut s St) {
+        unsafe { s.typed(bitcast(*mut u8, &mut self.q[0]), 16) }
+    }
+}
+
+impl Ipu {
+    fn init(mut self) {
+        self.in_cap = 4096
+        self.idle = true
+        var at u32 = 0
+        for t in 0..<13.u32 {
+            self.vlc[t] = at
+            let bits = VLC_BITS[t]
+            for i in VLC_FROM[t]..<VLC_FROM[t + 1] {
+                let e = VLC_ENTRY[i]
+                for k in 0..<(1.u32 << (bits - (e & 0xff))) { self.codes[at + VLC_AT[i] + k] = e }
+            }
+            at += 1.u32 << bits
+        }
+    }
+
+    fn state(mut self, mut s St) {
+        s.section("ipu")
+        s.count(15)
+        s.vu32(mut self.idp)
+        s.vu32(mut self.cbp)
+        s.vu32(mut self.picture)
+        s.vu32(mut self.command)
+        s.vu32(mut self.option)
+        s.vu32(mut self.result)
+        s.vu32(mut self.in_len)
+        s.vi(mut self.bit)
+        s.vi(mut self.step_bit)
+        s.vu32(mut self.want_quads)
+        s.vu(mut self.read_high)
+        s.vi32(mut self.th0)
+        s.vi32(mut self.th1)
+        s.vu32(mut self.left)
+        s.vu32(mut self.qsc)
+        s.flag(mut self.alternate)
+        s.flag(mut self.vlc1)
+        s.flag(mut self.nonlinear)
+        s.flag(mut self.mpeg1)
+        s.flag(mut self.ecd)
+        s.flag(mut self.scd)
+        s.flag(mut self.busy)
+        s.flag(mut self.running)
+        s.flag(mut self.idle)
+        s.flag(mut self.skip)
+        self.in_len = s.length(self.in_len, IPU_IN)
+        s.raw(&mut self.input[0], self.in_len.u64)
+        if s.load {
+            self.in_cap = if self.in_len > 4096 { self.in_len } else { 4096 }
+            self.stall = 0
+        }
+        let n = s.length(self.out_count, IPU_OUT)
+        if s.load {
+            self.out_at = 0
+            self.out_count = n
+        }
+        for i in 0..<n { s.vu(mut self.out[(self.out_at + i) & (IPU_OUT - 1)]) }
+        self.pending_count = s.length(self.pending_count, 256)
+        for i in 0..<self.pending_count { s.vu(mut self.pending[i]) }
+        self.fifo.state(mut s)
+        unsafe {
+            s.typed(bitcast(*mut u8, &mut self.dc[0]), 12)
+            s.typed(&mut self.intra_q[0], 64)
+            s.typed(&mut self.inter_q[0], 64)
+            s.typed(bitcast(*mut u8, &mut self.vq[0]), 32)
+            s.typed(bitcast(*mut u8, &mut self.block[0]), 256)
+            s.typed(bitcast(*mut u8, &mut self.mb[0]), 768)
+        }
+    }
+
+    fn clear_input(mut self) {
+        self.in_len = 0
+        self.bit = 0
+        self.want_quads = 0
+        self.stall = 0
+    }
+
+    fn reset(mut self) {
+        self.clear_input()
+        self.out_count = 0
+        self.pending_count = 0
+        self.busy = false
+        self.ecd = false
+        self.scd = false
+        self.cbp = 0
+        self.result = 0
+        self.idle = true
+    }
+
+    /// the read position that the registers show
+    fn shown(self) i64 = if self.stall > 0 && self.reach > self.bit { self.reach } else { self.bit }
+
+    fn quads(self) i64 = (self.in_len >> 4).i64 - (self.shown() >> 7)
+
+    fn fp(self) u32 {
+        let q = self.quads()
+        if q <= 0 { 0 } else if q > 2 { 2 } else { q.u32 }
+    }
+
+    fn ifc(self) u32 {
+        let n = self.quads() - self.fp().i64
+        if n <= 0 { 0 } else if n > 8 { 8 } else { n.u32 }
+    }
+
+    fn ctrl(self) u32 {
+        let n = self.out_count >> 1
+        var v = self.ifc() | ((if n > 8 { 8.u32 } else { n }) << 4) | (self.cbp << 8) | (self.idp << 16) | (self.picture << 24)
+        if self.ecd { v |= 1.u32 << 14 }
+        if self.scd { v |= 1.u32 << 15 }
+        if self.alternate { v |= 1.u32 << 20 }
+        if self.vlc1 { v |= 1.u32 << 21 }
+        if self.nonlinear { v |= 1.u32 << 22 }
+        if self.mpeg1 { v |= 1.u32 << 23 }
+        if self.busy { v |= 1.u32 << 31 }
+        v
+    }
+
+    fn can_put(self) bool = self.quads() < (if self.want_quads > 10 { self.want_quads.i64 } else { 10 })
+
+    fn put(mut self, low u64, high u64) {
+        if self.in_len + 16 > self.in_cap {
+            self.compact()
+            if self.in_len + 16 > self.in_cap {
+                if self.in_cap * 2 > IPU_IN { return }
+                self.in_cap = self.in_cap * 2
+            }
+        }
+        st64(&mut self.input[0], self.in_len, low)
+        st64(&mut self.input[0], self.in_len + 8, high)
+        self.in_len += 16
+    }
+
+    /// Drops the consumed quadwords.
+    fn compact(mut self) {
+        let from = if self.running && self.step_bit < self.bit { self.step_bit } else { self.bit }
+        let drop = (from >> 7) << 4
+        if drop <= 0 || drop > self.in_len.i64 { return }
+        self.input.copy_within(drop.usize, 0, (self.in_len - drop.u32).usize)
+        self.in_len -= drop.u32
+        self.bit -= drop * 8
+        self.step_bit -= drop * 8
+        self.reach -= drop * 8
+    }
+
+    fn pop(mut self) u64 {
+        let v = self.out[self.out_at]
+        self.out_at = (self.out_at + 1) & (IPU_OUT - 1)
+        self.out_count -= 1
+        v
+    }
+
+    fn available(self) i64 = self.in_len.i64 * 8 - self.bit
+
+    /// The next `n` (up to 32) bits; bits past the data read as 0.
+    fn peek_raw(self, n u32) u32 {
+        let at = (self.bit >> 3).u32
+        var v u64 = 0
+        for i in 0..<5.u32 { v = (v << 8) | (if at + i < self.in_len { self.input[at + i].u64 } else { 0 }) }
+        ((v >> (40 - (self.bit & 7).u32 - n)) & ((1.u64 << n) - 1)).u32
+    }
+
+    fn reset_dc(mut self) {
+        let v = 1.i32 << (7 + (if self.mpeg1 { 0 } else { self.idp }))
+        for i in 0..<3.u32 { self.dc[i] = v }
+    }
+
+    fn emit(mut self, v u64) {
+        self.pending[self.pending_count & 255] = v
+        self.pending_count += 1
+    }
+
+    /// The 8x8 inverse DCT, rounded and saturated to -256..=255.
+    fn idct(mut self) {
+        var flat = true
+        for i in 1..<64.u32 {
+            if self.block[i] != 0 {
+                flat = false
+                break
+            }
+        }
+        if flat {
+            let v = clip9((f64(self.block[0]) / 8.0).round)
+            for i in 0..<64.u32 { self.block[i] = v }
+            return
+        }
+        var t [64]f64
+        for i in 0..<64.u32 { t[i] = 0.0 }
+        for v in 0..<8.u32 {
+            for x in 0..<8.u32 {
+                var s f64 = 0.0
+                for u in 0..<8.u32 {
+                    let f = self.block[v * 8 + u]
+                    if f != 0 { s += f64(f) * BASIS[x * 8 + u] }
+                }
+                t[v * 8 + x] = s
+            }
+        }
+        for x in 0..<8.u32 {
+            for y in 0..<8.u32 {
+                var s f64 = 0.0
+                for v in 0..<8.u32 { s += t[v * 8 + x] * BASIS[y * 8 + v] }
+                self.block[y * 8 + x] = clip9(s.round)
+            }
+        }
+    }
+
+    /// Converts a macroblock of 8-bit Y, Cb and Cr to RGB32 or RGB16.
+    fn convert(mut self, rgb16 bool, dither bool, signed_ bool) {
+        var word u64 = 0
+        var bits u32 = 0
+        for y in 0..<16.u32 {
+            for x in 0..<16.u32 {
+                let c = (y >> 1) * 8 + (x >> 1)
+                let l = (self.mb[y * 16 + x].i32 - 16) * 76309
+                let cb = self.mb[256 + c].i32 - 128
+                let cr = self.mb[320 + c].i32 - 128
+                var r = clip8((l + 104597 * cr + 0x8000) >> 16)
+                var g = clip8((l - 25675 * cb - 53279 * cr + 0x8000) >> 16)
+                var b = clip8((l + 132201 * cb + 0x8000) >> 16)
+                let alpha u32 = if r < self.th0 && g < self.th0 && b < self.th0 {
+                    0
+                } else if r < self.th1 && g < self.th1 && b < self.th1 {
+                    0x40
+                } else {
+                    0x80
+                }
+                if signed_ {
+                    r = (r - 128) & 0xff
+                    g = (g - 128) & 0xff
+                    b = (b - 128) & 0xff
+                }
+                if rgb16 {
+                    let d = if dither { DITHER[(y & 3) * 4 + (x & 3)] } else { 0 }
+                    word |= to_rgb16(r, g, b, alpha, d).u64 << bits
+                    bits += 16
+                } else {
+                    word |= (r.u32 | (g.u32 << 8) | (b.u32 << 16) | (alpha << 24)).u64 << bits
+                    bits += 32
+                }
+                if bits == 64 {
+                    self.emit(word)
+                    word = 0
+                    bits = 0
+                }
+            }
+        }
+    }
+
+    fn nearest(self, r i32, g i32, b i32) u32 {
+        var best u32 = 0
+        var distance i32 = 1.i32 << 30
+        for i in 0..<16.u32 {
+            let c = self.vq[i].i32
+            let dr = (c & 31) * 8 - r
+            let dg = ((c >> 5) & 31) * 8 - g
+            let db = ((c >> 10) & 31) * 8 - b
+            let d = dr * dr + dg * dg + db * db
+            if d < distance {
+                distance = d
+                best = i
+            }
+        }
+        best
+    }
+}
+
+fn clip8(v i32) i32 = if v < 0 { 0 } else if v > 255 { 255 } else { v }
+
+fn clip9(v f64) i32 = if v < -256.0 { -256 } else if v > 255.0 { 255 } else { v.i32 }
+
+fn to_rgb16(r i32, g i32, b i32, alpha u32, d i32) u32 =
+    (clip8(r + d) >> 3).u32 | ((clip8(g + d) >> 3).u32 << 5) | ((clip8(b + d) >> 3).u32 << 10) |
+        (if alpha != 0 { 0x8000.u32 } else { 0 })
+
+impl Ps2 {
+    // ---- registers ----
+
+    fn ipu_read(mut self, a u32, size u32) u64 {
+        self.ipu_service()
+        if a & 0xff {
+        case 0x00:
+            if self.ipu.idle && !self.ipu.busy && self.ipu.available() >= 32 { return self.ipu.peek_raw(32).u64 }
+            self.ipu.result.u64 | (if size == 8 && self.ipu.busy { 1.u64 << 63 } else { 0 })
+        case 0x04: if self.ipu.busy { 0x80000000 } else { 0 }
+        case 0x10: self.ipu.ctrl().u64
+        case 0x20: (self.ipu.shown() & 0x7f).u64 | (self.ipu.ifc().u64 << 8) | (self.ipu.fp().u64 << 16)
+        case 0x30:
+            self.ipu_fill(32)
+            let ready = self.ipu.available() >= 32
+            self.ipu.peek_raw(32).u64 | (if size == 8 && !ready { 1.u64 << 63 } else { 0 })
+        case 0x34: if self.ipu.available() >= 32 { 0 } else { 0x80000000 }
+        else: 0
+        }
+    }
+
+    fn ipu_write(mut self, a u32, v u32) {
+        if a & 0xff {
+        case 0x00: self.ipu_start(v)
+        case 0x10:
+            if on(v, 30) {
+                // a reset during a command raises the interrupt
+                let was = self.ipu.busy
+                self.ipu.reset()
+                if was { self.intc_raise(INT_IPU) }
+            }
+            self.ipu.idp = (v >> 16) & 3
+            self.ipu.alternate = on(v, 20)
+            self.ipu.vlc1 = on(v, 21)
+            self.ipu.nonlinear = on(v, 22)
+            self.ipu.mpeg1 = on(v, 23)
+            self.ipu.picture = (v >> 24) & 7
+        else: {}
+        }
+    }
+
+    fn ipu_read_fifo(mut self, a u32) u64 {
+        if a & 8 != 0 { return self.ipu.read_high }
+        if self.ipu.out_count == 0 {
+            self.ipu.read_high = 0
+            return 0
+        }
+        let low = self.ipu.pop()
+        self.ipu.read_high = self.ipu.pop()
+        low
+    }
+
+    fn ipu_write_fifo(mut self, a u32, size u32, v u64) {
+        if a < 0x10007010 { return }
+        if self.ipu.fifo.write(a, size, v) {
+            self.ipu.put(self.ipu.fifo.q[0], self.ipu.fifo.q[1])
+            self.ipu_service()
+        }
+    }
+
+    // ---- bit reader ----
+
+    /// Asks DMA for data until `bits` bits are in the buffer.
+    fn ipu_fill(mut self, bits i64) {
+        if self.ipu.available() >= bits { return }
+        self.ipu.want_quads = (((self.ipu.bit + bits + 127) >> 7) - (self.ipu.bit >> 7)).u32
+        self.dma_service_ipu()
+        self.ipu.want_quads = 0
+    }
+
+    @inline
+    fn ipu_need(mut self, n u32) bool {
+        if self.ipu.available() >= n.i64 { return true }
+        self.ipu_fill(n.i64)
+        if self.ipu.available() >= n.i64 { return true }
+        self.ipu.need_end = self.ipu.bit + n.i64
+        self.ipu.reach = self.ipu.bit
+        self.ipu.under = true
+        false
+    }
+
+    fn ipu_bits(mut self, n u32) u32 {
+        if n == 0 || !self.ipu_need(n) { return 0 }
+        let v = self.ipu.peek_raw(n)
+        self.ipu.bit += n.i64
+        v
+    }
+
+    fn ipu_skip(mut self, n u32) {
+        if self.ipu_need(n) { self.ipu.bit += n.i64 }
+    }
+
+    /// The entry of the next code of a table, or 0 when no code matches.
+    fn ipu_vlc(mut self, table u32) u32 {
+        let bits = VLC_BITS[table]
+        self.ipu_fill(bits.i64)
+        let e = self.ipu.codes[self.ipu.vlc[table] + self.ipu.peek_raw(bits)]
+        if e == 0 {
+            if self.ipu.available() < bits.i64 {
+                self.ipu.need_end = self.ipu.bit + bits.i64
+                self.ipu.reach = self.ipu.bit
+                self.ipu.under = true
+            }
+            return 0
+        }
+        self.ipu_skip(e & 0xff)
+        if self.ipu.under { 0 } else { e }
+    }
+
+    // ---- commands ----
+
+    fn ipu_start(mut self, v u32) {
+        self.ipu.command = v >> 28
+        self.ipu.option = v & 0x0fffffff
+        self.ipu.busy = true
+        self.ipu.stall = 0
+        self.ipu.ecd = false
+        self.ipu.scd = false
+        self.ipu.idle = false
+        self.ipu.left = v & 0x7ff
+        self.ipu.qsc = (v >> 16) & 31
+        // IDEC and BDEC skip FB bits before their first step
+        if self.ipu.command == 1 || self.ipu.command == 2 { self.ipu.skip = true }
+        self.ipu_service()
+    }
+
+    /// Runs the command as far as the data allows.
+    fn ipu_service(mut self) {
+        if !self.ipu.busy || self.ipu.running {
+            if !self.ipu.busy && self.ipu.out_count > 1 { self.dma_service_ipu() }
+            return
+        }
+        self.ipu.running = true
+        if self.ipu.stall > 0 {
+            self.ipu_fill(self.ipu.stall)
+            if self.ipu.available() < self.ipu.stall {
+                self.ipu.running = false
+                if self.ipu.out_count > 1 { self.dma_service_ipu() }
+                return
+            }
+            self.ipu.stall = 0
+        }
+        for self.ipu.busy {
+            self.ipu.step_bit = self.ipu.bit
+            let dc0 = self.ipu.dc[0]
+            let dc1 = self.ipu.dc[1]
+            let dc2 = self.ipu.dc[2]
+            let skip = self.ipu.skip
+            self.ipu.under = false
+            let done = self.ipu_step()
+            if self.ipu.under {
+                self.ipu.stall = self.ipu.need_end - self.ipu.step_bit
+                self.ipu.bit = self.ipu.step_bit
+                self.ipu.dc[0] = dc0
+                self.ipu.dc[1] = dc1
+                self.ipu.dc[2] = dc2
+                self.ipu.skip = skip
+                self.ipu.pending_count = 0
+                break
+            }
+            for i in 0..<self.ipu.pending_count {
+                self.ipu.out[(self.ipu.out_at + self.ipu.out_count) & (IPU_OUT - 1)] = self.ipu.pending[i]
+                self.ipu.out_count += 1
+            }
+            self.ipu.pending_count = 0
+            if done {
+                self.ipu.busy = false
+                self.intc_raise(INT_IPU)
+            }
+        }
+        self.ipu.running = false
+        if self.ipu.out_count > 1 { self.dma_service_ipu() }
+    }
+
+    /// One step of the command: a whole command, or one macroblock of IDEC,
+    /// CSC and PACK. Returns true when the command is done.
+    fn ipu_step(mut self) bool {
+        let option = self.ipu.option
+        let fb = option & 0x3f
+        if self.ipu.command {
+        case 0:
+            self.ipu.clear_input()
+            self.ipu.bit = (option & 0x7f).i64
+            self.ipu.idle = true
+        case 1: return self.ipu_idec()
+        case 2: self.ipu_bdec()
+        case 3:
+            self.ipu_skip(fb)
+            if self.ipu.under { return false }
+            self.ipu_vdec()
+        case 4:
+            self.ipu_skip(fb)
+            if self.ipu.under || !self.ipu_need(32) { return false }
+            self.ipu.result = self.ipu.peek_raw(32)
+        case 5:
+            self.ipu_skip(fb)
+            for i in 0..<64.u32 {
+                let v = self.ipu_bits(8)
+                if self.ipu.under { return false }
+                if on(option, 27) { self.ipu.inter_q[ZIGZAG[i]] = v.u8 } else { self.ipu.intra_q[ZIGZAG[i]] = v.u8 }
+            }
+        case 6:
+            for i in 0..<16.u32 {
+                let low = self.ipu_bits(8)
+                let high = self.ipu_bits(8)
+                if self.ipu.under { return false }
+                self.ipu.vq[i] = (low | (high << 8)).u16
+            }
+        case 7: return self.ipu_csc()
+        case 8: return self.ipu_pack()
+        case 9:
+            self.ipu.th0 = (option & 0x1ff).i32
+            self.ipu.th1 = ((option >> 16) & 0x1ff).i32
+        else: {}
+        }
+        true
+    }
+
+    fn ipu_vdec(mut self) {
+        let picture = if self.ipu.picture == 0 { 0 } else if self.ipu.picture > 4 { 3 } else { self.ipu.picture - 1 }
+        let table = if (self.ipu.option >> 26) & 3 {
+        case 0: V_MBAI
+        case 1: V_MB_TYPE + picture
+        case 2: V_MOTION
+        else: V_DM
+        }
+        let e = self.ipu_vlc(table)
+        if self.ipu.under { return }
+        if e == 0 {
+            self.ipu.ecd = true
+            self.ipu.result = 0
+            return
+        }
+        self.ipu.result = ((e & 0xff) << 16) | (e >> 16)
+    }
+
+    // ---- macroblocks ----
+
+    /// BDEC: one macroblock as 16-bit values.
+    fn ipu_bdec(mut self) {
+        let option = self.ipu.option
+        if self.ipu.skip {
+            self.ipu_skip(option & 0x3f)
+            if self.ipu.under { return }
+            self.ipu.skip = false
+        }
+        if on(option, 26) { self.ipu.reset_dc() }
+        let intra = on(option, 27)
+        var cbp u32 = 0x3f
+        if !intra {
+            let e = self.ipu_vlc(V_CBP)
+            if self.ipu.under { return }
+            if e == 0 {
+                self.ipu.ecd = true
+                return
+            }
+            cbp = e >> 16
+        }
+        self.ipu.cbp = cbp
+        self.ipu_macroblock(intra, cbp, self.ipu.qsc, false)
+        if self.ipu.under { return }
+        for i in 0..<96.u32 {
+            let v = ld64(bitcast(*const u8, &self.ipu.mb[i * 4]), 0)
+            self.ipu.emit(v)
+        }
+    }
+
+    /// Decodes the coded blocks of a macroblock into `mb`: the luminance as a
+    /// 16x16 raster, then Cb and Cr. With `field` the luminance blocks hold the
+    /// two fields and are interleaved into frame lines.
+    fn ipu_macroblock(mut self, intra bool, cbp u32, qsc u32, field_dct bool) {
+        for b in 0..<6.u32 {
+            if cbp & (32.u32 >> b) == 0 {
+                for i in 0..<64.u32 { self.ipu.block[i] = 0 }
+            } else {
+                self.ipu_block(b, intra, qsc)
+                if self.ipu.under { return }
+                self.ipu.idct()
+            }
+            if b < 4 {
+                let x0 = (b & 1) * 8
+                for y in 0..<8.u32 {
+                    let row = if field_dct { (b >> 1) + y * 2 } else { (b >> 1) * 8 + y }
+                    for x in 0..<8.u32 { self.ipu.mb[row * 16 + x0 + x] = self.ipu.block[y * 8 + x].i16 }
+                }
+            } else {
+                let base u32 = if b == 4 { 256 } else { 320 }
+                for i in 0..<64.u32 { self.ipu.mb[base + i] = self.ipu.block[i].i16 }
+            }
+        }
+    }
+
+    /// Decodes and dequantises block `b` into `block`.
+    fn ipu_block(mut self, b u32, intra bool, qsc u32) {
+        for i in 0..<64.u32 { self.ipu.block[i] = 0 }
+        let mpeg1 = self.ipu.mpeg1
+        let alternate = self.ipu.alternate && !mpeg1
+        let scale = if self.ipu.nonlinear && !mpeg1 { NONLINEAR[qsc & 31] } else { qsc.i32 * 2 }
+        var i u32 = 0
+        var sum i32 = 0
+        if intra {
+            let c = if b < 4 { 0 } else { b - 3 }
+            let e = self.ipu_vlc(if c == 0 { V_DC_LUMA } else { V_DC_CHROMA })
+            if self.ipu.under { return }
+            if e == 0 {
+                self.ipu.ecd = true
+                return
+            }
+            let size = e >> 16
+            var diff i32 = 0
+            if size > 0 {
+                diff = self.ipu_bits(size).i32
+                if self.ipu.under { return }
+                if diff < 1.i32 << (size - 1) { diff -= (1.i32 << size) - 1 }
+            }
+            self.ipu.dc[c] += diff
+            sum = self.ipu.dc[c] * (if mpeg1 { 8.i32 } else { 8.i32 >> self.ipu.idp })
+            self.ipu.block[0] = sum
+            i = 1
+        }
+        let table = if intra && self.ipu.vlc1 && !mpeg1 { V_DCT1 } else { V_DCT0 }
+        var first = !intra
+        for {
+            let e = self.ipu_vlc(if first { V_DCT0_FIRST } else { table })
+            if self.ipu.under { return }
+            first = false
+            if e == 0 {
+                self.ipu.ecd = true
+                break
+            }
+            var run = (e >> 8) & 0xff
+            var level = e.i32 >> 16
+            if run == DCT_END { break }
+            if run == DCT_ESCAPE {
+                run = self.ipu_bits(6)
+                if mpeg1 {
+                    level = self.ipu_bits(8).i32
+                    if self.ipu.under { return }
+                    if level == 0 {
+                        level = self.ipu_bits(8).i32
+                    } else if level == 0x80 {
+                        level = self.ipu_bits(8).i32 - 256
+                    } else if level > 0x80 {
+                        level -= 256
+                    }
+                } else {
+                    level = self.ipu_bits(12).i32
+                    if level >= 0x800 { level -= 0x1000 }
+                }
+                if self.ipu.under { return }
+            }
+            i += run
+            if i > 63 {
+                self.ipu.ecd = true
+                break
+            }
+            let pos = if alternate { ALTERNATE[i] } else { ZIGZAG[i] }
+            i += 1
+            let q = (if intra { self.ipu.intra_q[pos] } else { self.ipu.inter_q[pos] }).i32
+            var v = (if intra { 2 * level } else { 2 * level + (if level > 0 { 1.i32 } else { -1 }) }) * q * scale / 32
+            if mpeg1 && v & 1 == 0 && v != 0 { v -= if v > 0 { 1 } else { -1 } }
+            v = if v < -2048 { -2048 } else if v > 2047 { 2047 } else { v }
+            self.ipu.block[pos] = v
+            sum += v
+        }
+        // MPEG-2 mismatch control
+        if !mpeg1 && sum & 1 == 0 { self.ipu.block[63] = self.ipu.block[63] ^ 1 }
+    }
+
+    /// One macroblock of an I-picture slice, converted to RGB. Returns true at
+    /// the end of the slice.
+    fn ipu_idec(mut self) bool {
+        let option = self.ipu.option
+        if self.ipu.skip {
+            self.ipu_skip(option & 0x3f)
+            if self.ipu.under { return false }
+            self.ipu.reset_dc()
+            self.ipu.skip = false
+        }
+        // macroblock_address_increment with stuffing and escapes
+        for {
+            let e = self.ipu_vlc(V_MBAI)
+            if self.ipu.under { return false }
+            if e == 0 {
+                self.ipu.ecd = true
+                return true
+            }
+            if e >> 16 < 0x22 { break }
+        }
+        let kind = self.ipu_vlc(V_MB_TYPE)
+        if self.ipu.under { return false }
+        if kind == 0 {
+            self.ipu.ecd = true
+            return true
+        }
+        let field_dct = on(option, 24) && self.ipu_bits(1) == 1
+        var qsc = self.ipu.qsc
+        if (kind >> 16) & 16 != 0 { qsc = self.ipu_bits(5) }
+        if self.ipu.under { return false }
+        self.ipu_macroblock(true, 0x3f, qsc, field_dct)
+        if self.ipu.under { return false }
+        self.ipu.cbp = 0x3f
+        for i in 0..<384.u32 { self.ipu.mb[i] = clip8(self.ipu.mb[i].i32).i16 }
+        self.ipu.convert(on(option, 27), on(option, 26), on(option, 25))
+        // the slice ends at the next start code: 23 zero bits
+        if !self.ipu_need(23) { return false }
+        let ended = self.ipu.peek_raw(23) == 0
+        if ended { self.ipu.scd = true }
+        self.ipu.qsc = qsc
+        ended
+    }
+
+    fn ipu_csc(mut self) bool {
+        if self.ipu.left == 0 { return true }
+        for i in 0..<384.u32 {
+            let v = self.ipu_bits(8)
+            if self.ipu.under { return false }
+            self.ipu.mb[i] = v.i16
+        }
+        self.ipu.convert(on(self.ipu.option, 27), on(self.ipu.option, 26), false)
+        self.ipu.left -= 1
+        self.ipu.left == 0
+    }
+
+    /// PACK: a macroblock of RGB32 to RGB16 or to 4-bit indices of the VQ
+    /// colour table.
+    fn ipu_pack(mut self) bool {
+        if self.ipu.left == 0 { return true }
+        let rgb16 = on(self.ipu.option, 27)
+        let dither = on(self.ipu.option, 26)
+        var word u64 = 0
+        var bits u32 = 0
+        for p in 0..<256.u32 {
+            let r = self.ipu_bits(8).i32
+            let g = self.ipu_bits(8).i32
+            let b = self.ipu_bits(8).i32
+            let a = self.ipu_bits(8)
+            if self.ipu.under { return false }
+            if rgb16 {
+                let d = if dither { DITHER[((p >> 4) & 3) * 4 + (p & 3)] } else { 0 }
+                word |= to_rgb16(r, g, b, a, d).u64 << bits
+                bits += 16
+            } else {
+                word |= self.ipu.nearest(r, g, b).u64 << bits
+                bits += 4
+            }
+            if bits == 64 {
+                self.ipu.emit(word)
+                word = 0
+                bits = 0
+            }
+        }
+        self.ipu.left -= 1
+        self.ipu.left == 0
+    }
+}

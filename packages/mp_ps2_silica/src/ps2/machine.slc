@@ -1,0 +1,270 @@
+package ps2
+
+// The machine: the clocks of the EE, the IOP and the devices, and the
+// functions for the host. The host keeps the display, the disc, the saved
+// states and the compilers.
+
+const SCANLINES u32 = 262
+const LINE_CLOCKS i64 = 18740
+const VBLANK_LINE u32 = 240
+const QUANTUM i64 = 128
+const MOST_QUANTUM i64 = 2048
+/// the EE clocks of an uncached read of a register, see ps2.dart
+const READ_CLOCKS i64 = 32
+
+const RUN_DONE i32 = 0
+/// an instruction of the EE is not implemented
+const RUN_STOPPED i32 = 1
+/// a transfer from the GS waits for the host
+const RUN_SYNC i32 = 2
+/// the host must agree to the next vertical blank
+const RUN_VBLANK i32 = 3
+
+struct Ps2 {
+    /// what the callbacks of the host take
+    host *mut u8
+    /// the memories that the host did not replace
+    own *mut u8
+    gs *mut Gs
+    bios *mut u8
+    bios_mask u32
+    bios_loaded bool
+
+    // the clocks of the machine, in the order of the saved state
+    next_line i64
+    last_device i64
+    next_device i64
+    bus_rest i64
+    iop_rest i64
+    line u32
+    iop_quiet bool
+    /// set by the host in a callback: leave `ps2m_run` with RUN_SYNC
+    sync bool
+    /// the host has agreed to the vertical blank
+    vblank_ready bool
+    /// the scanlines that `ps2m_run` has finished
+    rendered u32
+
+    ee Ee
+    bus Bus
+    intc Intc
+    tm Timers
+    dma Dmac
+    sif Sif
+    sys EeSys
+    gif Gif
+    gsp GsPriv
+    vif [2]Vif
+    vu [2]Vu
+    ipu Ipu
+    iop Iop
+    iio IopIo
+    cdvd Cdvd
+    sio2 Sio2
+    spu2 Spu2
+    idle Idle
+}
+
+impl Ps2 {
+    // ---- what the parts ask for ----
+
+    /// The vertical blank interrupt that the next scanline raises when it
+    /// comes within a read of a register.
+    fn upcoming_vblank(self) u32 {
+        if self.next_line - self.ee.clocks > READ_CLOCKS { return 0 }
+        let next = self.line + 1
+        if next == VBLANK_LINE { return 1.u32 << INT_VBLANK_START }
+        if next == SCANLINES { return 1.u32 << INT_VBLANK_END }
+        0
+    }
+
+    /// Compiled code of the page of the main memory at `o` is out of date.
+    fn ee_code_write(mut self, o u32) {}
+
+    @inline(always)
+    fn note_iop(mut self, o u32) {}
+
+    fn tlb_changed(mut self) {}
+
+    fn vu_run(mut self, n u32, most u32) {
+        var left = most
+        for self.vu[n].running && left > 0 {
+            self.vu_step(n)
+            left -= 1
+        }
+    }
+
+    // ---- the clocks ----
+
+    fn devices_busy(self) bool =
+        self.dma_needs_service() || self.ipu.busy ||
+            self.bios_loaded && (!self.iop_quiet || self.iio.dirty || self.idma_runnable() || self.sif.f0.count > 0 ||
+                self.sif.f1.count > 0 || self.cdvd.busy > 0 || self.cdvd.reading)
+
+    fn next_quantum(self) i64 {
+        if self.devices_busy() { return QUANTUM }
+        var q = MOST_QUANTUM
+        let timer = self.timers_next() * 2
+        if timer < q { q = timer }
+        if self.dma.gif_finishing && self.dma.gif_left * 2 < q { q = self.dma.gif_left * 2 }
+        if self.bios_loaded {
+            let event = self.iop_next_event() * 8
+            if event < q { q = event }
+        }
+        if q < QUANTUM { QUANTUM } else { q }
+    }
+
+    fn sync_devices(mut self) {
+        if self.ee.clocks > self.last_device && self.next_device - self.last_device > QUANTUM { self.advance_devices() }
+    }
+
+    fn shorten_quantum(mut self) {
+        if self.next_device > self.ee.clocks + QUANTUM {
+            let wanted = self.ee.clocks + self.next_quantum()
+            if wanted < self.next_device { self.next_device = wanted }
+        }
+    }
+
+    fn advance_devices(mut self) {
+        let clocks = self.ee.clocks - self.last_device
+        // first, as the end of a transfer can lead to a write that asks for
+        // the devices again
+        self.last_device = self.ee.clocks
+        let elapsed = clocks + self.bus_rest
+        self.bus_rest = elapsed & 1
+        self.timers_advance(elapsed >> 1)
+        self.dma_advance(elapsed >> 1)
+        self.dma_service()
+        self.ipu_service()
+        if self.bios_loaded { self.advance_iop(clocks) }
+        self.next_device = self.ee.clocks + self.next_quantum()
+    }
+
+    /// The IOP runs at 1/8 of the clock of the EE.
+    fn advance_iop(mut self, clocks i64) {
+        self.iop_rest += clocks
+        var steps = self.iop_rest >> 3
+        self.iop_rest = self.iop_rest & 7
+        if steps <= 0 { return }
+        // an IOP that waits touches no register, so the slice passes at once
+        if self.iop_idle(steps.u32) {
+            self.iop_devices(steps)
+            self.iop_quiet = !self.iop_asserted()
+            return
+        }
+        self.iop_quiet = false
+        for steps > 0 {
+            let slice = if steps > QUANTUM >> 3 { QUANTUM >> 3 } else { steps }
+            steps -= slice
+            if !self.iop_idle(slice.u32) { self.iop_run(slice.u32) }
+            self.iop_devices(slice)
+        }
+    }
+
+    fn iop_run(mut self, steps u32) {
+        for _ in 0..<steps { self.iop_step() }
+    }
+
+    fn iop_devices(mut self, clocks i64) {
+        self.iop_advance(clocks)
+        self.idma_service()
+        if self.iio.dirty {
+            self.iio.dirty = false
+            self.iop.line = self.iop_asserted()
+        }
+    }
+
+    fn end_of_line(mut self) {
+        if self.ee.clocks > self.last_device { self.advance_devices() }
+        self.timers_hblank()
+        if self.bios_loaded { self.iop_hblank() }
+        self.line += 1
+        if self.line == VBLANK_LINE {
+            self.timers_vblank(true)
+            self.intc_raise(INT_VBLANK_START)
+            self.gs_vblank()
+            self.iop_raise(IRQ_VBLANK_START)
+        } else if self.line == SCANLINES {
+            self.line = 0
+            self.timers_vblank(false)
+            self.intc_raise(INT_VBLANK_END)
+            self.iop_raise(IRQ_VBLANK_END)
+        }
+        if self.iio.dirty { self.iop_quiet = false }
+        self.shorten_quantum()
+    }
+
+    fn update_lines(mut self) {
+        self.intc.dirty = false
+        self.dma.dirty = false
+        self.ee_line(IP_INTC, self.intc.stat & self.intc.mask != 0)
+        self.ee_line(IP_DMAC, self.dma_asserted())
+    }
+
+    /// Runs until `lines` scanlines are finished, or the host is needed.
+    fn run(mut self, lines u32) i32 {
+        for self.rendered < lines {
+            if self.sync { return RUN_SYNC }
+            let limit = if self.next_line < self.next_device { self.next_line } else { self.next_device }
+            for self.ee.clocks < limit {
+                if self.idle_skip(limit, self.next_line - READ_CLOCKS) || self.idle_skip_spin(limit) { continue }
+                let at = self.ee.pc
+                if !self.ee_step() { return RUN_STOPPED }
+                self.idle_observe(at)
+                if self.intc.dirty || self.dma.dirty { self.update_lines() }
+                if self.next_device < limit || self.sync { break }
+            }
+            if self.ee.clocks >= self.next_line {
+                if self.line + 1 == VBLANK_LINE {
+                    if !self.vblank_ready { return RUN_VBLANK }
+                    self.vblank_ready = false
+                }
+                self.next_line += LINE_CLOCKS
+                self.end_of_line()
+                self.rendered += 1
+            }
+            if self.ee.clocks >= self.next_device { self.advance_devices() }
+            if self.intc.dirty || self.dma.dirty { self.update_lines() }
+        }
+        RUN_DONE
+    }
+
+    // ---- the saved states ----
+
+    /// The part of a state before that of the GS.
+    fn state_head(mut self, mut s St) {
+        self.ee_state(mut s)
+        s.section("ee io")
+        s.count(2)
+        s.vu32(mut self.intc.stat)
+        s.vu32(mut self.intc.mask)
+        self.timers_state(mut s)
+        self.dma_state(mut s)
+    }
+
+    /// The part after it.
+    fn state_tail(mut self, mut s St) {
+        self.ipu.state(mut s)
+        self.gif_state(mut s)
+        self.sif_state(mut s)
+        self.vu[0].state(mut s)
+        self.vu[1].state(mut s)
+        self.vif[0].state(mut s, "vif0")
+        self.vif[1].state(mut s, "vif1")
+        self.sys.vif_fifo.state(mut s)
+        self.sys.regs.state(mut s)
+        self.sys.rdram[0].state(mut s)
+        self.sys.rdram[1].state(mut s)
+        self.iop_state(mut s)
+        self.iio_state(mut s)
+    }
+
+    fn state_loaded(mut self) {
+        self.idle_reset()
+        self.iop_quiet = false
+        self.rendered = 0
+        self.update_lines()
+        self.iop.line = self.iop_asserted()
+        self.iio.dirty = false
+    }
+}

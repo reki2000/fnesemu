@@ -1,0 +1,467 @@
+package ps2
+
+// The packed instructions of the EE. HI and LO are 128 bits wide, with HI1 and
+// LO1 as their upper halves. What they leave in the words that the manual does
+// not specify is described in mmi.dart.
+
+const HI u32 = 0
+const LO u32 = 1
+const HI1 u32 = 2
+const LO1 u32 = 3
+
+/// A 128-bit value by its lanes.
+struct Lanes {
+    b [16]u8
+}
+
+fn no_lanes() Lanes = Lanes{b: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+
+impl Lanes {
+    @inline(always)
+    fn u(self, width u32, i u32) i64 {
+        unsafe {
+            let p = bitcast(*const u8, &self.b[0])
+            if width == 1 { ld8(p, i).i64 } else if width == 2 { ld16(p, i * 2).i64 } else { ld32(p, i * 4).i64 }
+        }
+    }
+
+    @inline(always)
+    fn s(self, width u32, i u32) i64 {
+        unsafe {
+            let p = bitcast(*const u8, &self.b[0])
+            if width == 1 { ld8(p, i).i8.i64 } else if width == 2 { ld16(p, i * 2).i16.i64 } else { ld32(p, i * 4).i32.i64 }
+        }
+    }
+
+    @inline(always)
+    fn set(mut self, width u32, i u32, v i64) {
+        unsafe {
+            let p = &mut self.b[0]
+            if width == 1 { st8(p, i, v.u32) } else if width == 2 { st16(p, i * 2, v.u32) } else { st32(p, i * 4, v.u32) }
+        }
+    }
+}
+
+fn clamp(v i64, low i64, high i64) i64 = if v < low { low } else if v > high { high } else { v }
+
+/// The bits after the sign bit that equal it.
+fn leading_signs(v i32) i64 {
+    let w = (if v < 0 { ~v } else { v }).u32
+    var n i64 = 0
+    for bit in 0..<31.u32 {
+        if on(w, 30 - bit) { break }
+        n += 1
+    }
+    n
+}
+
+const ADD u32 = 0
+const SUB u32 = 1
+const GREATER u32 = 2
+const EQUAL u32 = 3
+const MAX u32 = 4
+const MIN u32 = 5
+
+impl Ps2 {
+    fn lanes(self, n u32) Lanes {
+        var v = no_lanes()
+        st64(&mut v.b[0], 0, self.reg(n).u64)
+        st64(&mut v.b[0], 8, self.reg_high(n).u64)
+        v
+    }
+
+    fn set_lanes(mut self, n u32, v Lanes) {
+        self.set128(n, ld64(&v.b[0], 0).i64, ld64(&v.b[0], 8).i64)
+    }
+
+    /// Lane i of rd is an operation on the lanes i of rs and rt, saturated to
+    /// low..=high when high is not 0.
+    @inline(always)
+    fn mmi_map(mut self, rs u32, rt u32, rd u32, width u32, signed_ bool, op u32, low i64, high i64) {
+        let a = self.lanes(rs)
+        let b = self.lanes(rt)
+        var r = no_lanes()
+        for i in 0..<16 / width {
+            let x = if signed_ { a.s(width, i) } else { a.u(width, i) }
+            let y = if signed_ { b.s(width, i) } else { b.u(width, i) }
+            var v = if op {
+            case 0: x + y
+            case 1: x - y
+            case 2: if x > y { -1.i64 } else { 0 }
+            case 3: if x == y { -1.i64 } else { 0 }
+            case 4: if x > y { x } else { y }
+            else: if x < y { x } else { y }
+            }
+            if high != 0 { v = clamp(v, low, high) }
+            r.set(width, i, v)
+        }
+        self.set_lanes(rd, r)
+    }
+
+    /// Shifts the lanes of rt: 0 left, 1 right, 2 right with the sign.
+    fn mmi_shift(mut self, rt u32, rd u32, width u32, kind u32, n u32) {
+        let b = self.lanes(rt)
+        var r = no_lanes()
+        for i in 0..<16 / width {
+            r.set(width, i, if kind == 0 { b.u(width, i) << n } else if kind == 1 { b.u(width, i) >> n } else { b.s(width, i) >> n })
+        }
+        self.set_lanes(rd, r)
+    }
+
+    fn mmi_abs(mut self, rt u32, rd u32, width u32, most i64) {
+        let b = self.lanes(rt)
+        var r = no_lanes()
+        for i in 0..<16 / width {
+            let v = b.s(width, i)
+            r.set(width, i, clamp(if v < 0 { 0 - v } else { v }, 0, most))
+        }
+        self.set_lanes(rd, r)
+    }
+
+    /// Lane 2i of rd is lane base + i of rt, and lane 2i + 1 that of rs.
+    fn mmi_interleave(mut self, rs u32, rt u32, rd u32, width u32, base u32) {
+        let a = self.lanes(rs)
+        let b = self.lanes(rt)
+        var r = no_lanes()
+        for i in 0..<8 / width {
+            r.set(width, 2 * i, b.u(width, base + i))
+            r.set(width, 2 * i + 1, a.u(width, base + i))
+        }
+        self.set_lanes(rd, r)
+    }
+
+    /// The even lanes of rt, then those of rs.
+    fn mmi_pack(mut self, rs u32, rt u32, rd u32, width u32) {
+        let a = self.lanes(rs)
+        let b = self.lanes(rt)
+        let count = 8 / width
+        var r = no_lanes()
+        for i in 0..<count {
+            r.set(width, i, b.u(width, 2 * i))
+            r.set(width, count + i, a.u(width, 2 * i))
+        }
+        self.set_lanes(rd, r)
+    }
+
+    /// The lanes of rt in an order of 4 bits per lane, lane 0 lowest.
+    fn mmi_reorder(mut self, rt u32, rd u32, width u32, order u32) {
+        let b = self.lanes(rt)
+        var r = no_lanes()
+        for i in 0..<16 / width { r.set(width, i, b.u(width, (order >> (4 * i)) & 15)) }
+        self.set_lanes(rd, r)
+    }
+
+    fn mmi_execute(mut self, ins u32, rs u32, rt u32, rd u32) bool {
+        let sa = (ins >> 6) & 31
+        if ins & 63 {
+        case 0x00: self.mmi_madd(rs, rt, rd, true, 0)
+        case 0x01: self.mmi_madd(rs, rt, rd, false, 0)
+        case 0x04:
+            let v = self.reg(rs)
+            self.set_reg(rd, (leading_signs((v >> 32).i32) << 32) | leading_signs(v.i32))
+        case 0x08: return self.mmi0(sa, rs, rt, rd)
+        case 0x09: return self.mmi2(sa, rs, rt, rd)
+        case 0x10: self.set_reg(rd, self.mul(HI1))
+        case 0x11: self.set_mul(HI1, self.reg(rs))
+        case 0x12: self.set_reg(rd, self.mul(LO1))
+        case 0x13: self.set_mul(LO1, self.reg(rs))
+        case 0x18: self.ee_mult(2, rd, self.reg(rs).i32.i64 * self.reg(rt).i32.i64)
+        case 0x19: self.ee_mult(2, rd, (self.reg(rs).u32.u64 * self.reg(rt).u32.u64).i64)
+        case 0x1a: self.ee_div(2, self.reg(rs).i32, self.reg(rt).i32)
+        case 0x1b: self.ee_divu(2, self.reg(rs).u32, self.reg(rt).u32)
+        case 0x20: self.mmi_madd(rs, rt, rd, true, 2)
+        case 0x21: self.mmi_madd(rs, rt, rd, false, 2)
+        case 0x28: return self.mmi1(sa, rs, rt, rd)
+        case 0x29: return self.mmi3(sa, rs, rt, rd)
+        case 0x30: return self.mmi_pmfhl(sa, rd)
+        case 0x31:
+            if sa != 0 { return false }
+            let a = self.lanes(rs)
+            self.mmi_even(a.s(4, 0), a.s(4, 1), a.s(4, 2), a.s(4, 3))
+        case 0x34: self.mmi_shift(rt, rd, 2, 0, sa & 15)
+        case 0x36: self.mmi_shift(rt, rd, 2, 1, sa & 15)
+        case 0x37: self.mmi_shift(rt, rd, 2, 2, sa & 15)
+        case 0x3c: self.mmi_shift(rt, rd, 4, 0, sa)
+        case 0x3e: self.mmi_shift(rt, rd, 4, 1, sa)
+        case 0x3f: self.mmi_shift(rt, rd, 4, 2, sa)
+        else: return false
+        }
+        true
+    }
+
+    fn accumulator(self, at u32) i64 = (self.mul(at) << 32) | self.mul(at + 1).u32.i64
+
+    fn mmi_madd(mut self, rs u32, rt u32, rd u32, signed_ bool, at u32) {
+        let a = self.reg(rs)
+        let b = self.reg(rt)
+        let p = if signed_ { a.i32.i64 * b.i32.i64 } else { (a.u32.u64 * b.u32.u64).i64 }
+        self.ee_mult(at, rd, self.accumulator(at) + p)
+    }
+
+    fn mmi_pmfhl(mut self, kind u32, rd u32) bool {
+        let hi = self.mul(HI)
+        let lo = self.mul(LO)
+        let hi1 = self.mul(HI1)
+        let lo1 = self.mul(LO1)
+        if kind {
+        case 0: self.set128(rd, (hi << 32) | lo.u32.i64, (hi1 << 32) | lo1.u32.i64)
+        case 1: self.set128(rd, ((hi >> 32) << 32) | (lo >> 32).u32.i64, ((hi1 >> 32) << 32) | (lo1 >> 32).u32.i64)
+        case 2:
+            self.set128(rd, clamp(self.accumulator(0), -2147483648, 2147483647),
+                clamp(self.accumulator(2), -2147483648, 2147483647))
+        case 3: self.set128(rd, halves(lo, hi, false), halves(lo1, hi1, false))
+        case 4: self.set128(rd, halves(lo, hi, true), halves(lo1, hi1, true))
+        else: return false
+        }
+        true
+    }
+
+    /// Sets words 0 and 2 of LO and HI and keeps the others.
+    fn mmi_even(mut self, lo0 i64, hi0 i64, lo2 i64, hi2 i64) {
+        self.set_mul(LO, with_low(self.mul(LO), lo0))
+        self.set_mul(HI, with_low(self.mul(HI), hi0))
+        self.set_mul(LO1, with_low(self.mul(LO1), lo2))
+        self.set_mul(HI1, with_low(self.mul(HI1), hi2))
+    }
+
+    /// PMULTH (sign 0), PMADDH (1) and PMSUBH (-1).
+    fn mmi_half_multiply(mut self, rs u32, rt u32, rd u32, sign i64) {
+        let a = self.lanes(rs)
+        let b = self.lanes(rt)
+        let old = [self.mul(LO), self.mul(HI), self.mul(LO1), self.mul(HI1)]
+        var r [8]i64 = [0, 0, 0, 0, 0, 0, 0, 0]
+        for i in 0..<8.u32 {
+            let p = a.s(2, i) * b.s(2, i)
+            let o = old[i >> 1] >> ((i & 1) * 32)
+            r[i] = if sign == 0 { p } else { o + sign * p }
+        }
+        self.set_mul(LO, with_low(r[1] << 32, r[0]))
+        self.set_mul(HI, with_low(r[3] << 32, r[2]))
+        self.set_mul(LO1, with_low(r[5] << 32, r[4]))
+        self.set_mul(HI1, with_low(r[7] << 32, r[6]))
+        self.set128(rd, with_low(r[2] << 32, r[0]), with_low(r[6] << 32, r[4]))
+    }
+
+    /// PHMADH (sign 1) and PHMSBH (-1).
+    fn mmi_half_pairs(mut self, rs u32, rt u32, rd u32, sign i64) {
+        let a = self.lanes(rs)
+        let b = self.lanes(rt)
+        var r [4]i64 = [0, 0, 0, 0]
+        for i in 0..<4.u32 { r[i] = a.s(2, 2 * i + 1) * b.s(2, 2 * i + 1) + sign * a.s(2, 2 * i) * b.s(2, 2 * i) }
+        self.mmi_even(r[0], r[1], r[2], r[3])
+        self.set128(rd, with_low(r[1] << 32, r[0]), with_low(r[3] << 32, r[2]))
+    }
+
+    fn mmi_pdivbw(mut self, rs u32, rt u32) {
+        let a = self.lanes(rs)
+        let d = self.lanes(rt).s(2, 0).i32
+        let (q0, r0) = divide(a.s(4, 0).i32, d)
+        let (q1, r1) = divide(a.s(4, 1).i32, d)
+        let (q2, r2) = divide(a.s(4, 2).i32, d)
+        let (q3, r3) = divide(a.s(4, 3).i32, d)
+        self.set_mul(LO, with_low(q1.i64 << 32, q0.i64))
+        self.set_mul(HI, with_low(r1.i64 << 32, r0.i64))
+        self.set_mul(LO1, with_low(q3.i64 << 32, q2.i64))
+        self.set_mul(HI1, with_low(r3.i64 << 32, r2.i64))
+    }
+
+    fn mmi0(mut self, sa u32, rs u32, rt u32, rd u32) bool {
+        if sa {
+        case 0x00: self.mmi_map(rs, rt, rd, 4, false, ADD, 0, 0)
+        case 0x01: self.mmi_map(rs, rt, rd, 4, false, SUB, 0, 0)
+        case 0x02: self.mmi_map(rs, rt, rd, 4, true, GREATER, 0, 0)
+        case 0x03: self.mmi_map(rs, rt, rd, 4, true, MAX, 0, 0)
+        case 0x04: self.mmi_map(rs, rt, rd, 2, false, ADD, 0, 0)
+        case 0x05: self.mmi_map(rs, rt, rd, 2, false, SUB, 0, 0)
+        case 0x06: self.mmi_map(rs, rt, rd, 2, true, GREATER, 0, 0)
+        case 0x07: self.mmi_map(rs, rt, rd, 2, true, MAX, 0, 0)
+        case 0x08: self.mmi_map(rs, rt, rd, 1, false, ADD, 0, 0)
+        case 0x09: self.mmi_map(rs, rt, rd, 1, false, SUB, 0, 0)
+        case 0x0a: self.mmi_map(rs, rt, rd, 1, true, GREATER, 0, 0)
+        case 0x10: self.mmi_map(rs, rt, rd, 4, true, ADD, -2147483648, 2147483647)
+        case 0x11: self.mmi_map(rs, rt, rd, 4, true, SUB, -2147483648, 2147483647)
+        case 0x12: self.mmi_interleave(rs, rt, rd, 4, 0)
+        case 0x13: self.mmi_pack(rs, rt, rd, 4)
+        case 0x14: self.mmi_map(rs, rt, rd, 2, true, ADD, -32768, 32767)
+        case 0x15: self.mmi_map(rs, rt, rd, 2, true, SUB, -32768, 32767)
+        case 0x16: self.mmi_interleave(rs, rt, rd, 2, 0)
+        case 0x17: self.mmi_pack(rs, rt, rd, 2)
+        case 0x18: self.mmi_map(rs, rt, rd, 1, true, ADD, -128, 127)
+        case 0x19: self.mmi_map(rs, rt, rd, 1, true, SUB, -128, 127)
+        case 0x1a: self.mmi_interleave(rs, rt, rd, 1, 0)
+        case 0x1b: self.mmi_pack(rs, rt, rd, 1)
+        case 0x1e:
+            let b = self.lanes(rt)
+            var r = no_lanes()
+            for i in 0..<4.u32 {
+                let v = b.u(4, i)
+                r.set(4, i, ((v & 31) << 3) | (((v >> 5) & 31) << 11) | (((v >> 10) & 31) << 19) | (((v >> 15) & 1) << 31))
+            }
+            self.set_lanes(rd, r)
+        case 0x1f:
+            let b = self.lanes(rt)
+            var r = no_lanes()
+            for i in 0..<4.u32 {
+                let v = b.u(4, i)
+                r.set(4, i, ((v >> 3) & 31) | (((v >> 11) & 31) << 5) | (((v >> 19) & 31) << 10) | (((v >> 31) & 1) << 15))
+            }
+            self.set_lanes(rd, r)
+        else: return false
+        }
+        true
+    }
+
+    fn mmi1(mut self, sa u32, rs u32, rt u32, rd u32) bool {
+        if sa {
+        case 0x01: self.mmi_abs(rt, rd, 4, 0x7fffffff)
+        case 0x02: self.mmi_map(rs, rt, rd, 4, false, EQUAL, 0, 0)
+        case 0x03: self.mmi_map(rs, rt, rd, 4, true, MIN, 0, 0)
+        case 0x04:
+            let a = self.lanes(rs)
+            let b = self.lanes(rt)
+            var r = no_lanes()
+            for i in 0..<8.u32 { r.set(2, i, if i < 4 { a.u(2, i) - b.u(2, i) } else { a.u(2, i) + b.u(2, i) }) }
+            self.set_lanes(rd, r)
+        case 0x05: self.mmi_abs(rt, rd, 2, 0x7fff)
+        case 0x06: self.mmi_map(rs, rt, rd, 2, false, EQUAL, 0, 0)
+        case 0x07: self.mmi_map(rs, rt, rd, 2, true, MIN, 0, 0)
+        case 0x0a: self.mmi_map(rs, rt, rd, 1, false, EQUAL, 0, 0)
+        case 0x10: self.mmi_map(rs, rt, rd, 4, false, ADD, 0, 0xffffffff)
+        case 0x11: self.mmi_map(rs, rt, rd, 4, false, SUB, 0, 0xffffffff)
+        case 0x12: self.mmi_interleave(rs, rt, rd, 4, 2)
+        case 0x14: self.mmi_map(rs, rt, rd, 2, false, ADD, 0, 0xffff)
+        case 0x15: self.mmi_map(rs, rt, rd, 2, false, SUB, 0, 0xffff)
+        case 0x16: self.mmi_interleave(rs, rt, rd, 2, 4)
+        case 0x18: self.mmi_map(rs, rt, rd, 1, false, ADD, 0, 0xff)
+        case 0x19: self.mmi_map(rs, rt, rd, 1, false, SUB, 0, 0xff)
+        case 0x1a: self.mmi_interleave(rs, rt, rd, 1, 8)
+        case 0x1b:
+            var v [32]u8 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            st64(&mut v[0], 0, self.reg(rt).u64)
+            st64(&mut v[0], 8, self.reg_high(rt).u64)
+            st64(&mut v[0], 16, self.reg(rs).u64)
+            st64(&mut v[0], 24, self.reg_high(rs).u64)
+            let n = unsafe { self.ee.sa[0] } & 15
+            self.set128(rd, ld64(&v[0], n).i64, ld64(&v[0], n + 8).i64)
+        else: return false
+        }
+        true
+    }
+
+    fn mmi2(mut self, sa u32, rs u32, rt u32, rd u32) bool {
+        let a = self.reg(rs)
+        let b = self.reg(rt)
+        let a1 = self.reg_high(rs)
+        let b1 = self.reg_high(rt)
+        if sa {
+        case 0x00: self.mmi_pmadd(rs, rt, rd, true, 1)
+        case 0x02: self.set128(rd, (b.u32 << (a.u32 & 31)).i32.i64, (b1.u32 << (a1.u32 & 31)).i32.i64)
+        case 0x03: self.set128(rd, (b.u32 >> (a.u32 & 31)).i32.i64, (b1.u32 >> (a1.u32 & 31)).i32.i64)
+        case 0x04: self.mmi_pmadd(rs, rt, rd, true, -1)
+        case 0x08: self.set128(rd, self.mul(HI), self.mul(HI1))
+        case 0x09: self.set128(rd, self.mul(LO), self.mul(LO1))
+        case 0x0a:
+            let x = self.lanes(rs)
+            let y = self.lanes(rt)
+            var r = no_lanes()
+            for i in 0..<4.u32 {
+                r.set(2, 2 * i, y.u(2, i))
+                r.set(2, 2 * i + 1, x.u(2, 4 + i))
+            }
+            self.set_lanes(rd, r)
+        case 0x0c: self.mmi_pmult(rs, rt, rd, true)
+        case 0x0d:
+            self.ee_div(0, a.i32, b.i32)
+            self.ee_div(2, a1.i32, b1.i32)
+        case 0x0e: self.set128(rd, b, a)
+        case 0x10: self.mmi_half_multiply(rs, rt, rd, 1)
+        case 0x11: self.mmi_half_pairs(rs, rt, rd, 1)
+        case 0x14: self.mmi_half_multiply(rs, rt, rd, -1)
+        case 0x15: self.mmi_half_pairs(rs, rt, rd, -1)
+        case 0x1c: self.mmi_half_multiply(rs, rt, rd, 0)
+        case 0x1d: self.mmi_pdivbw(rs, rt)
+        case 0x12: self.set128(rd, a & b, a1 & b1)
+        case 0x13: self.set128(rd, a ^ b, a1 ^ b1)
+        case 0x1a: self.mmi_reorder(rt, rd, 2, 0x74563012)
+        case 0x1b: self.mmi_reorder(rt, rd, 2, 0x45670123)
+        case 0x1e: self.mmi_reorder(rt, rd, 4, 0x3012)
+        case 0x1f: self.mmi_reorder(rt, rd, 4, 0x3021)
+        else: return false
+        }
+        true
+    }
+
+    fn mmi3(mut self, sa u32, rs u32, rt u32, rd u32) bool {
+        let a = self.reg(rs)
+        let b = self.reg(rt)
+        let a1 = self.reg_high(rs)
+        let b1 = self.reg_high(rt)
+        if sa {
+        case 0x00: self.mmi_pmadd(rs, rt, rd, false, 1)
+        case 0x03: self.set128(rd, (b.i32 >> (a.u32 & 31)).i64, (b1.i32 >> (a1.u32 & 31)).i64)
+        case 0x08:
+            self.set_mul(HI, a)
+            self.set_mul(HI1, a1)
+        case 0x09:
+            self.set_mul(LO, a)
+            self.set_mul(LO1, a1)
+        case 0x0a:
+            let x = self.lanes(rs)
+            let y = self.lanes(rt)
+            var r = no_lanes()
+            for i in 0..<4.u32 {
+                r.set(2, 2 * i, y.u(2, 2 * i))
+                r.set(2, 2 * i + 1, x.u(2, 2 * i))
+            }
+            self.set_lanes(rd, r)
+        case 0x0c: self.mmi_pmult(rs, rt, rd, false)
+        case 0x0d:
+            self.ee_divu(0, a.u32, b.u32)
+            self.ee_divu(2, a1.u32, b1.u32)
+        case 0x0e: self.set128(rd, a1, b1)
+        case 0x12: self.set128(rd, a | b, a1 | b1)
+        case 0x13: self.set128(rd, ~(a | b), ~(a1 | b1))
+        case 0x1a: self.mmi_reorder(rt, rd, 2, 0x75643120)
+        case 0x1b: self.mmi_reorder(rt, rd, 2, 0x44440000)
+        case 0x1e: self.mmi_reorder(rt, rd, 4, 0x3120)
+        else: return false
+        }
+        true
+    }
+
+    fn mmi_product(self, rs u32, rt u32, high bool, signed_ bool) i64 {
+        let a = if high { self.reg_high(rs) } else { self.reg(rs) }
+        let b = if high { self.reg_high(rt) } else { self.reg(rt) }
+        if signed_ { a.i32.i64 * b.i32.i64 } else { (a.u32.u64 * b.u32.u64).i64 }
+    }
+
+    fn mmi_pmult(mut self, rs u32, rt u32, rd u32, signed_ bool) {
+        self.mmi_products(rd, self.mmi_product(rs, rt, false, signed_), self.mmi_product(rs, rt, true, signed_))
+    }
+
+    fn mmi_pmadd(mut self, rs u32, rt u32, rd u32, signed_ bool, sign i64) {
+        self.mmi_products(rd, self.accumulator(0) + sign * self.mmi_product(rs, rt, false, signed_),
+            self.accumulator(2) + sign * self.mmi_product(rs, rt, true, signed_))
+    }
+
+    fn mmi_products(mut self, rd u32, p0 i64, p1 i64) {
+        self.set_mul(LO, p0.i32.i64)
+        self.set_mul(HI, (p0 >> 32).i32.i64)
+        self.set_mul(LO1, p1.i32.i64)
+        self.set_mul(HI1, (p1 >> 32).i32.i64)
+        self.set128(rd, p0, p1)
+    }
+}
+
+fn with_low(v i64, low i64) i64 = (v & ~0xffffffff.i64) | low.u32.i64
+
+/// The halfwords 0 and 2 of LO and of HI, or their saturated words.
+fn halves(lo i64, hi i64, saturated bool) i64 {
+    var r i64 = 0
+    for i in 0..<4.u32 {
+        var v = ((if i < 2 { lo } else { hi }) >> ((i & 1) * 32)).i32.i64
+        if saturated { v = clamp(v, -32768, 32767) }
+        r |= (v & 0xffff) << (16 * i)
+    }
+    r
+}

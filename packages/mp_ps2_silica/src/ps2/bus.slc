@@ -1,0 +1,356 @@
+package ps2
+
+// The memory map and the TLB of the EE. An access that faults leaves its cause
+// in `fault` and gives 0; the instruction then takes no effect.
+
+const EE_RAM u32 = 0x2000000
+const SCRATCH u32 = 0x70000000
+const CODE_SHIFT u32 = 14
+const TLB_COUNT u32 = 48
+
+const FAULT_MODIFIED u32 = 1
+const FAULT_TLB_LOAD u32 = 2
+const FAULT_TLB_STORE u32 = 3
+const FAULT_LOAD u32 = 4
+const FAULT_STORE u32 = 5
+
+struct TlbEntry {
+    mask u32
+    vpn2 u32
+    asid u32
+    lo0 u32
+    lo1 u32
+    global bool
+}
+
+struct Bus {
+    ram *mut u8
+    scratch *mut u8
+    /// The memory of the 4 KiB virtual pages for reads and for writes, or null
+    /// for the full path. A change of the TLB clears them.
+    rpage [1048576]*mut u8
+    wpage [1048576]*mut u8
+    filled [4096]u32
+    filled_count u32
+    /// 1 for the pages of the main memory whose code compiled blocks hold
+    code [2048]u8
+    /// the exception code of the access, or 0
+    fault u32
+    fault_address u32
+    fault_refill bool
+    /// the register that the full path found, or 0xffffffff
+    io_address u32
+
+    tlb [48]TlbEntry
+    active bool
+    asid u32
+    user_identity bool
+    ucab_identity bool
+    tag [4096]u64
+    phys [4096]u32
+    dirty [4096]u8
+}
+
+fn is_null(p *const u8) bool = bitcast(usize, p) == 0
+
+impl Bus {
+    fn clear_pages(mut self) {
+        if self.filled_count > 4096 {
+            for i in 0..<1048576.u32 {
+                self.rpage[i] = bitcast(*mut u8, 0.usize)
+                self.wpage[i] = bitcast(*mut u8, 0.usize)
+            }
+        } else {
+            for i in 0..<self.filled_count {
+                let page = self.filled[i]
+                self.rpage[page] = bitcast(*mut u8, 0.usize)
+                self.wpage[page] = bitcast(*mut u8, 0.usize)
+            }
+        }
+        self.filled_count = 0
+    }
+
+    fn tlb_flush(mut self) {
+        for i in 0..<4096.u32 { self.tag[i] = 0xffffffffffffffff }
+        self.clear_pages()
+    }
+
+    fn tlb_clear(mut self) {
+        for i in 0..<TLB_COUNT { self.tlb[i] = TlbEntry{mask: 0, vpn2: 0, asid: 0, lo0: 0, lo1: 0, global: false} }
+        self.active = false
+        self.asid = 0
+        self.user_identity = true
+        self.ucab_identity = false
+        self.tlb_flush()
+    }
+
+    fn tlb_state(mut self, mut s St) {
+        for i in 0..<TLB_COUNT {
+            s.count(5)
+            s.vu32(mut self.tlb[i].mask)
+            s.vu32(mut self.tlb[i].vpn2)
+            s.vu32(mut self.tlb[i].asid)
+            s.vu32(mut self.tlb[i].lo0)
+            s.vu32(mut self.tlb[i].lo1)
+            s.flag(mut self.tlb[i].global)
+        }
+        s.flag(mut self.active)
+        s.vu32(mut self.asid)
+        if s.load {
+            self.update_identity()
+            self.tlb_flush()
+        }
+    }
+
+    fn set_asid(mut self, v u32) {
+        if v & 0xff == self.asid { return }
+        self.asid = v & 0xff
+        self.clear_pages()
+    }
+
+    fn tlb_write(mut self, i u32, mask u32, hi u32, lo0 u32, lo1 u32) {
+        let m = mask & 0x1ffe000
+        self.tlb[i] = TlbEntry{mask: m, vpn2: hi & ~(m | 0x1fff), asid: hi & 0xff, lo0: lo0, lo1: lo1, global: lo0 & lo1 & 1 != 0}
+        self.active = true
+        self.update_identity()
+        self.tlb_flush()
+    }
+
+    /// Finds whether the entries map the user addresses as compiled code does:
+    /// those below 0x30000000 to the address without its top three bits, and
+    /// those from there to 0x40000000 to the main memory.
+    fn update_identity(mut self) {
+        var user = true
+        var ucab = false
+        var ucab_all = true
+        for i in 0..<TLB_COUNT {
+            let e = self.tlb[i]
+            let size = (e.mask >> 1) + 0x1000
+            for half in 0..<2.u32 {
+                let lo = if half == 0 { e.lo0 } else { e.lo1 }
+                if lo & 2 == 0 { continue }
+                let phys = (lo >> 6) << 12
+                let at = e.vpn2 + (if half == 0 { 0 } else { size })
+                if e.vpn2 < 0x30000000 {
+                    if phys != at & 0x1fffffff { user = false }
+                } else if e.vpn2 < 0x40000000 {
+                    if phys != at - 0x30000000 { ucab_all = false } else { ucab = true }
+                }
+            }
+        }
+        self.user_identity = user
+        self.ucab_identity = ucab && ucab_all
+    }
+
+    fn tlb_probe(self, hi u32) i32 {
+        let at = hi & 0xffffe000
+        for i in 0..<TLB_COUNT {
+            let e = self.tlb[i]
+            if at & ~(e.mask | 0x1fff) == e.vpn2 && (e.global || e.asid == hi & 0xff) { return i.i32 }
+        }
+        -1
+    }
+
+    fn raise(mut self, code u32, address u32, refill bool) {
+        self.fault = code
+        self.fault_address = address
+        self.fault_refill = refill
+    }
+
+    fn translate(mut self, a u32, write bool) u32 {
+        let vpn = a >> 12
+        let slot = vpn & 0xfff
+        let tag = (vpn.u64 << 8) | self.asid.u64
+        if self.tag[slot] == tag {
+            if write && self.dirty[slot] == 0 {
+                self.raise(FAULT_MODIFIED, a, false)
+                return 0
+            }
+            return self.phys[slot] | (a & 0xfff)
+        }
+        for i in 0..<TLB_COUNT {
+            let e = self.tlb[i]
+            if a & ~(e.mask | 0x1fff) != e.vpn2 { continue }
+            if !e.global && e.asid != self.asid { continue }
+            let size = (e.mask >> 1) + 0x1000
+            let lo = if a & size != 0 { e.lo1 } else { e.lo0 }
+            if lo & 2 == 0 {
+                self.raise(if write { FAULT_TLB_STORE } else { FAULT_TLB_LOAD }, a, false)
+                return 0
+            }
+            let phys = (((lo >> 6) << 12) & ~(size - 1)) | (a & (size - 1))
+            if write && lo & 4 == 0 {
+                self.raise(FAULT_MODIFIED, a, false)
+                return 0
+            }
+            self.tag[slot] = tag
+            self.phys[slot] = phys & ~0xfff
+            self.dirty[slot] = if lo & 4 != 0 { 1 } else { 0 }
+            return phys
+        }
+        self.raise(if write { FAULT_TLB_STORE } else { FAULT_TLB_LOAD }, a, true)
+        0
+    }
+}
+
+impl Ps2 {
+    /// The memory at a virtual address, remembering its page, or null after a
+    /// fault and for a device, whose address goes to `io_address`.
+    @inline(never)
+    fn ee_place(mut self, a u32, write bool) *mut u8 {
+        self.bus.io_address = 0xffffffff
+        var p = bitcast(*mut u8, 0.usize)
+        unsafe {
+            if a >= SCRATCH && a < SCRATCH + 0x4000 {
+                p = &mut self.bus.scratch[a - SCRATCH]
+            } else {
+                var phys = a
+                if a >= 0x80000000 && a < 0xc0000000 {
+                    phys = a & 0x1fffffff
+                } else if self.bus.active {
+                    phys = self.bus.translate(a, write)
+                    if self.bus.fault != 0 { return p }
+                }
+                if phys < EE_RAM {
+                    p = &mut self.bus.ram[phys]
+                } else if !write && phys >= 0x1fc00000 && phys < 0x20000000 {
+                    p = &mut self.bios[phys - 0x1fc00000]
+                } else {
+                    if phys >= 0x10000000 && phys < 0x20000000 { self.bus.io_address = phys }
+                    return p
+                }
+            }
+            let base = bitcast(*mut u8, bitcast(usize, p) - (a & 0xfff).usize)
+            let page = a >> 12
+            if write { self.bus.wpage[page] = base } else { self.bus.rpage[page] = base }
+            if self.bus.filled_count < 4096 { self.bus.filled[self.bus.filled_count] = page }
+            self.bus.filled_count += 1
+        }
+        p
+    }
+
+    /// The register that a read of a virtual address reaches, or 0xffffffff.
+    fn device_address(mut self, a u32) u32 {
+        if a >= SCRATCH && a < SCRATCH + 0x4000 { return 0xffffffff }
+        var phys = a
+        if a >= 0x80000000 && a < 0xc0000000 {
+            phys = a & 0x1fffffff
+        } else if self.bus.active {
+            phys = self.bus.translate(a, false)
+            if self.bus.fault != 0 { return 0xffffffff }
+        }
+        if phys >= 0x10000000 && phys < 0x20000000 { phys } else { 0xffffffff }
+    }
+
+    @inline(always)
+    fn ee_rptr(mut self, a u32) *mut u8 {
+        let p = self.bus.rpage[a >> 12]
+        if !is_null(p) { return unsafe { &mut p[a & 0xfff] } }
+        self.ee_place(a, false)
+    }
+
+    /// The memory of a write of `size` bytes, after telling the compiled code
+    /// of the page.
+    @inline(always)
+    fn ee_wptr(mut self, a u32, size u32) *mut u8 {
+        let page = self.bus.wpage[a >> 12]
+        let p = if !is_null(page) { unsafe { &mut page[a & 0xfff] } } else { self.ee_place(a, true) }
+        if !is_null(p) {
+            let o = bitcast(usize, p) - bitcast(usize, self.bus.ram)
+            if o < EE_RAM.usize {
+                self.note_ee(o.u32)
+                if a & (size - 1) != 0 && o + (size - 1).usize < EE_RAM.usize { self.note_ee(o.u32 + size - 1) }
+            }
+        }
+        p
+    }
+
+    /// Tells the compiled code of a write to the main memory.
+    @inline(always)
+    fn note_ee(mut self, o u32) {
+        if self.bus.code[o >> CODE_SHIFT] != 0 { self.ee_code_write(o) }
+    }
+
+    fn ee_io_read(mut self, size u32) u64 {
+        let a = self.bus.io_address
+        if self.bus.fault != 0 || a == 0xffffffff { return 0 }
+        self.dev_read(a, size)
+    }
+
+    fn ee_io_write(mut self, size u32, v u64) {
+        let a = self.bus.io_address
+        if self.bus.fault != 0 || a == 0xffffffff { return }
+        self.dev_write(a, size, v)
+    }
+
+    @inline
+    fn read8(mut self, a u32) u32 {
+        let p = self.ee_rptr(a)
+        if is_null(p) { self.ee_io_read(1).u32 & 0xff } else { ld8(p, 0) }
+    }
+
+    @inline
+    fn read16(mut self, a u32) u32 {
+        let p = self.ee_rptr(a)
+        if is_null(p) { self.ee_io_read(2).u32 & 0xffff } else { ld16(p, 0) }
+    }
+
+    @inline
+    fn read32(mut self, a u32) u32 {
+        let p = self.ee_rptr(a)
+        if is_null(p) { self.ee_io_read(4).u32 } else { ld32(p, 0) }
+    }
+
+    @inline
+    fn read64(mut self, a u32) u64 {
+        let p = self.ee_rptr(a)
+        if is_null(p) { self.ee_io_read(8) } else { ld64(p, 0) }
+    }
+
+    @inline
+    fn write8(mut self, a u32, v u32) {
+        let p = self.ee_wptr(a, 1)
+        if is_null(p) { self.ee_io_write(1, (v & 0xff).u64) } else { st8(p, 0, v) }
+    }
+
+    @inline
+    fn write16(mut self, a u32, v u32) {
+        let p = self.ee_wptr(a, 2)
+        if is_null(p) { self.ee_io_write(2, (v & 0xffff).u64) } else { st16(p, 0, v) }
+    }
+
+    @inline
+    fn write32(mut self, a u32, v u32) {
+        let p = self.ee_wptr(a, 4)
+        if is_null(p) { self.ee_io_write(4, v.u64) } else { st32(p, 0, v) }
+    }
+
+    @inline
+    fn write64(mut self, a u32, v u64) {
+        let p = self.ee_wptr(a, 8)
+        if is_null(p) { self.ee_io_write(8, v) } else { st64(p, 0, v) }
+    }
+
+    // ---- the DMA, at physical addresses ----
+
+    @inline
+    fn phys_read64(mut self, a u32) u64 {
+        if a <= EE_RAM - 8 { return ld64(self.bus.ram, a) }
+        if a >= SCRATCH && a < SCRATCH + 0x4000 { return ld64(self.bus.scratch, a - SCRATCH) }
+        if a >= 0x1fc00000 && a < 0x20000000 { return ld64(self.bios, a - 0x1fc00000) }
+        if a >= 0x10000000 && a < 0x20000000 { return self.dev_read(a, 8) }
+        0
+    }
+
+    @inline
+    fn phys_write64(mut self, a u32, v u64) {
+        if a <= EE_RAM - 8 {
+            self.note_ee(a)
+            st64(self.bus.ram, a, v)
+        } else if a >= SCRATCH && a < SCRATCH + 0x4000 {
+            st64(self.bus.scratch, a - SCRATCH, v)
+        } else if a >= 0x10000000 && a < 0x20000000 {
+            self.dev_write(a, 8, v)
+        }
+    }
+}

@@ -1,0 +1,249 @@
+package ps2
+
+// Skips the passes of a loop of the EE that waits. ee_idle_loop.dart tells
+// which loops these are.
+
+struct Idle {
+    /// a loop that starts with the load at `pc` is watched
+    on bool
+    pc u32
+    load_word u32
+    branch_at u32
+    branch_word u32
+    /// the instructions of one pass
+    pass u32
+    rt u32
+    size u32
+    device u32
+    signed_ bool
+    /// two passes have left the same registers
+    same bool
+    /// the clocks after the last load, and the registers then
+    clocks i64
+    regs [64]i64
+    // Addresses that do not start such a loop, by their low bits. They are
+    // kept with bit 0 set, as 0 is an empty slot.
+    rejected [2048]u32
+    spin_on bool
+    spin_pc u32
+    spin_word u32
+    spin_pass u32
+    spin_branch u32
+    spin_rejected [2048]u32
+}
+
+/// Registers whose reads have no side effects and change only when the
+/// devices run.
+fn is_pure(d u32) bool =
+    d == 0x1000f000 || d == 0x1000f010 || d >= 0x1000e000 && d <= 0x1000e050 && d & 15 == 0 || d == 0x1000f520 ||
+        d >= 0x1000f200 && d <= 0x1000f260 && d & 15 == 0 || d == 0x12001000
+
+/// Whether an instruction is a conditional branch without a link.
+fn is_branch(w u32) bool =
+    if w >> 26 {
+    case 1: (w >> 16) & 31 <= 3
+    case 4, 5, 6, 7, 20, 21, 22, 23: true
+    else: false
+    }
+
+@inline(always)
+fn branch_target(w u32, at u32) u32 = at + 4 + (w.i16.i32 << 2).u32
+
+/// Whether an instruction only computes in general registers, without traps.
+fn only_computes(w u32) bool {
+    let op = w >> 26
+    if op == 0 {
+        return if w & 63 {
+        case 0, 2, 3, 0x21, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2a, 0x2b: true
+        else: false
+        }
+    }
+    op >= 9 && op <= 15
+}
+
+impl Ps2 {
+    fn idle_reset(mut self) {
+        self.idle.on = false
+        self.idle.same = false
+        self.idle.spin_on = false
+        for i in 0..<2048.u32 {
+            self.idle.rejected[i] = 0
+            self.idle.spin_rejected[i] = 0
+        }
+    }
+
+    /// The passes of `pass` instructions up to `limit`, without the one that
+    /// reaches the compare value of COP0.
+    fn idle_passes(self, limit i64, pass u32) i64 {
+        let n = (limit - self.ee.clocks + pass.i64 - 1) / pass.i64
+        let until = self.until_compare()
+        if until != 0 && n * pass.i64 >= until.i64 { return ((until - 1) / pass).i64 }
+        n
+    }
+
+    fn idle_skip_spin(mut self, limit i64) bool {
+        let pc = self.ee.pc
+        if !self.idle.spin_on || pc != self.idle.spin_pc {
+            let slot = (pc >> 2) & 2047
+            if self.idle.spin_rejected[slot] == pc | 1 { return false }
+            if !self.idle_watch_spin(pc) {
+                self.idle.spin_rejected[slot] = pc | 1
+                return false
+            }
+        }
+        if !self.bus.user_identity || !self.ee_prepare() { return false }
+        let w = self.idle.spin_word
+        let branch = self.idle.spin_pass - 2
+        for i in 0..<branch {
+            if ld32(self.bus.ram, w + i * 4) != 0 { return false }
+        }
+        if ld32(self.bus.ram, w + branch * 4) != self.idle.spin_branch || ld32(self.bus.ram, w + branch * 4 + 4) != 0 {
+            return false
+        }
+        let passes = self.idle_passes(limit, self.idle.spin_pass)
+        if passes <= 0 { return false }
+        self.ee_idle_clocks(passes.u32 * self.idle.spin_pass)
+        true
+    }
+
+    /// Starts to watch a loop of NOPs at `at` in the main memory.
+    fn idle_watch_spin(mut self, at u32) bool {
+        self.idle.spin_on = false
+        if at & 3 != 0 || !self.bus.user_identity { return false }
+        let base = at & 0x1fffffff
+        for i in 0..<16.u32 {
+            let a = at + i * 4
+            // the words of the loop stay on one page
+            if (a + 4) & ~0xfff != at & ~0xfff || base + i * 4 + 4 >= EE_RAM { return false }
+            let w = ld32(self.bus.ram, base + i * 4)
+            if w == 0 { continue }
+            if w >> 26 != 4 || (w >> 21) & 31 != (w >> 16) & 31 || branch_target(w, a) != at { return false }
+            if ld32(self.bus.ram, base + i * 4 + 4) != 0 { return false }
+            self.idle.spin_on = true
+            self.idle.spin_pc = at
+            self.idle.spin_word = base
+            self.idle.spin_pass = i + 2
+            self.idle.spin_branch = w
+            return true
+        }
+        false
+    }
+
+    /// Called after the interpreter has run the instruction at `at`.
+    @inline
+    fn idle_observe(mut self, at u32) {
+        if !self.idle.on || at != self.idle.pc {
+            let slot = (at >> 2) & 2047
+            if self.idle.rejected[slot] == at | 1 { return }
+            if !self.idle_watch(at) {
+                self.idle.rejected[slot] = at | 1
+                return
+            }
+        } else {
+            self.idle.same = self.ee.pc == at + 4 && self.ee.clocks - self.idle.clocks == self.idle.pass.i64 &&
+                self.idle_same_registers() && self.idle_same_code()
+        }
+        self.idle.clocks = self.ee.clocks
+        for i in 0..<64.u32 { self.idle.regs[i] = unsafe { self.ee.gpr[i] } }
+    }
+
+    fn idle_same_registers(self) bool {
+        for i in 0..<64.u32 {
+            if unsafe { self.ee.gpr[i] } != self.idle.regs[i] { return false }
+        }
+        true
+    }
+
+    fn idle_same_code(mut self) bool {
+        let same = self.read32(self.idle.pc) == self.idle.load_word && self.read32(self.idle.branch_at) == self.idle.branch_word
+        if self.bus.fault != 0 {
+            self.bus.fault = 0
+            return false
+        }
+        same
+    }
+
+    /// Accounts whole passes of the loop while it reads the same value. A pass
+    /// loads before `read_before`, from when a register may depend on the
+    /// clock. Returns false when the instructions must run.
+    @inline
+    fn idle_skip(mut self, limit i64, read_before i64) bool {
+        if !self.idle.same { return false }
+        if self.ee.pc != self.idle.pc + 4 || !self.ee_prepare() ||
+            self.ee.clocks != self.idle.clocks && !self.idle_same_registers() || !self.idle_same_code() ||
+            self.idle_read() != self.reg(self.idle.rt) {
+            self.idle.same = false
+            return false
+        }
+        var passes = self.idle_passes(limit, self.idle.pass)
+        // the load of pass k runs at clocks + k * pass - 1
+        let early = (read_before - self.ee.clocks) / self.idle.pass.i64
+        if early < passes { passes = early }
+        if passes <= 0 { return false }
+        self.ee_idle_clocks(passes.u32 * self.idle.pass)
+        self.idle.clocks = self.ee.clocks
+        true
+    }
+
+    /// the value that the load gives now
+    fn idle_read(mut self) i64 {
+        let raw = self.dev_read(self.idle.device, self.idle.size)
+        if self.idle.size {
+        case 1: if self.idle.signed_ { raw.i8.i64 } else { raw.u8.i64 }
+        case 2: if self.idle.signed_ { raw.i16.i64 } else { raw.u16.i64 }
+        else: if self.idle.signed_ { raw.i32.i64 } else { raw.u32.i64 }
+        }
+    }
+
+    /// Starts to watch a loop that begins at the load at `at`, which the
+    /// interpreter has just run.
+    fn idle_watch(mut self, at u32) bool {
+        let ok = self.idle_find(at)
+        // a fault of these reads is not one of the program
+        self.bus.fault = 0
+        self.idle.on = ok
+        self.idle.same = false
+        ok
+    }
+
+    fn idle_find(mut self, at u32) bool {
+        if at & 3 != 0 { return false }
+        let word = self.read32(at)
+        let op = word >> 26
+        let size u32 = if op {
+        case 32, 36: 1
+        case 33, 37: 2
+        case 35, 39: 4
+        else: 0
+        }
+        if size == 0 { return false }
+        let base = (word >> 21) & 31
+        let rt = (word >> 16) & 31
+        if rt == 0 || base == rt { return false }
+        let address = self.reg(base).u32 + word.i16.u32
+        if address & (size - 1) != 0 { return false }
+        let device = self.device_address(address)
+        if device == 0xffffffff || !is_pure(device) { return false }
+        for i in 1..<17.u32 {
+            let a = at + i * 4
+            if (a + 4) & ~0xfff != at & ~0xfff { return false }
+            let w = self.read32(a)
+            if !is_branch(w) {
+                if !only_computes(w) { return false }
+                continue
+            }
+            if branch_target(w, a) != at || !only_computes(self.read32(a + 4)) { return false }
+            self.idle.pc = at
+            self.idle.load_word = word
+            self.idle.branch_at = a
+            self.idle.branch_word = w
+            self.idle.pass = i + 2
+            self.idle.rt = rt
+            self.idle.size = size
+            self.idle.signed_ = op < 36
+            self.idle.device = device
+            return true
+        }
+        false
+    }
+}

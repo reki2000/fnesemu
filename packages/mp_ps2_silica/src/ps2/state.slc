@@ -1,0 +1,150 @@
+package ps2
+
+// The saved states. The bytes are those of the StateWriter of the host, so
+// that a state of either core loads into the other.
+
+extern "C" {
+    fn memcpy(to *mut u8, from *const u8, n usize) *mut u8
+}
+
+/// Writes a state, or reads one when `load` is set, so that one function
+/// holds the layout of a part for both directions.
+struct St {
+    buf *mut u8
+    at u64
+    cap u64
+    load bool
+    /// the state is of version 4
+    old bool
+    fail bool
+}
+
+impl St {
+    fn raw(mut self, p *mut u8, n u64) {
+        if self.fail || self.at + n > self.cap {
+            self.fail = true
+            return
+        }
+        unsafe {
+            if self.load {
+                let _ = memcpy(p, &self.buf[self.at], n.usize)
+            } else {
+                let _ = memcpy(&mut self.buf[self.at], p, n.usize)
+            }
+        }
+        self.at += n
+    }
+
+    fn i32(mut self, v i32) i32 {
+        var x = v
+        unsafe { self.raw(bitcast(*mut u8, &mut x), 4) }
+        x
+    }
+
+    /// The number of values or bytes that follow; a loaded one must agree.
+    fn count(mut self, n u32) {
+        if self.i32(n.i32) != n.i32 { self.fail = true }
+    }
+
+    /// The number of values or bytes that follow, of at most `most`.
+    fn length(mut self, n u32, most u32) u32 {
+        let v = self.i32(n.i32).u32
+        if v > most {
+            self.fail = true
+            return 0
+        }
+        v
+    }
+
+    fn long(mut self, v i64) i64 {
+        var x = v
+        unsafe { self.raw(bitcast(*mut u8, &mut x), 8) }
+        x
+    }
+
+    fn vi(mut self, mut v i64) { v = self.long(v) }
+    fn vu(mut self, mut v u64) { v = self.long(v.i64).u64 }
+    fn vu32(mut self, mut v u32) { v = self.long(v.i64).u32 }
+    fn vi32(mut self, mut v i32) { v = self.long(v.i64).i32 }
+    fn vb(mut self, mut v bool) { v = self.long(if v { 1 } else { 0 }) != 0 }
+
+    /// a boolean, which takes 32 bits
+    fn flag(mut self, mut v bool) { v = self.i32(if v { 1 } else { 0 }) != 0 }
+
+    /// an array of numbers in their memory layout
+    fn typed(mut self, p *mut u8, n u32) {
+        self.count(n)
+        self.raw(p, n.u64)
+    }
+
+    fn float(mut self, mut bits u32) {
+        var d = f64(bitcast(f32, bits))
+        unsafe { self.raw(bitcast(*mut u8, &mut d), 8) }
+        if self.load { bits = bitcast(u32, f32(d)) }
+    }
+
+    /// The tag of a part.
+    fn section(mut self, name Str) {
+        let n = name.len.u32
+        self.count(n)
+        for i in 0..<n {
+            let want = name.byte_at(i).u8
+            var c = want
+            unsafe { self.raw(&mut c, 1) }
+            if c != want { self.fail = true }
+        }
+    }
+}
+
+/// Numbers by address in the order of their first write, for the registers
+/// that only keep what was written.
+struct Kept {
+    count u32
+    key [1024]u32
+    val [1024]u64
+}
+
+impl Kept {
+    fn get(self, k u32) u64 {
+        for i in 0..<self.count {
+            if self.key[i] == k { return self.val[i] }
+        }
+        0
+    }
+
+    fn put(mut self, k u32, v u64) {
+        for i in 0..<self.count {
+            if self.key[i] == k {
+                self.val[i] = v
+                return
+            }
+        }
+        if self.count == 1024 { return }
+        self.key[self.count] = k
+        self.val[self.count] = v
+        self.count += 1
+    }
+
+    fn state(mut self, mut s St) {
+        self.count = s.length(self.count * 2, 2048) / 2
+        for i in 0..<self.count {
+            s.vu32(mut self.key[i])
+            s.vu(mut self.val[i])
+        }
+    }
+}
+
+// Accesses to a memory given by a pointer.
+
+fn ld8(p *const u8, at u32) u32 = unsafe { p[at].u32 }
+fn ld16(p *const u8, at u32) u32 = unsafe { (*bitcast(*const u16, &p[at])).u32 }
+fn ld32(p *const u8, at u32) u32 = unsafe { *bitcast(*const u32, &p[at]) }
+fn ld64(p *const u8, at u32) u64 = unsafe { *bitcast(*const u64, &p[at]) }
+
+fn st8(p *mut u8, at u32, v u32) { unsafe { p[at] = v.u8 } }
+fn st16(p *mut u8, at u32, v u32) { unsafe { *bitcast(*mut u16, &mut p[at]) = v.u16 } }
+fn st32(p *mut u8, at u32, v u32) { unsafe { *bitcast(*mut u32, &mut p[at]) = v } }
+fn st64(p *mut u8, at u32, v u64) { unsafe { *bitcast(*mut u64, &mut p[at]) = v } }
+
+/// Bit `n` of `v`.
+fn on(v u32, n u32) bool = (v >> n) & 1 != 0

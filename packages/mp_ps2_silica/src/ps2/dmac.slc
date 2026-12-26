@@ -1,0 +1,574 @@
+package ps2
+
+// The DMA controller of the EE. What it models and what is not verified is
+// described in dmac.dart.
+
+const D_VIF0 u32 = 0
+const D_VIF1 u32 = 1
+const D_GIF u32 = 2
+const D_FROM_IPU u32 = 3
+const D_TO_IPU u32 = 4
+const D_SIF0 u32 = 5
+const D_SIF1 u32 = 6
+const D_FROM_SPR u32 = 8
+const D_TO_SPR u32 = 9
+const D_NONE u32 = 255
+
+const DMA_STR u32 = 0x100
+const DMA_TIE u32 = 0x80
+const DMA_TTE u32 = 0x40
+
+const D_STALL u32 = 0x2000
+const D_MFIFO_EMPTY u32 = 0x4000
+
+struct DmaChan {
+    chcr u32
+    madr u32
+    qwc u32
+    tadr u32
+    asr0 u32
+    asr1 u32
+    sadr u32
+    /// a chain in the middle of a packet moves the rest before the next tag
+    in_packet bool
+    packet_ends bool
+}
+
+struct Dmac {
+    ch [10]DmaChan
+    ctrl u32
+    stat u32
+    pcr u32
+    sqwc u32
+    rbsr u32
+    rbor u32
+    stadr u32
+    enabler u32
+    /// the quadwords of the GIF transfer that runs now
+    moved i64
+    /// the bus clocks until the GIF channel finishes
+    gif_left i64
+    gif_finishing bool
+    sif0_end bool
+    sif0_irq bool
+    dirty bool
+    quad [2]u64
+}
+
+fn dma_channel(a u32) u32 =
+    if a & 0xfc00 {
+    case 0x8000: 0
+    case 0x9000: 1
+    case 0xa000: 2
+    case 0xb000: 3
+    case 0xb400: 4
+    case 0xc000: 5
+    case 0xc400: 6
+    case 0xc800: 7
+    case 0xd000: 8
+    case 0xd400: 9
+    else: D_NONE
+    }
+
+impl Ps2 {
+    fn dma_state(mut self, mut s St) {
+        s.section("dmac")
+        for i in 0..<10.u32 {
+            s.count(7)
+            s.vu32(mut self.dma.ch[i].chcr)
+            s.vu32(mut self.dma.ch[i].madr)
+            s.vu32(mut self.dma.ch[i].qwc)
+            s.vu32(mut self.dma.ch[i].tadr)
+            s.vu32(mut self.dma.ch[i].asr0)
+            s.vu32(mut self.dma.ch[i].asr1)
+            s.vu32(mut self.dma.ch[i].sadr)
+            s.flag(mut self.dma.ch[i].in_packet)
+            s.flag(mut self.dma.ch[i].packet_ends)
+        }
+        s.count(10)
+        s.vu32(mut self.dma.ctrl)
+        s.vu32(mut self.dma.stat)
+        s.vu32(mut self.dma.pcr)
+        s.vu32(mut self.dma.sqwc)
+        s.vu32(mut self.dma.rbsr)
+        s.vu32(mut self.dma.rbor)
+        s.vu32(mut self.dma.stadr)
+        s.vu32(mut self.dma.enabler)
+        s.vi(mut self.dma.moved)
+        s.vi(mut self.dma.gif_left)
+        unsafe { s.typed(bitcast(*mut u8, &mut self.dma.quad[0]), 16) }
+        s.flag(mut self.dma.sif0_end)
+        s.flag(mut self.dma.sif0_irq)
+        s.flag(mut self.dma.gif_finishing)
+        self.dma.dirty = true
+    }
+
+    /// The COP0 condition: every channel selected in D_PCR has its D_STAT bit.
+    fn dma_condition(self) bool = (~self.dma.pcr | self.dma.stat) & 0x3ff == 0x3ff
+
+    fn dma_asserted(self) bool = self.dma.stat & (self.dma.stat >> 16) & (0x3ff | D_STALL | D_MFIFO_EMPTY) != 0
+
+    @inline(always)
+    fn dma_active(self, i u32) bool = self.dma.ch[i].chcr & DMA_STR != 0 && self.dma.ctrl & 1 != 0
+
+    fn dma_stall_source(self) u32 =
+        if (self.dma.ctrl >> 4) & 3 {
+        case 1: D_SIF0
+        case 2: D_FROM_SPR
+        case 3: D_FROM_IPU
+        else: D_NONE
+        }
+
+    fn dma_stall_drain(self) u32 =
+        if (self.dma.ctrl >> 6) & 3 {
+        case 1: D_VIF1
+        case 2: D_GIF
+        case 3: D_SIF1
+        else: D_NONE
+        }
+
+    /// The drain channel of the MFIFO.
+    fn dma_drain(self) u32 =
+        if (self.dma.ctrl >> 2) & 3 {
+        case 2: D_VIF1
+        case 3: D_GIF
+        else: D_NONE
+        }
+
+    /// Whether a channel is in a REFS packet that may not read at D_STADR yet.
+    fn dma_stalled(self, i u32) bool {
+        let chcr = self.dma.ch[i].chcr
+        i == self.dma_stall_drain() && (chcr >> 2) & 3 == 1 && (chcr >> 28) & 7 == 4 && self.dma.ch[i].madr >= self.dma.stadr
+    }
+
+    fn dma_set_stadr(mut self, a u32) {
+        self.dma.stadr = a
+        let d = self.dma_stall_drain()
+        if d != D_NONE && self.dma_active(d) { self.dma_run(d) }
+    }
+
+    fn dma_ring(self, a u32) u32 = self.dma.rbor | (a & self.dma.rbsr)
+
+    fn dma_in_ring(self, i u32) bool = if i == D_FROM_SPR { self.dma_drain() != D_NONE } else { i == self.dma_drain() }
+
+    fn dma_read(self, a u32) u32 {
+        if a == 0x1000f520 { return self.dma.enabler }
+        if a >= 0x1000e000 {
+            return if a & 0xff {
+            case 0x00: self.dma.ctrl
+            case 0x10: self.dma.stat
+            case 0x20: self.dma.pcr
+            case 0x30: self.dma.sqwc
+            case 0x40: self.dma.rbsr
+            case 0x50: self.dma.rbor
+            case 0x60: self.dma.stadr
+            else: 0
+            }
+        }
+        let i = dma_channel(a)
+        if i == D_NONE { return 0 }
+        if a & 0xf0 {
+        case 0x00: self.dma.ch[i].chcr
+        case 0x10: self.dma.ch[i].madr
+        case 0x20: self.dma.ch[i].qwc
+        case 0x30: self.dma.ch[i].tadr
+        case 0x40: self.dma.ch[i].asr0
+        case 0x50: self.dma.ch[i].asr1
+        case 0x80: self.dma.ch[i].sadr
+        else: 0
+        }
+    }
+
+    fn dma_write(mut self, a u32, v u32) {
+        if a == 0x1000f590 {
+            self.dma.enabler = v
+            return
+        }
+        if a >= 0x1000e000 {
+            if a & 0xff {
+            case 0x00: self.dma.ctrl = v
+            case 0x10:
+                // the low half clears and the high half toggles
+                self.dma.stat = (self.dma.stat & 0xffff & ~v) | ((self.dma.stat ^ v) & 0xffff0000)
+                self.dma.dirty = true
+            case 0x20: self.dma.pcr = v
+            case 0x30: self.dma.sqwc = v
+            case 0x40: self.dma.rbsr = v
+            case 0x50: self.dma.rbor = v
+            case 0x60: self.dma_set_stadr(v)
+            else: {}
+            }
+            return
+        }
+        let i = dma_channel(a)
+        if i == D_NONE { return }
+        if a & 0xf0 {
+        case 0x00:
+            // while a channel runs, only STR can be written
+            if self.dma.ch[i].chcr & DMA_STR != 0 {
+                if v & DMA_STR == 0 { self.dma.ch[i].chcr = self.dma.ch[i].chcr & ~DMA_STR }
+                return
+            }
+            self.dma.ch[i].chcr = v
+            if i == D_SIF0 {
+                self.dma.sif0_end = false
+                self.dma.sif0_irq = false
+            }
+            if v & DMA_STR != 0 { self.dma_restart(i) }
+            if self.dma_active(i) { self.dma_run(i) }
+        case 0x10: self.dma.ch[i].madr = v
+        case 0x20: self.dma.ch[i].qwc = v & 0xffff
+        case 0x30: self.dma.ch[i].tadr = v
+        case 0x40: self.dma.ch[i].asr0 = v
+        case 0x50: self.dma.ch[i].asr1 = v
+        case 0x80: self.dma.ch[i].sadr = v
+        else: {}
+        }
+    }
+
+    /// A source chain that starts with a nonzero QWC takes the TAG field of
+    /// CHCR as the last tag read.
+    fn dma_restart(mut self, i u32) {
+        let chcr = self.dma.ch[i].chcr
+        if (chcr >> 2) & 3 != 1 || self.dma.ch[i].qwc == 0 {
+            self.dma.ch[i].in_packet = false
+            return
+        }
+        let id = (chcr >> 28) & 7
+        self.dma.ch[i].in_packet = true
+        self.dma.ch[i].packet_ends = id == 0 || id == 7 || on(chcr, 31) && chcr & DMA_TIE != 0
+    }
+
+    /// The physical address of a DMA address, whose bit 31 selects the
+    /// scratchpad.
+    @inline(always)
+    fn dma_place(self, a u32) u32 = if on(a, 31) { SCRATCH + (a & 0x3ff0) } else { a & 0x7ffffff0 }
+
+    fn dma_load(mut self, a u32) {
+        let p = self.dma_place(a)
+        self.dma.quad[0] = self.phys_read64(p)
+        self.dma.quad[1] = self.phys_read64(p + 8)
+    }
+
+    fn dma_store(mut self, a u32) {
+        let p = self.dma_place(a)
+        self.phys_write64(p, self.dma.quad[0])
+        self.phys_write64(p + 8, self.dma.quad[1])
+    }
+
+    /// Resumes the channels that wait for the IOP and the IPU.
+    fn dma_service(mut self) {
+        if self.dma_active(D_SIF0) { self.dma_run(D_SIF0) }
+        self.dma_service_ipu()
+    }
+
+    fn dma_service_ipu(mut self) {
+        if self.dma_active(D_TO_IPU) { self.dma_run(D_TO_IPU) }
+        if self.dma_active(D_FROM_IPU) { self.dma_run(D_FROM_IPU) }
+    }
+
+    /// Whether `dma_service` would move data.
+    fn dma_needs_service(self) bool =
+        self.dma_active(D_SIF0) && self.sif.f0.count >= 4 || self.dma_active(D_TO_IPU) && self.ipu.can_put() ||
+            self.dma_active(D_FROM_IPU) && self.ipu.out_count > 0
+
+    fn dma_advance(mut self, clocks i64) {
+        if !self.dma.gif_finishing { return }
+        self.dma.gif_left -= clocks
+        if self.dma.gif_left > 0 { return }
+        self.dma.gif_finishing = false
+        self.dma_finish(D_GIF)
+        self.vif_resume(1)
+        self.dma_service_channel(D_VIF1)
+    }
+
+    fn dma_service_channel(mut self, i u32) {
+        // the GIF chain has ended when only its completion is pending
+        if i == D_GIF && self.dma.gif_finishing { return }
+        if self.dma_active(i) { self.dma_run(i) }
+    }
+
+    fn dma_run(mut self, i u32) {
+        if i == D_GIF { self.dma.moved = 0 }
+        let drain = self.dma_drain()
+        if i == D_FROM_SPR && drain != D_NONE { self.dma.ch[i].madr = self.dma_ring(self.dma.ch[i].madr) }
+        if (self.dma.ch[i].chcr >> 2) & 3 {
+        case 0: if !self.dma_normal(i) { return }
+        case 1:
+            if i == D_SIF0 {
+                if !self.dma_dest_chain(i) { return }
+            } else if !self.dma_chain(i) {
+                return
+            }
+        case 2: self.dma_interleave(i)
+        else: {}
+        }
+        if i == D_FROM_SPR && self.dma_drain() != D_NONE {
+            self.dma_finish(i)
+            let d = self.dma_drain()
+            if self.dma.ch[d].chcr & DMA_STR != 0 { self.dma_run(d) }
+            return
+        }
+        if i == D_GIF && self.dma.moved > 0 {
+            self.dma.gif_left = self.dma.moved
+            self.dma.gif_finishing = true
+            return
+        }
+        self.dma_finish(i)
+    }
+
+    fn dma_finish(mut self, i u32) {
+        self.dma.ch[i].chcr = self.dma.ch[i].chcr & ~DMA_STR
+        self.dma.stat |= 1.u32 << i
+        self.dma.dirty = true
+    }
+
+    /// Whether the channel reads memory; VIF1 can also read from the GS.
+    fn dma_from_memory(self, i u32) bool =
+        if i == D_VIF1 { self.dma.ch[i].chcr & 1 != 0 } else { i == D_VIF0 || i == D_GIF || i == D_TO_IPU || i == D_SIF1 }
+
+    // ---- the devices at the other end ----
+
+    fn dma_put(mut self, i u32) {
+        let low = self.dma.quad[0]
+        let high = self.dma.quad[1]
+        if i {
+        case 0, 1: self.vif_put(i, low, high)
+        case 2: self.path3_put(low, high)
+        case 4: self.ipu.put(low, high)
+        case 6:
+            self.sif.f1.push(low.u32)
+            self.sif.f1.push((low >> 32).u32)
+            self.sif.f1.push(high.u32)
+            self.sif.f1.push((high >> 32).u32)
+        else: {}
+        }
+    }
+
+    fn dma_get(mut self, i u32) {
+        self.dma.quad[0] = 0
+        self.dma.quad[1] = 0
+        if i {
+        case 1:
+            if self.vif[1].fdr {
+                for k in 0..<2.u32 {
+                    let low = ps2_gs_read_word(self.gs).u64
+                    self.dma.quad[k] = low | (ps2_gs_read_word(self.gs).u64 << 32)
+                }
+            }
+        case 3:
+            if self.ipu.out_count >= 2 {
+                self.dma.quad[0] = self.ipu.pop()
+                self.dma.quad[1] = self.ipu.pop()
+            }
+        case 5:
+            if self.sif.f0.count >= 4 {
+                for k in 0..<2.u32 {
+                    let low = self.sif.f0.pop().u64
+                    self.dma.quad[k] = low | (self.sif.f0.pop().u64 << 32)
+                }
+            }
+        else: {}
+        }
+    }
+
+    /// Whether the device can take or give a quadword now.
+    @inline(always)
+    fn dma_ready(self, i u32) bool =
+        if i {
+        case 0, 1: self.vif[i].can_put()
+        case 2: self.path3_can_put()
+        case 3: self.ipu.out_count > 0
+        case 4: self.ipu.can_put()
+        case 5: self.sif.f0.count >= 4
+        else: true
+        }
+
+    /// Moves one quadword in the direction of the channel.
+    fn dma_move(mut self, i u32, a u32) {
+        if i == D_TO_SPR {
+            self.dma_load(a)
+            self.dma_store(0x80000000 | self.dma.ch[i].sadr)
+            self.dma.ch[i].sadr = (self.dma.ch[i].sadr + 16) & 0x3ff0
+        } else if i == D_FROM_SPR {
+            self.dma_load(0x80000000 | self.dma.ch[i].sadr)
+            self.dma_store(a)
+            self.dma.ch[i].sadr = (self.dma.ch[i].sadr + 16) & 0x3ff0
+        } else if self.dma_from_memory(i) {
+            self.dma_load(a)
+            self.dma_put(i)
+        } else {
+            self.dma_get(i)
+            self.dma_store(a)
+        }
+    }
+
+    // ---- the transfers; false when they wait for a device ----
+
+    fn dma_normal(mut self, i u32) bool {
+        let source = i == self.dma_stall_source()
+        let start = self.dma.ch[i].madr
+        let done = self.dma_move_all(i)
+        if source && self.dma.ch[i].madr != start { self.dma_set_stadr(self.dma.ch[i].madr) }
+        done
+    }
+
+    /// Gives quadwords of the main memory to the VIF or the GIF at once.
+    /// Returns how many; 0 when the next must go through `dma_move`.
+    fn dma_bulk(mut self, i u32) u32 {
+        let madr = self.dma.ch[i].madr
+        let qwc = self.dma.ch[i].qwc
+        if !self.dma_from_memory(i) || on(madr, 31) || self.dma_in_ring(i) || i == self.dma_stall_drain() { return 0 }
+        let a = madr & 0x7ffffff0
+        if a >= EE_RAM || a + qwc * 16 > EE_RAM { return 0 }
+        let src = unsafe { bitcast(*const u32, &self.bus.ram[a]) }
+        if i == D_GIF { self.path3_image(src, qwc) } else { self.vif_quads(i, src, qwc) }
+    }
+
+    fn dma_move_all(mut self, i u32) bool {
+        for self.dma.ch[i].qwc > 0 {
+            if !self.dma_ready(i) { return false }
+            if self.dma_stalled(i) {
+                self.dma.stat |= D_STALL
+                self.dma.dirty = true
+                return false
+            }
+            if i < 2 || i == D_GIF && self.dma.ch[i].qwc > 1 {
+                let k = self.dma_bulk(i)
+                if k > 0 {
+                    if i == D_GIF { self.dma.moved += k.i64 }
+                    self.dma.ch[i].madr += k * 16
+                    self.dma.ch[i].qwc -= k
+                    continue
+                }
+            }
+            self.dma_move(i, self.dma.ch[i].madr)
+            if i == D_GIF { self.dma.moved += 1 }
+            self.dma.ch[i].madr += 16
+            // the end of the ring; a REF packet elsewhere does not reach it
+            if self.dma.ch[i].madr == self.dma.rbor + self.dma.rbsr + 16 && self.dma_in_ring(i) {
+                self.dma.ch[i].madr = self.dma.rbor
+            }
+            self.dma.ch[i].qwc -= 1
+        }
+        true
+    }
+
+    /// SIF0: every packet starts with a tag from the source.
+    fn dma_dest_chain(mut self, i u32) bool {
+        for {
+            if self.dma.ch[i].qwc == 0 && !self.dma.sif0_end {
+                if !self.dma_ready(i) { return false }
+                self.dma_get(i)
+                let tag = self.dma.quad[0]
+                self.dma.ch[i].chcr = (self.dma.ch[i].chcr & 0xffff) | (tag.u32 & 0xffff0000)
+                self.dma.ch[i].qwc = tag.u32 & 0xffff
+                self.dma.ch[i].madr = (tag >> 32).u32 & 0x7ffffff0
+                self.dma.sif0_end = (tag.u32 >> 28) & 7 == 7
+                self.dma.sif0_irq = on(tag.u32, 31)
+            }
+            if !self.dma_normal(i) { return false }
+            let done = self.dma.sif0_end || self.dma.sif0_irq && self.dma.ch[i].chcr & DMA_TIE != 0
+            self.dma.sif0_irq = false
+            if done {
+                self.dma.sif0_end = false
+                return true
+            }
+        }
+        true
+    }
+
+    fn dma_interleave(mut self, i u32) {
+        let skip = self.dma.sqwc & 0xff
+        let size = (self.dma.sqwc >> 16) & 0xff
+        if size == 0 { return }
+        for self.dma.ch[i].qwc > 0 {
+            let n = if self.dma.ch[i].qwc < size { self.dma.ch[i].qwc } else { size }
+            for _ in 0..<n {
+                self.dma_move(i, self.dma.ch[i].madr)
+                self.dma.ch[i].madr += 16
+            }
+            self.dma.ch[i].qwc -= n
+            self.dma.ch[i].madr += skip * 16
+        }
+    }
+
+    fn dma_chain(mut self, i u32) bool {
+        if !self.dma_from_memory(i) && i != D_FROM_SPR && i != D_TO_SPR { return true }
+        for _ in 0..<0x100000.u32 {
+            if self.dma.ch[i].in_packet {
+                if !self.dma_normal(i) { return false }
+                self.dma.ch[i].in_packet = false
+                if self.dma.ch[i].packet_ends { return true }
+                continue
+            }
+            if i == self.dma_drain() {
+                self.dma.ch[i].tadr = self.dma_ring(self.dma.ch[i].tadr)
+                if self.dma.ch[i].tadr == self.dma.ch[D_FROM_SPR].madr {
+                    self.dma.stat |= D_MFIFO_EMPTY
+                    self.dma.dirty = true
+                    return false
+                }
+            }
+            let at = self.dma.ch[i].tadr
+            self.dma_load(at)
+            let tag = self.dma.quad[0]
+            if self.dma.ch[i].chcr & DMA_TTE != 0 {
+                if i == D_TO_SPR {
+                    // the scratchpad takes the whole tag quadword
+                    self.dma_store(0x80000000 | self.dma.ch[i].sadr)
+                    self.dma.ch[i].sadr = (self.dma.ch[i].sadr + 16) & 0x3ff0
+                } else if i < 2 {
+                    self.vif_put_tag(i, self.dma.quad[1])
+                } else if i != D_GIF && i != D_FROM_SPR {
+                    self.dma_put(i)
+                }
+            }
+            let qwc = tag.u32 & 0xffff
+            let id = (tag.u32 >> 28) & 7
+            let target = (tag >> 32).u32
+            var chcr = (self.dma.ch[i].chcr & 0xffff) | (tag.u32 & 0xffff0000)
+            self.dma.ch[i].chcr = chcr
+            self.dma.ch[i].qwc = qwc
+            var madr = at + 16
+            var next = at + 16
+            var end = false
+            let asp = (chcr >> 4) & 3
+            if id {
+            case 0:
+                madr = target
+                end = true
+            case 1: next = madr + qwc * 16
+            case 2: next = target
+            case 3, 4: madr = target
+            case 5:
+                self.dma.ch[i].madr = madr
+                if asp >= 2 { return true }
+                if asp == 0 { self.dma.ch[i].asr0 = madr + qwc * 16 } else { self.dma.ch[i].asr1 = madr + qwc * 16 }
+                chcr = (chcr & ~0x30) | ((asp + 1) << 4)
+                next = target
+            case 6:
+                if asp == 0 {
+                    end = true
+                } else {
+                    next = if asp == 1 { self.dma.ch[i].asr0 } else { self.dma.ch[i].asr1 }
+                    chcr = (chcr & ~0x30) | ((asp - 1) << 4)
+                }
+            else: end = true
+            }
+            // the data after the tag is in the ring too
+            if i == self.dma_drain() && id != 0 && id != 3 && id != 4 { madr = self.dma_ring(madr) }
+            self.dma.ch[i].chcr = chcr
+            self.dma.ch[i].madr = madr
+            self.dma.ch[i].tadr = next
+            let stops = end || on(tag.u32, 31) && chcr & DMA_TIE != 0
+            if !self.dma_normal(i) {
+                self.dma.ch[i].in_packet = true
+                self.dma.ch[i].packet_ends = stops
+                return false
+            }
+            if stops { return true }
+        }
+        true
+    }
+}
