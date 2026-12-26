@@ -50,7 +50,9 @@ final class X64Allocation {
       use(inst.a, i, owner);
       use(inst.b, i, owner);
       use(inst.c, i, owner);
-      if (inst.exit >= 0) exitUses(block.exits[inst.exit], i);
+      if (inst.exit >= 0) {
+        exitUses(block.exits[inst.exit], i, exitValues.containsKey(i) ? i : -1);
+      }
       if (inst.op == IrOp.exitIf || inst.op == IrOp.guardMapped) {
         exitUses(block.exits[inst.aux], i, exitValues.containsKey(i) ? i : -1);
       }
@@ -248,7 +250,10 @@ final class X64Allocation {
       use(inst.a, owner);
       use(inst.b, owner);
       use(inst.c, owner);
-      if (inst.exit >= 0) exitUses(block.exits[inst.exit], main);
+      if (inst.exit >= 0) {
+        final exit = block.exits[inst.exit];
+        exitUses(exit, exit.deferStores ? i : main);
+      }
       if (inst.op == IrOp.exitIf || inst.op == IrOp.guardMapped) {
         final exit = block.exits[inst.aux];
         exitUses(exit, inst.op == IrOp.exitIf && exit.deferStores ? i : main);
