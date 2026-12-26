@@ -13,6 +13,7 @@ import '../../../util/int.dart';
 import 'gs.dart';
 import 'gs_compute_shader.dart';
 import 'gs_memory.dart';
+import 'gs_silica.dart';
 
 const primWords = 28;
 const stateWords = 80;
@@ -54,7 +55,12 @@ const _bindings = [
 
 /// 512 pages of 8 KiB as a bit set
 class _Pages {
-  final bits = Uint32List(16);
+  _Pages() : bits = Uint32List(16);
+
+  /// The set in [bits], which native code adds to.
+  _Pages.shared(this.bits) : any = true;
+
+  final Uint32List bits;
   bool any = false;
 
   void clear() {
@@ -181,7 +187,12 @@ class GsCompute implements GsResidentSink {
   GsCompute(this.gs, ComputeSink sink)
       : _program = sink.program(gsComputeShader, _entryPoints, _bindings,
             paramStride: 256, maxDispatches: _maxSteps),
-        _waits = sink.waits;
+        _waits = sink.waits,
+        _native = sink.waits ? gs.nativeRecorder() : null;
+
+  /// the recorder of the native GS, which then takes the work of the Gs
+  /// instead of the code here; this class submits it and reads the results
+  final GsRecorder? _native;
 
   final Gs gs;
   final ComputeProgram _program;
@@ -194,7 +205,10 @@ class GsCompute implements GsResidentSink {
   bool _fetched = false;
 
   /// the pages that the recorded work writes and the Gs has not copied back
-  final _dirty = _Pages();
+  late final _dirty = switch (_native) {
+    final native? => _Pages.shared(native.dirty),
+    null => _Pages(),
+  };
 
   /// the pages of the range that [requestSync] or [vblank] fetches
   int _fetchFirst = 0, _fetchLast = -1;
@@ -236,9 +250,13 @@ class GsCompute implements GsResidentSink {
     _program.write(_vramBinding, 0, gs.mem.words);
     _version = _lastVersion = 0;
     _fetched = false;
-    _program.write(_clutBinding, 0, gs.raster.residentClut);
-    _resetOrdering();
-    _begin();
+    _program.write(_clutBinding, 0, gs.clut);
+    if (_native case final native?) {
+      native.attach(_drain);
+    } else {
+      _resetOrdering();
+      _begin();
+    }
     gs.residentSink = this;
   }
 
@@ -246,6 +264,7 @@ class GsCompute implements GsResidentSink {
   void detach() {
     if (_waits) sync();
     if (identical(gs.residentSink, this)) gs.residentSink = null;
+    _native?.dispose();
     _program.dispose();
   }
 
@@ -269,8 +288,8 @@ class GsCompute implements GsResidentSink {
     if (_waits) _setFetch(_dirty.span());
     _readRange();
     final clut = Uint32List(512);
-    _program.read(_clutBinding, _version * 2048, clut);
-    gs.raster.residentClut = clut;
+    _program.read(_clutBinding, (_native?.version ?? _version) * 2048, clut);
+    gs.clut = clut;
   }
 
   /// Sets the pages to copy, and counts them as copied: the copy is taken
@@ -561,6 +580,10 @@ class GsCompute implements GsResidentSink {
 
   /// a step over [n] threads of 256
   void _linearStep(int kind, int n, List<int> params) {
+    if (_native case final native?) {
+      native.step(kind, n, params);
+      return;
+    }
     final groups = (n + 255) >> 8;
     if (groups == 0) return;
     final x = groups < 65535 ? groups : 65535;
@@ -590,8 +613,43 @@ class GsCompute implements GsResidentSink {
     _begin();
   }
 
+  /// Submits the runs of the native recorder, and does the transfer to the
+  /// host that it met.
+  void _drain() {
+    final native = _native!;
+    if (native.failed != 0) {
+      throw StateError('GS recorder overflow ${native.failed}');
+    }
+    for (var k = 0; k < native.runCount; k++) {
+      final (prims, data, steps, count, params) = native.run(k);
+      _fetched = false;
+      _program
+        ..write(_primBinding, 0, prims)
+        ..write(_dataBinding, 0, data)
+        ..run(steps, count, params, wait: false);
+      submits++;
+    }
+    native.runCount = 0;
+    _dirty.any = true;
+    if (native.download) {
+      native.download = false;
+      gs.downloadNative();
+    }
+  }
+
+  void _submitNative() {
+    _native!
+      ..close()
+      ..submit();
+    _drain();
+  }
+
   /// Runs all work and waits for it.
   void finish() {
+    if (_native != null) {
+      _submitNative();
+      return;
+    }
     _flushUpload();
     _close(materialize: true);
     _submit();
@@ -2277,7 +2335,7 @@ class GsCompute implements GsResidentSink {
   @override
   void beginDownload(
       int psm, int base, int bufferWidth, int x, int y, int width, int height) {
-    _flushUpload();
+    if (_native == null) _flushUpload();
     if (!_waits) {
       // the core stops for the results before it reads the transfer
       requestSync();
@@ -2301,8 +2359,12 @@ class GsCompute implements GsResidentSink {
   /// the copy at the next one ([Gs.showPicture]).
   @override
   void vblank(int field) {
-    _flushUpload();
-    _close(materialize: true);
+    if (_native case final native?) {
+      native.close();
+    } else {
+      _flushUpload();
+      _close(materialize: true);
+    }
     final scan = this.scan;
     this.scan = null;
     final scanned = gpuDisplay && scan != null && _scannable(scan);
@@ -2316,7 +2378,11 @@ class GsCompute implements GsResidentSink {
         scan.magv + 1,
       ]);
     }
-    _submit(wait: false);
+    if (_native != null) {
+      _submitNative();
+    } else {
+      _submit(wait: false);
+    }
     _dropPrefetch();
     if (scanned) {
       // the frame buffer pages stay dirty for the next copy of the memory

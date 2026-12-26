@@ -50,3 +50,35 @@ external void gsSetQ(Pointer<NativeGs> gs, int q);
 @Native<Void Function(Pointer<NativeGs>)>(
     symbol: 'ps2_gs_state_loaded', isLeaf: true)
 external void gsStateLoaded(Pointer<NativeGs> gs);
+
+final class NativeRecorder extends Opaque {}
+
+@Native<Pointer<NativeRecorder> Function(Pointer<NativeGs>)>(
+    symbol: 'ps2_rec_create')
+external Pointer<NativeRecorder> recCreate(Pointer<NativeGs> gs);
+
+@Native<Void Function(Pointer<NativeRecorder>)>(symbol: 'ps2_rec_destroy')
+external void recDestroy(Pointer<NativeRecorder> recorder);
+
+@Native<Void Function(Pointer<NativeGs>, Pointer<NativeRecorder>)>(
+    symbol: 'ps2_gs_set_recorder')
+external void gsSetRecorder(
+    Pointer<NativeGs> gs, Pointer<NativeRecorder> recorder);
+
+@Native<Pointer<Uint32> Function(Pointer<NativeRecorder>, Uint32)>(
+    symbol: 'ps2_rec_buffer')
+external Pointer<Uint32> recBuffer(Pointer<NativeRecorder> recorder, int which);
+
+@Native<Void Function(Pointer<NativeRecorder>)>(
+    symbol: 'ps2_rec_close', isLeaf: true)
+external void recClose(Pointer<NativeRecorder> recorder);
+
+@Native<
+    Void Function(Pointer<NativeRecorder>, Uint32, Uint32, Pointer<Uint32>,
+        Uint32)>(symbol: 'ps2_rec_step', isLeaf: true)
+external void recStep(Pointer<NativeRecorder> recorder, int kind, int threads,
+    Pointer<Uint32> params, int count);
+
+@Native<Void Function(Pointer<NativeRecorder>)>(
+    symbol: 'ps2_rec_submit', isLeaf: true)
+external void recSubmit(Pointer<NativeRecorder> recorder);

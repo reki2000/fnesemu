@@ -248,6 +248,28 @@ class Gs {
   /// the sink that takes the work of the Gs; null draws in [raster]
   GsResidentSink? residentSink;
 
+  /// The recorder of the native part for the compute GS, or null without a
+  /// native part.
+  GsRecorder? nativeRecorder() => _silica?.createRecorder();
+
+  /// the CLUT buffer
+  Uint32List get clut => _silica?.clut ?? raster.residentClut;
+  set clut(Uint32List entries) {
+    if (_silica case final silica?) {
+      silica.clut = entries;
+    } else {
+      raster.residentClut = entries;
+    }
+  }
+
+  /// Brings the source of the local to host transfer of the native part up to
+  /// date.
+  void downloadNative() {
+    _silica!.pull(this);
+    residentSink?.beginDownload(_spsm, _sbp, _sbw, trxpos.mask11,
+        (trxpos >> 16).mask11, _rrw, _rrh);
+  }
+
   /// the GS on the GPU of [_computeSink], attached while the app gives one
   GsCompute? _compute;
   ComputeSink? _computeSink;
@@ -388,6 +410,8 @@ class Gs {
   int _acc = 0, _accBits = 0;
 
   void saveState(StateWriter w) {
+    // the native part takes the memory and the CLUT before it is copied here
+    if (_silica != null) _compute?.sync();
     _silica?.pull(this);
     w.section('gs');
     w.ints([
@@ -985,7 +1009,8 @@ class Gs {
         k += 3;
         continue;
       }
-      if (resident != null && gsCommandRecorder == null &&
+      if (resident != null && _silica == null &&
+          gsCommandRecorder == null &&
           trxdir == 0 && _trxLeft > 0 &&
           (kind == _heldHostQuad || kind == _heldRegister && a == 0x54)) {
         // Registers between transfers remain barriers. Only consecutive

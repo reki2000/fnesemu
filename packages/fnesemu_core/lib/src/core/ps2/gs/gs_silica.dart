@@ -37,16 +37,45 @@ final class GsSilica implements Finalizable {
   int get q => gsGetQ(_gs);
   set q(int bits) => gsSetQ(_gs, bits);
 
-  void writeRegister(int reg, int data) => gsWriteRegister(_gs, reg, data);
+  GsRecorder? _recorder;
+
+  /// Makes a recorder that takes the work of this GS once it is attached.
+  GsRecorder createRecorder() => _recorder = GsRecorder._(this);
+
+  /// Has the host submit what the recorder queued.
+  @pragma('vm:prefer-inline')
+  void _drain() {
+    final recorder = _recorder;
+    if (recorder != null && recorder.pending) recorder._onPending!();
+  }
+
+  Uint32List get clut =>
+      Uint32List.fromList(Uint32List.sublistView(_head, _clutAt, _cbpAt));
+  set clut(Uint32List entries) {
+    _head.setAll(_clutAt, entries);
+    gsStateLoaded(_gs);
+  }
+
+  void writeRegister(int reg, int data) {
+    gsWriteRegister(_gs, reg, data);
+    _drain();
+  }
 
   void packedRun(Uint32List src, int start, int quads, int regs, int nreg,
-          int index) =>
-      gsPackedRun(_gs, src.address, start, quads, regs, nreg, index);
+          int index) {
+    gsPackedRun(_gs, src.address, start, quads, regs, nreg, index);
+    _drain();
+  }
 
-  void hostWords(Uint32List src, int start, int count) =>
-      gsHostWords(_gs, src.address, start, count);
+  void hostWords(Uint32List src, int start, int count) {
+    gsHostWords(_gs, src.address, start, count);
+    _drain();
+  }
 
-  void hostWord(int word) => gsHostWord(_gs, word);
+  void hostWord(int word) {
+    gsHostWord(_gs, word);
+    _drain();
+  }
 
   int readWord() => gsReadWord(_gs);
 
@@ -178,5 +207,80 @@ final class GsSilica implements Finalizable {
       ]);
     }
     gsStateLoaded(_gs);
+  }
+}
+
+/// The recorder of src/ps2/record.slc, which makes the runs of the compute GS
+/// from the work of a [GsSilica]. The host submits them after the native call
+/// that queued them, as the module calls no GPU function.
+final class GsRecorder {
+  GsRecorder._(this._owner) : _rec = recCreate(_owner._gs) {
+    if (_rec == nullptr) throw StateError('out of native memory');
+  }
+
+  final GsSilica _owner;
+  final Pointer<NativeRecorder> _rec;
+  void Function()? _onPending;
+
+  // the head of the native struct Rec, by 32-bit words
+  static const _dirtyAt = 8, _runsAt = 24, _runWords = 6, _maxRuns = 64;
+  late final _head =
+      _rec.cast<Uint32>().asTypedList(_runsAt + _maxRuns * _runWords);
+
+  // the buffers hold twice the room of a run, as in record.slc
+  late final _prims = recBuffer(_rec, 0).asTypedList(2 * 262144 * 28);
+  late final _data = recBuffer(_rec, 1).asTypedList(2 * 16 * 1024 * 1024);
+  late final _steps = recBuffer(_rec, 2).asTypedList(2 * 65536 * 4);
+  late final _params = recBuffer(_rec, 3).asTypedList(2 * 65536 * 64);
+
+  bool get pending => _head[0] | _head[1] != 0;
+  int get runCount => _head[0];
+  set runCount(int n) => _head[0] = n;
+  bool get download => _head[1] != 0;
+  set download(bool value) => _head[1] = value ? 1 : 0;
+  int get failed => _head[2];
+
+  /// the CLUT version that the next primitive takes
+  int get version => _head[4];
+
+  /// the pages written since they were fetched, as a bit set
+  late final Uint32List dirty =
+      Uint32List.sublistView(_head, _dirtyAt, _dirtyAt + 16);
+
+  /// Takes the work of the GS from now on. [onPending] is called when runs or
+  /// a transfer to the host wait.
+  void attach(void Function() onPending) {
+    _onPending = onPending;
+    gsSetRecorder(_owner._gs, _rec);
+  }
+
+  /// Gives the work back to the raster and releases the recorder.
+  void dispose() {
+    gsSetRecorder(_owner._gs, nullptr);
+    if (identical(_owner._recorder, this)) _owner._recorder = null;
+    recDestroy(_rec);
+  }
+
+  void close() => recClose(_rec);
+  void submit() => recSubmit(_rec);
+
+  void step(int kind, int threads, List<int> params) {
+    final words = Uint32List.fromList(params);
+    recStep(_rec, kind, threads, words.address, words.length);
+  }
+
+  /// The primitives, the data, the steps with their number, and the
+  /// parameters of run [k].
+  (Uint32List, Uint32List, Uint32List, int, Uint32List) run(int k) {
+    final h = _head, at = _runsAt + k * _runWords;
+    final prim = h[at] * 28, data = h[at + 2], step = h[at + 4];
+    final steps = h[at + 5];
+    return (
+      Uint32List.sublistView(_prims, prim, prim + h[at + 1] * 28),
+      Uint32List.sublistView(_data, data, data + h[at + 3]),
+      Uint32List.sublistView(_steps, step * 4, (step + steps) * 4),
+      steps,
+      Uint32List.sublistView(_params, step * 64, (step + steps) * 64),
+    );
   }
 }
