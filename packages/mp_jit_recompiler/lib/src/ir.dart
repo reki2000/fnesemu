@@ -823,8 +823,23 @@ final class IrBuilder {
   IrValue _bin(IrOp op, IrValue a, IrValue b) =>
       _emit(IrInst(op, a: a.index, b: b.index, type: typeOf(a)));
 
-  IrValue _compare(IrOp op, IrValue a, IrValue b) =>
-      _emit(IrInst(op, a: a.index, b: b.index));
+  IrValue _compare(IrOp op, IrValue a, IrValue b) {
+    final y = _insts[b.index];
+    if ((op == IrOp.eq || op == IrOp.ne) &&
+        y.op == IrOp.constant && y.imm == 0 && y.immHi == 0) {
+      // a condition against zero is that condition or its inverse
+      final x = _insts[a.index];
+      switch (x.op) {
+        case IrOp.eq || IrOp.ne || IrOp.ltS || IrOp.ltU when op == IrOp.ne:
+          return a;
+        case IrOp.eq || IrOp.ne:
+          return _emit(IrInst(x.op == IrOp.eq ? IrOp.ne : IrOp.eq,
+              a: x.a, b: x.b));
+        default:
+      }
+    }
+    return _emit(IrInst(op, a: a.index, b: b.index));
+  }
 
   /// a constant; the same constant is shared in a block
   IrValue c32(int value) {

@@ -2,6 +2,7 @@ import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../../util/int.dart';
 import '../vu.dart';
+import 'single_float.dart';
 import 'vu0_macro.dart';
 
 /// R5900 blocks share register images with the interpreter. Each 128-bit GPR
@@ -1326,6 +1327,25 @@ final class R5900Translator {
     );
   }
 
+  /// [_fdivide] in binary32, or RSQRT when [root] is set.
+  (IrValue, IrValue) _fdivideSingle(IrValue xRaw, IrValue yRaw,
+      {required bool root}) {
+    final isY0 = b.eq(b.and(yRaw, _c(0x7f800000)), _c(0));
+    final isX0 = b.eq(b.and(xRaw, _c(0x7f800000)), _c(0));
+    final sign =
+        b.and(root ? xRaw : b.xor(xRaw, yRaw), _c(0x80000000));
+    final x = b.and(xRaw, _c(0x7fffffff)), y = b.and(yRaw, _c(0x7fffffff));
+    final magnitude = root ? b.singleDivideRoot(x, y) : b.singleDivide(x, y);
+    final cause = b.select(
+        b.ltU(_c(0x7f7ffffe), magnitude),
+        _c(_flagO),
+        b.select(b.or(magnitude, isX0), _c(0), _c(_flagU)));
+    return (
+      b.or(sign, b.select(isY0, _c(0x7fffffff), magnitude)),
+      b.select(isY0, b.select(isX0, _c(_flagI), _c(_flagD)), cause),
+    );
+  }
+
   /// The invalid cause a square root raises for a negative nonzero image.
   IrValue _negativeCause(IrValue raw) => b.select(
       b.and(b.shrU(raw, _c(31)), b.ne(b.and(raw, _c(0x7f800000)), _c(0))),
@@ -1434,14 +1454,21 @@ final class R5900Translator {
       case 0x03:
         _fcrBegin();
         final fsRaw = _fget(fs), ftRaw = _fget(ft);
-        final (bits, cause) = _fdivide(
-            a(), c(), fsRaw, ftRaw, b.and(b.xor(fsRaw, ftRaw), _c(0x80000000)));
+        final (bits, cause) = single
+            ? _fdivideSingle(fsRaw, ftRaw, root: false)
+            : _fdivide(a(), c(), fsRaw, ftRaw,
+                b.and(b.xor(fsRaw, ftRaw), _c(0x80000000)));
         _fcrRaise(cause);
         _fput(fd, bits);
       case 0x04: // SQRT
         _fcrBegin();
         final ftRaw = _fget(ft);
-        _fd(fd, b.floatSqrt(_fabs(c())), _negativeCause(ftRaw));
+        if (single) {
+          _fcrRaise(_negativeCause(ftRaw));
+          _fput(fd, b.singleSqrt(b.and(ftRaw, _c(0x7fffffff))));
+        } else {
+          _fd(fd, b.floatSqrt(_fabs(c())), _negativeCause(ftRaw));
+        }
       case 0x05: // ABS
         _fcrBegin();
         _fput(fd, b.and(_fget(fs), _c(0x7fffffff)));
@@ -1453,8 +1480,10 @@ final class R5900Translator {
       case 0x16: // RSQRT
         _fcrBegin();
         final fsRaw = _fget(fs), ftRaw = _fget(ft);
-        final (bits, cause) = _fdivide(a(), b.floatSqrt(_fabs(c())), fsRaw,
-            ftRaw, b.and(fsRaw, _c(0x80000000)));
+        final (bits, cause) = single
+            ? _fdivideSingle(fsRaw, ftRaw, root: true)
+            : _fdivide(a(), b.floatSqrt(_fabs(c())), fsRaw, ftRaw,
+                b.and(fsRaw, _c(0x80000000)));
         _fcrRaise(b.or(cause, _negativeCause(ftRaw)));
         _fput(fd, bits);
       case 0x18:

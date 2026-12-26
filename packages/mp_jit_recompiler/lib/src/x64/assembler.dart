@@ -295,6 +295,10 @@ final class Assembler {
   void aluRR(int alu, int dst, int src, {bool w = false}) =>
       _opReg([alu * 8 + 3], dst, src, w: w);
   void aluRI(int alu, int dst, int imm, {bool w = false}) {
+    if (alu == Alu.cmp && imm == 0) {
+      testRR(dst, dst, w: w); // the same flags, one byte shorter
+      return;
+    }
     _rex(w, 0, 0, dst);
     if (imm >= -128 && imm < 128) {
       u8(0x83);
