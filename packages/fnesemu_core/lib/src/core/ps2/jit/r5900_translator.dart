@@ -69,6 +69,10 @@ final class R5900Translator {
   final _fdirty = <int>{};
   IrValue? _facc;
   IrValue? _faccDecoded;
+
+  /// the vectors with the image of a register or the accumulator in each lane
+  IrValue? _faccSplat;
+  final _fsplat = List<IrValue?>.filled(32, null);
   bool _faccDirty = false;
   IrValue? _fcr;
   bool _fcrDirty = false;
@@ -80,7 +84,8 @@ final class R5900Translator {
       required this.protect,
       this.endsAfterStore,
       this.maxInstructions = defaultMaxInstructions,
-      this.vectors = false});
+      this.vectors = false,
+      this.single = false});
 
   static int _ctxLow(int r) => ctxRegs + r * 4;
   static int _ctxHigh(int r) => ctxRegs + r * 4 + 2;
@@ -239,6 +244,9 @@ final class R5900Translator {
 
   /// whether the runtime has the vector operations ([JitRuntime.vectors])
   final bool vectors;
+
+  /// whether COP1 arithmetic uses them ([JitRuntime.singleVectors])
+  final bool single;
 
   final _vu0 = Vu0Macro(
       vf: ctxVu0Vf, vi: ctxVu0Vi, scalars: ctxVu0Scalars);
@@ -429,15 +437,16 @@ final class R5900Translator {
     _dirty.clear();
     _fregs.fillRange(0, 32, null);
     _fdecoded.fillRange(0, 32, null);
+    _fsplat.fillRange(0, 32, null);
     _fdirty.clear();
     _facc = null;
-    _faccDecoded = null;
+    _faccDecoded = _faccSplat = null;
     _faccDirty = false;
     _fcr = null;
     _fcrDirty = false;
     _fcrBase = null;
-    _lastCause = null;
-    _causeOr = null;
+    _lastCause = _lastMac = null;
+    _causeOr = _macOr = null;
     _fcrCond = null;
     _specialRegs.clear();
     _specialDirty.clear();
@@ -1178,7 +1187,7 @@ final class R5900Translator {
 
   void _fput(int r, IrValue value) {
     _fregs[r] = value;
-    _fdecoded[r] = null;
+    _fdecoded[r] = _fsplat[r] = null;
     _fdirty.add(r);
   }
 
@@ -1188,7 +1197,7 @@ final class R5900Translator {
 
   void _faccPut(IrValue value) {
     _facc = value;
-    _faccDecoded = null;
+    _faccDecoded = _faccSplat = null;
     _faccDirty = true;
   }
 
@@ -1219,22 +1228,43 @@ final class R5900Translator {
   void _fcrRaise(IrValue cause) {
     _fcrBegin();
     _lastCause = cause;
+    _lastMac = null;
     _causeOr = _causeOr == null ? cause : b.or(_causeOr!, cause);
   }
+
+  /// The MAC flags of the operations on vectors, whose lanes are all equal,
+  /// until [_fcrMaterialize] turns them into cause bits.
+  IrValue? _lastMac, _macOr;
+
+  void _fcrRaiseMac(IrValue mac) {
+    _fcrBegin();
+    _lastMac = mac;
+    _lastCause = null;
+    _macOr = _macOr == null ? mac : b.or(_macOr!, mac);
+  }
+
+  /// the cause bits O and U of the overflow and the underflow of lane 0
+  IrValue _macCause(IrValue mac) => b.or(b.and(mac, _c(_flagO)),
+      b.shl(b.and(mac, _c(_flagU >> 3)), _c(3)));
 
   void _fcrMaterialize() {
     final base = _fcrBase;
     if (base == null) return;
-    final cause = _lastCause;
-    final sticky = _causeOr == null ? null : b.shrU(_causeOr!, _c(11));
+    final cause = _lastMac == null ? _lastCause : _macCause(_lastMac!);
+    var causes = _causeOr;
+    if (_macOr != null) {
+      final raised = _macCause(_macOr!);
+      causes = causes == null ? raised : b.or(causes, raised);
+    }
+    final sticky = causes == null ? null : b.shrU(causes, _c(11));
     final raised = cause == null
         ? (sticky ?? _c(0))
         : (sticky == null ? cause : b.or(cause, sticky));
     _fcr = b.or(b.and(base, _c(~_causeMask)), raised);
     _fcrDirty = true;
     _fcrBase = null;
-    _lastCause = null;
-    _causeOr = null;
+    _lastCause = _lastMac = null;
+    _causeOr = _macOr = null;
   }
 
   void _fcrSetCondition(IrValue cond) {
@@ -1346,8 +1376,8 @@ final class R5900Translator {
       case 6: // CTC1 replaces FCR31 wholesale, pending flags included
         if (fs == 31) {
           _fcrBase = null;
-          _lastCause = null;
-          _causeOr = null;
+          _lastCause = _lastMac = null;
+          _causeOr = _macOr = null;
           _fcrCond = null;
           _fcr = b.and(_low(rt), _c(0x0183ffff));
           _fcrDirty = true;
@@ -1357,7 +1387,38 @@ final class R5900Translator {
     }
   }
 
+  IrValue _fgetSplat(int r) => _fsplat[r] ??= b.vSplat(_fget(r));
+
+  /// The arithmetic of [_cop1Single] on vectors, or false for another
+  /// function.
+  bool _cop1Vector(int fn, int fs, int ft, int fd) {
+    final op = switch (fn) {
+      0x00 || 0x18 => IrOp.vuAdd,
+      0x01 || 0x19 => IrOp.vuSub,
+      0x02 || 0x1a => IrOp.vuMul,
+      0x1c || 0x1e => IrOp.vuMadd,
+      0x1d || 0x1f => IrOp.vuMsub,
+      _ => null,
+    };
+    if (op == null) return false;
+    _fcrBegin();
+    final accumulate = op == IrOp.vuMadd || op == IrOp.vuMsub;
+    final result = b.vuArithmetic(op, _fgetSplat(fs), _fgetSplat(ft),
+        c: accumulate ? _faccSplat ??= b.vSplat(_faccGet()) : null);
+    _fcrRaiseMac(b.vuMac(result));
+    final bits = b.vExtract(result, 0);
+    if (fn == 0x18 || fn == 0x19 || fn == 0x1a || fn >= 0x1e) {
+      _faccPut(bits);
+      _faccSplat = result;
+    } else {
+      _fput(fd, bits);
+      _fsplat[fd] = result;
+    }
+    return true;
+  }
+
   void _cop1Single(int fn, int fs, int ft, int fd) {
+    if (single && _cop1Vector(fn, fs, ft, fd)) return;
     IrValue a() => _fgetDecoded(fs);
     IrValue c() => _fgetDecoded(ft);
     switch (fn) {

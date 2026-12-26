@@ -231,6 +231,9 @@ final class _NativeRuntime extends JitRuntime
   bool get vectors => true;
 
   @override
+  bool get singleVectors => _single;
+
+  @override
   bool get supportsDeferredExitStores => !_os.arm64;
 
   @override

@@ -1223,6 +1223,47 @@ abstract final class X64Backend {
       if (flags) resultFlags(R.rax);
     }
 
+    /// Goes [back] with the MAC flags in EAX when every special lane of the
+    /// result in XMM0, whose mask is in XMM4, is an exact zero: a product
+    /// with a zero, or a sum of equal magnitudes.
+    void exactZeros(IrInst inst, int x, int y, Label back) {
+      const eq = 0;
+      void compare(int dst, int p, int q) {
+        a.vexRR(0, 1, 0xc2, dst, p, q, y: false); // VCMPPS
+        a.u8(eq);
+      }
+
+      switch (inst.op) {
+        case IrOp.vuMul:
+          a.vpxorRR(3, 3, 3, y: false);
+          compare(5, x, 3);
+          compare(3, y, 3);
+          a.vporRR(5, 5, 3, y: false);
+        case IrOp.vuSub:
+          compare(5, x, y);
+        case IrOp.vuAdd:
+          a.vpxorRL(3, y, lanes32(0x80000000), y: false);
+          compare(5, x, 3);
+        default:
+          return;
+      }
+      a.vpxorRR(3, 3, 3, y: false);
+      compare(3, 0, 3);
+      a.vpandRR(5, 5, 3, y: false);
+      final other = label();
+      a.vptestRR(5, 4, y: false); // sets CF when XMM5 covers XMM4
+      a.jcc(Cc.ae, other);
+      a.vexRR(1, 1, 0x6b, 3, 3, 0, y: false); // VPACKSSDW
+      a.vpxorRR(5, 5, 5, y: false);
+      a.vexRR(1, 1, 0x63, 3, 3, 5, y: false); // VPACKSSWB
+      a.vexRL(1, 2, 0, 3, 3, words(const [
+        0x00010203, 0x04050607, 0x08090a0b, 0x0c0d0e0f,
+      ]), y: false); // VPSHUFB
+      a.vpmovmskb(R.rax, 3);
+      a.jmp(back);
+      a.bind(other);
+    }
+
     /// The operation [i] on register images. Truncation in single precision
     /// gives the image of the result at once. MXCSR reads an exponent of 0 as
     /// zero, and an operand with the exponent 255, as well as an overflow,
@@ -1274,6 +1315,7 @@ abstract final class X64Backend {
       a.bind(back);
       stubs.add(() {
         a.bind(special);
+        if (flags) exactZeros(inst, x, y, back);
         wideArithmetic(inst, x, y, c, flags: flags);
         a.jmp(back);
       });
