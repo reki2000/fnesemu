@@ -377,8 +377,7 @@ final class IrExit {
   final List<(int, IrValue)> stores;
 
   /// Allows the backend to defer pure calculations before a conditional
-  /// exit, or a load or store with an exit, when their results are used only
-  /// on that exit.
+  /// exit when their results are used only on that exit.
   final bool deferStores;
 
   const IrExit(

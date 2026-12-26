@@ -86,8 +86,7 @@ final class R5900Translator {
       this.endsAfterStore,
       this.maxInstructions = defaultMaxInstructions,
       this.vectors = false,
-      this.single = false,
-      this.deferExitStores = false});
+      this.single = false});
 
   static int _ctxLow(int r) => ctxRegs + r * 4;
   static int _ctxHigh(int r) => ctxRegs + r * 4 + 2;
@@ -168,16 +167,12 @@ final class R5900Translator {
   }
 
   IrExit _snapshot(int pc, int spent, {int reason = interpret, bool link = false}) {
-    // An exit calculates pending flags for itself when the backend can keep
-    // that off the main path, where the flags stay pending.
-    if (!deferExitStores) _fcrMaterialize();
-    final fcr = _fcrBase != null ? _fcrPending() : _fcrDirty ? _fcr : null;
-    return IrExit(reason, pc, tag: b.tag, spent: spent, link: link,
-        deferStores: deferExitStores, stores: [
+    _fcrMaterialize();
+    return IrExit(reason, pc, tag: b.tag, spent: spent, link: link, stores: [
       for (final r in _dirty) (_ctxLow(r), _wideRegs[r]!),
       for (final r in _fdirty) (ctxFpr + r, _fregs[r]!),
       if (_faccDirty) (ctxFacc, _facc!),
-      if (fcr != null) (ctxFcr31, fcr),
+      if (_fcrDirty) (ctxFcr31, _fcr!),
       for (final word in _specialDirty) (word, _specialRegs[word]!),
       ..._vu0.stores(),
     ]);
@@ -253,10 +248,6 @@ final class R5900Translator {
 
   /// whether COP1 arithmetic uses them ([JitRuntime.singleVectors])
   final bool single;
-
-  /// whether the runtime can calculate the values that only an exit stores
-  /// on that exit ([JitRuntime.supportsDeferredExitStores])
-  final bool deferExitStores;
 
   final _vu0 = Vu0Macro(
       vf: ctxVu0Vf, vi: ctxVu0Vi, scalars: ctxVu0Scalars);
@@ -1257,8 +1248,9 @@ final class R5900Translator {
   IrValue _macCause(IrValue mac) => b.or(b.and(mac, _c(_flagO)),
       b.shl(b.and(mac, _c(_flagU >> 3)), _c(3)));
 
-  /// FCR31 with the pending flags, which stay pending.
-  IrValue _fcrPending() {
+  void _fcrMaterialize() {
+    final base = _fcrBase;
+    if (base == null) return;
     final cause = _lastMac == null ? _lastCause : _macCause(_lastMac!);
     var causes = _causeOr;
     if (_macOr != null) {
@@ -1269,12 +1261,7 @@ final class R5900Translator {
     final raised = cause == null
         ? (sticky ?? _c(0))
         : (sticky == null ? cause : b.or(cause, sticky));
-    return b.or(b.and(_fcrBase!, _c(~_causeMask)), raised);
-  }
-
-  void _fcrMaterialize() {
-    if (_fcrBase == null) return;
-    _fcr = _fcrPending();
+    _fcr = b.or(b.and(base, _c(~_causeMask)), raised);
     _fcrDirty = true;
     _fcrBase = null;
     _lastCause = _lastMac = null;

@@ -665,31 +665,6 @@ void main() {
         }
       });
 
-      test('deferred packing moves to the exit of a load', () {
-        if (factory == null) return;
-        final b = IrBuilder(0x100);
-        final raw = b.ctxLoad(9);
-        final packed = b.or(b.shl(raw, b.c32(16)), b.shrU(raw, b.c32(16)));
-        final value = b.load(4, b.ctxLoad(8), unmapped: IrExit(
-            JitReason.user, 0x104, stores: [(12, packed)], deferStores: true));
-        b.ctxStore(10, value);
-        final block =
-            b.finish(const IrExitTerm(IrExit(JitReason.user, 0x108)), cost: 1);
-        expect(X64Allocation(block).exitOwners[packed.index], value.index);
-        env.rt.install(block);
-        env.ram.setAll(0, [1, 2, 3, 4]);
-        for (final (address, pc) in [(0x1000, 0x108), (0x5000, 0x104)]) {
-          env.ctx[8] = address;
-          env.ctx[9] = 0x12345678;
-          env.ctx[10] = env.ctx[12] = 0;
-          run(0x100);
-          expect(env.rt.exitPc, pc);
-          expect(env.ctx[10], pc == 0x108 ? 0x04030201 : 0);
-          expect(env.ctx[12], pc == 0x104 ? 0x56781234 : 0);
-          if (pc == 0x104) expect(env.ctx[JitCtx.faultAddr], address);
-        }
-      });
-
       test('split conditions keep the inputs shared by both exit branches', () {
         if (factory == null) return;
         final b = IrBuilder(0x100);

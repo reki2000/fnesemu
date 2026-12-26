@@ -1552,15 +1552,7 @@ abstract final class X64Backend {
     }
 
 
-    late final void Function(int) emitInst;
-
-    // the calculations that only the exit of instruction i needs
-    void Function()? deferred(int i) {
-      final values = allocation.exitValues[i];
-      return values == null ? null : () => values.forEach(emitInst);
-    }
-
-    emitInst = (int i) {
+    void emitInst(int i) {
       final inst = insts[i];
       at = i;
       final w = inst.type == IrType.i64;
@@ -2076,7 +2068,7 @@ abstract final class X64Backend {
           final (spill, reload) = homeCallSaves();
           late final int dst;
           final slow = inst.exit >= 0
-              ? sideExit(block.exits[inst.exit], fault: true, prepare: deferred(i))
+              ? sideExit(block.exits[inst.exit], fault: true)
               : stub(() {
                   spill();
                   a.movMR(_scratch(0), R.rax);
@@ -2109,7 +2101,7 @@ abstract final class X64Backend {
           final src = rawSource(inst.b, 0);
           final (spill, reload) = homeCallSaves();
           final slow = inst.exit >= 0
-              ? sideExit(block.exits[inst.exit], fault: true, prepare: deferred(i))
+              ? sideExit(block.exits[inst.exit], fault: true)
               : stub(() {
                   spill();
                   storeVector(vectorSlot(inst.b), src);
@@ -2141,7 +2133,7 @@ abstract final class X64Backend {
               (inst.imm == 8 || inst.imm == 4 && !(w && inst.aux != 0));
           final dst = direct ? registers[i] : R.rax;
           final slow = inst.exit >= 0
-              ? sideExit(block.exits[inst.exit], fault: true, prepare: deferred(i))
+              ? sideExit(block.exits[inst.exit], fault: true)
               : stub(() {
                   spill();
                   readCallback(inst);
@@ -2194,7 +2186,7 @@ abstract final class X64Backend {
           final done = label();
           final (spill, reload) = homeCallSaves();
           final slow = inst.exit >= 0
-              ? sideExit(block.exits[inst.exit], fault: true, prepare: deferred(i))
+              ? sideExit(block.exits[inst.exit], fault: true)
               : stub(() {
                   spill();
                   writeCallback(inst);
@@ -2306,7 +2298,11 @@ abstract final class X64Backend {
           // between the conditions that branch to the same IR exit.
           final values = allocation.exitValues[i];
           final l = values != null
-              ? sideExit(e, prepare: deferred(i))
+              ? sideExit(e, prepare: () {
+                  for (final v in values) {
+                    emitInst(v);
+                  }
+                })
               : vectorExits[inst.aux]
                   ? sideExit(e)
                   : exitStubs[inst.aux] ??= sideExit(e);
@@ -2318,7 +2314,7 @@ abstract final class X64Backend {
           a.testRR64(R.rdx, R.rdx);
           a.jcc(Cc.e, l);
       }
-    };
+    }
 
     for (var i = 0; i < insts.length; i++) {
       if (allocation.exitOwners[i] < 0) emitInst(i);

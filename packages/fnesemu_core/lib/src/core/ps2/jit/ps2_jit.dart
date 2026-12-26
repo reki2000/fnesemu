@@ -176,8 +176,7 @@ final class Ps2Jit extends JitAdapter {
         protect: (at) => _code.protect(at, block: _translating),
         endsAfterStore: _code.isReleased,
         vectors: rt.vectors,
-        single: rt.singleVectors,
-        deferExitStores: rt.supportsDeferredExitStores);
+        single: rt.singleVectors);
   }
 
   /// Tells of a write to a page of main memory with code.
