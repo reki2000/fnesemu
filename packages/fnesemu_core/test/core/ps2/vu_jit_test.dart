@@ -304,8 +304,8 @@ void _compare(int seed, {required bool native, int index = 1}) {
         isEmpty,
         reason: 'seed $seed, run $run');
   }
-  // Another program over the first keeps its first pair, so only the
-  // guards of the changed pairs catch it.
+  // Another program over the first keeps its first pair, so only the tag of
+  // the contents tells its blocks from the ones of the first.
   if (index == 1 && !_readsStatus(compiled)) {
     reference.status &= ~0x3c0;
     compiled.status &= ~0x3c0;
@@ -480,12 +480,6 @@ void main() {
       ]));
       expect(compiled.vi.sublist(6, 10), [2, 3, 4, 5]);
       expect(_differences(_state(compiled, []), _state(reference, [])), isEmpty);
-
-      // Force the old tag so only the guards can detect a changed target.
-      compiled.writeMicro(8 * 2, pairs[8].$1 ^ 1);
-      jit.rt.ctx[JitCtx.budget] = 1;
-      expect(jit.rt.run(0, block.tag), JitReason.invalid);
-      expect(jit.rt.exitPc, 0);
     });
 
     test('overwritten MAC flags still contribute sticky status ($native)', () {

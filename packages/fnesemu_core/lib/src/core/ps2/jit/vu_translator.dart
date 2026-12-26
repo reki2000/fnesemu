@@ -283,6 +283,16 @@ final class VuTranslator {
   /// backward branch and the fall-through of a forward branch.
   int? _continuation(int start, int at, int lower, IrTerm term) {
     if (_p + 2 > maxPairs || _full) return null;
+    // Whether another lap of the loop from [head] to this branch fits. A
+    // block that ends inside a loop would start others inside it, each with
+    // its own copy of the loop.
+    bool lapFits(int head) {
+      final lap = at + 2 - head;
+      return _p + lap <= maxPairs &&
+          b.length + b.length * lap ~/ _p <= _valueLimit &&
+          b.vectors + b.vectors * lap ~/ _p <= _vectorLimit;
+    }
+
     final int next;
     switch (term) {
       case IrJump(:final pc) when traceStaticBranches:
@@ -298,6 +308,7 @@ final class VuTranslator {
           next = pcTrue;
         } else if (traceStaticBranches) {
           next = lower.bit10 ? pcTrue : pcFalse;
+          if (next <= at && !lapFits(next)) return null;
         } else if (pcTrue > at) {
           next = pcFalse;
         } else {
@@ -317,8 +328,10 @@ final class VuTranslator {
 
   void _guard(int pc, int lo, int hi) {
     if (!_guarded.add(pc)) return;
-    b.guard(microBase + pc * 8, lo);
-    b.guard(microBase + pc * 8 + 4, hi);
+    // The tag names the whole contents of micro memory, which change only
+    // between runs, so the entry of the block compares nothing.
+    b.guard(microBase + pc * 8, lo, entry: false);
+    b.guard(microBase + pc * 8 + 4, hi, entry: false);
   }
 
   @pragma('vm:prefer-inline')
