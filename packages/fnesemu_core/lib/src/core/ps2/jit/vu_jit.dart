@@ -48,7 +48,8 @@ final class VuJit extends JitAdapter implements VuCompiler {
       itopHelper: rt.addHelper((a, b, c) => _vu!.itop()),
       traceStaticBranches: _index == 1,
       deferExitStores: _index == 1 && rt.supportsDeferredExitStores,
-      vectors: rt.vectors);
+      vectors: rt.vectors,
+      single: rt.singleVectors);
   late final _driver = JitDriver(rt,
       translate: (pc, tag) => _translator.translate(pc, tag: tag),
       codeWord: (pc) => micro[pc * 2] | micro[pc * 2 + 1] << 32,

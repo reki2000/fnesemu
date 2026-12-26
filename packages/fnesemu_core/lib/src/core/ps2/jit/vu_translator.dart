@@ -4,6 +4,7 @@ import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 
 import '../../../util/int.dart';
 import '../vu.dart';
+import 'single_float.dart';
 import 'vu_context.dart';
 
 /// VU blocks preserve [Vu.step] timing and start at a pair boundary. They
@@ -54,6 +55,9 @@ final class VuTranslator {
   /// whether the runtime has the vector operations ([JitRuntime.vectors])
   final bool vectors;
 
+  /// whether division works in binary32 ([JitRuntime.singleVectors])
+  final bool single;
+
   /// the lower and upper words of a pair
   final int Function(int word) fetch;
 
@@ -68,7 +72,8 @@ final class VuTranslator {
       this.maxPairs = defaultMaxPairs,
       this.traceStaticBranches = false,
       this.deferExitStores = false,
-      this.vectors = false});
+      this.vectors = false,
+      this.single = false});
 
   late IrBuilder b;
 
@@ -1208,6 +1213,12 @@ final class VuTranslator {
         final base = _getVi(it.mask4);
         _storeQuad(fs, mask, base);
         _setVi(it.mask4, b.add(base, _c(1)));
+      case const (0x0e << 2 | 1) when single: // SQRT
+        final bits = _lane(it, ftf);
+        final nonzero = b.ne(b.and(bits, _c(0x7f800000)), _c(0));
+        _setDivisionStatus(b.select(
+            b.and(b.ltS(bits, _c(0)), nonzero), _c(0x10), _c(0)));
+        _start(_qUnit, b.singleSqrt(b.and(bits, _c(0x7fffffff))), 7);
       case const (0x0e << 2 | 1): // SQRT
         final value = _laneDecoded(it, ftf);
         final negative = b.ltS(b.trunc32(b.shrU(value, _c(32))), _c(0));
@@ -1329,8 +1340,6 @@ final class VuTranslator {
   /// DIV fs.fsf / ft.ftf, or RSQRT with the square root of the divisor
   void _divide(int fs, int fsf, int ft, int ftf, {required bool root}) {
     final aBits = _lane(fs, fsf), divisorBits = _lane(ft, ftf);
-    final a = _laneDecoded(fs, fsf);
-    final divisor = _laneDecoded(ft, ftf);
     final aZero = b.eq(b.and(aBits, _c(0x7f800000)), _c(0));
     final byZero = b.eq(b.and(divisorBits, _c(0x7f800000)), _c(0));
     final zeroStatus = b.select(aZero, _c(0x10), _c(0x20));
@@ -1342,11 +1351,27 @@ final class VuTranslator {
       final negative = b.and(b.ltS(divisorBits, _c(0)), b.eq(byZero, _c(0)));
       _setDivisionStatus(
           b.select(byZero, zeroStatus, b.select(negative, _c(0x10), _c(0))));
+    } else {
+      _setDivisionStatus(b.select(byZero, zeroStatus, _c(0)));
+    }
+    if (single) {
+      final magnitude = b.and(divisorBits, _c(0x7fffffff));
+      final sign = root ? aBits : b.xor(aBits, divisorBits);
+      final dividend = b.and(aBits, _c(0x7fffffff));
+      quotient = b.or(
+          b.and(sign, _c(0x80000000)),
+          root
+              ? b.singleDivideRoot(dividend, magnitude)
+              : b.singleDivide(dividend, magnitude));
+    } else if (root) {
+      final a = _laneDecoded(fs, fsf);
+      final divisor = _laneDecoded(ft, ftf);
       final magnitude = b.and(divisor, _c64(0x7fffffffffffffff));
       quotient = _bits(b.floatBinary(IrOp.floatDiv, a,
           b.floatSqrt(b.select(byZero, _c64(0x3ff0000000000000), magnitude))));
     } else {
-      _setDivisionStatus(b.select(byZero, zeroStatus, _c(0)));
+      final a = _laneDecoded(fs, fsf);
+      final divisor = _laneDecoded(ft, ftf);
       quotient = _bits(b.floatBinary(IrOp.floatDiv, a,
           b.select(byZero, _c64(0x3ff0000000000000), divisor)));
     }

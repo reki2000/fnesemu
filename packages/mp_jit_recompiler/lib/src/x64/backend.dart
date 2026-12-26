@@ -273,13 +273,15 @@ abstract final class X64Backend {
 
     // Keep scalar operations VEX-encoded when YMM homes are live, while
     // retaining the same binary64 intermediate as the SSE scalar path.
+    // Rounding toward zero once in binary32 equals rounding toward zero in
+    // binary64 and then in binary32, so the single mode converts nothing.
     void fromDoubleBits(int x, int src, bool wide) {
       a.vmovdXR(x, src, wide: wide);
-      if (!wide) a.vexRR(2, 1, 0x5a, x, x, x, y: false); // VCVTSS2SD
+      if (!wide && !single) a.vexRR(2, 1, 0x5a, x, x, x, y: false); // VCVTSS2SD
     }
 
     void toDoubleBits(int x, bool wide) {
-      if (!wide) a.vexRR(3, 1, 0x5a, x, x, x, y: false); // VCVTSD2SS
+      if (!wide && !single) a.vexRR(3, 1, 0x5a, x, x, x, y: false); // VCVTSD2SS
       a.vmovdRX(R.rax, x, wide: wide);
     }
 
@@ -2218,7 +2220,7 @@ abstract final class X64Backend {
           if (ymm) {
             fromDoubleBits(0, R.rax, w);
             fromDoubleBits(1, R.rcx, w);
-            a.vexRR(3, 1, op, 0, 0, 1, y: false);
+            a.vexRR(w || !single ? 3 : 2, 1, op, 0, 0, 1, y: false);
             toDoubleBits(0, w);
           } else {
             a.floatBinary(op, wide: w);
@@ -2228,7 +2230,7 @@ abstract final class X64Backend {
           load(R.rax, inst.a);
           if (ymm) {
             fromDoubleBits(0, R.rax, w);
-            a.vexRR(3, 1, 0x51, 0, 0, 0, y: false);
+            a.vexRR(w || !single ? 3 : 2, 1, 0x51, 0, 0, 0, y: false);
             toDoubleBits(0, w);
           } else {
             a.floatSqrt(wide: w);
@@ -2249,7 +2251,7 @@ abstract final class X64Backend {
           final truncate = inst.imm == 1;
           if (ymm) {
             fromDoubleBits(0, R.rax, wide(inst.a));
-            a.vexRR(3, 1, truncate ? 0x2c : 0x2d, R.rax, 0, 0, y: false);
+            a.vexRR(wide(inst.a) || !single ? 3 : 2, 1, truncate ? 0x2c : 0x2d, R.rax, 0, 0, y: false);
           } else {
             a.floatToInt(wide: wide(inst.a), truncate: truncate);
           }
