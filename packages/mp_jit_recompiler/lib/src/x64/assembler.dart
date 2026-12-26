@@ -206,6 +206,7 @@ final class Assembler {
   // moves
 
   void movRM(int dst, Mem m, {bool w = false}) => _opMem([0x8b], dst, m, w: w);
+  void lea(int dst, Mem m, {bool w = false}) => _opMem([0x8d], dst, m, w: w);
   void movMR(Mem m, int src, {bool w = false}) => _opMem([0x89], src, m, w: w);
   void movRM64(int dst, Mem m) => _opMem([0x8b], dst, m, w: true);
   void movMI(Mem m, int imm) {
