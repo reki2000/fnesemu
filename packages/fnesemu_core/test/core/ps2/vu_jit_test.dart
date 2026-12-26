@@ -269,7 +269,7 @@ void _load(Vu vu, _Program program, Uint32List data, Uint32List vf,
 /// keeps its registers in buffers of its own, as with the EE recompiler.
 void _compare(int seed, {required bool native, int index = 1}) {
   final jit =
-      VuJit.create(index: index, native: native, compileThreshold: 1);
+      VuJit.create(exact: true, index: index, native: native, compileThreshold: 1);
   if (jit == null) {
     markTestSkipped('no recompiler on this host');
     return;
@@ -304,8 +304,8 @@ void _compare(int seed, {required bool native, int index = 1}) {
         isEmpty,
         reason: 'seed $seed, run $run');
   }
-  // Another program over the first keeps its first pair, so only the
-  // guards of the changed pairs catch it.
+  // Another program over the first keeps its first pair, so only the tag of
+  // the contents tells its blocks from the ones of the first.
   if (index == 1 && !_readsStatus(compiled)) {
     reference.status &= ~0x3c0;
     compiled.status &= ~0x3c0;
@@ -344,7 +344,7 @@ void main() {
     /// Runs the [programs] one after another, each from [starts], on the
     /// interpreter and compiled, and compares them after each.
     void check(List<List<(int, int)>> programs, [List<int>? starts]) {
-      final jit = VuJit.create(compileThreshold: 1);
+      final jit = VuJit.create(exact: true, compileThreshold: 1);
       if (jit == null) {
         markTestSkipped('no recompiler on this host');
         return;
@@ -444,7 +444,7 @@ void main() {
 
   for (final native in [false, true]) {
     test('static branches carry link and delay slot values ($native)', () {
-      final jit = VuJit.create(native: native, compileThreshold: 1);
+      final jit = VuJit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) {
         markTestSkipped('no recompiler on this host');
         return;
@@ -480,16 +480,10 @@ void main() {
       ]));
       expect(compiled.vi.sublist(6, 10), [2, 3, 4, 5]);
       expect(_differences(_state(compiled, []), _state(reference, [])), isEmpty);
-
-      // Force the old tag so only the guards can detect a changed target.
-      compiled.writeMicro(8 * 2, pairs[8].$1 ^ 1);
-      jit.rt.ctx[JitCtx.budget] = 1;
-      expect(jit.rt.run(0, block.tag), JitReason.invalid);
-      expect(jit.rt.exitPc, 0);
     });
 
     test('overwritten MAC flags still contribute sticky status ($native)', () {
-      final jit = VuJit.create(native: native, compileThreshold: 1);
+      final jit = VuJit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) {
         markTestSkipped('no recompiler on this host');
         return;
@@ -526,7 +520,7 @@ void main() {
     });
 
     test('an internal loop preserves delayed writes and flags ($native)', () {
-      final jit = VuJit.create(native: native, compileThreshold: 1);
+      final jit = VuJit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) {
         markTestSkipped('no recompiler on this host');
         return;
@@ -591,7 +585,7 @@ void main() {
     });
 
     test('a conditional side exit uses the pre-delay condition ($native)', () {
-      final jit = VuJit.create(native: native, compileThreshold: 1);
+      final jit = VuJit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) {
         markTestSkipped('no recompiler on this host');
         return;
@@ -646,7 +640,7 @@ void main() {
 
     test('indirect branches and untranslated targets keep boundaries ($native)',
         () {
-      final jit = VuJit.create(native: native, compileThreshold: 1);
+      final jit = VuJit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) {
         markTestSkipped('no recompiler on this host');
         return;
@@ -688,7 +682,7 @@ void main() {
     });
 
     test('empty flag slots ignore stale MAC and CLIP payloads ($native)', () {
-      final jit = VuJit.create(native: native, compileThreshold: 1);
+      final jit = VuJit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) {
         markTestSkipped('no recompiler on this host');
         return;
@@ -754,7 +748,7 @@ void main() {
     });
 
     test('a masked rotate preserves raw images and decoded lanes ($native)', () {
-      final jit = VuJit.create(native: native, compileThreshold: 1);
+      final jit = VuJit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) {
         markTestSkipped('no recompiler on this host');
         return;
@@ -788,7 +782,7 @@ void main() {
       test('VU$index local memory wraps and preserves lanes (native: $native)',
           () {
         final jit =
-            VuJit.create(index: index, native: native, compileThreshold: 1);
+            VuJit.create(exact: true, index: index, native: native, compileThreshold: 1);
         if (jit == null) {
           markTestSkipped('no recompiler on this host');
           return;

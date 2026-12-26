@@ -49,6 +49,10 @@ abstract class JitRuntime {
   /// Optional return-level diagnostics; does not instrument individual blocks.
   JitNativeExit? onNativeExit;
 
+  /// Optional observer of the native address and the code of each installed
+  /// block, for tools that attribute samples of the host program counter.
+  void Function(IrBlock block, int address, List<int> code)? onNativeInstall;
+
   /// Optional compilation and cache telemetry; enabling it does not clear code.
   JitCompilationStats? compilationStats;
 
@@ -69,13 +73,22 @@ abstract class JitRuntime {
 
   /// The compiled runtime of this host: x86-64 or ARM64 on native hosts,
   /// Wasm on the Web, or null when compilation is unavailable or blocked.
+  ///
+  /// [singleVectors] lets the backend run vector unit operations in single
+  /// precision, which is much faster. The results then differ from the
+  /// definition of [IrOp.vuAdd] in two ways: an operand of a sum that is too
+  /// small for binary64 to see still turns the truncation toward zero, and a
+  /// zero keeps the sign that IEEE 754 gives it. Backends without this mode
+  /// ignore it.
   static JitRuntime? native(
           {required int ctxWords,
           required int addrMask,
           required JitRead read,
           required JitWrite write,
-          int pageShift = pageBits}) =>
-      host.create(ctxWords, addrMask, read, write, pageShift);
+          int pageShift = pageBits,
+          bool singleVectors = false}) =>
+      host.create(ctxWords, addrMask, read, write, pageShift,
+          singleVectors: singleVectors);
 
   /// a runtime that interprets the IR, available on every platform
   static JitRuntime interpreter(
@@ -124,6 +137,10 @@ abstract class JitRuntime {
   /// Whether blocks may use v128 values and the vector operations of the
   /// IR ([irIsVector]).
   bool get vectors => false;
+
+  /// Whether vector unit operations run in single precision, as [native] was
+  /// asked. They are then faster than the scalar operations on binary64.
+  bool get singleVectors => false;
 
   /// Whether a conditional exit can run its pure store calculations out of line.
   bool get supportsDeferredExitStores => false;

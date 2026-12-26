@@ -44,12 +44,15 @@ JitRuntime? create(
   int pageShift, {
   bool avx2 = true,
   bool fma = true,
+  bool singleVectors = false,
 }) {
   final os = _Os.current;
   return os == null
       ? null
       : _NativeRuntime(os, ctxWords, addrMask, read, write, pageShift,
-          avx2: avx2 && os.avx2, fma: fma && os.fma);
+          avx2: avx2 && os.avx2,
+          fma: fma && os.fma,
+          singleVectors: singleVectors);
 }
 
 /// Native runtimes own their memory; there is no shared pool to reset.
@@ -63,7 +66,7 @@ final class _NativeRuntime extends JitRuntime
     with CompiledRuntimeHelpers
     implements NativeEnv {
   final _Os _os;
-  final bool _avx2, _fma;
+  final bool _avx2, _fma, _single;
   final _allocs = <(int, int)>[];
   final _hostAddr = Map<Uint8List, int>.identity();
 
@@ -123,23 +126,40 @@ final class _NativeRuntime extends JitRuntime
     super.pageShift, {
     required bool avx2,
     required bool fma,
+    required bool singleVectors,
   })  : _avx2 = avx2,
-        _fma = fma {
+        _fma = fma,
+        _single = singleVectors && avx2 && fma {
     try {
       final pages = (addrMask >>> pageShift) + 1;
-      _ctxAddr = _alloc(ctxWords * 4);
+      // One allocation lets x86-64 address the tables from the context.
+      final parts = [
+        ctxWords * 4,
+        pages * 8,
+        pages * 8,
+        _maxSlots * 8,
+        X64Backend.dynEntries << X64Backend.dynEntryBits,
+      ];
+      final offsets = <int>[];
+      var size = 0;
+      for (final part in parts) {
+        offsets.add(size);
+        size += (part + 4095) & ~4095;
+      }
+      final tables = _alloc(size);
+      _ctxAddr = tables;
       _ctx = Pointer<Uint32>.fromAddress(_ctxAddr).asTypedList(ctxWords);
-      _readTable = _alloc(pages * 8);
-      _writeTable = _alloc(pages * 8);
+      _readTable = tables + offsets[1];
+      _writeTable = tables + offsets[2];
       _readTableView = Pointer<Uint64>.fromAddress(
         _readTable,
       ).asTypedList(pages);
       _writeTableView = Pointer<Uint64>.fromAddress(
         _writeTable,
       ).asTypedList(pages);
-      _slots = _alloc(_maxSlots * 8);
+      _slots = tables + offsets[3];
       _slotView = Pointer<Uint64>.fromAddress(_slots).asTypedList(_maxSlots);
-      _dyn = _alloc(X64Backend.dynEntries << X64Backend.dynEntryBits);
+      _dyn = tables + offsets[4];
       _dynView = Pointer<Uint64>.fromAddress(
         _dyn,
       ).asTypedList(X64Backend.dynEntries * 2);
@@ -156,8 +176,7 @@ final class _NativeRuntime extends JitRuntime
               win64: _os.win64, ctx: _ctxAddr, readTable: _readTable,
               writeTable: _writeTable, slots: _slots, dyn: _dyn)
           : X64Backend.trampoline(
-              win64: _os.win64, ctx: _ctxAddr, readTable: _readTable,
-              writeTable: _writeTable, slots: _slots, dyn: _dyn, avx2: _avx2);
+              win64: _os.win64, ctx: _ctxAddr, avx2: _avx2, single: _single);
       _write(_code, bytes);
       exitStub = _code + exitOffset;
       _codeStart = (bytes.length + 63) & ~63;
@@ -223,6 +242,9 @@ final class _NativeRuntime extends JitRuntime
 
   @override
   bool get vectors => true;
+
+  @override
+  bool get singleVectors => _single;
 
   @override
   bool get supportsDeferredExitStores => !_os.arm64;
@@ -311,7 +333,7 @@ final class _NativeRuntime extends JitRuntime
 
   List<int> _compileX64(IrBlock block, int at, {bool function = false}) =>
       X64Backend.compile(block, at, this, function: function,
-          localMemory: _localAddress, avx2: _avx2, fma: _fma);
+          localMemory: _localAddress, avx2: _avx2, fma: _fma, single: _single);
 
   @override
   int addFunction(IrBlock function, JitHelper fallback) {
@@ -342,6 +364,18 @@ final class _NativeRuntime extends JitRuntime
   }
 
   // NativeEnv
+
+  @override
+  int get readTableOffset => _readTable - _ctxAddr;
+
+  @override
+  int get writeTableOffset => _writeTable - _ctxAddr;
+
+  @override
+  int get slotsOffset => _slots - _ctxAddr;
+
+  @override
+  int get dynOffset => _dyn - _ctxAddr;
 
   @override
   bool get win64 => _os.win64;
@@ -440,6 +474,7 @@ final class _NativeRuntime extends JitRuntime
       _failed = true;
       rethrow;
     }
+    onNativeInstall?.call(block, _code + at, bytes);
     _codeEnd = (at + bytes.length + 15) & ~15;
 
     final key = jitKey(block.pc, block.tag);

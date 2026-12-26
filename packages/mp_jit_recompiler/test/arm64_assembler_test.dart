@@ -17,6 +17,18 @@ final class _StubEnv implements NativeEnv {
   int get pageShift => 12;
 
   @override
+  int get readTableOffset => 0;
+
+  @override
+  int get writeTableOffset => 0;
+
+  @override
+  int get slotsOffset => 0;
+
+  @override
+  int get dynOffset => 0;
+
+  @override
   int get exitStub => 0x100000;
 
   @override

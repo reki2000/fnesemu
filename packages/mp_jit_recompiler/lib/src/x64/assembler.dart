@@ -206,6 +206,7 @@ final class Assembler {
   // moves
 
   void movRM(int dst, Mem m, {bool w = false}) => _opMem([0x8b], dst, m, w: w);
+  void lea(int dst, Mem m, {bool w = false}) => _opMem([0x8d], dst, m, w: w);
   void movMR(Mem m, int src, {bool w = false}) => _opMem([0x89], src, m, w: w);
   void movRM64(int dst, Mem m) => _opMem([0x8b], dst, m, w: true);
   void movMI(Mem m, int imm) {
@@ -295,6 +296,10 @@ final class Assembler {
   void aluRR(int alu, int dst, int src, {bool w = false}) =>
       _opReg([alu * 8 + 3], dst, src, w: w);
   void aluRI(int alu, int dst, int imm, {bool w = false}) {
+    if (alu == Alu.cmp && imm == 0) {
+      testRR(dst, dst, w: w); // the same flags, one byte shorter
+      return;
+    }
     _rex(w, 0, 0, dst);
     if (imm >= -128 && imm < 128) {
       u8(0x83);
@@ -521,6 +526,10 @@ final class Assembler {
     u8((reg & 7) << 3 | 5);
     _rel32(l);
   }
+
+  /// Loads MXCSR from memory.
+  void vldmxcsrRM(Mem m) => vexRM(0, 1, 0xae, 2, 0, m, y: false);
+  void vldmxcsrRL(Label l) => vexRL(0, 1, 0xae, 2, 0, l, y: false);
 
   void vzeroupper() {
     u8(0xc5);

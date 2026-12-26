@@ -9,6 +9,13 @@ abstract interface class NativeEnv {
   int get addrMask;
   int get pageShift;
 
+  /// The distances of the page tables, the link slots and the dynamic jump
+  /// table from the context, each within 2 GiB; only x86-64 uses them.
+  int get readTableOffset;
+  int get writeTableOffset;
+  int get slotsOffset;
+  int get dynOffset;
+
   /// the shared exit address published by the native trampoline
   int get exitStub;
 
