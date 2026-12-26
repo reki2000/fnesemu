@@ -23640,7 +23640,7 @@ static uint32_t Ps2__jit_run(Ps2 *self, uint32_t which, uint32_t from, uint32_t 
         while (true) {
             uint64_t entry = (uint64_t)(Ps2__jit_entry(self, (uint32_t)(which), (uint32_t)(pc), (uint32_t)(tag)));
             if ((entry) == (((uint64_t)0ULL))) {
-                if ((((((int32_t)slc_sx((uint64_t)(x[X_BUDGET]), 32U))) <= (((int32_t)0LL)))) || ((!(Ps2__jit_ask(self, (uint32_t)(which), (uint32_t)(WHY_MISS), (uint32_t)(pc), (uint32_t)(tag)))))) {
+                if (!(Ps2__jit_ask(self, (uint32_t)(which), (uint32_t)(WHY_MISS), (uint32_t)(pc), (uint32_t)(tag)))) {
                     break;
                 }
                 entry = (uint64_t)(Ps2__jit_entry(self, (uint32_t)(which), (uint32_t)(pc), (uint32_t)(tag)));
@@ -23704,10 +23704,10 @@ static bool Ps2__ee_jit(Ps2 *self, int64_t budget) {
     if ((((((pc) == (self->unmapped_pc))) && (((word) == (self->unmapped_word))))) && (Ps2__ee_outside(self, (uint32_t)((uint32_t)(((uint64_t)((uint32_t)((((uint64_t)(word) & 0xFFFFFFFFULL) >> (unsigned)((uint64_t)(((uint32_t)21ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)31ULL))))), (uint32_t)((uint32_t)(((int32_t)slc_sx((uint64_t)((int16_t)(word)), 16U))))))) {
         return false;
     }
-    if (!(Ps2__jit_ready(self, (uint32_t)(J_EE), (uint32_t)(pc), (uint32_t)(tag)))) {
+    if ((((self->ee.branch_pending) || (((self->ee.next_pc) != ((uint32_t)(((uint64_t)(pc) + (uint64_t)(((uint32_t)4ULL))))))))) || (Ps2__ee_interrupt_ready(self))) {
         return false;
     }
-    if ((((self->ee.branch_pending) || (((self->ee.next_pc) != ((uint32_t)(((uint64_t)(pc) + (uint64_t)(((uint32_t)4ULL))))))))) || (Ps2__ee_interrupt_ready(self))) {
+    if (!(Ps2__jit_ready(self, (uint32_t)(J_EE), (uint32_t)(pc), (uint32_t)(tag)))) {
         return false;
     }
     uint32_t until = (uint32_t)((uint32_t)(((uint64_t)(Ps2__c0(self, (uint32_t)(C0_COMPARE))) - (uint64_t)(Ps2__c0(self, (uint32_t)(C0_COUNT))))));

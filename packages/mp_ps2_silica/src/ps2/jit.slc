@@ -262,7 +262,7 @@ impl Ps2 {
             for {
                 var entry = self.jit_entry(which, pc, tag)
                 if entry == 0 {
-                    if x[X_BUDGET].i32 <= 0 || !self.jit_ask(which, WHY_MISS, pc, tag) { break }
+                    if !self.jit_ask(which, WHY_MISS, pc, tag) { break }
                     entry = self.jit_entry(which, pc, tag)
                     if entry == 0 { break }
                 }
@@ -309,8 +309,8 @@ impl Ps2 {
         let word = ld32(self.bus.ram, pc & 0x1fffffff)
         if pc == self.unmapped_pc && word == self.unmapped_word &&
             self.ee_outside((word >> 21) & 31, word.i16.i32.u32) { return false }
-        if !self.jit_ready(J_EE, pc, tag) { return false }
         if self.ee.branch_pending || self.ee.next_pc != pc + 4 || self.ee_interrupt_ready() { return false }
+        if !self.jit_ready(J_EE, pc, tag) { return false }
         let until = self.c0(C0_COMPARE) - self.c0(C0_COUNT)
         let most = if until != 0 && until.i64 < budget { until.i64 } else { budget }
         let why = self.jit_run(J_EE, pc, tag, most.i32)
