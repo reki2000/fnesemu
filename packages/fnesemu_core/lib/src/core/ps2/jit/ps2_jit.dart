@@ -111,7 +111,10 @@ final class Ps2Jit extends JitAdapter {
   /// the whole address space small
   static const _pageShift = Ps2Bus.codePageShift;
 
-  static Ps2Jit? create({bool native = true, int? compileThreshold}) {
+  /// With [exact] the floating point results equal those of the interpreter;
+  /// see [JitRuntime.native] for the differences without it.
+  static Ps2Jit? create(
+      {bool native = true, bool exact = false, int? compileThreshold}) {
     if (Endian.host != Endian.little) return null;
     if (native) JitRuntime.resetPool();
     int read(int a, int s) => throw StateError('Unmapped compiled read');
@@ -123,7 +126,8 @@ final class Ps2Jit extends JitAdapter {
             addrMask: 0xffffffff,
             pageShift: _pageShift,
             read: read,
-            write: write)
+            write: write,
+            singleVectors: !exact)
         : JitRuntime.interpreter(
             ctxWords: R5900Translator.ctxWords,
             addrMask: 0xffffffff,
@@ -171,7 +175,8 @@ final class Ps2Jit extends JitAdapter {
         fetch: _fetch,
         protect: (at) => _code.protect(at, block: _translating),
         endsAfterStore: _code.isReleased,
-        vectors: rt.vectors);
+        vectors: rt.vectors,
+        single: rt.singleVectors);
   }
 
   /// Tells of a write to a page of main memory with code.

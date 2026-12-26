@@ -138,6 +138,10 @@ abstract class JitRuntime {
   /// IR ([irIsVector]).
   bool get vectors => false;
 
+  /// Whether vector unit operations run in single precision, as [native] was
+  /// asked. They are then faster than the scalar operations on binary64.
+  bool get singleVectors => false;
+
   /// Whether a conditional exit can run its pure store calculations out of line.
   bool get supportsDeferredExitStores => false;
 

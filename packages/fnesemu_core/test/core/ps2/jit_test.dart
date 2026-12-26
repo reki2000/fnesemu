@@ -432,27 +432,27 @@ void main() {
 
 
   agg.add('compiled code matches the interpreter', () {
-    final jit = Ps2Jit.create(compileThreshold: 1);
+    final jit = Ps2Jit.create(exact: true, compileThreshold: 1);
     if (jit == null) return; // no little-endian host
     addTearDown(jit.dispose);
     _compare(jit, 'native');
   });
 
   agg.add('the reference IR matches the interpreter', () {
-    final jit = Ps2Jit.create(native: false, compileThreshold: 1)!;
+    final jit = Ps2Jit.create(exact: true, native: false, compileThreshold: 1)!;
     addTearDown(jit.dispose);
     _compare(jit, 'reference');
   });
 
   agg.add('compiled COP1 matches the interpreter', () {
-    final jit = Ps2Jit.create(compileThreshold: 1);
+    final jit = Ps2Jit.create(exact: true, compileThreshold: 1);
     if (jit == null) return; // no little-endian host
     addTearDown(jit.dispose);
     _compare(jit, 'native cop1', _cop1Program, _cop1Data);
   });
 
   agg.add('reference IR COP1 matches the interpreter', () {
-    final jit = Ps2Jit.create(native: false, compileThreshold: 1)!;
+    final jit = Ps2Jit.create(exact: true, native: false, compileThreshold: 1)!;
     addTearDown(jit.dispose);
     _compare(jit, 'reference cop1', _cop1Program, _cop1Data);
   });
@@ -484,7 +484,7 @@ void main() {
   });
 
   agg.add('EE links warm COP1 blocks through an annulled delay slot', () {
-    final jit = Ps2Jit.create(compileThreshold: 1);
+    final jit = Ps2Jit.create(exact: true, compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
     final (cpu, _) = _load(jit, [
@@ -516,7 +516,7 @@ void main() {
   });
 
   agg.add('EE releases a hot code-and-data page after repeated store exits and guards SMC', () {
-    final jit = Ps2Jit.create(compileThreshold: 1);
+    final jit = Ps2Jit.create(exact: true, compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
     // Code at _base writes data at _base + 0x100 (same 4KiB page) in a loop,
@@ -549,7 +549,7 @@ void main() {
 
   agg.add('a write of the host to warm code runs the new code', () {
     for (final native in [false, true]) {
-      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      final jit = Ps2Jit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) continue;
       addTearDown(jit.dispose);
       final (cpu, bus) = _load(jit, [
@@ -597,7 +597,7 @@ void main() {
   });
 
   agg.add('EE splits before a released page after a store in a protected page', () {
-    final jit = Ps2Jit.create(compileThreshold: 1);
+    final jit = Ps2Jit.create(exact: true, compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
     // Page B starts at _base + 0x4000. First release page B by repeated stores,
@@ -640,13 +640,13 @@ void main() {
 
   for (final native in [false, true]) {
     agg.add('compiled BC1 matches the interpreter (native: $native)', () {
-      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      final jit = Ps2Jit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) return; // no little-endian host
       addTearDown(jit.dispose);
       _compare(jit, 'bc1 $native', _bc1Program, _cop1Data);
     });
     agg.add('compiled unaligned accesses, multiplies and CVT.S.W match the interpreter (native: $native)', () {
-      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      final jit = Ps2Jit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) return; // no little-endian host
       addTearDown(jit.dispose);
       _compare(jit, 'mix $native', _mixProgram, [
@@ -655,7 +655,7 @@ void main() {
       ]);
     });
     agg.add('compiled COP2 matches the interpreter (native: $native)', () {
-      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      final jit = Ps2Jit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) return; // no little-endian host
       addTearDown(jit.dispose);
       _compare(jit, 'cop2 $native', _cop2Program, _cop2Data);
@@ -665,7 +665,7 @@ void main() {
 
   for (final native in [false, true]) {
     agg.add('${native ? 'native' : 'reference'} EE DIV/DIVU and MMI DIV1/DIVU1 preserve HI/LO', () {
-      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      final jit = Ps2Jit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) {
         agg.skip('Native JIT unsupported on this host');
       }
@@ -747,7 +747,7 @@ void main() {
   }
 
   agg.add('unmapped LW skips repeated empty native entries but still reads IO', () {
-    final jit = Ps2Jit.create(compileThreshold: 1);
+    final jit = Ps2Jit.create(exact: true, compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
     final io = _CountingIo();
@@ -783,7 +783,7 @@ void main() {
   });
 
   agg.add('reference IR preserves IO reads and a later RAM load', () {
-    final jit = Ps2Jit.create(native: false, compileThreshold: 1)!;
+    final jit = Ps2Jit.create(exact: true, native: false, compileThreshold: 1)!;
     addTearDown(jit.dispose);
     final io = _CountingIo();
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch)..io = io;
@@ -809,7 +809,7 @@ void main() {
   });
 
   agg.add('rewritten code invalidates the unmapped LW fast path', () {
-    final jit = Ps2Jit.create(compileThreshold: 1);
+    final jit = Ps2Jit.create(exact: true, compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch)..io = _CountingIo();
@@ -832,7 +832,7 @@ void main() {
   });
 
   agg.add('an interrupt is taken before a cached unmapped load', () {
-    final jit = Ps2Jit.create(compileThreshold: 1);
+    final jit = Ps2Jit.create(exact: true, compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
     final io = _CountingIo();
@@ -859,7 +859,7 @@ void main() {
   });
 
   agg.add('a cached unmapped load still executes as a branch delay slot', () {
-    final jit = Ps2Jit.create(compileThreshold: 1);
+    final jit = Ps2Jit.create(exact: true, compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
     final io = _CountingIo();
@@ -887,7 +887,7 @@ void main() {
   });
 
   agg.add('a remapped TLB address uses the interpreter and the new mapping', () {
-    final jit = Ps2Jit.create(compileThreshold: 1);
+    final jit = Ps2Jit.create(exact: true, compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
     final io = _CountingIo();
@@ -917,7 +917,7 @@ void main() {
   });
 
   agg.add('a misaligned cached load still raises an address exception', () {
-    final jit = Ps2Jit.create(compileThreshold: 1);
+    final jit = Ps2Jit.create(exact: true, compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
     final io = _CountingIo();
@@ -944,7 +944,7 @@ void main() {
   });
 
   agg.add('reset clears the cached unmapped load', () {
-    final jit = Ps2Jit.create(compileThreshold: 1);
+    final jit = Ps2Jit.create(exact: true, compileThreshold: 1);
     if (jit == null) return;
     addTearDown(jit.dispose);
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch)..io = _CountingIo();
@@ -966,7 +966,7 @@ void main() {
   });
 
   agg.add('an overflowing ADD leaves to the interpreter for the exception', () {
-    final jit = Ps2Jit.create(native: false, compileThreshold: 1)!;
+    final jit = Ps2Jit.create(exact: true, native: false, compileThreshold: 1)!;
     addTearDown(jit.dispose);
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
     final cpu = R5900(bus,
@@ -993,7 +993,7 @@ void main() {
   });
 
   agg.add('compiled code shares the scratchpad at its address only', () {
-    final jit = Ps2Jit.create(native: false, compileThreshold: 1)!;
+    final jit = Ps2Jit.create(exact: true, native: false, compileThreshold: 1)!;
     addTearDown(jit.dispose);
     final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
     final cpu = R5900(bus,
@@ -1025,7 +1025,7 @@ void main() {
   agg.add('cached base checks still reject RAM and scratchpad boundary crossings',
       () {
     for (final native in [false, true]) {
-      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      final jit = Ps2Jit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) continue;
       addTearDown(jit.dispose);
       final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
@@ -1102,7 +1102,7 @@ void main() {
 
   agg.add('compiled code finds main memory in each segment', () {
     for (final native in [false, true]) {
-      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      final jit = Ps2Jit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) continue;
       addTearDown(jit.dispose);
       final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
@@ -1139,7 +1139,7 @@ void main() {
 
   agg.add('a store through another segment leaves the block of its code', () {
     for (final native in [false, true]) {
-      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      final jit = Ps2Jit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) continue;
       addTearDown(jit.dispose);
       final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
@@ -1166,7 +1166,7 @@ void main() {
 
   agg.add('128-bit LQ and SQ fast paths preserve all four words', () {
     for (final native in [false, true]) {
-      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      final jit = Ps2Jit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) continue;
       addTearDown(jit.dispose);
       final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
@@ -1272,7 +1272,7 @@ void main() {
     }
 
     for (final native in [false, true]) {
-      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      final jit = Ps2Jit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) continue;
       addTearDown(jit.dispose);
       final bus = Ps2Bus(ram: jit.ram, scratch: jit.scratch);
@@ -1311,7 +1311,7 @@ void main() {
       0x0000000c, // syscall (ends block)
     ];
     for (final native in [false, true]) {
-      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      final jit = Ps2Jit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) continue;
       addTearDown(jit.dispose);
       final (cpu, _) = _load(jit, program);
@@ -1374,7 +1374,7 @@ void main() {
         : random.nextInt(1 << 32);
     final (ref, refBus) = _load(null);
     for (final native in [false, true]) {
-      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      final jit = Ps2Jit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) continue;
       addTearDown(jit.dispose);
       final (cpu, bus) = _load(jit);
@@ -1446,7 +1446,7 @@ void main() {
         ref.step();
       }
       for (final native in [false, true]) {
-        final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+        final jit = Ps2Jit.create(exact: true, native: native, compileThreshold: 1);
         if (jit == null) continue;
         addTearDown(jit.dispose);
         final (cpu, _) = _load(jit, program);
@@ -1480,7 +1480,7 @@ void main() {
       ready & ~0x400, ready | 0x10, 0x10, 0x12, ready & ~(1 << 30), 0x10000013,
     ];
     for (final native in [false, true]) {
-      final jit = Ps2Jit.create(native: native, compileThreshold: 1);
+      final jit = Ps2Jit.create(exact: true, native: native, compileThreshold: 1);
       if (jit == null) continue;
       addTearDown(jit.dispose);
       var compiled = 0;
