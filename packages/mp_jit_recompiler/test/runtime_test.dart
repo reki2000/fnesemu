@@ -578,7 +578,7 @@ void main() {
           final kept = b.ctxLoad(9);
           final raw = b.ctxLoad(10);
           final high = b.shl(raw, b.c32(16));
-          final hot = [for (var i = 0; i < 7; i++) b.ctxLoad(16 + i)];
+          final hot = [for (var i = 0; i < 11; i++) b.ctxLoad(16 + i)];
           final limit = b.ltU(raw, b.c32(16));
           final selected = b.select(limit, high, b.c32(0));
           final packed = b.or(selected, b.zext16(kept));
@@ -615,7 +615,7 @@ void main() {
           env.ctx[9] = 0x12345678;
           env.ctx[10] = raw;
           env.ctx[12] = env.ctx[13] = 0;
-          for (var i = 0; i < 7; i++) {
+          for (var i = 0; i < 11; i++) {
             env.ctx[16 + i] = i == 0 ? (take ? 1 : 0) : i;
             env.ctx[32 + i] = 0xff;
           }
@@ -624,9 +624,9 @@ void main() {
           expect(env.ctx[JitCtx.budget], take ? 9 : 7);
           expect(env.ctx[13], 0x12345678);
           expect(env.ctx[12], !take ? 0 : raw < 16 ? 0x75678 : 0x5678);
-          expect(env.ctx.sublist(32, 39), take
-              ? List<int>.filled(7, 0xff)
-              : [0, 1, 2, 3, 4, 5, 6]);
+          expect(env.ctx.sublist(32, 43), take
+              ? List<int>.filled(11, 0xff)
+              : [for (var i = 0; i < 11; i++) i]);
         }
       });
 
@@ -652,7 +652,10 @@ void main() {
           final alloc = X64Allocation(block);
           expect(alloc.exitOwners[old.index], -1);
           expect(alloc.exitOwners[high.index], greaterThan(high.index));
-          if (viaHelper) expect(alloc.registers[old.index], -1);
+          if (viaHelper) {
+            // a register that the host keeps
+            expect(alloc.registers[old.index], isIn([5, 12, 13, 14, 15]));
+          }
           env.rt.install(block);
           env.ctx[8] = 1;
           env.ctx[10] = 0xabcd;

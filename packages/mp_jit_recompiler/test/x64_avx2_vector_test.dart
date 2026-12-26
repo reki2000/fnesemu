@@ -447,7 +447,7 @@ void main() {
     final function = b.finish(const IrExitTerm(IrExit(0, 0)), cost: 0);
     for (final avx2 in [false, true]) {
       final (trampoline, _) = X64Backend.trampoline(win64: true, ctx: 0,
-          readTable: 0, writeTable: 0, slots: 0, dyn: 0, avx2: avx2);
+          avx2: avx2);
       final helper = X64Backend.compile(function, 0, _Env(win64: true),
           function: true, avx2: avx2);
       expect(vexFrameMoves(trampoline), avx2 ? 16 : 0);
