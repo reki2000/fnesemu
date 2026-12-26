@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:fnesemu_core/app_api.dart';
 import 'package:fnesemu_core/src/benchmark_metrics.dart';
+import 'package:fnesemu_core/src/core/ps2/gs/gs.dart';
 
 import 'bench.dart';
 import 'benchmark_lock.dart';
@@ -18,6 +19,7 @@ scene DIR [NAME...] [options]: times the scenes of DIR/bench.json (all when no
   the input of the scene, on the compute GPU. DIR holds bench.json and the
   files it names, as the benchmark archive unpacked. One JSON line per scene.
   --soft             draws in the cores instead of on the compute GPU
+  --silica           ps2: run the parts that mp_ps2_silica has in native code
   --gpu-metrics      report per-frame compute, render and host wait diagnostics
   --checksum         also print the fnv-1a hash of the measured images
   --motion           also print how much the picture moves (see bench)
@@ -42,7 +44,7 @@ class _DirFiles implements BenchFiles {
 
 Future<void> scene(List<String> args) async {
   final o = Options.parse(args,
-      valued: {"--lock", "--deinterlace"}, flags: {"--soft", "--checksum", "--motion", "--gpu-metrics"});
+      valued: {"--lock", "--deinterlace"}, flags: {"--soft", "--silica", "--checksum", "--motion", "--gpu-metrics"});
   if (o.positional.isEmpty) throw UsageError("scene takes a directory");
   final files = _DirFiles(Directory(o.positional.first).absolute.path);
   final all =
@@ -56,6 +58,7 @@ Future<void> scene(List<String> args) async {
       if (names.isEmpty || names.contains(s.name)) s
   ];
 
+  Gs.useSilica = o.flag("--silica");
   final sink = o.flag("--soft")
       ? null
       : WgpuComputeSink.open(
