@@ -487,7 +487,6 @@ impl Ps2 {
             self.vif_write(if a < 0x10003c00 { 0 } else { 1 }, a & 0x3ff, v.u32)
         } else if is_iop_ram(a) {
             let o = a - 0x1c000000
-            self.note_iop(o)
             if size == 1 {
                 st8(self.iop.ram, o, v.u32)
             } else if size == 2 {

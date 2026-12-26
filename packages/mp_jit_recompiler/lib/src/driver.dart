@@ -199,6 +199,23 @@ final class JitDriver {
     return reason;
   }
 
+  /// Prepares the block at (pc, tag) for a native host that enters the code
+  /// by itself ([JitRuntime.nativeEntry]) and left it with [reason], a miss
+  /// or a failed guard. Returns true when the block can run.
+  bool resolve(int reason, int pc, int tag) {
+    if (reason == JitReason.invalid) {
+      invalidate(pc, tag, retain: true);
+      if (!rt.restore(pc, tag) && (recompileInvalid || _hot(pc, tag))) {
+        _compile(pc, tag);
+      }
+    } else if (!rt.contains(pc, tag) &&
+        !rt.restore(pc, tag) &&
+        _hot(pc, tag)) {
+      _compile(pc, tag);
+    }
+    return rt.publish(pc, tag);
+  }
+
   bool _compile(int pc, int tag) {
     if (rt.restore(pc, tag)) return true;
     final stats = rt.compilationStats;

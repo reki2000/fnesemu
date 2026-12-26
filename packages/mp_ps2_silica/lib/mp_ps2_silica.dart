@@ -91,12 +91,21 @@ final class NativeMachine extends Opaque {}
     Pointer<Void> Function(
         Pointer<NativeFunction<Void Function()>>,
         Pointer<NativeFunction<Void Function()>>,
-        Pointer<NativeFunction<Int32 Function(Uint32, Pointer<Uint8>)>>)>(
+        Pointer<NativeFunction<Int32 Function(Uint32, Pointer<Uint8>)>>,
+        Pointer<
+            NativeFunction<
+                Uint32 Function(Uint32, Uint32, Uint32, Uint32)>>)>(
     symbol: 'ps2h_create', isLeaf: true)
 external Pointer<Void> hostCreate(
     Pointer<NativeFunction<Void Function()>> gsPending,
     Pointer<NativeFunction<Void Function()>> vblank,
-    Pointer<NativeFunction<Int32 Function(Uint32, Pointer<Uint8>)>> sector);
+    Pointer<NativeFunction<Int32 Function(Uint32, Pointer<Uint8>)>> sector,
+    Pointer<NativeFunction<Uint32 Function(Uint32, Uint32, Uint32, Uint32)>>
+        block);
+
+/// The address of a function for compiled code to call, see src/host.c.
+@Native<IntPtr Function(Uint32)>(symbol: 'ps2h_helper', isLeaf: true)
+external int hostHelper(int which);
 
 @Native<Void Function(Pointer<Void>)>(symbol: 'ps2h_destroy', isLeaf: true)
 external void hostDestroy(Pointer<Void> host);
@@ -153,3 +162,22 @@ external int machineGet(Pointer<NativeMachine> m, int what);
 @Native<Void Function(Pointer<NativeMachine>, Uint32, Int64)>(
     symbol: 'ps2m_set', isLeaf: true)
 external void machineSet(Pointer<NativeMachine> m, int what, int value);
+
+// ---- its compiled code, src/ps2/jit.slc ----
+
+@Native<Void Function(Pointer<NativeMachine>, Uint32, IntPtr, IntPtr, IntPtr)>(
+    symbol: 'ps2m_jit', isLeaf: true)
+external void machineJit(
+    Pointer<NativeMachine> m, int which, int enter, int context, int table);
+
+@Native<Void Function(Pointer<NativeMachine>, Uint32)>(
+    symbol: 'ps2m_jit_forget', isLeaf: true)
+external void machineJitForget(Pointer<NativeMachine> m, int which);
+
+@Native<Void Function(Pointer<NativeMachine>, Uint32, Bool)>(
+    symbol: 'ps2m_jit_suspend', isLeaf: true)
+external void machineJitSuspend(Pointer<NativeMachine> m, int which, bool off);
+
+@Native<Int64 Function(Pointer<NativeMachine>, Uint32, Bool)>(
+    symbol: 'ps2m_jit_count', isLeaf: true)
+external int machineJitCount(Pointer<NativeMachine> m, int which, bool clocks);

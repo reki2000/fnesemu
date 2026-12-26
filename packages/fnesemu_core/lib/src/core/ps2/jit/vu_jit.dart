@@ -35,17 +35,29 @@ final class VuJit extends JitAdapter implements VuCompiler {
       rt.ctx.buffer, rt.ctx.offsetInBytes + VuCtx.ready * 4, 128);
 
   Vu? _vu;
+
+  /// the addresses of the kick, top and itop helpers of a native machine that
+  /// runs the code
+  List<int>? nativeHelpers;
+
+  int _helper(int which, JitHelper f) {
+    final native = nativeHelpers;
+    return native == null
+        ? rt.addHelper(f)
+        : rt.addNativeHelper(native[which]);
+  }
+
   late final _translator = VuTranslator(
       pairCount: _pairs,
       dataQuads: _dataQuads,
       microBase: microBase,
       fetch: (word) => micro[word],
-      kickHelper: rt.addHelper((a, b, c) {
+      kickHelper: _helper(0, (a, b, c) {
         _vu!.onXgkick?.call(a);
         return 0;
       }),
-      topHelper: rt.addHelper((a, b, c) => _vu!.top()),
-      itopHelper: rt.addHelper((a, b, c) => _vu!.itop()),
+      topHelper: _helper(1, (a, b, c) => _vu!.top()),
+      itopHelper: _helper(2, (a, b, c) => _vu!.itop()),
       traceStaticBranches: _index == 1,
       deferExitStores: _index == 1 && rt.supportsDeferredExitStores,
       vectors: rt.vectors);

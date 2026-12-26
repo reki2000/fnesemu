@@ -108,11 +108,66 @@ class Ps2 extends Core {
       : bus = Ps2Bus(
             ram: jit?.ram ?? _machine?.memory(MachineMemory.ram),
             scratch: jit?.scratch ?? _machine?.memory(MachineMemory.scratch)) {
-    jit?.attach(cpu);
-    iopJit?.attach(iop, iopMemory);
-    if (_machine case final machine?) {
+    final machine = _machine;
+    if (machine != null) {
+      vu0Jit?.nativeHelpers = [for (var i = 2; i < 5; i++) SilicaMachine.helper(i)];
+      vuJit?.nativeHelpers = [for (var i = 5; i < 8; i++) SilicaMachine.helper(i)];
+    }
+    jit?.attach(cpu, codePages: machine?.memory(MachineMemory.codePages));
+    iopJit?.attach(iop, iopMemory,
+        mfc0: machine == null ? null : SilicaMachine.helper(0),
+        div: machine == null ? null : SilicaMachine.helper(1));
+    if (machine != null) {
+      _shareWithCompiledCode(machine);
       machine.reset(io.gs, entry);
       machine.insertCard(_card);
+    }
+  }
+
+  /// Has [machine] keep its registers and memories where compiled code finds
+  /// them, and run that code.
+  void _shareWithCompiledCode(SilicaMachine machine) {
+    if (jit case final jit?) {
+      final vu0 = io.vu0;
+      machine
+        ..share(MachineMemory.ram, jit.ram)
+        ..share(MachineMemory.scratch, jit.scratch)
+        ..share(MachineMemory.gpr, jit.gpr)
+        ..share(MachineMemory.multiply, jit.multiply)
+        ..share(MachineMemory.cop0, jit.cop0)
+        ..share(MachineMemory.fpr, jit.fpr)
+        ..share(MachineMemory.fpuControl, jit.fpuControl)
+        ..share(MachineMemory.shiftAmount, jit.shiftAmount)
+        ..share(MachineMemory.vu0Vf, vu0.vf)
+        ..share(MachineMemory.vu0Acc, vu0.acc)
+        ..share(MachineMemory.vu0Vi, vu0.vi)
+        ..share(MachineMemory.vu0Scalars, jit.vu0Scalars)
+        ..attachJit(MachineJit.ee, jit.driver,
+            noteWrite: jit.noteWrite, noteStoreExit: jit.noteStoreExit);
+    }
+    if (iopJit case final jit?) {
+      machine
+        ..share(MachineMemory.iopRam, jit.ram)
+        ..share(MachineMemory.iopRegisters, jit.regs)
+        ..attachJit(MachineJit.iop, jit.driver,
+            noteStoreExit: jit.noteStoreExit);
+    }
+    if (vu0Jit case final jit?) {
+      machine
+        ..share(MachineMemory.vu0Code, jit.micro)
+        ..share(MachineMemory.vu0Data, jit.data)
+        ..share(MachineMemory.vu0Ready, jit.ready)
+        ..attachJit(MachineJit.vu0, jit.driver);
+    }
+    if (vuJit case final jit?) {
+      machine
+        ..share(MachineMemory.vu1Code, jit.micro)
+        ..share(MachineMemory.vu1Data, jit.data)
+        ..share(MachineMemory.vu1Ready, jit.ready)
+        ..share(MachineMemory.vu1Vf, jit.vf)
+        ..share(MachineMemory.vu1Acc, jit.acc)
+        ..share(MachineMemory.vu1Vi, jit.vi)
+        ..attachJit(MachineJit.vu1, jit.driver);
     }
   }
 
@@ -142,11 +197,17 @@ class Ps2 extends Core {
     iopJit?.suspended = value;
     vuJit?.suspended = value;
     vu0Jit?.suspended = value;
+    _machine?.suspendJit(value);
   }
 
   @override
-  int get jitClocks =>
-      (jit?.compiledClocks ?? 0) + (iopJit?.compiledClocks ?? 0);
+  int get jitClocks {
+    if (_machine case final machine?) {
+      return machine.jitCounts(MachineJit.ee).$1 +
+          machine.jitCounts(MachineJit.iop).$1;
+    }
+    return (jit?.compiledClocks ?? 0) + (iopJit?.compiledClocks ?? 0);
+  }
 
   @override
   void dispose() {
@@ -462,6 +523,11 @@ class Ps2 extends Core {
     entry = v[6] < 0 ? null : v[6];
     biosLoaded = s.boolean();
     if (_machine case final machine?) {
+      // compiled code may hold the old memory
+      jit?.reset();
+      iopJit?.reset();
+      vuJit?.reset();
+      vu0Jit?.reset();
       _loadNative(machine, s, v);
       return;
     }

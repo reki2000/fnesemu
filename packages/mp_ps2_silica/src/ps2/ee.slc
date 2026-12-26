@@ -595,7 +595,6 @@ impl Ps2 {
     fn ee_write_tlb(mut self, i u32) {
         if i >= TLB_COUNT { return }
         self.bus.tlb_write(i, self.c0(C0_PAGEMASK), self.c0(C0_ENTRYHI), self.c0(C0_ENTRYLO0), self.c0(C0_ENTRYLO1))
-        self.tlb_changed()
     }
 
     fn ee_write_c0(mut self, n u32, v u32) {

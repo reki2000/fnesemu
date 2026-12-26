@@ -300,6 +300,24 @@ final class _NativeRuntime extends JitRuntime
     return _helperAddrs.length - 1;
   }
 
+  @override
+  int addNativeHelper(int address) {
+    _helperAddrs.add(address);
+    return _helperAddrs.length - 1;
+  }
+
+  @override
+  ({int enter, int context, int table}) get nativeEntry =>
+      (enter: _code, context: _ctxAddr, table: _dyn);
+
+  @override
+  bool publish(int pc, int tag) {
+    final entry = _blocks.get(jitKey(pc, tag));
+    if (entry == IntMap.absent) return false;
+    _writeDyn(pc, tag, pc | tag << 32, entry);
+    return true;
+  }
+
   /// the code of the functions, apart from the blocks, which [clear] drops
   static const _functionCodeSize = 1 << 20;
   int _functionCode = 0, _functionCodeEnd = 0;

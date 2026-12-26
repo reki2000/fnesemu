@@ -20,6 +20,7 @@ const RUN_SYNC i32 = 2
 /// the host must agree to the next vertical blank
 const RUN_VBLANK i32 = 3
 
+/// `host` stays the first field: its address is that of the machine.
 struct Ps2 {
     /// what the callbacks of the host take
     host *mut u8
@@ -63,6 +64,10 @@ struct Ps2 {
     sio2 Sio2
     spu2 Spu2
     idle Idle
+    jits *mut JitSet
+    /// a load of the EE that left compiled code for its address
+    unmapped_pc u32
+    unmapped_word u32
 }
 
 impl Ps2 {
@@ -76,22 +81,6 @@ impl Ps2 {
         if next == VBLANK_LINE { return 1.u32 << INT_VBLANK_START }
         if next == SCANLINES { return 1.u32 << INT_VBLANK_END }
         0
-    }
-
-    /// Compiled code of the page of the main memory at `o` is out of date.
-    fn ee_code_write(mut self, o u32) {}
-
-    @inline(always)
-    fn note_iop(mut self, o u32) {}
-
-    fn tlb_changed(mut self) {}
-
-    fn vu_run(mut self, n u32, most u32) {
-        var left = most
-        for self.vu[n].running && left > 0 {
-            self.vu_step(n)
-            left -= 1
-        }
     }
 
     // ---- the clocks ----
@@ -161,10 +150,6 @@ impl Ps2 {
         }
     }
 
-    fn iop_run(mut self, steps u32) {
-        for _ in 0..<steps { self.iop_step() }
-    }
-
     fn iop_devices(mut self, clocks i64) {
         self.iop_advance(clocks)
         self.idma_service()
@@ -208,6 +193,11 @@ impl Ps2 {
             let limit = if self.next_line < self.next_device { self.next_line } else { self.next_device }
             for self.ee.clocks < limit {
                 if self.idle_skip(limit, self.next_line - READ_CLOCKS) || self.idle_skip_spin(limit) { continue }
+                if self.ee_jit(limit - self.ee.clocks) {
+                    if self.intc.dirty || self.dma.dirty { self.update_lines() }
+                    if self.sync { break }
+                    continue
+                }
                 let at = self.ee.pc
                 if !self.ee_step() { return RUN_STOPPED }
                 self.idle_observe(at)

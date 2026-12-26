@@ -1,6 +1,7 @@
 import 'dart:ffi';
 import 'dart:typed_data';
 
+import 'package:mp_jit_recompiler/mp_jit_recompiler.dart';
 import 'package:mp_ps2_silica/mp_ps2_silica.dart';
 
 import '../../cdrom_drive.dart';
@@ -55,11 +56,16 @@ enum MachineMemory {
   vu1Ready(1024),
   bios(0x400000),
   card(Ps2MemoryCard.size),
-  held(0);
+  held(0),
+  /// a mark for each page of [ram] with compiled code
+  codePages(2048);
 
   const MachineMemory(this.size);
   final int size;
 }
+
+/// The processors with compiled code, in the order of src/ps2/jit.slc.
+enum MachineJit { ee, iop, vu0, vu1 }
 
 /// The whole PS2 but for the display, in the native code of mp_ps2_silica.
 final class SilicaMachine {
@@ -70,14 +76,18 @@ final class SilicaMachine {
       ..keepIsolateAlive = false;
     _onSector = NativeCallable.isolateLocal(_sector, exceptionalReturn: 0)
       ..keepIsolateAlive = false;
+    _onBlock = NativeCallable.isolateLocal(_block, exceptionalReturn: 0)
+      ..keepIsolateAlive = false;
     _host = hostCreate(_onPending.nativeFunction, _onVblank.nativeFunction,
-        _onSector.nativeFunction);
+        _onSector.nativeFunction, _onBlock.nativeFunction);
     _m = machineCreate(_host);
     if (_m == nullptr) throw StateError('out of native memory');
   }
 
   late final NativeCallable<Void Function()> _onPending, _onVblank;
   late final NativeCallable<Int32 Function(Uint32, Pointer<Uint8>)> _onSector;
+  late final NativeCallable<Uint32 Function(Uint32, Uint32, Uint32, Uint32)>
+      _onBlock;
   late final Pointer<Void> _host;
   late final Pointer<NativeMachine> _m;
 
@@ -92,6 +102,7 @@ final class SilicaMachine {
     _onPending.close();
     _onVblank.close();
     _onSector.close();
+    _onBlock.close();
   }
 
   int operator [](int field) => machineGet(_m, field);
@@ -113,6 +124,61 @@ final class SilicaMachine {
   }
 
   MachineStop run(int lines) => MachineStop.values[machineRun(_m, lines)];
+
+  // ---- compiled code ----
+
+  /// The address of helper [which] of src/host.c for compiled code.
+  static int helper(int which) => hostHelper(which);
+
+  final _drivers = List<JitDriver?>.filled(MachineJit.values.length, null);
+  void Function(int address)? _noteWrite;
+  final _noteStoreExit =
+      List<void Function(int)?>.filled(MachineJit.values.length, null);
+
+  /// Has the machine run the code of [driver] for [which].
+  void attachJit(MachineJit which, JitDriver driver,
+      {void Function(int)? noteWrite, void Function(int)? noteStoreExit}) {
+    final entry = driver.rt.nativeEntry;
+    if (entry == null) return;
+    _drivers[which.index] = driver;
+    _noteStoreExit[which.index] = noteStoreExit;
+    if (noteWrite != null) _noteWrite = noteWrite;
+    final forget = driver.onClear;
+    driver.onClear = () {
+      forget?.call();
+      machineJitForget(_m, which.index);
+    };
+    machineJit(_m, which.index, entry.enter, entry.context, entry.table);
+  }
+
+  void suspendJit(bool value) {
+    for (final which in MachineJit.values) {
+      machineJitSuspend(_m, which.index, value);
+    }
+  }
+
+  /// The clocks that compiled code of [which] ran, and how often it was
+  /// entered.
+  (int, int) jitCounts(MachineJit which) => (
+        machineJitCount(_m, which.index, true),
+        machineJitCount(_m, which.index, false)
+      );
+
+  static const _tellStoreExit = 100, _tellWrite = 101;
+  static const _cold = 0, _ready = 1, _refused = 2;
+
+  int _block(int which, int what, int pc, int tag) {
+    if (what == _tellWrite) {
+      _noteWrite?.call(pc);
+    } else if (what == _tellStoreExit) {
+      _noteStoreExit[which]?.call(pc);
+    } else {
+      final driver = _drivers[which]!;
+      if (driver.resolve(what, pc, tag)) return _ready;
+      if (driver.isFallback(pc, tag)) return _refused;
+    }
+    return _cold;
+  }
 
   // ---- the devices that the host has ----
 

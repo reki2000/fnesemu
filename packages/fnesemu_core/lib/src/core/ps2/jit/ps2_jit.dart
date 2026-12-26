@@ -87,6 +87,13 @@ final class Ps2Jit extends JitAdapter {
 
   void _forgetRefused() => _refusedKey.fillRange(0, _refusedMask + 1, -1);
 
+  /// Tells of a store that left the code for a protected page.
+  void noteStoreExit(int address) => _code.noteStoreExit(address);
+
+  /// the scalars of VU0 in the context
+  late final Uint32List vu0Scalars = Uint32List.view(rt.ctx.buffer,
+      rt.ctx.offsetInBytes + R5900Translator.ctxVu0Scalars * 4, Vu.scalarWords);
+
   // A recent LW that exited before executing because its address was outside
   // the JIT's RAM mapping. The base register and instruction are rechecked
   // on every hit: the same instruction can later address RAM, and code can
@@ -146,15 +153,18 @@ final class Ps2Jit extends JitAdapter {
     0, 0x20000000, 0x30000000, 0x80000000, 0xa0000000, //
   ];
 
-  void attach(R5900 cpu) {
+  /// [codePages] takes the marks of the pages with code for a native machine
+  /// that runs the code, in place of those of the bus.
+  void attach(R5900 cpu, {Uint8List? codePages}) {
     this.cpu = cpu;
     for (final base in _ramBases) {
       _code.map(base, ram.length, ram);
     }
     final bus = cpu.bus;
+    final pages = codePages ?? bus.codePages;
     _code.onProtection = (host, offset, protected) =>
-        bus.codePages[offset >> _pageShift] = protected ? 1 : 0;
-    bus.onCodeWrite = _code.noteWrite;
+        pages[offset >> _pageShift] = protected ? 1 : 0;
+    bus.onCodeWrite = noteWrite;
     // The scratchpad holds no compiled code, so it needs no protection.
     rt.mapPages(Ps2Bus.scratchBase, scratch.length, scratch);
     _translator = R5900Translator(
@@ -163,6 +173,9 @@ final class Ps2Jit extends JitAdapter {
         endsAfterStore: _code.isReleased,
         vectors: rt.vectors);
   }
+
+  /// Tells of a write to a page of main memory with code.
+  void noteWrite(int address) => _code.noteWrite(address);
 
   String _memoryRegion(int address) {
     if (_isScratch(address)) return 'scratch';

@@ -84,7 +84,6 @@ impl Ps2 {
     fn iop_write8(mut self, a u32, v u32) {
         let phys = a & 0x1fffffff
         if phys < 0x00800000 {
-            self.note_iop(phys & 0x1fffff)
             st8(self.iop.ram, phys & 0x1fffff, v)
             return
         }
@@ -95,7 +94,6 @@ impl Ps2 {
     fn iop_write16(mut self, a u32, v u32) {
         let phys = a & 0x1fffffff
         if phys < 0x00800000 {
-            self.note_iop(phys & 0x1fffff)
             st16(self.iop.ram, phys & 0x1fffff, v)
             return
         }
@@ -106,7 +104,6 @@ impl Ps2 {
     fn iop_write32(mut self, a u32, v u32) {
         let phys = a & 0x1fffffff
         if phys < 0x00800000 {
-            self.note_iop(phys & 0x1fffff)
             st32(self.iop.ram, phys & 0x1fffff, v)
             return
         }

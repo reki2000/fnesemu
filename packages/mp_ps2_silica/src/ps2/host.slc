@@ -82,6 +82,7 @@ impl Ps2 {
         case 24: self.bios
         case 25: self.sio2.card_data
         case 26: bitcast(*mut u8, self.gsp.held)
+        case 27: &mut self.bus.code[0]
         else: bitcast(*mut u8, 0.usize)
         }
     }
@@ -157,6 +158,8 @@ pub fn ps2m_create(host *mut u8) *mut Ps2 = unsafe {
     // one block for the parts that the host does not replace
     var total usize = 0
     for i in 0..<26.u32 { total += (MEMORIES[i].usize + 63) & ~63 }
+    m->jits = bitcast(*mut JitSet, calloc(1, size_of(JitSet)))
+    m->unmapped_pc = 1
     let own = calloc(1, total)
     m->own = own
     m->bios_mask = 0x3fffff
@@ -171,6 +174,7 @@ pub fn ps2m_create(host *mut u8) *mut Ps2 = unsafe {
 @export(flutter)
 pub fn ps2m_destroy(m *mut Ps2) {
     unsafe {
+        free(bitcast(*mut u8, m->jits))
         free(m->own)
         free(bitcast(*mut u8, m->gsp.held))
         free(bitcast(*mut u8, m))
@@ -186,6 +190,7 @@ pub fn ps2m_reset(m *mut Ps2, gs *mut Gs) {
         for i in 0..<26.u32 { keep[i] = (*m).memory(i) }
         let host = m->host
         let own = m->own
+        let jits = m->jits
         let mask = m->bios_mask
         let loaded = m->bios_loaded
         let card = m->sio2.card
@@ -204,6 +209,8 @@ pub fn ps2m_reset(m *mut Ps2, gs *mut Gs) {
         for i in 1..<24.u32 { let _ = memset(keep[i], 0, MEMORIES[i].usize) }
         m->host = host
         m->own = own
+        m->jits = jits
+        m->unmapped_pc = 1
         m->gs = gs
         m->bios_mask = mask
         m->bios_loaded = loaded
