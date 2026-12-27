@@ -34,6 +34,15 @@ const BUFFER_CLUTS u32 = 5
 const OP_UPLOAD u32 = 0
 const OP_CLUT u32 = 1
 const OP_SNAPSHOT u32 = 2
+const OP_DECODE u32 = 3
+
+// the room for decoded textures, the unit of their places in it, and the
+// slots of the table that finds them
+const DECODED_WORDS u32 = 8388608
+const DECODED_UNIT u32 = 64
+const TEXTURES u32 = 512
+const MAX_DECODES u32 = 1024
+const DECODE_GAIN u32 = 8
 
 // the bits of Rec.failed
 const FAIL_DATA u32 = 1
@@ -147,6 +156,25 @@ struct Whole {
     small bool
     key [5]u64
     rect Rect
+    pages Pages
+}
+
+/// A texture that primitives took, and its colors in the buffer of decoded
+/// textures.
+struct Decoded {
+    /// the buffer and the size; what else the colors come from
+    key u64
+    colors u64
+    valid bool
+    /// the write to the memory after which `pages` were last seen unwritten
+    since u32
+    /// the pixels drawn since the last look, those with the present texels, and
+    /// those with the texels before, which often come back for each frame
+    area u32
+    credit u32
+    expected u32
+    /// the place in the ring of the buffer, or NO_KEY before it is decoded
+    at u64
     pages Pages
 }
 
@@ -269,6 +297,26 @@ struct Rec {
     cov_epoch u64
     cov_key [11]u64
 
+    // decoded textures
+    textures [512]Decoded
+    decodes [8192]u32
+    decode_pages [1024]Pages
+    decode_count u32
+    /// the end of the ring, and the first place that the open batch reads
+    ring u64
+    batch_ring u64
+    /// what each run of the CLUT holds, as a hash of its source and of the last
+    /// write to it, and a number that tells the stamps of the writes apart
+    run_ids [32]u64
+    run_salt u32
+    /// the texture of the last primitive, and what it was looked up for
+    tex_slot u32
+    tex_place u32
+    tex_epoch u64
+    tex_generation u32
+    tex_version u32
+    tex_attrs u32
+
     // columns
     col_writes [2048]u32
     col_read [2048]u32
@@ -291,6 +339,12 @@ struct Rec {
     up_flushed u32
     up_blocks Blocks
     uploading bool
+}
+
+/// A hash of 64 bits.
+fn hash64(v u64) u64 {
+    let a = (v ^ (v >> 31)) * 0x9e3779b97f4a7c15
+    a ^ (a >> 29)
 }
 
 fn low_bit(w u32) u32 = 31 - (w & (0.u32 - w)).clz.u32
@@ -824,6 +878,7 @@ impl Rec {
         self.fast_epoch = 0
         self.cov_fast_epoch = 0
         self.cov_epoch = 0
+        self.forget_textures()
         for i in 0..<16.u32 { self.dirty[i] = 0 }
         self.begin()
     }
@@ -1029,6 +1084,9 @@ impl Rec {
             for i in 0..<512.u32 { self.page_write[i] = 0 }
             self.memory_writes = 0
             self.clut_serial += 1
+            self.run_salt += 1
+            for i in 0..<TEXTURES { self.textures[i].valid = false }
+            self.tex_epoch = 0
         }
         self.memory_writes += 1
     }
@@ -1048,6 +1106,13 @@ impl Rec {
     fn set_runs(mut self, start u32, t u32) {
         for k in 0..<(self.tables[t].count >> 3) {
             self.group_runs[((start >> 3) + k) & (RUN_WORDS - 1)] = self.tables[t].runs[k]
+        }
+        var last u32 = 0
+        for k in 0..<self.tables[t].page_count { last = max_u32(last, self.page_write[self.tables[t].pages[k]]) }
+        let write = last.u64 | (self.run_salt.u64 << 32)
+        for k in 0..<(self.tables[t].count >> 4) {
+            let source = self.tables[t].runs[k * 2].u64 | (self.tables[t].runs[k * 2 + 1].u64 << 32)
+            self.run_ids[((start >> 4) + k) & 31] = hash64(hash64(source) ^ write)
         }
     }
 
@@ -1269,6 +1334,7 @@ impl Rec {
     fn close(mut self, all bool) {
         if all { self.materialize() }
         self.emit_group()
+        self.emit_decodes()
         self.emit_batch()
     }
 
@@ -1371,9 +1437,145 @@ impl Rec {
 
     // ---- primitives ----
 
+    // ---- decoded textures ----
+    //
+    // A texel takes the address in the pages, a read of the memory and often one
+    // of the CLUT. A texture that enough pixels take is decoded to one word per
+    // texel first, by an operation before the batch. The words hold until a write
+    // to its pages.
+
+    fn forget_textures(mut self) {
+        for i in 0..<TEXTURES { self.textures[i].valid = false }
+        self.decode_count = 0
+        self.ring = 0
+        self.batch_ring = NO_KEY
+        self.tex_epoch = 0
+        self.run_salt += 1
+        for i in 0..<32.u32 { self.run_ids[i] = hash64(i.u64 | (self.run_salt.u64 << 32)) }
+    }
+
+    /// The place of the decoded texture for a primitive on the pixels `r`, in
+    /// units from 1, or 0 when the shader has to read the memory.
+    fn texture_place(mut self, g Gs, attrs u32, shape Shape, r Rect) u32 {
+        if self.tex_epoch != self.batch_epoch || self.tex_generation != g.generation || self.tex_version != self.version || self.tex_attrs != attrs & 0x200 {
+            self.tex_epoch = self.batch_epoch
+            self.tex_generation = g.generation
+            self.tex_version = self.version
+            self.tex_attrs = attrs & 0x200
+            self.tex_slot = NONE
+            self.tex_place = self.find_texture(g, tex_info(g, (attrs >> 9) & 1))
+        }
+        if self.tex_slot != NONE {
+            let pixels = (r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1)
+            let slot = self.tex_slot
+            self.textures[slot].area = min_u32(self.textures[slot].area + (if shape.kind == 1 { pixels >> 1 } else { pixels }), 0x1000000)
+        }
+        self.tex_place
+    }
+
+    fn find_texture(mut self, g Gs, t TexInfo) u32 {
+        if t.mipmap { return 0 }
+        // the shader finds a texel by its place in the size of the texture
+        let (u0, u1) = wrap_range(-1, 1048576, t.wms, t.tw, t.minu, t.maxu)
+        let (v0, v1) = wrap_range(-1, 1048576, t.wmt, t.th, t.minv, t.maxv)
+        let size = 1.u32 << (t.tw + t.th)
+        if max_u32(u0, u1) >> t.tw != 0 || max_u32(v0, v1) >> t.th != 0 { return 0 }
+        let key = t.t0 & 0x3ffffffff
+        let tex = bitcast(Tex0, t.t0)
+        let indexed = is_indexed(t.src.psm)
+        let cpsm = if indexed { clut_format(tex) } else { color_format(t.src.psm) }
+        let offset = if indexed { clut_start(tex, cpsm) } else { 0 }
+        let texa = g.reg[R_TEXA]
+        let alpha = if cpsm == CT32 { 0.u32 } else { field(texa, 0, 0xff) | (field(texa, 32, 0xff) << 8) | (field(texa, 15, 1) << 16) }
+        var colors = alpha.u64 | (cpsm.u64 << 26)
+        if indexed {
+            for k in 0..<(if pixel_bits(t.src.psm) == 4 { 1.u32 } else { 16.u32 }) {
+                colors = hash64(colors ^ self.run_ids[((offset >> 4) + k) & 31])
+            }
+        }
+        var h = key ^ (key >> 14) ^ (key >> 26)
+        h = h ^ (offset >> 4).u64 * 5
+        let slot = h.u32 & (TEXTURES - 1)
+        if !self.textures[slot].valid || self.textures[slot].key != key {
+            self.textures[slot].key = key
+            self.textures[slot].valid = true
+            self.textures[slot].colors = NO_KEY
+            self.textures[slot].area = 0
+            self.textures[slot].credit = 0
+            self.textures[slot].pages.clear()
+            mark_rect(mut self.textures[slot].pages, self.maps, t.src, Rect{x0: 0, y0: 0, x1: (1.u32 << t.tw) - 1, y1: (1.u32 << t.th) - 1})
+        }
+        // the open batch must not write what the decoder reads before it
+        if self.textures[slot].pages.meets(self.batch_writes) || self.textures[slot].pages.meets(self.target) { return 0 }
+        if self.textures[slot].colors != colors || !self.unwritten(slot) {
+            self.textures[slot].colors = colors
+            self.textures[slot].expected = self.textures[slot].credit + self.textures[slot].area
+            self.textures[slot].credit = 0
+            self.textures[slot].area = 0
+            self.textures[slot].at = NO_KEY
+        }
+        self.textures[slot].since = self.memory_writes
+        self.tex_slot = slot
+        self.textures[slot].credit = min_u32(self.textures[slot].credit + self.textures[slot].area, 0x1000000)
+        self.textures[slot].area = 0
+        if self.textures[slot].at != NO_KEY && self.textures[slot].at + DECODED_WORDS.u64 < self.ring { self.textures[slot].at = NO_KEY }
+        if self.textures[slot].at == NO_KEY {
+            // a decoded texel costs much less than a pixel that takes four; a
+            // texture that was not drawn yet counts as one that is worth it
+            let drawn = max_u32(self.textures[slot].credit, self.textures[slot].expected)
+            if drawn != 0 && drawn * DECODE_GAIN < size || self.decode_count >= MAX_DECODES { return 0 }
+            let words = (size + DECODED_UNIT - 1) & ~(DECODED_UNIT - 1)
+            var at = self.ring
+            let place = (at % DECODED_WORDS.u64).u32
+            if place + words > DECODED_WORDS { at += (DECODED_WORDS - place).u64 }
+            // the batch reads all of its textures at once
+            if self.batch_ring != NO_KEY && at + words.u64 > self.batch_ring + DECODED_WORDS.u64 { return 0 }
+            self.ring = at + words.u64
+            self.textures[slot].at = at
+            let p [8]u32 = [
+                t.src.psm | (cpsm << 8), t.src.bp, row_pages(t.src.psm, t.src.bw), t.tw | (t.th << 8),
+                self.version, offset, alpha, (at % DECODED_WORDS.u64).u32,
+            ]
+            for k in 0..<8.u32 { self.decodes[self.decode_count * 8 + k] = p[k] }
+            self.decode_pages[self.decode_count] = self.textures[slot].pages.clone
+            self.decode_count += 1
+        }
+        if self.textures[slot].at < self.batch_ring { self.batch_ring = self.textures[slot].at }
+        (self.textures[slot].at % DECODED_WORDS.u64).u32 / DECODED_UNIT + 1
+    }
+
+    /// Whether no page of the texture was written since the last look.
+    fn unwritten(self, slot u32) bool {
+        for i in 0..<16.u32 {
+            var w = self.textures[slot].pages.bits[i]
+            for w != 0 {
+                if self.page_write[i * 32 + low_bit(w)] > self.textures[slot].since { return false }
+                w = w & (w - 1)
+            }
+        }
+        true
+    }
+
+    /// Queues the decoding of the textures that the open batch takes.
+    fn emit_decodes(mut self) {
+        let n = self.decode_count
+        self.decode_count = 0
+        self.batch_ring = NO_KEY
+        for i in 0..<n {
+            // the versions of the CLUT come in the step before
+            let pages = self.decode_pages[i].clone
+            self.part_pre(OP_DECODE, self.pre_clut || pages.meets(self.pre_writes))
+            var p [8]u32
+            for k in 0..<8.u32 { p[k] = self.decodes[i * 8 + k] }
+            self.add_op(OP_DECODE, ((1.u32 << ((p[3] & 0xff) + (p[3] >> 8))) + 255) >> 8, p)
+            self.pre_reads.add_all(pages)
+        }
+    }
+
     /// Adds the primitive to the open batch.
-    fn record(mut self, g Gs, shape Shape, attrs u32, snap bool) {
+    fn record(mut self, g Gs, shape Shape, attrs u32, snap bool, r Rect) {
         let state = self.state(g, attrs)
+        let place = if attrs.bit(4) && !snap { self.texture_place(g, attrs, shape, r) } else { 0.u32 }
         if self.prim_count >= MAX_PRIMS {
             self.failed |= FAIL_PRIMS
             return
@@ -1384,7 +1586,7 @@ impl Rec {
             let p = &mut self.prims[at]
             p->head = shape.kind | (attrs << 8) | (if snap { 0x1000000.u32 } else { 0.u32 })
             p->state = state
-            p->version = self.version
+            p->version = self.version | (place << 11)
             for k in 0..<shape.n {
                 let w = &g.vert[shape.slot[k]]
                 let q = &mut p->v[k]
@@ -1492,7 +1694,7 @@ impl Rec {
             self.grow_box(r)
             self.batch_count += 1
             self.col_valid = false
-            self.record(g, shape, attrs, false)
+            self.record(g, shape, attrs, false, r)
             return
         }
 
@@ -1526,7 +1728,7 @@ impl Rec {
         if self.batch_count > 0 && self.fast_epoch == self.batch_epoch && key_length == self.last_key_length && self.same_key(key_length) {
             self.batch_count += 1
             self.col_valid = false
-            self.record(g, shape, attrs, false)
+            self.record(g, shape, attrs, false, r)
             return
         }
         // A primitive whose pages the batch holds already adds nothing to the
@@ -1545,7 +1747,7 @@ impl Rec {
             if !tme || self.whole_used { self.note_fast_cov(g, attrs, color, depth, uses_z, r) }
             self.last_key_length = key_length
             for k in 0..<14.u32 { self.last_key[k] = self.key[k] }
-            self.record(g, shape, attrs, false)
+            self.record(g, shape, attrs, false, r)
             return
         }
         self.target.clear()
@@ -1626,7 +1828,7 @@ impl Rec {
             self.last_key_length = key_length
             for k in 0..<14.u32 { self.last_key[k] = self.key[k] }
         }
-        self.record(g, shape, attrs, snap)
+        self.record(g, shape, attrs, snap, r)
     }
 
     fn same_key(self, n u32) bool {

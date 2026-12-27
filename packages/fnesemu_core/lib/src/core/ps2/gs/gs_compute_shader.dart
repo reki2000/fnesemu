@@ -105,6 +105,8 @@ struct Params {
 @group(0) @binding(5) var<storage, read_write> cluts: array<u32>;
 @group(0) @binding(6) var<uniform> P: Params;
 @group(0) @binding(7) var<storage, read_write> bins: array<atomic<u32>>;
+// the colors of whole textures, by rows
+@group(0) @binding(8) var<storage, read_write> decoded: array<u32>;
 
 // ---- local memory layout (GsMemory.unitIndex) ----
 
@@ -504,13 +506,16 @@ struct Tex {
   ta1: u32,
   wms: u32,
   wmt: u32,
+  // the place in the decoded textures in units of 64 words from 1, or 0
+  place: u32,
 }
 
 fn tex_state(state: u32, version: u32) -> Tex {
   var t: Tex;
   t.psm = st(state, S_TPSM);
   t.cpsm = select(st(state, S_TCOLOR), st(state, S_CLUTPSM), is_indexed(t.psm));
-  t.clut = version * 512u;
+  t.clut = (version & 2047u) * 512u;
+  t.place = version >> 11u;
   t.clutoff = st(state, S_CLUTOFF);
   t.aem = st(state, S_AEM) != 0u;
   t.ta0 = st(state, S_TA0);
@@ -640,7 +645,15 @@ fn sample_level(state: u32, t: Tex, from_snap: bool, n: u32, u: f32, v: f32,
   // the indexed formats with a literal format, so that the address of a
   // texel takes no branch on the format
   var c: vec4u;
-  if (t.psm == T8) {
+  if (t.place != 0u) {
+    let at = (t.place - 1u) * 64u;
+    let row0 = at + (wv0 << l.tw);
+    let row1 = at + (wv1 << l.tw);
+    c = vec4u(decoded[row0 + wu0]);
+    if (linear) {
+      c = vec4u(c.x, decoded[row0 + wu1], decoded[row1 + wu0], decoded[row1 + wu1]);
+    }
+  } else if (t.psm == T8) {
     c = taps(t, T8, from_snap, l, wu0, wv0, wu1, wv1, linear);
   } else if (t.psm == T4) {
     c = taps(t, T4, from_snap, l, wu0, wv0, wu1, wv1, linear);
@@ -1426,7 +1439,7 @@ fn raster(@builtin(workgroup_id) wg: vec3u,
 
 // P.a: offset of the table of operations in data, operations, workgroups
 // An operation is 10 words: the first workgroup, the kind (0 upload, 1 CLUT
-// versions, 2 snapshot) and 8 words of parameters. Each operation has its
+// versions, 2 snapshot, 3 decoding) and 8 words of parameters. Each operation has its
 // own workgroups of 256 invocations, so that one step does the operations
 // that do not depend on each other.
 @compute @workgroup_size(256)
@@ -1448,6 +1461,8 @@ fn pre(@builtin(workgroup_id) wg: vec3u,
     upload_pixel(q, local * 256u + li);
   } else if (kind == 1u) {
     clut_version(q, local, li);
+  } else if (kind == 3u) {
+    decode_texel(q, local * 256u + li);
   } else {
     // one workgroup per page
     let page = data[data[q] + local] & 511u;
@@ -1484,6 +1499,29 @@ fn clut_version(q: u32, n: u32, li: u32) {
     }
     cluts[((data[q] + n) & 2047u) * 512u + e] = value;
   }
+}
+
+// q: psm | color format << 8, bp, pages in a row, log2 of the size as
+// tw | th << 8, version of the CLUT, first entry, TA0 | TA1 << 8 | AEM << 16,
+// place of the first texel
+fn decode_texel(q: u32, n: u32) {
+  let size = data[q + 3u];
+  let tw = size & 0xffu;
+  if (n >= (1u << (tw + (size >> 8u)))) { return; }
+  let format = data[q];
+  let alpha = data[q + 6u];
+  var t: Tex;
+  t.psm = format & 0xffu;
+  t.cpsm = format >> 8u;
+  t.clut = data[q + 4u] * 512u;
+  t.clutoff = data[q + 5u];
+  t.ta0 = alpha & 0xffu;
+  t.ta1 = (alpha >> 8u) & 0xffu;
+  t.aem = (alpha >> 16u) != 0u;
+  var l: Level;
+  l.tbp = data[q + 1u];
+  l.pages = data[q + 2u];
+  decoded[data[q + 7u] + n] = texel(t, t.psm, false, l, n & ((1u << tw) - 1u), n >> tw);
 }
 
 // q: psm, bp, bw, x | y << 16, width, pixels, data offset, bits per pixel

@@ -50,6 +50,8 @@ const _bindings = [
   ComputeBinding(ComputeBindingKind.storage, _versions * 512 * 4), // CLUTs
   ComputeBinding(ComputeBindingKind.params, 64),
   ComputeBinding(ComputeBindingKind.storage, _binWords * 4), // bins
+  // decoded textures, which this recorder does not use yet
+  ComputeBinding(ComputeBindingKind.storage, 256),
 ];
 
 /// 512 pages of 8 KiB as a bit set

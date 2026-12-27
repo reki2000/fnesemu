@@ -9,16 +9,19 @@ import gpu
 // the GS is only brought up to date when something here reads it.
 
 const GS_ENTRIES Str = "setup raster pre copy bin display"
-const GS_BUFFERS u32 = 8
-const GS_KINDS [8]u32 = [
+const GS_BUFFERS u32 = 9
+const GS_KINDS [9]u32 = [
     gpu.KIND_STORAGE, gpu.KIND_STORAGE, gpu.KIND_READ_ONLY, gpu.KIND_STORAGE,
     gpu.KIND_READ_ONLY, gpu.KIND_STORAGE, gpu.KIND_PARAMS, gpu.KIND_STORAGE,
+    gpu.KIND_STORAGE,
 ]
-const GS_SIZES [8]u64 = [
+const GS_SIZES [9]u64 = [
     // the memory, the snapshot, the primitives and their setup
     4194304, 4194304, 29360128, 12582912,
     // the data, the versions of the CLUT, a block of parameters and the bins
     67108864, 4194304, 64, 16777216,
+    // the decoded textures
+    33554432,
 ]
 
 /// the reads of the picture and of the memory
