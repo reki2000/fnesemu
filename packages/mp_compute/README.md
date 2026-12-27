@@ -18,7 +18,7 @@ A `ComputeDevice` compiles a WGSL module into a `ComputeProgram`: several entry 
 
 Other native targets get no shim, and `ComputeDevice.open` returns null. Each archive is extracted to its own directory. The shim links the static library of the release: on Windows with the DLL C runtime (`/MD`) and the system libraries of Direct3D 12 and Vulkan, on Apple targets with the Metal frameworks, and on Android with `liblog` and `libandroid`. Only the `mpc_` functions are exported. The shim also exports its allocator, so Dart does not look up the C library by name.
 
-To update wgpu-native, change `_version` and the SHA-256 in `hook/build.dart`, and check the shim against the headers of the release.
+To update wgpu-native, change `_version` and the SHA-256 in `lib/wgpu_native.dart`, and check the shim against the headers of the release.
 
 ## Worker thread
 
