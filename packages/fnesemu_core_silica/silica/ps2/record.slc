@@ -23,6 +23,8 @@ const STEP_PRE u32 = 2
 const STEP_COPY u32 = 3
 const STEP_BIN u32 = 4
 const STEP_DISPLAY u32 = 5
+/// the raster of a batch with `batch_plain` and no 16-bit colours
+const STEP_RASTER_PLAIN u32 = 6
 
 // the buffers of the program
 const BUFFER_VRAM u32 = 0
@@ -42,7 +44,7 @@ const DECODED_WORDS u32 = 8388608
 const DECODED_UNIT u32 = 64
 const TEXTURES u32 = 512
 const MAX_DECODES u32 = 1024
-const DECODE_GAIN u32 = 8
+const DECODE_GAIN u32 = 32
 
 // the bits of Rec.failed
 const FAIL_DATA u32 = 1
@@ -267,6 +269,8 @@ struct Rec {
     last_key [14]u64
     last_key_length u32
     batch_first u32
+    /// the open batch has no lines, and all its textures are decoded
+    batch_plain bool
     batch_count u32
     batch_frame u64
     batch_z u64
@@ -1305,7 +1309,9 @@ impl Rec {
             self.bin_used += size.u32
             self.group_prims += self.batch_count
         }
-        let k = self.step(STEP_RASTER, tiles_x, tiles_y)
+        let format = color_format(c.psm)
+        let plain = self.batch_plain && format != CT16 && format != CT16S
+        let k = self.step(if plain { STEP_RASTER_PLAIN } else { STEP_RASTER }, tiles_x, tiles_y)
         let p [15]u32 = [
             self.batch_first, self.batch_count, x0, y0,
             c.bp, row_pages(c.psm, c.bw), c.psm, if self.batch_uses_z { 1 } else { 0 },
@@ -1576,6 +1582,7 @@ impl Rec {
     fn record(mut self, g Gs, shape Shape, attrs u32, snap bool, r Rect) {
         let state = self.state(g, attrs)
         let place = if attrs.bit(4) && !snap { self.texture_place(g, attrs, shape, r) } else { 0.u32 }
+        if shape.kind == 4 || attrs.bit(4) && place == 0 { self.batch_plain = false }
         if self.prim_count >= MAX_PRIMS {
             self.failed |= FAIL_PRIMS
             return
@@ -1794,6 +1801,7 @@ impl Rec {
         if snap { self.batch_snap.add_all(self.tex) }
         if self.batch_count == 0 {
             self.batch_first = self.prim_count
+            self.batch_plain = true
             self.batch_frame = frame
             self.batch_z = zbuf
             self.box = r

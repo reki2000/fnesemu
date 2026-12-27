@@ -8,7 +8,7 @@ import gpu
 // drawn it, so that the core does not wait for the GPU at each frame. The memory of
 // the GS is only brought up to date when something here reads it.
 
-const GS_ENTRIES Str = "setup raster pre copy bin display"
+const GS_ENTRIES Str = "setup raster pre copy bin display raster_plain"
 const GS_BUFFERS u32 = 9
 const GS_KINDS [9]u32 = [
     gpu.KIND_STORAGE, gpu.KIND_STORAGE, gpu.KIND_READ_ONLY, gpu.KIND_STORAGE,

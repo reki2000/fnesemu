@@ -283,7 +283,7 @@ impl Gpu {
             self.group = wgpuDeviceCreateBindGroup(self.device, &group_desc)
             var source = WShaderSource{next: null(), kind: STYPE_WGSL, code: text(code)}
             let shader_desc = WShaderDesc{next: &mut source, label: no_text()}
-            let module = wgpuDeviceCreateShaderModule(self.device, &shader_desc)
+            let module = wgpuDeviceCreateShaderModuleTrusted(self.device, &shader_desc, CHECK_BOUNDS)
             let names = text(entries)
             var from usize = 0
             for from < names.len && self.entry_count < GPU_ENTRIES {

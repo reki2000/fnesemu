@@ -614,11 +614,16 @@ fn level(state: u32, n: u32) -> Level {
   return l;
 }
 
+// `plain` in the functions below is a literal of the entry point. It says that
+// the batch has no lines, that its textures are all decoded and without
+// mipmaps, and that the target has no 16-bit colours. The compiler then leaves
+// out the code for them, which makes the step about a third faster.
+
 // GsRaster._sampleLevel and _sample: level n at level 0 coordinates (u, v).
 // The taps are separate values: a loop over an array of them keeps the
 // array in memory on some GPUs.
-fn sample_level(state: u32, t: Tex, from_snap: bool, n: u32, u: f32, v: f32,
-    linear: bool) -> u32 {
+fn sample_level(plain: bool, state: u32, t: Tex, from_snap: bool, n: u32,
+    u: f32, v: f32, linear: bool) -> u32 {
   let l = level(state, n);
   let scale = 1.0 / f32(1u << n);
   let su = u * scale;
@@ -645,7 +650,7 @@ fn sample_level(state: u32, t: Tex, from_snap: bool, n: u32, u: f32, v: f32,
   // the indexed formats with a literal format, so that the address of a
   // texel takes no branch on the format
   var c: vec4u;
-  if (t.place != 0u) {
+  if (plain || t.place != 0u) {
     let at = (t.place - 1u) * 64u;
     let row0 = at + (wv0 << l.tw);
     let row1 = at + (wv1 << l.tw);
@@ -665,7 +670,7 @@ fn sample_level(state: u32, t: Tex, from_snap: bool, n: u32, u: f32, v: f32,
 }
 
 // GsRaster._texture without the texture function
-fn texture(state: u32, attrs: u32, from_snap: bool, version: u32,
+fn texture(plain: bool, state: u32, attrs: u32, from_snap: bool, version: u32,
     fr: Frag) -> u32 {
   var u: f32;
   var v: f32;
@@ -684,7 +689,7 @@ fn texture(state: u32, attrs: u32, from_snap: bool, version: u32,
   var levels = 1u;
   var frac = 0.0;
   var linear = st(state, S_LINEAR) != 0u;
-  if (st(state, S_MIPMAP) != 0u) {
+  if (!plain && st(state, S_MIPMAP) != 0u) {
     let k = bitcast<f32>(st(state, S_K));
     var lod: f32;
     if (st(state, S_LCM) != 0u) {
@@ -710,9 +715,9 @@ fn texture(state: u32, attrs: u32, from_snap: bool, version: u32,
     }
   }
   let t = tex_state(state, version);
-  let c0 = sample_level(state, t, from_snap, n, u, v, linear);
+  let c0 = sample_level(plain, state, t, from_snap, n, u, v, linear);
   if (levels == 1u) { return c0; }
-  let c1 = sample_level(state, t, from_snap, n + 1u, u, v, linear);
+  let c1 = sample_level(plain, state, t, from_snap, n + 1u, u, v, linear);
   return bilinear(c0, c1, c0, c1, frac, 0.0);
 }
 
@@ -740,8 +745,8 @@ fn blend_channel(alpha: u32, cs: i32, cd: i32, coef: i32, clamp_on: bool) -> i32
   return select(v & 0xff, clamp8(v), clamp_on);
 }
 
-fn pixel(state: u32, attrs: u32, from_snap: bool, version: u32, x: u32, y: u32,
-    fr: Frag, fval: ptr<function, u32>, zval: ptr<function, u32>,
+fn pixel(plain: bool, state: u32, attrs: u32, from_snap: bool, version: u32,
+    x: u32, y: u32, fr: Frag, fval: ptr<function, u32>, zval: ptr<function, u32>,
     fdirty: ptr<function, bool>, zdirty: ptr<function, bool>) {
   let z = min(fr.z, st(state, S_ZMAX));
   let test = st(state, S_TEST);
@@ -758,7 +763,7 @@ fn pixel(state: u32, attrs: u32, from_snap: bool, version: u32, x: u32, y: u32,
   var b = fr.b;
   var a = fr.a;
   if ((attrs & 0x10u) != 0u) {
-    let t = texture(state, attrs, from_snap, version, fr);
+    let t = texture(plain, state, attrs, from_snap, version, fr);
     let tr = i32(t & 0xffu);
     let tg = i32((t >> 8u) & 0xffu);
     let tb = i32((t >> 16u) & 0xffu);
@@ -814,6 +819,7 @@ fn pixel(state: u32, attrs: u32, from_snap: bool, version: u32, x: u32, y: u32,
     }
   }
   let fcolor = st(state, S_FCOLOR);
+  let is_16 = !plain && (fcolor == CT16 || fcolor == CT16S);
   let fraw = *fval;
   if (((test >> 14u) & 1u) != 0u && fcolor != CT24) {
     let bit = select((fraw >> 15u) & 1u, fraw >> 31u, fcolor == CT32);
@@ -830,7 +836,7 @@ fn pixel(state: u32, attrs: u32, from_snap: bool, version: u32, x: u32, y: u32,
     var dg: i32;
     var db: i32;
     var da: i32;
-    if (fcolor == CT16 || fcolor == CT16S) {
+    if (is_16) {
       dr = i32((fraw & 31u) << 3u);
       dg = i32(((fraw >> 5u) & 31u) << 3u);
       db = i32(((fraw >> 10u) & 31u) << 3u);
@@ -848,7 +854,7 @@ fn pixel(state: u32, attrs: u32, from_snap: bool, version: u32, x: u32, y: u32,
     g = blend_channel(alpha, g, dg, coef, on);
     b = blend_channel(alpha, b, db, coef, on);
   }
-  if ((st(state, S_DTHE) & 1u) != 0u && (fcolor == CT16 || fcolor == CT16S)) {
+  if (is_16 && (st(state, S_DTHE) & 1u) != 0u) {
     let shift = (y & 3u) * 16u + (x & 3u) * 4u;
     let bits = select((st(state, S_DIMX_HI) >> (shift - 32u)) & 7u,
         (st(state, S_DIMX_LO) >> shift) & 7u, shift < 32u);
@@ -866,7 +872,7 @@ fn pixel(state: u32, attrs: u32, from_snap: bool, version: u32, x: u32, y: u32,
   let fba = st(state, S_FBA) != 0u;
   var packed: u32;
   var mask: u32;
-  if (fcolor == CT16 || fcolor == CT16S) {
+  if (is_16) {
     packed = (rr >> 3u) | ((gg >> 3u) << 5u) | ((bb >> 3u) << 10u) |
         ((aa >> 7u) << 15u);
     if (fba) { packed |= 0x8000u; }
@@ -1117,7 +1123,7 @@ fn line_pixels(i: u32, x: u32, y: u32, fval: ptr<function, u32>,
     if (line_at(ax, bx, k, steps) == i32(x) &&
         line_at(ay, by, k, steps) == i32(y)) {
       let fr = line_frag(attrs, p + 3u, p + 11u, u32(k), u32(steps));
-      pixel(prims[p + 1u], attrs, (prims[p] & 0x1000000u) != 0u, prims[p + 2u],
+      pixel(false, prims[p + 1u], attrs, (prims[p] & 0x1000000u) != 0u, prims[p + 2u],
           x, y, fr, fval, zval, fdirty, zdirty);
     }
   }
@@ -1295,17 +1301,17 @@ fn coverage(i: u32, tx: u32, ty: u32) -> vec2u {
   return out;
 }
 
-fn raster_prim(prim: u32, x: u32, y: u32, fval: ptr<function, u32>,
-    zval: ptr<function, u32>, fdirty: ptr<function, bool>,
+fn raster_prim(plain: bool, prim: u32, x: u32, y: u32,
+    fval: ptr<function, u32>, zval: ptr<function, u32>, fdirty: ptr<function, bool>,
     zdirty: ptr<function, bool>) {
-  if ((prims[prim * PRIM_WORDS] & 0xffu) == KIND_LINE) {
+  if (!plain && (prims[prim * PRIM_WORDS] & 0xffu) == KIND_LINE) {
     line_pixels(prim, x, y, fval, zval, fdirty, zdirty);
     return;
   }
   var fr: Frag;
   if (fragment(prim, x, y, &fr)) {
     let p = prim * PRIM_WORDS;
-    pixel(prims[p + 1u], prims[p] >> 8u, (prims[p] & 0x1000000u) != 0u,
+    pixel(plain, prims[p + 1u], prims[p] >> 8u, (prims[p] & 0x1000000u) != 0u,
         prims[p + 2u], x, y, fr, fval, zval, fdirty, zdirty);
   }
 }
@@ -1314,11 +1320,7 @@ fn raster_prim(prim: u32, x: u32, y: u32, fval: ptr<function, u32>,
 // P.b: frame bp, pages, psm, uses depth
 // P.c: depth bp, pages, psm
 // P.d: whether the bins list the primitives, words of a bit set, bins offset
-@compute @workgroup_size(8, 8)
-fn raster(@builtin(workgroup_id) wg: vec3u,
-    @builtin(num_workgroups) ng: vec3u,
-    @builtin(local_invocation_id) lid: vec3u,
-    @builtin(local_invocation_index) li: u32) {
+fn raster_tile(plain: bool, wg: vec3u, ng: vec3u, lid: vec3u, li: u32) {
   let tx = P.a.z + wg.x * 8u;
   let ty = P.a.w + wg.y * 8u;
   let x = tx + lid.x;
@@ -1397,12 +1399,12 @@ fn raster(@builtin(workgroup_id) wg: vec3u,
       while (own0 != 0u) {
         let k = countTrailingZeros(own0);
         own0 &= own0 - 1u;
-        raster_prim(list[k], x, y, &fval, &zval, &fdirty, &zdirty);
+        raster_prim(plain, list[k], x, y, &fval, &zval, &fdirty, &zdirty);
       }
       while (own1 != 0u) {
         let k = 32u + countTrailingZeros(own1);
         own1 &= own1 - 1u;
-        raster_prim(list[k], x, y, &fval, &zval, &fdirty, &zdirty);
+        raster_prim(plain, list[k], x, y, &fval, &zval, &fdirty, &zdirty);
       }
       workgroupBarrier();
       if (total < 64u) { break; }
@@ -1433,12 +1435,28 @@ fn raster(@builtin(workgroup_id) wg: vec3u,
     if (f == 1u) { list[scan[li] - 1u] = i; }
     let total = workgroupUniformLoad(&scan[63]);
     for (var k = 0u; k < total; k++) {
-      raster_prim(list[k], x, y, &fval, &zval, &fdirty, &zdirty);
+      raster_prim(plain, list[k], x, y, &fval, &zval, &fdirty, &zdirty);
     }
     workgroupBarrier();
   }
   if (fdirty) { write_unit(fpsm, fi, fval); }
   if (zdirty) { write_unit(zpsm, zi, zval); }
+}
+
+@compute @workgroup_size(8, 8)
+fn raster(@builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) ng: vec3u,
+    @builtin(local_invocation_id) lid: vec3u,
+    @builtin(local_invocation_index) li: u32) {
+  raster_tile(false, wg, ng, lid, li);
+}
+
+@compute @workgroup_size(8, 8)
+fn raster_plain(@builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) ng: vec3u,
+    @builtin(local_invocation_id) lid: vec3u,
+    @builtin(local_invocation_index) li: u32) {
+  raster_tile(true, wg, ng, lid, li);
 }
 
 // ---- the steps before a batch ----

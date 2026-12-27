@@ -174,6 +174,8 @@ struct GpuEvent {
     text [496]u8
 }
 
+/// Checks of the indices only. The loops of the shaders have to end by themselves.
+const CHECK_BOUNDS u64 = 1
 const STYPE_WGSL u32 = 2
 const STYPE_INSTANCE_EXTRAS u32 = 0x00030004
 /// Vulkan, Metal and Direct3D 12
@@ -218,7 +220,8 @@ extern "C" {
     fn wgpuDeviceGetQueue(d *mut u8) *mut u8
     fn wgpuDevicePoll(d *mut u8, wait u32, index *const u64) u32
     fn wgpuDeviceCreateBuffer(d *mut u8, b *const WBufferDesc) *mut u8
-    fn wgpuDeviceCreateShaderModule(d *mut u8, s *const WShaderDesc) *mut u8
+    /// of wgpu-native: `checks` are the checks that it adds to the shader
+    fn wgpuDeviceCreateShaderModuleTrusted(d *mut u8, s *const WShaderDesc, checks u64) *mut u8
     fn wgpuDeviceCreateBindGroupLayout(d *mut u8, l *const WLayoutDesc) *mut u8
     fn wgpuDeviceCreatePipelineLayout(d *mut u8, l *const WPipelineLayoutDesc) *mut u8
     fn wgpuDeviceCreateComputePipeline(d *mut u8, p *const WPipelineDesc) *mut u8
