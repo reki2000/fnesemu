@@ -11,7 +11,7 @@ const DYN_SETS u32 = 2048
 const CODE_SIZE u32 = 0x4000000
 const MAX_SLOTS u32 = 0x80000
 /// the entries before a block is compiled
-const HOT u32 = 4
+const HOT u32 = 3
 /// store exits, or writes of the interpreter, before a code page is given up
 const PAGE_LIMIT u32 = 16
 const RETIRED u32 = 4
