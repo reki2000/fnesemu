@@ -1223,6 +1223,62 @@ fn bin(@builtin(global_invocation_id) g: vec3u) {
 
 var<workgroup> scan: array<u32, 64>;
 var<workgroup> list: array<u32, 64>;
+var<workgroup> held: u32;
+var<workgroup> covered: array<vec2u, 64>;
+
+// The pixels of the tile at tx, ty that a primitive covers, as 64 bits by rows.
+// A line gives its bounding box.
+fn coverage(i: u32, tx: u32, ty: u32) -> vec2u {
+  let o = i * SETUP_WORDS;
+  let mn = setups[o];
+  let mx = setups[o + 1u];
+  let x0 = max(mn & 0xffffu, tx);
+  let y0 = max(mn >> 16u, ty);
+  let x1 = min(mx & 0xffffu, tx + 7u);
+  let y1 = min(mx >> 16u, ty + 7u);
+  if (x0 > x1 || y0 > y1) { return vec2u(0u); }
+  let bits = (0xffu >> (7u - (x1 - x0))) << (x0 - tx);
+  let triangle = (prims[i * PRIM_WORDS] & 0xffu) == KIND_TRIANGLE;
+  var e = vec3i(0);
+  var dx = vec3i(0);
+  var dy = vec3i(0);
+  if (triangle) {
+    let ax = bitcast<i32>(setups[o + 2u]);
+    let ay = bitcast<i32>(setups[o + 3u]);
+    let bx = bitcast<i32>(setups[o + 4u]);
+    let by = bitcast<i32>(setups[o + 5u]);
+    let cx = bitcast<i32>(setups[o + 6u]);
+    let cy = bitcast<i32>(setups[o + 7u]);
+    let tl = setups[o + 9u];
+    let qx = i32(tx) * 16;
+    let qy = i32(y0) * 16;
+    // an edge that is not a top or left one takes only what is above zero
+    e = vec3i(
+        (bx - ax) * (qy - ay) - (by - ay) * (qx - ax),
+        (cx - bx) * (qy - by) - (cy - by) * (qx - bx),
+        (ax - cx) * (qy - cy) - (ay - cy) * (qx - cx)) -
+        select(vec3i(1), vec3i(0), (vec3u(tl) & vec3u(1u, 2u, 4u)) != vec3u(0u));
+    dx = vec3i(ay - by, by - cy, cy - ay) * 16;
+    dy = vec3i(bx - ax, cx - bx, ax - cx) * 16;
+  }
+  var out = vec2u(0u);
+  for (var y = y0; y <= y1; y++) {
+    var row = bits;
+    if (triangle) {
+      var inside = 0u;
+      var f = e;
+      for (var x = 0u; x < 8u; x++) {
+        if ((f.x | f.y | f.z) >= 0) { inside |= 1u << x; }
+        f += dx;
+      }
+      row &= inside;
+      e += dy;
+    }
+    let k = y - ty;
+    if (k < 4u) { out.x |= row << (k * 8u); } else { out.y |= row << (k * 8u - 32u); }
+  }
+  return out;
+}
 
 fn raster_prim(prim: u32, x: u32, y: u32, fval: ptr<function, u32>,
     zval: ptr<function, u32>, fdirty: ptr<function, bool>,
@@ -1273,20 +1329,62 @@ fn raster(@builtin(workgroup_id) wg: vec3u,
     let words = P.d.y;
     let summary = (words + 31u) >> 5u;
     let at = P.d.z + (wg.y * ng.x + wg.x) * (summary + words);
-    for (var s = 0u; s < summary; s++) {
-      var marked = atomicLoad(&bins[at + s]);
-      while (marked != 0u) {
-        let w = s * 32u + countTrailingZeros(marked);
-        marked &= marked - 1u;
-        var m = atomicLoad(&bins[at + summary + w]);
-        while (m != 0u) {
-          let prim = first + w * 32u + countTrailingZeros(m);
-          m &= m - 1u;
-          raster_prim(prim, x, y, &fval, &zval, &fdirty, &zdirty);
+    // Up to 64 primitives at a time. Each invocation finds the coverage of
+    // one of them, and then draws those that cover its pixel: the pixels draw
+    // different primitives at once, where a walk through small primitives in
+    // step would leave most of them idle.
+    var s = 0u;
+    var marked = atomicLoad(&bins[at]);
+    var w = 0u;
+    var m = 0u;
+    loop {
+      var n = 0u;
+      var mine = 0u;
+      loop {
+        if (m == 0u) {
+          while (marked == 0u && s + 1u < summary) {
+            s++;
+            marked = atomicLoad(&bins[at + s]);
+          }
+          if (marked == 0u) { break; }
+          w = s * 32u + countTrailingZeros(marked);
+          marked &= marked - 1u;
+          m = atomicLoad(&bins[at + summary + w]);
+          continue;
         }
+        if (n == 64u) { break; }
+        if (n == li) { mine = first + w * 32u + countTrailingZeros(m); }
+        m &= m - 1u;
+        n++;
       }
+      if (li == 0u) { held = n; }
+      let total = workgroupUniformLoad(&held);
+      if (total == 0u) { break; }
+      if (li < total) {
+        list[li] = mine;
+        covered[li] = coverage(mine, tx, ty);
+      }
+      workgroupBarrier();
+      var own = vec2u(0u);
+      for (var k = 0u; k < total; k++) {
+        own[k >> 5u] |= ((covered[k][li >> 5u] >> (li & 31u)) & 1u) << (k & 31u);
+      }
+      loop {
+        var k = 0u;
+        if (own.x != 0u) {
+          k = countTrailingZeros(own.x);
+          own.x &= own.x - 1u;
+        } else if (own.y != 0u) {
+          k = 32u + countTrailingZeros(own.y);
+          own.y &= own.y - 1u;
+        } else {
+          break;
+        }
+        raster_prim(list[k], x, y, &fval, &zval, &fdirty, &zdirty);
+      }
+      workgroupBarrier();
+      if (total < 64u) { break; }
     }
-    // clear the bit set for the next batch once every invocation read it
     workgroupBarrier();
     for (var w = li; w < summary + words; w += 64u) {
       atomicStore(&bins[at + w], 0u);
