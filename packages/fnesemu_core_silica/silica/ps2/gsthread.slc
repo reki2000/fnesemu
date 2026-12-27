@@ -24,8 +24,11 @@ const TO_GS_BYTES usize = 0x800000
 const MOST_QUADS u32 = 8192
 
 /// The scanlines that the EE may be ahead: while interrupts of the drawing come, while
-/// they are enabled but none came for long, and while they are masked.
-const LEAD_INTERRUPT u32 = 16
+/// they are enabled but none came for long, and while they are masked. A program that
+/// draws the next part after each interrupt loses that time once for each part, so the
+/// first lead shrinks by what a frame has lost, down to `LEAD_LEAST`.
+const LEAD_INTERRUPT u32 = 64
+const LEAD_LEAST u32 = 16
 const LEAD_QUIET u32 = 131
 const LEAD_FREE u32 = 262
 /// How long interrupts are expected after one came, and after a start: 10 seconds and 8
@@ -88,6 +91,10 @@ struct GsThread {
     cleared [2]u32
     /// the scanline up to which interrupts are expected
     expect_line u32
+    /// the scanline at which the CPU saw the last event, and the scanlines that this
+    /// frame has lost with events sent after the one before was seen
+    seen_line u32
+    lost u32
     /// what the CPU does not see yet
     early [512]FromGs
     early_at u32
@@ -222,7 +229,10 @@ impl Ps2 {
             unsafe {
                 let t = self.gst
                 t->expect_line = t->line + EXPECT_LINES
-                if (a >> 32).u32 <= t->cleared[b] {
+                let sent = (a >> 32).u32
+                if sent != NO_LINE && sent > t->seen_line { t->lost += t->line - sent }
+                t->seen_line = t->line
+                if sent <= t->cleared[b] {
                     // The CPU cleared the flag before it saw it, but the interrupt came.
                     if r == 0x60 { t->cleared[0] = 0 }
                     if !common.on(self.gsp.reg[P_IMR].u32, 8 + b) { self.intc_raise(INT_GS) }
@@ -287,16 +297,21 @@ impl Ps2 {
                 (*t).to.send(.Line(t->line))
             }
             let masked = (self.gsp.reg[P_IMR] >> 8).u32 & 3 == 3
-            let lead = if masked { LEAD_FREE } else if t->line < t->expect_line { LEAD_INTERRUPT } else { LEAD_QUIET }
+            let lead = if masked { LEAD_FREE } else if t->line < t->expect_line { self.gs_lead() } else { LEAD_QUIET }
             self.gs_catch_up(lead)
         }
+    }
+
+    fn gs_lead(self) u32 {
+        let lost = unsafe { self.gst->lost }
+        if lost + LEAD_LEAST >= LEAD_INTERRUPT { LEAD_LEAST } else { LEAD_INTERRUPT - lost }
     }
 
     /// Brings the flags up to date for a read of the CPU. A program that uses SIGNAL
     /// sees them at once: it often waits for each one, and late ones would add up to
     /// more than a frame.
     fn gs_flags(mut self) {
-        if unsafe { self.gst->line < self.gst->expect_line } { self.gs_sync() } else { self.gs_catch_up(LEAD_INTERRUPT) }
+        if unsafe { self.gst->line < self.gst->expect_line } { self.gs_sync() } else { self.gs_catch_up(LEAD_LEAST) }
         self.gs_next()
     }
 

@@ -123,6 +123,7 @@ impl Ps2 {
     }
 
     fn gs_vblank(mut self) {
+        unsafe { self.gst->lost = 0 }
         if self.gpu_on() {
             var c Scan
             let some = self.scan(mut c)
