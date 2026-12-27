@@ -245,8 +245,9 @@ impl Ps2 {
         self.idle_reset()
         self.iop_quiet = false
         self.rendered = 0
-        self.path3_follow()
+        self.paths_follow()
         self.gs_give()
+        self.gs_expect()
         self.update_lines()
         self.iop.line = self.iop_asserted()
         self.iio.dirty = false

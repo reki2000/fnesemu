@@ -14,15 +14,25 @@ import std.thread
 // While work is under way, this thread owns VU1, the paths, the held writes, the local
 // memory and the GPU. The other one takes them after `gs_sync`.
 
-const TO_GS_COUNT usize = 4096
-const TO_GS_BYTES usize = 0x200000
+const TO_GS_COUNT usize = 16384
+const TO_GS_BYTES usize = 0x800000
 /// the most quadwords of a message
 const MOST_QUADS u32 = 8192
 
-/// The scanlines that the EE may be ahead: while the CPU takes an interrupt of the
-/// drawing, and otherwise.
+/// The scanlines that the EE may be ahead: while interrupts of the drawing follow each
+/// other, while they come, while they are enabled but none came for long, and while
+/// they are masked.
+const LEAD_CHAIN u32 = 0
 const LEAD_INTERRUPT u32 = 16
+const LEAD_QUIET u32 = 131
 const LEAD_FREE u32 = 262
+/// Interrupts within this many scanlines follow each other. Each waits for the answer of
+/// the CPU to the one before, so late ones would add up to more than a frame.
+const CHAIN_LINES u32 = 100
+/// How long interrupts are expected after one came, and after a start: 10 seconds and 8
+/// frames.
+const EXPECT_LINES u32 = 157200
+const START_LINES u32 = 2096
 const LEAD_ROOM u32 = 512
 /// a start at the present PC of VU1
 const VU_CONTINUE u32 = 0xffffffff
@@ -71,6 +81,11 @@ struct GsThread {
     picture_line u32
     /// the last scanline whose flags the CPU has cleared
     cleared [2]u32
+    /// the scanlines up to which interrupts and those that follow each other are expected
+    expect_line u32
+    chain_line u32
+    /// the scanline of the last interrupt
+    last_line u32
     /// what the CPU does not see yet
     early [512]FromGs
     early_at u32
@@ -175,7 +190,11 @@ impl Ps2 {
                 if r.line > line { return }
                 t->early_at = (t->early_at + 1) & (LEAD_ROOM - 1)
                 t->early_count -= 1
+                self.gsp.reg[P_SIGLBLID] = r.label
                 if r.raised == 0 { continue }
+                t->expect_line = t->line + EXPECT_LINES
+                if t->line - t->last_line < CHAIN_LINES { t->chain_line = t->expect_line }
+                t->last_line = t->line
                 var flags = r.flags
                 for b in 0..<2.u32 {
                     if r.line <= t->cleared[b] && !r.sync { flags = flags & ~(1.u32 << b) }
@@ -208,6 +227,15 @@ impl Ps2 {
         }
     }
 
+    /// Expects interrupts for some frames.
+    fn gs_expect(mut self) {
+        unsafe {
+            let t = self.gst
+            if t->line + START_LINES > t->expect_line { t->expect_line = t->line + START_LINES }
+            if t->expect_line > t->chain_line { t->chain_line = t->expect_line }
+        }
+    }
+
     /// Gives the thread what this one has changed after `gs_sync`.
     fn gs_give(mut self) {
         unsafe {
@@ -233,10 +261,26 @@ impl Ps2 {
             } else {
                 (*t).to.send(.Line(t->line))
             }
-            // both interrupts of the drawing are masked
-            let lead = if (self.gsp.reg[P_IMR] >> 8).u32 & 3 == 3 { LEAD_FREE } else { LEAD_INTERRUPT }
+            let masked = (self.gsp.reg[P_IMR] >> 8).u32 & 3 == 3
+            let lead = if masked { LEAD_FREE } else if t->line < t->chain_line { LEAD_CHAIN } else if t->line < t->expect_line { LEAD_INTERRUPT } else { LEAD_QUIET }
+            self.gs_catch_up(lead)
+        }
+    }
+
+    /// Brings the flags up to date for a read of the CPU. A program that uses SIGNAL
+    /// sees them at once: the drawing waits for its answer at each one, and late answers
+    /// would add up to more than a frame.
+    fn gs_flags(mut self) {
+        if unsafe { self.gst->line < self.gst->expect_line } { self.gs_sync() } else { self.gs_catch_up(LEAD_INTERRUPT) }
+    }
+
+    /// Shows the CPU what was sent up to `lead` scanlines before this one.
+    fn gs_catch_up(mut self, lead u32) {
+        unsafe {
+            let t = self.gst
             if t->line <= lead { return }
             let due = t->line - lead
+            if t->reached < due && !self.gs_working() { t->reached = due }
             for t->reached < due { let _ = self.gs_answer() }
             self.gs_deliver(due)
         }

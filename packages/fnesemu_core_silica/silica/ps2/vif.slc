@@ -377,6 +377,7 @@ impl Ps2 {
             let cmd = self.vif[n].cmd
             if cmd == 0x50 || cmd == 0x51 {
                 if self.vif[n].quad_count == 0 {
+                    self.gif.sent[1].quad(low)
                     self.path_send_quad(1, low, high)
                     self.vif[n].left -= 4
                     if self.vif[n].left == 0 { self.vif_done(n) }
@@ -442,6 +443,7 @@ impl Ps2 {
             if cmd == 0x50 || cmd == 0x51 {
                 if self.vif[n].quad_count == 0 && left >= 4 && avail >= 4 {
                     let count = (if left < avail { left } else { avail }) >> 2
+                    let _ = self.gif.sent[1].follow(src, count, false)
                     self.path_send(1, src, count)
                     pos += count * 4
                     self.vif[n].left = left - count * 4
@@ -512,6 +514,7 @@ impl Ps2 {
             if k == 3 {
                 self.vif[n].quad_count = 0
                 let q = self.vif[n].quad
+                self.gif.sent[1].quad(q[0].u64 | (q[1].u64 << 32))
                 self.path_send_quad(1, q[0].u64 | (q[1].u64 << 32), q[2].u64 | (q[3].u64 << 32))
             }
         } else {

@@ -30,9 +30,44 @@ struct Gif {
     wait [32]u64
     wait_at u32
     wait_count u32
-    /// the quadwords that the packet on PATH3 still has, and whether it is the last one
-    left3 u32
-    last3 bool
+    /// what the EE has sent on each path
+    sent [3]Sent
+}
+
+/// The place in the packets of a path, as the thread of the EE follows it.
+struct Sent {
+    /// the quadwords that the packet still has, and whether it is the last one
+    left u32
+    last bool
+}
+
+impl Sent {
+    /// Follows up to `quads` quadwords. With `one`, it stops at the end of the last packet.
+    fn follow(mut self, src *const u32, quads u32, one bool) u32 {
+        var n u32 = 0
+        for n < quads {
+            if self.left > 0 {
+                let run = min_u32(self.left, quads - n)
+                self.left -= run
+                n += run
+                continue
+            }
+            if one && self.last { break }
+            self.tag(common.ld64(unsafe { bitcast(*const u8, &src[n * 4]) }, 0))
+            n += 1
+        }
+        n
+    }
+
+    fn tag(mut self, low u64) {
+        let loops = low.u32 & 0x7fff
+        let flg = (low >> 58).u32 & 3
+        let nreg = if low >> 60 == 0 { 16 } else { (low >> 60).u32 }
+        self.last = low & 0x8000 != 0
+        self.left = if flg == 0 { loops * nreg } else if flg == 1 { (loops * nreg + 1) / 2 } else { loops }
+    }
+
+    fn quad(mut self, low u64) { if self.left > 0 { self.left -= 1 } else { self.tag(low) } }
 }
 
 /// Whether every register of a PACKED tag is RGBAQ, ST, UV, a vertex or NOP.
@@ -72,8 +107,10 @@ impl Path {
 
 impl Ps2 {
     fn gif_init(mut self) {
-        for i in 0..<3.u32 { self.gif.path[i].last_eop = true }
-        self.gif.last3 = true
+        for i in 0..<3.u32 {
+            self.gif.path[i].last_eop = true
+            self.gif.sent[i].last = true
+        }
     }
 
     fn gif_state(mut self, mut s common.St) {
@@ -95,10 +132,7 @@ impl Ps2 {
     fn path_reset(mut self, i u32) {
         self.gif.path[i].left = 0
         self.gif.path[i].last_eop = true
-        if i == 2 {
-            self.gif.wait_count = 0
-            self.path3_follow()
-        }
+        if i == 2 { self.gif.wait_count = 0 }
     }
 
     /// Takes quadwords of a path that VIF1 or the GIF sent.
@@ -233,13 +267,13 @@ impl Ps2 {
     /// Whether PATH3 is masked or stopped, which takes effect between packets.
     fn path3_holds(self) bool =
         (self.gif.mode & 1 != 0 || self.gif.vif_mask || self.gif.ctrl & 8 != 0) &&
-            self.gif.left3 == 0 && self.gif.last3
+            self.gif.sent[2].left == 0 && self.gif.sent[2].last
 
     fn path3_can_put(self) bool = self.gif.wait_count < 16
 
     fn path3_put(mut self, low u64, high u64) {
         if self.gif.wait_count == 0 && !self.path3_holds() {
-            self.path3_count(low)
+            self.gif.sent[2].quad(low)
             self.path_send_quad(2, low, high)
             return
         }
@@ -251,42 +285,21 @@ impl Ps2 {
         }
     }
 
-    /// Follows the packets of PATH3 by the next quadword.
-    fn path3_count(mut self, low u64) {
-        if self.gif.left3 > 0 {
-            self.gif.left3 -= 1
-            return
+    /// Takes the places in the packets from the paths themselves, after `gs_sync`.
+    fn paths_follow(mut self) {
+        for i in 0..<3.u32 {
+            let left = self.gif.path[i].left
+            self.gif.sent[i].left = if self.gif.path[i].flg == 1 { (left + 1) / 2 } else { left }
+            self.gif.sent[i].last = self.gif.path[i].last_eop
         }
-        let loops = low.u32 & 0x7fff
-        let flg = (low >> 58).u32 & 3
-        let nreg = if low >> 60 == 0 { 16 } else { (low >> 60).u32 }
-        self.gif.last3 = low & 0x8000 != 0
-        self.gif.left3 = if flg == 0 { loops * nreg } else if flg == 1 { (loops * nreg + 1) / 2 } else { loops }
-    }
-
-    /// Takes the place in the packet from the path itself.
-    fn path3_follow(mut self) {
-        let left = self.gif.path[2].left
-        self.gif.left3 = if self.gif.path[2].flg == 1 { (left + 1) / 2 } else { left }
-        self.gif.last3 = self.gif.path[2].last_eop
     }
 
     /// Takes up to `quads` quadwords from memory. Returns how many; 0 when the next
     /// must go through `path3_put`.
     fn path3_quads(mut self, src *const u32, quads u32) u32 {
-        if self.gif.wait_count > 0 { return 0 }
-        var n u32 = 0
-        for n < quads {
-            if self.gif.left3 > 0 {
-                let run = min_u32(self.gif.left3, quads - n)
-                self.gif.left3 -= run
-                n += run
-                continue
-            }
-            if self.path3_holds() { break }
-            self.path3_count(common.ld64(unsafe { bitcast(*const u8, &src[n * 4]) }, 0))
-            n += 1
-        }
+        if self.gif.wait_count > 0 || self.path3_holds() { return 0 }
+        let masked = self.gif.mode & 1 != 0 || self.gif.vif_mask || self.gif.ctrl & 8 != 0
+        let n = self.gif.sent[2].follow(src, quads, masked)
         self.path_send(2, src, n)
         n
     }
@@ -298,7 +311,7 @@ impl Ps2 {
             let k = self.gif.wait_at
             self.gif.wait_at = (k + 1) & 15
             self.gif.wait_count -= 1
-            self.path3_count(self.gif.wait[k * 2])
+            self.gif.sent[2].quad(self.gif.wait[k * 2])
             self.path_send_quad(2, self.gif.wait[k * 2], self.gif.wait[k * 2 + 1])
         }
         if self.path3_can_put() { self.dma_service_channel(D_GIF) }
@@ -308,12 +321,13 @@ impl Ps2 {
 
     fn gif_read(mut self, a u32) u32 {
         // the thread of the GS has the paths
-        if a & 0xfff0 != 0x3010 { self.gs_sync() }
+        if a & 0xfff0 >= 0x3040 { self.gs_sync() }
         let last = self.gif.last_path
         if a & 0xfff0 {
         case 0x3010: self.gif.mode
         case 0x3020:
-            let active = if self.gif.path[0].left > 0 { 1.u32 } else if self.gif.path[1].left > 0 { 2 } else if self.gif.path[2].left > 0 { 3 } else { 0 }
+            // a packet of PATH1 has ended with its program
+            let active = if self.gif.sent[1].left > 0 { 2.u32 } else if self.gif.sent[2].left > 0 { 3 } else { 0 }
             (self.gif.mode & 5) | (if self.gif.vif_mask { 2.u32 } else { 0 }) | (self.gif.ctrl & 8) |
                 (if self.gif.wait_count > 0 { 0x40.u32 } else { 0 }) | (if active != 0 { 0x200.u32 } else { 0 }) |
                 (active << 10) | (self.gif.wait_count << 24)
@@ -346,6 +360,7 @@ impl Ps2 {
                 self.path_reset(0)
                 self.path_reset(1)
                 self.path_reset(2)
+                self.paths_follow()
                 self.gif.vif_mask = false
                 self.gif.mode = 0
             }
