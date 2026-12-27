@@ -1,7 +1,7 @@
 package jit
 
 // An encoder of x86-64 instructions: 32 and 64-bit integers, SSE scalars, the
-// VEX forms of vectors, and jumps to labels.
+// vectors in VEX or in legacy SSE forms, and jumps to labels.
 
 const X64_CODE_MOST u32 = 0x100000
 const X64_LABELS u32 = 32768
@@ -23,6 +23,9 @@ const ALU_AND u32 = 4
 const ALU_SUB u32 = 5
 const ALU_XOR u32 = 6
 const ALU_CMP u32 = 7
+
+/// a vector register that only the assembler uses, for the forms without VEX
+const X64_ASM_XMM u32 = 15
 
 const SH_SHL u32 = 4
 const SH_SHR u32 = 5
@@ -47,12 +50,23 @@ struct Asm {
     at u32
     /// something did not fit
     full bool
+    /// whether vectors take the VEX forms
+    avx bool
     label_count u32
     use_count u32
     labels [X64_LABELS]u32
     // the 32-bit distances to labels
     use_at [X64_USES]u32
     use_label [X64_USES]u32
+}
+
+/// Whether a vector instruction has only one source, or writes no vector.
+fn is_unary(op u32) bool = if op {
+case V_LDMXCSR, V_MOVE, V_LOAD, V_STORE, V_LOADQ, V_MOVD, V_MOVD_OUT, V_SHUFD, V_WIDEN: true
+case V_TEST, V_MASKB, V_MASKPS, V_ITOPS, V_PSTOI, V_PSTOPD, V_PDTOPS: true
+// CVTTSS2SI, CVTSS2SI, CVTTSD2SI and CVTSD2SI
+case 0x212c, 0x212d, 0x312c, 0x312d: true
+else: false
 }
 
 impl Asm {
@@ -246,7 +260,7 @@ impl Asm {
         self.op_r(0x0f00 | op, reg, rm, w)
     }
 
-    // ---- VEX vectors ----
+    // ---- vectors ----
 
     fn vex(mut self, pp u32, map u32, reg u32, index u32, base u32, v u32, wide bool, w bool) {
         let r = ((reg >> 3) & 1) ^ 1
@@ -263,14 +277,51 @@ impl Asm {
         self.u8((if w { 0x80.u32 } else { 0 }) | rest)
     }
 
-    /// `reg = v op rm` for the opcode 0xPMOO: the prefix, the map and the opcode.
-    fn v(mut self, op u32, reg u32, v u32, rm u32) {
-        self.vex(op >> 12, (op >> 8) & 15, reg, 0, rm, v, false, false)
+    /// The prefixes and the opcode of a legacy form.
+    fn legacy(mut self, op u32, reg u32, index u32, base u32, w bool) {
+        if op >> 12 {
+        case 1: self.u8(0x66)
+        case 2: self.u8(0xf3)
+        case 3: self.u8(0xf2)
+        else: {}
+        }
+        self.rex(w, reg, index, base, false)
+        self.u8(0x0f)
+        if (op >> 8) & 15 == 2 { self.u8(0x38) }
+        if (op >> 8) & 15 == 3 { self.u8(0x3a) }
         self.u8(op)
-        self.rm(reg, rm)
     }
 
-    /// The same on eight lanes of 32 bits or four of 64 bits.
+    /// `to = from` in a legacy form.
+    fn legacy_move(mut self, to u32, from u32) {
+        if to == from { return }
+        self.legacy(0x0128, to, 0, from, false)
+        self.rm(to, from)
+    }
+
+    /// `reg = v op rm` for the opcode 0xPMOO: the prefix, the map and the opcode.
+    /// A legacy form has two operands, so `v` is moved to `reg` first.
+    fn v(mut self, op u32, reg u32, v u32, rm u32) {
+        if self.avx {
+            self.vex(op >> 12, (op >> 8) & 15, reg, 0, rm, v, false, false)
+            self.u8(op)
+            self.rm(reg, rm)
+            return
+        }
+        var from = rm
+        if !is_unary(op) && reg != v {
+            // the general register of an insertion is no vector
+            if reg == rm && op != 0x1322 {
+                self.legacy_move(X64_ASM_XMM, rm)
+                from = X64_ASM_XMM
+            }
+            self.legacy_move(reg, v)
+        }
+        self.legacy(op, reg, 0, from, false)
+        self.rm(reg, from)
+    }
+
+    /// `v` on eight lanes of 32 bits or four of 64 bits.
     fn vy(mut self, op u32, reg u32, v u32, rm u32) {
         self.vex(op >> 12, (op >> 8) & 15, reg, 0, rm, v, true, false)
         self.u8(op)
@@ -286,31 +337,51 @@ impl Asm {
 
     /// A move between the low lane of `reg` and the general register `rm`.
     fn vw_if(mut self, op u32, reg u32, rm u32, w bool) {
-        if w { self.vw(op, reg, 0, rm, false) } else { self.v(op, reg, 0, rm) }
+        if !self.avx {
+            self.legacy(op, reg, 0, rm, w)
+            self.rm(reg, rm)
+        } else if w { self.vw(op, reg, 0, rm, false) } else { self.v(op, reg, 0, rm) }
     }
 
-    fn vm(mut self, op u32, reg u32, v u32, m Mem) {
-        self.vex(op >> 12, (op >> 8) & 15, reg, if m.index == NO { 0 } else { m.index }, m.base, v, false, false)
-        self.u8(op)
+    /// A load or a store of `reg`.
+    fn vm(mut self, op u32, reg u32, m Mem) {
+        let index = if m.index == NO { 0.u32 } else { m.index }
+        if self.avx {
+            self.vex(op >> 12, (op >> 8) & 15, reg, index, m.base, 0, false, false)
+            self.u8(op)
+        } else {
+            self.legacy(op, reg, index, m.base, false)
+        }
         self.modrm(reg, m)
     }
 
-    /// The same with the data at a label.
+    /// `v` with the data at a label.
     fn vl(mut self, op u32, reg u32, v u32, l u32) { self.v_label(op, reg, v, l, false) }
     fn vyl(mut self, op u32, reg u32, v u32, l u32) { self.v_label(op, reg, v, l, true) }
 
     fn v_label(mut self, op u32, reg u32, v u32, l u32, wide bool) {
-        self.vex(op >> 12, (op >> 8) & 15, reg, 0, 0, v, wide, false)
-        self.u8(op)
+        if self.avx {
+            self.vex(op >> 12, (op >> 8) & 15, reg, 0, 0, v, wide, false)
+            self.u8(op)
+        } else {
+            if !is_unary(op) { self.legacy_move(reg, v) }
+            self.legacy(op, reg, 0, 0, false)
+        }
         self.u8((reg & 7) << 3 | 5)
         self.rel(l)
     }
 
     /// A shift of the lanes by a constant, whose /digit is `kind`.
     fn v_shift(mut self, op u32, kind u32, to u32, from u32, n u32, wide bool) {
-        self.vex(op >> 12, (op >> 8) & 15, kind, 0, from, to, wide, false)
-        self.u8(op)
-        self.rm(kind, from)
+        if self.avx {
+            self.vex(op >> 12, (op >> 8) & 15, kind, 0, from, to, wide, false)
+            self.u8(op)
+            self.rm(kind, from)
+        } else {
+            self.legacy_move(to, from)
+            self.legacy(op, 0, 0, to, false)
+            self.rm(kind, to)
+        }
         self.u8(n)
     }
 

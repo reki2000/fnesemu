@@ -47,6 +47,7 @@ test:
 	cd packages/mp_compute && dart test
 	cd packages/mp_media_decoder && dart test
 	cd packages/fnesemu_core_silica && dart test
+	cd packages/fnesemu_core_silica && FSC_CPU=sse dart test
 	cd $(CORE) && dart test
 	flutter test
 

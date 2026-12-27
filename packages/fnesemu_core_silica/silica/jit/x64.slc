@@ -8,17 +8,22 @@ package jit
 // frame. A vector is in one of the home registers, the last of them, and goes to
 // its slot when the home is needed or a call loses it.
 //
-// Vector operations need a host with AVX2 and FMA, and the single precision mode:
-// the code rounds toward zero, and reads and writes denormals as zeros. An
+// Vector operations need a host with SSE4.2, and the single precision mode: the
+// code rounds toward zero, and reads and writes denormals as zeros. An
 // operation on register images in binary32 then gives the image of the result at
 // once. An operand with the exponent 255, and an overflow, give a magnitude of
 // 0x7f7fffff or more, for which a stub repeats the operation in binary64.
+//
+// A host with AVX2 and FMA gets the VEX forms, another one the legacy forms, with
+// one home less. Without FMA, VMadd and VMsub go through binary64, which holds the
+// product exactly and gives the same result, as both roundings go toward zero.
 
 const X64_MOST u32 = 4096
 const X64_MOST_VECTORS u32 = 1024
 /// what a function of Win64 may write below its return address
 const X64_SHADOW u32 = 32
-const X64_VECTOR_SLOTS u32 = X64_SHADOW + 8 * X64_MOST + 32
+const X64_VECTOR_SCRATCH u32 = X64_SHADOW + 8 * X64_MOST + 32
+const X64_VECTOR_SLOTS u32 = X64_VECTOR_SCRATCH + 16 * 6
 /// a vector and its MAC flags
 const X64_VECTOR_SLOT u32 = 32
 /// xmm8 to xmm15, which Win64 keeps
@@ -31,16 +36,16 @@ const X64_SAVED [8]u32 = [3, 5, 12, 13, 14, 15, 6, 7]
 const MXCSR_HOST u32 = 0x1f80
 const MXCSR_SINGLE u32 = 0xffc0
 
-// VEX opcodes, see Asm.v.
+// The opcodes of vectors, see Asm.v.
 const V_LDMXCSR u32 = 0x01ae
 const V_MOVE u32 = 0x116f
 const V_LOAD u32 = 0x216f
 const V_STORE u32 = 0x217f
+const V_LOADQ u32 = 0x217e
 const V_MOVD u32 = 0x116e
 const V_MOVD_OUT u32 = 0x117e
 const V_SHUFD u32 = 0x1170
 const V_SHUFPS u32 = 0x01c6
-const V_BROADCASTD u32 = 0x1258
 const V_AND u32 = 0x11db
 const V_ANDN u32 = 0x11df
 const V_OR u32 = 0x11eb
@@ -63,6 +68,13 @@ const V_MASKPS u32 = 0x0150
 const V_EXTRACT_HIGH u32 = 0x1339
 const V_CMPPS u32 = 0x01c2
 const V_MULPS u32 = 0x0159
+const V_ITOPS u32 = 0x015b
+const V_PSTOI u32 = 0x215b
+const V_PSTOPD u32 = 0x015a
+const V_PDTOPS u32 = 0x115a
+const V_ADDPD u32 = 0x1158
+const V_SUBPD u32 = 0x115c
+const V_MULPD u32 = 0x1159
 
 enum StubKind {
     /// leaves with a reason for (pc, tag)
@@ -121,6 +133,8 @@ struct X64 {
     win64 bool
     single bool
     avx bool
+    /// whether the host has the vectors
+    vectors bool
 
     slot [MAX_INSTS]u32
     /// the instruction that uses the lanes of a vector last, or -1, and that which
@@ -178,6 +192,7 @@ impl X64 {
     fn vector_slot(self, v u32) Mem = mem(RSP, (X64_VECTOR_SLOTS + X64_VECTOR_SLOT * self.slot[v]).i32)
     fn flag_slot(self, v u32) Mem = mem(RSP, (X64_VECTOR_SLOTS + X64_VECTOR_SLOT * self.slot[v] + 16).i32)
     fn scratch(self, n u32) Mem = mem(RSP, (X64_SHADOW + 8 * (X64_MOST + n)).i32)
+    fn vector_scratch(self, n u32) Mem = mem(RSP, (X64_VECTOR_SCRATCH + 16 * n).i32)
     fn ctx(self, word u32) Mem = mem(RBX, (4 * word).i32)
 
     // ---- values ----
@@ -305,8 +320,8 @@ impl X64 {
 
     // ---- the homes of the vectors ----
 
-    fn vload(mut self, x u32, m Mem) { self.a.vm(V_LOAD, x, 0, m) }
-    fn vstore(mut self, m Mem, x u32) { self.a.vm(V_STORE, x, 0, m) }
+    fn vload(mut self, x u32, m Mem) { self.a.vm(V_LOAD, x, m) }
+    fn vstore(mut self, m Mem, x u32) { self.a.vm(V_STORE, x, m) }
     fn vmove(mut self, to u32, from u32) { self.a.v(V_MOVE, to, 0, from) }
 
     fn wanted(self, v u32) bool = self.last_lanes[v] >= 0
@@ -765,6 +780,23 @@ impl X64 {
         self.a.u8(words)
     }
 
+    /// The binary64 values of two images from `m`, in xmm `to`; uses xmm4 and xmm5.
+    fn decode_half(mut self, to u32, m Mem) {
+        self.a.vm(V_LOADQ, 4, m)
+        self.a.v(V_WIDEN, 4, 0, 4)
+        let magnitude = self.all64(0x7fffffff)
+        self.a.vl(V_AND, 5, 4, magnitude)
+        let sign = self.all64(0x8000000000000000)
+        self.a.vl(V_AND, 4, 4, sign)
+        let fraction = self.all64(0x007fffff)
+        self.a.vl(V_GTQ, to, 5, fraction)
+        self.a.v_shift(V_SHIFTQ, 6, 5, 5, 29, false)
+        let bias = self.all64(896.u64 << 52)
+        self.a.vl(V_ADDQ, 5, 5, bias)
+        self.a.v(V_OR, 4, 4, 5)
+        self.a.v(V_AND, to, to, 4)
+    }
+
     /// The binary64 values of the images in `x`, in ymm `to`; uses ymm4 and ymm5.
     fn decode(mut self, to u32, x u32) {
         self.a.vy(V_WIDEN, 4, 0, x)
@@ -800,10 +832,9 @@ impl X64 {
         }
     }
 
-    /// The images of the binary64 result in ymm0, in xmm0, after `masks`.
+    /// Makes the images of a binary64 result in xmm0, after `masks`, from the low
+    /// words of the result without its last 29 bits.
     fn encode(mut self) {
-        self.a.v_shift(V_SHIFTQ, 2, 0, 0, 29, true)
-        self.gather(0, 0, 1, 0x88)
         let bias = self.all32(896.u32 << 23)
         self.a.vl(V_SUBD, 0, 0, bias)
         self.a.v(V_OR, 1, 4, 5)
@@ -827,19 +858,7 @@ impl X64 {
         let i = self.inst(s.i)
         let flags = self.last_flags[s.i] >= 0
         if flags { self.exact_zeros(i, s) }
-        // xmm1 to xmm3 hold an operand only when it is the one of their number
-        self.decode(0, s.x)
-        self.decode(1, s.y)
-        if s.c != NO { self.decode(2, s.c) }
-        if i.op {
-        case .VAdd: self.a.vy(0x1158, 0, 0, 1)
-        case .VSub: self.a.vy(0x115c, 0, 0, 1)
-        case .VMul: self.a.vy(0x1159, 0, 0, 1)
-        case .VMadd: self.a.vw(0x12b8, 2, 0, 1, true)
-        else: self.a.vw(0x12bc, 2, 0, 1, true)
-        }
-        if s.c != NO { self.a.vy(V_MOVE, 0, 0, 2) }
-        self.gather(2, 0, 1, 0xdd)
+        if self.avx { self.wide_result(i, s) } else { self.wide_result_by_halves(i, s) }
         self.masks(flags)
         self.encode()
         if flags {
@@ -848,11 +867,68 @@ impl X64 {
             self.a.v(V_PACKWB, 4, 4, 3)
             self.reverse_flags(4)
         }
-        // the code without wide vectors must not find their upper halves in use
-        self.a.u8(0xc5)
-        self.a.u8(0xf8)
-        self.a.u8(0x77)
+        if self.avx {
+            // the code without wide vectors must not find their upper halves in use
+            self.a.u8(0xc5)
+            self.a.u8(0xf8)
+            self.a.u8(0x77)
+        }
         self.a.jmp(s.back)
+    }
+
+    /// The binary64 result: its high words go to xmm2, and its low words, shifted
+    /// for `encode`, to xmm0.
+    fn wide_result(mut self, i Inst, s Stub) {
+        // xmm1 to xmm3 hold an operand only when it is the one of their number
+        self.decode(0, s.x)
+        self.decode(1, s.y)
+        if s.c != NO { self.decode(2, s.c) }
+        if i.op {
+        case .VAdd: self.a.vy(V_ADDPD, 0, 0, 1)
+        case .VSub: self.a.vy(V_SUBPD, 0, 0, 1)
+        case .VMul: self.a.vy(V_MULPD, 0, 0, 1)
+        case .VMadd: self.a.vw(0x12b8, 2, 0, 1, true)
+        else: self.a.vw(0x12bc, 2, 0, 1, true)
+        }
+        if s.c != NO { self.a.vy(V_MOVE, 0, 0, 2) }
+        self.gather(2, 0, 1, 0xdd)
+        self.a.v_shift(V_SHIFTQ, 2, 0, 0, 29, true)
+        self.gather(0, 0, 1, 0x88)
+    }
+
+    /// `wide_result` without wide vectors.
+    fn wide_result_by_halves(mut self, i Inst, s Stub) {
+        self.vstore(self.vector_scratch(0), s.x)
+        self.vstore(self.vector_scratch(1), s.y)
+        if s.c != NO { self.vstore(self.vector_scratch(2), s.c) }
+        for half in 0..<2.u32 {
+            var x = self.vector_scratch(0)
+            var y = self.vector_scratch(1)
+            var c = self.vector_scratch(2)
+            x.disp += 8 * half.i32
+            y.disp += 8 * half.i32
+            c.disp += 8 * half.i32
+            self.decode_half(0, x)
+            self.decode_half(1, y)
+            if s.c != NO { self.decode_half(2, c) }
+            if i.op {
+            case .VAdd: self.a.v(V_ADDPD, 0, 0, 1)
+            case .VSub: self.a.v(V_SUBPD, 0, 0, 1)
+            case .VMul: self.a.v(V_MULPD, 0, 0, 1)
+            else:
+                self.a.v(V_MULPD, 0, 0, 1)
+                self.a.v(if i.op == .VMadd { V_ADDPD } else { V_SUBPD }, 0, 2, 0)
+            }
+            if half == 0 { self.vstore(self.vector_scratch(3), 0) }
+        }
+        self.vmove(1, 0)
+        self.vload(0, self.vector_scratch(3))
+        self.a.v(V_SHUFPS, 2, 0, 1)
+        self.a.u8(0xdd)
+        self.a.v_shift(V_SHIFTQ, 2, 0, 0, 29, false)
+        self.a.v_shift(V_SHIFTQ, 2, 1, 1, 29, false)
+        self.a.v(V_SHUFPS, 0, 0, 1)
+        self.a.u8(0x88)
     }
 
     /// Goes back with the flags in eax when every special lane, whose mask is in
@@ -903,6 +979,28 @@ impl X64 {
         self.a.u8(lanes)
     }
 
+    /// `xmm0 = c + x * y`, or c - x * y, without FMA; uses xmm4 and xmm5.
+    fn fuse(mut self, add bool, x u32, y u32, c u32) {
+        let op = if add { V_ADDPD } else { V_SUBPD }
+        self.a.v(V_PSTOPD, 4, 0, x)
+        self.a.v(V_PSTOPD, 5, 0, y)
+        self.a.v(V_MULPD, 4, 4, 5)
+        self.a.v(V_PSTOPD, 5, 0, c)
+        self.a.v(op, 5, 5, 4)
+        self.a.v(V_PDTOPS, 0, 0, 5)
+        self.shuffle(4, x, 0xee)
+        self.a.v(V_PSTOPD, 4, 0, 4)
+        self.shuffle(5, y, 0xee)
+        self.a.v(V_PSTOPD, 5, 0, 5)
+        self.a.v(V_MULPD, 4, 4, 5)
+        self.shuffle(5, c, 0xee)
+        self.a.v(V_PSTOPD, 5, 0, 5)
+        self.a.v(op, 5, 5, 4)
+        self.a.v(V_PDTOPS, 4, 0, 5)
+        // MOVLHPS
+        self.a.v(0x0116, 0, 0, 4)
+    }
+
     /// The operation `n` in binary32. For the flags a zero is special too, as it
     /// can be an underflow, so that only the signs are left here.
     fn arithmetic(mut self, n u32, i Inst) {
@@ -915,9 +1013,10 @@ impl X64 {
         case .VAdd: self.a.v(0x0158, 0, x, y)
         case .VSub: self.a.v(0x015c, 0, x, y)
         case .VMul: self.a.v(V_MULPS, 0, x, y)
-        else:
+        else: if !self.avx { self.fuse(i.op == .VMadd, x, y, c) } else {
             self.vmove(0, c)
             self.a.v(if i.op == .VMadd { 0x12b8 } else { 0x12bc }, 0, x, y)
+        }
         }
         let magnitude = self.all32(0x7fffffff)
         self.a.vl(V_AND, 4, 0, magnitude)
@@ -1004,7 +1103,7 @@ impl X64 {
             let to = self.vtarget(n)
             let from = self.operand(i.a)
             self.a.v(V_MOVD, to, 0, from)
-            self.a.v(V_BROADCASTD, to, 0, to)
+            self.shuffle(to, to, 0)
         case .Extract:
             let to = self.target(n)
             let from = self.home(i.a)
@@ -1033,7 +1132,8 @@ impl X64 {
             let to = self.vtarget(n)
             let left = self.source(i.a, 0)
             let right = self.source(i.b, 1)
-            self.a.v(0x1302, to, left, right)
+            // VPBLENDD or BLENDPS
+            self.a.v(if self.avx { 0x1302 } else { 0x130c }, to, left, right)
             self.a.u8(i.imm.u32)
         case .VMac:
             // the operation just before has written it
@@ -1044,7 +1144,7 @@ impl X64 {
             self.save(n, to)
         case .VItof:
             let from = self.source(i.a, 0)
-            self.a.v(0x015b, 0, 0, from)
+            self.a.v(V_ITOPS, 0, 0, from)
             if i.imm != 0 {
                 let scale = self.all32((127 - i.imm).u32 << 23)
                 self.a.vl(V_MULPS, 0, 0, scale)
@@ -1058,7 +1158,7 @@ impl X64 {
                 let scale = self.all32((127 + i.imm).u32 << 23)
                 self.a.vl(V_MULPS, 0, from, scale)
             }
-            self.a.v(0x215b, 0, 0, scaled)
+            self.a.v(V_PSTOI, 0, 0, scaled)
             // A value out of range gives 0x80000000, which the complement of the
             // sign mask turns into 0x7fffffff for a positive one.
             let least = self.all32(0x80000000)
@@ -1073,8 +1173,14 @@ impl X64 {
             self.sort_key(2, x)
             self.sort_key(3, y)
             if i.op == .VMax { self.a.v(V_GTD, 2, 3, 2) } else { self.a.v(V_GTD, 2, 2, 3) }
-            self.a.v(0x134c, 0, x, y)
-            self.a.u8(2 << 4)
+            if self.avx {
+                self.a.v(0x134c, 0, x, y)
+                self.a.u8(2 << 4)
+            } else {
+                self.a.v(V_AND, 3, y, 2)
+                self.a.v(V_ANDN, 2, 2, x)
+                self.a.v(V_OR, 0, 3, 2)
+            }
             self.vsave(n, 0)
         case .VClip: self.clip(n, i)
         else: self.arithmetic(n, i)
@@ -1512,7 +1618,7 @@ impl X64 {
                 self.a.mov_ri64(RAX, base)
             }
             let m = mem(RAX, (at - base).i32)
-            if self.avx && k + 3 < count && host[k + 1] == at + 4 && host[k + 2] == at + 8 && host[k + 3] == at + 12 {
+            if self.vectors && k + 3 < count && host[k + 1] == at + 4 && host[k + 2] == at + 8 && host[k + 3] == at + 12 {
                 let x = if groups == 0 { 1.u32 } else { 0 }
                 self.vload(x, m)
                 let l = self.words4(word[k], word[k + 1], word[k + 2], word[k + 3])
@@ -1580,11 +1686,12 @@ impl X64 {
     /// or 0 when it does not fit.
     fn compile(mut self, b *mut Ir, rt *mut Runtime, base u64) u32 {
         self ..b = b ..rt = rt ..base = base
-        unsafe { self ..win64 = rt->win64 ..single = rt->single ..avx = rt->avx }
+        unsafe { self ..win64 = rt->win64 ..single = rt->single ..avx = rt->avx ..vectors = rt->vectors }
+        self.a.avx = self.avx
         self.a.begin()
         self ..stub_count = 0 ..homes_count = 0 ..pool_count = 0 ..time = 0 ..i = 0
         self.first_home = if self.win64 { 8 } else { 6 }
-        self.home_count = 16 - self.first_home
+        self.home_count = (if self.avx { 16 } else { X64_ASM_XMM }) - self.first_home
         for h in 0..<10.u32 {
             self.home_v[h] = NO
             self.home_time[h] = 0
@@ -1629,7 +1736,8 @@ impl X64 {
 
     /// Writes the function that enters the code at its argument. Returns the offset
     /// of its end, to which blocks jump with the reason in eax.
-    fn trampoline(mut self, ctx u64, win64 bool, single bool) u32 {
+    fn trampoline(mut self, ctx u64, win64 bool, single bool, avx bool) u32 {
+        self.a.avx = avx
         self.a.begin()
         for r in X64_SAVED { self.a.push(r) }
         if win64 {
@@ -1643,7 +1751,7 @@ impl X64 {
         }
         if single {
             self.a.mov_mi(self.scratch(0), MXCSR_SINGLE)
-            self.a.vm(V_LDMXCSR, 2, 0, self.scratch(0))
+            self.a.vm(V_LDMXCSR, 2, self.scratch(0))
         }
         self.a.mov_ri64(RBX, ctx)
         self.a.jmp_r(if win64 { RCX } else { RDI })
@@ -1651,7 +1759,7 @@ impl X64 {
         self.a.mov_mr(mem(RBX, 0), RAX, false)
         if single {
             self.a.mov_mi(self.scratch(0), MXCSR_HOST)
-            self.a.vm(V_LDMXCSR, 2, 0, self.scratch(0))
+            self.a.vm(V_LDMXCSR, 2, self.scratch(0))
         }
         if win64 && single {
             for h in 0..<8.u32 { self.vload(8 + h, mem(RSP, (X64_HOME_SAVE + 16 * h).i32)) }

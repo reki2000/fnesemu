@@ -244,7 +244,7 @@ impl Ps2 {
                 (*e).map(SCRATCH, 0x4000, self.bus.scratch, true)
                 j->ee->core = bitcast(*mut Ps2, me)
                 j->ee->rt = e
-                j->ee->vectors = e->avx
+                j->ee->vectors = e->vectors
                 let parts = [EX_GPR, EX_HI, EX_COP0, EX_FPR, EX_FACC, EX_SA]
                 for n in 0..<6.u32 { self.set_memory(4 + n, bitcast(*mut u8, &mut e->ctx[parts[n]])) }
                 self.set_memory(12, bitcast(*mut u8, &mut e->ctx[EX_VF]))

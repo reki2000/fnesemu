@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 #if defined(_WIN32)
 #include <windows.h>
@@ -89,9 +90,11 @@ static int32_t cpu_features(void) {
   (void)eax;
   (void)ebx;
   (void)edx;
+  int32_t features = 0;
+  if (ecx & (1u << 20)) features |= 16; /* SSE4.2 */
   /* OSXSAVE (bit 27) and AVX (bit 28) are required before reading XCR0. */
   if ((ecx & ((1u << 27) | (1u << 28))) != ((1u << 27) | (1u << 28))) {
-    return 0;
+    return features;
   }
   uint32_t xcr0 = 0;
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -102,8 +105,7 @@ static int32_t cpu_features(void) {
   (void)xhi;
 #endif
   /* OS must save both XMM (bit 1) and YMM (bit 2) register state. */
-  if ((xcr0 & 0x6u) != 0x6u) return 0;
-  int32_t features = 0;
+  if ((xcr0 & 0x6u) != 0x6u) return features;
   if (ecx & (1u << 12)) features |= 2; /* FMA */
   if (max_leaf >= 7) {
     uint32_t ebx7 = 0;
@@ -181,8 +183,13 @@ bool fsc_publish(uint8_t *target, const uint8_t *source, uint64_t size) {
 #endif
 }
 
+/* FSC_CPU=sse hides AVX, and FSC_CPU=scalar SSE4.2 too, to test the code for
+ * such processors. */
 uint32_t fsc_host_features(void) {
   uint32_t features = (uint32_t)cpu_features();
+  const char *cpu = getenv("FSC_CPU");
+  if (cpu && !strcmp(cpu, "sse")) features &= 16;
+  if (cpu && !strcmp(cpu, "scalar")) features = 0;
 #if defined(_WIN32)
   features |= 4;
 #endif

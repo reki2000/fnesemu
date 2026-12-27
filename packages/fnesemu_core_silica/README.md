@@ -33,7 +33,11 @@ On Windows the C code needs Clang.
 ## Limits
 
 - The recompiler has a backend for x86-64 only. On another CPU the interpreters run.
-- The VUs, COP1 arithmetic and COP2 of the PS2 are only compiled on a CPU with AVX2 and FMA.
+- Vectors need SSE4.2. The code for a CPU with AVX2 and FMA uses them, and the code for another one gives the same results without them. Below SSE4.2 the VUs, COP1 arithmetic and COP2 of the PS2 are interpreted.
+
+## Testing
+
+`FSC_CPU=sse dart test` tests the code for a CPU without AVX. `FSC_CPU=scalar` hides SSE4.2 too.
 
 ## Running
 
