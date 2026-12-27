@@ -83,7 +83,8 @@ struct JitSet {
     tags [2]Tags
     ee *mut EeCode
     iop *mut IopCode
-    vu *mut VuCode
+    /// one for each VU, as VU1 runs on another thread
+    vu [2]*mut VuCode
 }
 
 fn ld_ctx64(ctx *mut u32, w u32) i64 = unsafe { ctx[w].i64 | (ctx[w + 1].i64 << 32) }
@@ -183,7 +184,7 @@ fn jit_translate(core *mut u8, which u32, pc u32, tag u32) *mut jit.Ir = unsafe 
     if which {
     case J_EE: if (*j->ee).translate(pc, tag) { &mut j->ee->b } else { nothing }
     case J_IOP: if (*j->iop).translate(pc, tag) { &mut j->iop->b } else { nothing }
-    else: if (*j->vu).translate(which - J_VU0, pc, tag) { &mut j->vu->b } else { nothing }
+    else: if (*j->vu[which - J_VU0]).translate(which - J_VU0, pc, tag) { &mut j->vu[which - J_VU0]->b } else { nothing }
     }
 }
 
@@ -234,7 +235,7 @@ impl Ps2 {
             let code = jit.Host{translate: &jit_translate, word: &jit_word}
             j->ee = bitcast(*mut EeCode, calloc(1, size_of(EeCode)))
             j->iop = bitcast(*mut IopCode, calloc(1, size_of(IopCode)))
-            j->vu = bitcast(*mut VuCode, calloc(1, size_of(VuCode)))
+            for n in 0..<2.u32 { j->vu[n] = bitcast(*mut VuCode, calloc(1, size_of(VuCode))) }
 
             let e = jit.runtime_create(code, me, J_EE, EX_WORDS, 0xffffffff, CODE_SHIFT, true)
             j->rt[J_EE] = e
@@ -271,8 +272,8 @@ impl Ps2 {
 
             // the translator of the VUs needs the vectors
             if !jit.vectors_supported() { return }
-            j->vu->core = bitcast(*mut Ps2, me)
             for n in 0..<2.u32 {
+                j->vu[n]->core = bitcast(*mut Ps2, me)
                 let v = jit.runtime_create(code, me, J_VU0 + n, VX_WORDS, 0xffff, 12, true)
                 j->rt[J_VU0 + n] = v
                 if common.is_null(bitcast(*mut u8, v)) { continue }
@@ -298,7 +299,7 @@ impl Ps2 {
             for n in 0..<4.u32 { jit.runtime_free(j->rt[n]) }
             free(bitcast(*mut u8, j->ee))
             free(bitcast(*mut u8, j->iop))
-            free(bitcast(*mut u8, j->vu))
+            for n in 0..<2.u32 { free(bitcast(*mut u8, j->vu[n])) }
             free(bitcast(*mut u8, j))
         }
     }

@@ -55,7 +55,17 @@ struct Vif {
     held_count u32
 }
 
+/// The bits of a vector of an UNPACK.
+fn unpack_bits(cmd u32) u32 = if cmd & 3 == 3 { 16 } else { (((cmd >> 2) & 3) + 1) * (32.u32 >> (cmd & 3)) }
+
 impl Vif {
+    fn set_code(mut self, w u32) {
+        self.code = w
+        self.imm = w & 0xffff
+        self.num = (w >> 16) & 0xff
+        self.cmd = (w >> 24) & 0x7f
+    }
+
     fn state(mut self, mut s common.St, name Str) {
         s.section(name)
         s.count(22)
@@ -146,9 +156,7 @@ impl Vif {
     }
 
     fn begin_unpack(mut self) {
-        let comps = ((self.cmd >> 2) & 3) + 1
-        let size = self.cmd & 3
-        self.bits = if size == 3 { 16 } else { comps * (32.u32 >> size) }
+        self.bits = unpack_bits(self.cmd)
         self.expect((self.data_vectors() * self.bits + 31) >> 5)
     }
 
@@ -369,7 +377,7 @@ impl Ps2 {
             let cmd = self.vif[n].cmd
             if cmd == 0x50 || cmd == 0x51 {
                 if self.vif[n].quad_count == 0 {
-                    self.path_put(1, low, high)
+                    self.path_send_quad(1, low, high)
                     self.vif[n].left -= 4
                     if self.vif[n].left == 0 { self.vif_done(n) }
                     return
@@ -434,18 +442,7 @@ impl Ps2 {
             if cmd == 0x50 || cmd == 0x51 {
                 if self.vif[n].quad_count == 0 && left >= 4 && avail >= 4 {
                     let count = (if left < avail { left } else { avail }) >> 2
-                    var done u32 = 0
-                    for done < count {
-                        let at = unsafe { &words[pos + done * 4] }
-                        let bulk = self.path_image(1, at, count - done)
-                        if bulk > 0 {
-                            done += bulk
-                        } else {
-                            let p = bitcast(*const u8, at)
-                            self.path_put(1, common.ld64(p, 0), common.ld64(p, 8))
-                            done += 1
-                        }
-                    }
+                    self.path_send(1, src, count)
                     pos += count * 4
                     self.vif[n].left = left - count * 4
                     if self.vif[n].left == 0 { self.vif_done(n) }
@@ -515,7 +512,7 @@ impl Ps2 {
             if k == 3 {
                 self.vif[n].quad_count = 0
                 let q = self.vif[n].quad
-                self.path_put(1, q[0].u64 | (q[1].u64 << 32), q[2].u64 | (q[3].u64 << 32))
+                self.path_send_quad(1, q[0].u64 | (q[1].u64 << 32), q[2].u64 | (q[3].u64 << 32))
             }
         } else {
             self.vif[n].buf[self.vif[n].count] = w
@@ -543,10 +540,7 @@ impl Ps2 {
         let imm = w & 0xffff
         let num = (w >> 16) & 0xff
         let cmd = (w >> 24) & 0x7f
-        self.vif[n].code = w
-        self.vif[n].imm = imm
-        self.vif[n].num = num
-        self.vif[n].cmd = cmd
+        self.vif[n].set_code(w)
         // VIF0 skips the codes that only VIF1 defines
         if cmd {
         case 0x02, 0x03, 0x06, 0x11, 0x13, 0x15, 0x50, 0x51: if n == 0 { return }
@@ -563,7 +557,7 @@ impl Ps2 {
             self.vif[n].mark = imm
             self.vif[n].stat |= 0x40
         case 0x14, 0x15: self.vif_program(n, imm)
-        case 0x17: self.vif_program(n, self.vu[n].pc)
+        case 0x17: self.vif_program(n, VU_CONTINUE)
         case 0x02:
             self.vif[n].ofst = imm & 0x3ff
             self.vif[n].dbf = false
@@ -594,7 +588,11 @@ impl Ps2 {
             self.vif[1].tops = if self.vif[1].dbf { self.vif[1].base + self.vif[1].ofst } else { self.vif[1].base }
         }
         self.vif[n].itop = self.vif[n].itops
-        self.vu_start(n, address)
+        if n == 1 {
+            self.vu1_start(address)
+        } else {
+            self.vu_start(0, if address == VU_CONTINUE { self.vu[0].pc } else { address }, self.vif[0].top, self.vif[0].itop)
+        }
     }
 
     /// Runs the code whose data is complete in `buf`.
@@ -606,6 +604,10 @@ impl Ps2 {
 
     /// Runs the code with its `count` words of data.
     fn vif_finish(mut self, n u32, src *const u32, count u32) {
+        if n == 1 && self.vif[1].cmd != 0x20 {
+            self.vif1_finish(src, count)
+            return
+        }
         unsafe {
             if self.vif[n].cmd {
             case 0x20: self.vif[n].mask = src[0]
@@ -617,9 +619,26 @@ impl Ps2 {
             case 0x50, 0x51: {}
             else:
                 let data = self.vu[n].data
-                self.vif[n].unpack(src, data, self.vu[n].quads, n == 1)
+                self.vif[n].unpack(src, data, self.vu[n].quads, false)
             }
         }
+    }
+
+    /// Sends the data of a code to the thread of the GS.
+    fn vif1_finish(mut self, src *const u32, count u32) {
+        let data = unsafe { bitcast(*const u8, src) }
+        if self.vif[1].cmd {
+        case 0x30: self.gs_post(.Row, data, 16)
+        case 0x31: self.gs_post(.Col, data, 16)
+        case 0x4a: self.gs_post(.Micro(self.vif[1].imm * 2), data, count * 4)
+        else: self.gs_post(.Unpack(self.vif[1].code, self.vif[1].cl | (self.vif[1].wl << 8) | (self.vif[1].mode << 16),
+            self.vif[1].mask, self.vif[1].tops), data, count * 4)
+        }
+    }
+
+    /// Starts VU1 at a pair, with the TOP and ITOP of VIF1.
+    fn vu1_start(mut self, address u32) {
+        self.gs_post(.Start(address, self.vif[1].top, self.vif[1].itop), unsafe { bitcast(*const u8, 0.usize) }, 0)
     }
 
     fn vif_write(mut self, n u32, offset u32, v u32) {
@@ -643,8 +662,10 @@ impl Ps2 {
         case 0x030:
             self.vif[n].mark = v & 0xffff
             self.vif[n].stat = self.vif[n].stat & ~0x40
-        case 0x100, 0x110, 0x120, 0x130: self.vif[n].row[k] = v
-        case 0x200, 0x210, 0x220, 0x230: self.vif[n].col[k] = v
+        case 0x100, 0x110, 0x120, 0x130, 0x200, 0x210, 0x220, 0x230:
+            if n == 1 { self.gs_sync() }
+            if offset & 0x200 == 0 { self.vif[n].row[k] = v } else { self.vif[n].col[k] = v }
+            if n == 1 { self.gs_give() }
         else: {}
         }
     }

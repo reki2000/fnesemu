@@ -59,6 +59,7 @@ struct Ps2 {
     spu2 Spu2
     idle Idle
     jits *mut JitSet
+    gst *mut GsThread
     /// a load of the EE that left compiled code for its address
     unmapped_pc u32
     unmapped_word u32
@@ -170,6 +171,7 @@ impl Ps2 {
             self.iop_raise(IRQ_VBLANK_END)
         }
         if self.iio.dirty { self.iop_quiet = false }
+        self.gs_line()
         self.shorten_quantum()
     }
 
@@ -243,6 +245,8 @@ impl Ps2 {
         self.idle_reset()
         self.iop_quiet = false
         self.rendered = 0
+        self.path3_follow()
+        self.gs_give()
         self.update_lines()
         self.iop.line = self.iop_asserted()
         self.iio.dirty = false

@@ -81,6 +81,7 @@ impl Ps2 {
 
     /// Clears the machine but for the memory of the EE, and powers it on.
     fn power(mut self) {
+        self.gs_sync()
         unsafe {
             var keep [26]*mut u8
             for i in 0..<26.u32 { keep[i] = self.memory(i) }
@@ -89,6 +90,7 @@ impl Ps2 {
             let gpu = self.gpu
             let own = self.own
             let jits = self.jits
+            let gst = self.gst
             let fields = self.fields
             let outer = self.outer
             let mask = self.bios_mask
@@ -100,7 +102,7 @@ impl Ps2 {
             for i in 0..<26.u32 { self.set_memory(i, keep[i]) }
             // the registers and the memories but that of the EE
             for i in 1..<24.u32 { let _ = memset(keep[i], 0, MEMORIES[i].usize) }
-            self ..host = host ..gpu = gpu ..own = own ..jits = jits ..fields = fields ..outer = outer
+            self ..host = host ..gpu = gpu ..own = own ..jits = jits ..gst = gst ..fields = fields ..outer = outer
             self.unmapped_pc = 1
             self.gs = gs_create()
             self.bios_mask = mask
@@ -108,6 +110,7 @@ impl Ps2 {
             self.sio2.card = true
             (*fields).reset()
             self.init()
+            self.gs_give()
             self.gpu_take_memory()
             self.take_disc()
             if outer->has_entry { self.ee_jump(outer->entry) }
@@ -259,6 +262,7 @@ pub fn ps2_create(host *mut u8) *mut Ps2 = unsafe {
         at += (MEMORIES[i].usize + 63) & ~63
     }
     (*m).jit_create()
+    (*m).gs_thread_start()
     card_format(m->sio2.card_data)
     (*m).power()
     m
@@ -267,7 +271,9 @@ pub fn ps2_create(host *mut u8) *mut Ps2 = unsafe {
 @export(C)
 pub fn ps2_destroy(m *mut Ps2) {
     unsafe {
+        (*m).gs_sync()
         (*m).gpu_detach()
+        (*m).gs_thread_stop()
         (*m->fields).free_all()
         free(bitcast(*mut u8, m->fields))
         free(m->outer->buffer)
@@ -294,6 +300,7 @@ pub fn ps2_run(m *mut Ps2, lines u32) i32 = unsafe {
     m->spu2.audio_count = 0
     m->sio2.card_dirty = false
     let result = (*m).run(lines)
+    (*m).gs_picture()
     if (*m).gpu_failed() { common.RUN_FAILED } else { result }
 }
 
@@ -314,6 +321,7 @@ pub fn ps2_buffer(m *mut Ps2, size u64) *mut u8 = unsafe {
 @export(C)
 pub fn ps2_load(m *mut Ps2, what u32, size u64) i32 = unsafe {
     let from = m->outer->buffer
+    (*m).gs_sync()
     if what {
     case common.LOAD_BIOS:
         (*m).load_bios(from, size)
@@ -335,6 +343,7 @@ pub fn ps2_load(m *mut Ps2, what u32, size u64) i32 = unsafe {
 /// Writes a state into the buffer and returns its bytes.
 @export(C)
 pub fn ps2_save(m *mut Ps2) u64 = unsafe {
+    (*m).gs_sync()
     if (*m).gpu_on() {
         (*m).gpu_picture()
         (*m->gs).read_back()

@@ -353,6 +353,7 @@ impl Ps2 {
         if i {
         case 1:
             if self.vif[1].fdr {
+                self.gs_sync()
                 for k in 0..<2.u32 {
                     let low = unsafe { (*self.gs).read_word() }.u64
                     self.dma.quad[k] = low | (unsafe { (*self.gs).read_word() }.u64 << 32)
@@ -424,7 +425,7 @@ impl Ps2 {
         let a = madr & 0x7ffffff0
         if a >= EE_RAM || a + qwc * 16 > EE_RAM { return 0 }
         let src = unsafe { bitcast(*const u32, &self.bus.ram[a]) }
-        if i == D_GIF { self.path3_image(src, qwc) } else { self.vif_quads(i, src, qwc) }
+        if i == D_GIF { self.path3_quads(src, qwc) } else { self.vif_quads(i, src, qwc) }
     }
 
     fn dma_move_all(mut self, i u32) bool {

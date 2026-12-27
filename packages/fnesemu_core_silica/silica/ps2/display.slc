@@ -115,8 +115,9 @@ impl Ps2 {
     fn show(mut self) {
         let fields = unsafe { (*self.fields).has_planes }
         if self.gsp.reg[P_SMODE2] & 1 != 0 && fields { return }
+        if self.gpu_on() && unsafe { self.gpu->frozen } { return }
+        self.gs_sync()
         if self.gpu_on() {
-            if unsafe { self.gpu->frozen } { return }
             unsafe { (*self.gs).read_back() }
         }
         self.read_picture(false)

@@ -816,9 +816,9 @@ impl Vu {
 
 impl Ps2 {
     /// Starts the micro program at pair `address` and runs it to its end.
-    fn vu_start(mut self, n u32, address u32) {
-        self.vu[n].top = self.vif[n].top
-        self.vu[n].itop = self.vif[n].itop
+    fn vu_start(mut self, n u32, address u32, top u32, itop u32) {
+        self.vu[n].top = top
+        self.vu[n].itop = itop
         self.vu[n].pc = address & (self.vu[n].words / 2 - 1)
         self.vu[n].running = true
         self.vu[n].pending = -1
@@ -849,11 +849,11 @@ impl Ps2 {
     fn vu_macro(mut self, ins u32) {
         let op = ins & 63
         if op == 0x38 {
-            self.vu_start(0, (ins >> 6) & 0x7fff)
+            self.vu_start(0, (ins >> 6) & 0x7fff, self.vif[0].top, self.vif[0].itop)
             return
         }
         if op == 0x39 {
-            self.vu_start(0, self.vu[0].cmsar0)
+            self.vu_start(0, self.vu[0].cmsar0, self.vif[0].top, self.vif[0].itop)
             return
         }
         if op >= 0x30 && op < 0x36 || op >= 0x3c && (ins >> 6) & 31 >= 0x0c {
@@ -895,7 +895,7 @@ impl Ps2 {
             self.vu[n].q_busy = false
         case 27: self.vu[n].cmsar0 = v & 0xffff
         case 28: if v & 2 != 0 { self.vu[n].reset() }
-        case 31: self.vu_start(1, v & 0xffff)
+        case 31: self.vu1_start(v & 0xffff)
         else: {}
         }
     }

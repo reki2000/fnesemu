@@ -380,6 +380,8 @@ impl Ps2 {
         }
         if is_vif(a) {
             let n u32 = if a < 0x10003c00 { 0 } else { 1 }
+            // the thread of the GS has the rows and the columns
+            if n == 1 && a & 0x300 != 0 { self.gs_sync() }
             return self.vif[n].read(a & 0x3ff, if n == 0 { 8 } else { 16 }).u64
         }
         if is_sif(a) {
@@ -389,6 +391,7 @@ impl Ps2 {
         if is_ipu(a) { return self.ipu_read(a, size) }
         if is_ipu_fifo(a) { return self.ipu_read_fifo(a) }
         if is_vu_memory(a) {
+            if a >= 0x11008000 { self.gs_sync() }
             let p = self.vu_memory(a)
             if common.is_null(p) { return 0 }
             return if size == 8 { common.ld64(p, 0) } else { common.ld32(p, 0).u64 }
@@ -447,6 +450,7 @@ impl Ps2 {
         }
         if is_vu_memory(a) {
             let first = a >= 0x11008000
+            if first { self.gs_sync() }
             let micro = a < 0x11001000 || first && a < 0x1100c000
             if micro {
                 let n u32 = if first { 1 } else { 0 }

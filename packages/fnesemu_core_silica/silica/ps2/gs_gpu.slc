@@ -78,6 +78,7 @@ impl Ps2 {
     /// Draws on the adapter whose description contains the `size` bytes of `name`.
     /// Returns false when that fails; `gpu_error` then has the reason.
     fn gpu_attach(mut self, name *const u8, size u64) bool {
+        self.gs_sync()
         self.gpu_detach()
         var wanted [512]u8
         if size < 512 { unsafe { let _ = memcpy(&mut wanted[0], name, size.usize) } }
@@ -99,6 +100,7 @@ impl Ps2 {
 
     fn gpu_detach(mut self) {
         if !self.gpu_on() { return }
+        self.gs_sync()
         unsafe {
             let g = self.gpu
             if has(g->rec) {
@@ -173,13 +175,11 @@ impl Ps2 {
     }
 
     /// Starts to make the picture of this vertical blank, and shows the last one.
-    fn gpu_vblank(mut self) {
+    fn gpu_vblank(mut self, c Scan, some bool) {
         self.gpu_picture()
         unsafe {
             let g = self.gpu
             let r = g->rec
-            var c Scan
-            let some = self.scan(mut c)
             let wide = c.psm == CT32 || c.psm == CT24
             let fits = some && (wide || c.psm == CT16 || c.psm == CT16S) && c.width * c.height <= 1048576
             if !fits {

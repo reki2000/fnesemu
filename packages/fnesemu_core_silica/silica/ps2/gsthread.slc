@@ -1,0 +1,308 @@
+package ps2
+
+import common
+import std.thread
+
+// The thread of the GS. VIF1 decodes its commands on the thread of the EE, and sends
+// what they ask for: the vectors of UNPACK, the starts of VU1 and the quadwords of the
+// three paths. This thread unpacks, runs VU1, parses the paths and draws.
+//
+// The EE has the clock. It tells this thread each scanline, and stays at most a number
+// of scanlines ahead. SIGNAL and FINISH reach the CPU that many scanlines after the
+// line in which they were sent, so a run does not depend on the speed of the threads.
+//
+// While work is under way, this thread owns VU1, the paths, the held writes, the local
+// memory and the GPU. The other one takes them after `gs_sync`.
+
+const TO_GS_COUNT usize = 4096
+const TO_GS_BYTES usize = 0x200000
+/// the most quadwords of a message
+const MOST_QUADS u32 = 8192
+
+/// The scanlines that the EE may be ahead: while the CPU takes an interrupt of the
+/// drawing, and otherwise.
+const LEAD_INTERRUPT u32 = 16
+const LEAD_FREE u32 = 262
+const LEAD_ROOM u32 = 512
+/// a start at the present PC of VU1
+const VU_CONTINUE u32 = 0xffffffff
+
+enum ToGs {
+    /// the code, CL, WL and the mode, the mask, and TOPS, with the vectors
+    Unpack(u32, u32, u32, u32)
+    Row
+    Col
+    /// the word of the micro memory, with the instructions
+    Micro(u32)
+    /// the pair, TOP and ITOP
+    Start(u32, u32, u32)
+    /// the path, with the quadwords
+    Quads(u32)
+    /// the bits of CSR that the CPU clears
+    Clear(u32)
+    /// whether there is a picture, with its `Scan`
+    Vblank(bool)
+    Line(u32)
+    Sync(u32)
+}
+
+/// The end of the work before a `Line` or a `Sync`.
+struct FromGs {
+    line u32
+    sync bool
+    /// SIGNAL and FINISH that are still set, and those that were
+    flags u32
+    raised u32
+    label u64
+}
+
+/// The thread and what both ends keep about it. It stays when the machine is reset.
+struct GsThread {
+    to thread.PipeSender[ToGs]
+    from thread.PipeReceiver[FromGs]
+    worker thread.Handle
+    /// nothing was sent since the last `gs_sync`
+    clean bool
+    /// the scanlines that were sent, and those that the thread has reached
+    line u32
+    reached u32
+    /// the scanline of the latest work, and the one after the latest picture
+    work_line u32
+    picture_line u32
+    /// the last scanline whose flags the CPU has cleared
+    cleared [2]u32
+    /// what the CPU does not see yet
+    early [512]FromGs
+    early_at u32
+    early_count u32
+
+    // ---- of the thread ----
+    /// The registers of UNPACK.
+    vif Vif
+    signal bool
+    flags u32
+    raised u32
+    label u64
+}
+
+@unsafe_send
+struct Core {
+    m *mut Ps2
+}
+
+fn gs_main(core Core, move rx thread.PipeReceiver[ToGs], move tx thread.PipeSender[FromGs]) {
+    var from = move rx
+    var to = move tx
+    for {
+        let msg = from.recv() ?? break
+        let data = from.data
+        let p = if data.len == 0 { unsafe { bitcast(*const u8, 0.usize) } } else { unsafe { &data[0] } }
+        unsafe { (*core.m).gs_take(msg, p, data.len.u32, mut to) }
+    }
+}
+
+impl Ps2 {
+    fn gs_thread_start(mut self) {
+        let (to, rx) = thread.Pipe[ToGs].new(TO_GS_COUNT, TO_GS_BYTES)
+        let (tx, from) = thread.Pipe[FromGs].new(LEAD_ROOM.usize * 2, 0)
+        unsafe {
+            let t = bitcast(*mut GsThread, calloc(1, size_of(GsThread)))
+            self.gst = t
+            t->to = move to
+            t->from = move from
+            t->clean = true
+            let core = Core{m: bitcast(*mut Ps2, &mut self.host)}
+            t->worker = spawn gs_main(core, move rx, move tx)
+        }
+    }
+
+    fn gs_thread_stop(mut self) {
+        unsafe {
+            let t = self.gst
+            (*t).to.close()
+            // the drops wait for the thread and free the pipes
+            t->worker = thread.Handle{h: 0}
+            t->to = thread.PipeSender{h: 0}
+            t->from = thread.PipeReceiver{h: 0}
+            free(bitcast(*mut u8, t))
+        }
+    }
+
+    // ---- the side of the EE ----
+
+    fn gs_post(mut self, msg ToGs, data *const u8, bytes u32) {
+        unsafe {
+            let t = self.gst
+            t->clean = false
+            t->work_line = t->line
+            if bytes == 0 { (*t).to.send(msg) } else { (*t).to.send_with(msg, slice_from_raw(data, bytes.usize)) }
+        }
+    }
+
+    /// Sends quadwords of a path on.
+    fn path_send(mut self, i u32, src *const u32, quads u32) {
+        var at u32 = 0
+        for at < quads {
+            let n = min_u32(quads - at, MOST_QUADS)
+            self.gs_post(.Quads(i), unsafe { bitcast(*const u8, &src[at * 4]) }, n * 16)
+            at += n
+        }
+    }
+
+    fn path_send_quad(mut self, i u32, low u64, high u64) {
+        let q = [low, high]
+        self.path_send(i, unsafe { bitcast(*const u32, &q[0]) }, 1)
+    }
+
+    /// Takes the next answer. Returns whether it was that to a `Sync`.
+    fn gs_answer(mut self) bool {
+        unsafe {
+            let t = self.gst
+            let r = (*t).from.recv() ?? return true
+            t->reached = r.line
+            t->early[(t->early_at + t->early_count) & (LEAD_ROOM - 1)] = r
+            t->early_count += 1
+            r.sync
+        }
+    }
+
+    /// Shows the CPU what was sent up to `line`.
+    fn gs_deliver(mut self, line u32) {
+        unsafe {
+            let t = self.gst
+            for t->early_count > 0 {
+                let r = t->early[t->early_at]
+                if r.line > line { return }
+                t->early_at = (t->early_at + 1) & (LEAD_ROOM - 1)
+                t->early_count -= 1
+                if r.raised == 0 { continue }
+                var flags = r.flags
+                for b in 0..<2.u32 {
+                    if r.line <= t->cleared[b] && !r.sync { flags = flags & ~(1.u32 << b) }
+                }
+                self.gsp.reg[P_CSR] = self.gsp.reg[P_CSR] | flags.u64
+                self.gs_interrupt()
+                // The CPU cleared a flag before it saw it, but the interrupt came.
+                if r.raised & ~flags & ~(self.gsp.reg[P_IMR] >> 8).u32 & 3 != 0 { self.intc_raise(INT_GS) }
+            }
+        }
+    }
+
+    fn gs_working(self) bool = unsafe { !self.gst->clean && self.gst->reached <= self.gst->work_line }
+
+    /// Waits until the thread has done all work, and takes over what it owns.
+    fn gs_sync(mut self) {
+        unsafe {
+            let t = self.gst
+            if t->clean { return }
+            (*t).to.send(.Sync(t->line))
+            for !self.gs_answer() {}
+            self.gs_deliver(t->line)
+            t->clean = true
+            t->picture_line = 0
+            self.gsp.reg[P_SIGLBLID] = t->label
+            for i in 0..<4.u32 {
+                self.vif[1].row[i] = t->vif.row[i]
+                self.vif[1].col[i] = t->vif.col[i]
+            }
+        }
+    }
+
+    /// Gives the thread what this one has changed after `gs_sync`.
+    fn gs_give(mut self) {
+        unsafe {
+            let t = self.gst
+            t->label = self.gsp.reg[P_SIGLBLID]
+            t->signal = self.gsp.reg[P_CSR] & CSR_SIGNAL != 0
+            for i in 0..<4.u32 {
+                t->vif.row[i] = self.vif[1].row[i]
+                t->vif.col[i] = self.vif[1].col[i]
+            }
+        }
+    }
+
+    /// Ends a scanline: waits when the thread is too far behind, and shows the CPU what
+    /// it may see now.
+    fn gs_line(mut self) {
+        unsafe {
+            let t = self.gst
+            t->line += 1
+            if !self.gs_working() {
+                // an idle thread is not woken
+                t->reached = t->line
+            } else {
+                (*t).to.send(.Line(t->line))
+            }
+            // both interrupts of the drawing are masked
+            let lead = if (self.gsp.reg[P_IMR] >> 8).u32 & 3 == 3 { LEAD_FREE } else { LEAD_INTERRUPT }
+            if t->line <= lead { return }
+            let due = t->line - lead
+            for t->reached < due { let _ = self.gs_answer() }
+            self.gs_deliver(due)
+        }
+    }
+
+    /// Waits until the picture of the last vertical blank is made. The thread does not
+    /// change it before the next one.
+    fn gs_picture(mut self) {
+        unsafe {
+            let t = self.gst
+            if t->picture_line > t->line {
+                self.gs_sync()
+                return
+            }
+            for t->reached < t->picture_line { let _ = self.gs_answer() }
+        }
+    }
+
+    // ---- the thread ----
+
+    fn gs_take(mut self, msg ToGs, data *const u8, bytes u32, mut to thread.PipeSender[FromGs]) {
+        let words = unsafe { bitcast(*const u32, data) }
+        unsafe {
+            let t = self.gst
+            if msg {
+            case .Unpack(code, cycle, mask, tops):
+                t->vif.set_code(code)
+                t->vif ..cl = cycle & 0xff ..wl = (cycle >> 8) & 0xff ..mode = cycle >> 16 ..mask = mask ..tops = tops
+                t->vif.bits = unpack_bits(t->vif.cmd)
+                (*t).vif.unpack(words, self.vu[1].data, self.vu[1].quads, true)
+            case .Row: for i in 0..<4.u32 { t->vif.row[i] = words[i] }
+            case .Col: for i in 0..<4.u32 { t->vif.col[i] = words[i] }
+            case .Micro(base): for i in 0..<bytes >> 2 { self.vu[1].write_micro(base + i, words[i]) }
+            case .Start(at, top, itop):
+                self.vu_start(1, if at == VU_CONTINUE { self.vu[1].pc } else { at }, top, itop)
+            case .Quads(i): self.path_quads(i, words, bytes >> 4)
+            case .Clear(bits):
+                t->flags = t->flags & ~bits
+                if bits & 1 != 0 {
+                    t->signal = false
+                    if self.gs_stopped() { self.gs_resume() }
+                }
+            case .Vblank(some):
+                let c = *bitcast(*const Scan, data)
+                self.gpu_vblank(c, some)
+            case .Line(n): self.gs_reach(n, false, mut to)
+            case .Sync(n): self.gs_reach(n, true, mut to)
+            }
+        }
+    }
+
+    fn gs_reach(mut self, line u32, sync bool, mut to thread.PipeSender[FromGs]) {
+        unsafe {
+            let t = self.gst
+            to.send(FromGs{line: line, sync: sync, flags: t->flags, raised: t->raised, label: t->label})
+            t->flags = 0
+            t->raised = 0
+        }
+    }
+
+    fn gs_event(mut self, flag u32) {
+        unsafe {
+            let t = self.gst
+            t->flags |= flag
+            t->raised |= flag
+            if flag == 1 { t->signal = true }
+        }
+    }
+}
