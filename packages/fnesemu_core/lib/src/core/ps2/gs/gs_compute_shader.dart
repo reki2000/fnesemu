@@ -105,6 +105,8 @@ struct Params {
 @group(0) @binding(5) var<storage, read_write> cluts: array<u32>;
 @group(0) @binding(6) var<uniform> P: Params;
 @group(0) @binding(7) var<storage, read_write> bins: array<atomic<u32>>;
+// the colors of whole textures, by rows
+@group(0) @binding(8) var<storage, read_write> decoded: array<u32>;
 
 // ---- local memory layout (GsMemory.unitIndex) ----
 
@@ -504,13 +506,16 @@ struct Tex {
   ta1: u32,
   wms: u32,
   wmt: u32,
+  // the place in the decoded textures in units of 64 words from 1, or 0
+  place: u32,
 }
 
 fn tex_state(state: u32, version: u32) -> Tex {
   var t: Tex;
   t.psm = st(state, S_TPSM);
   t.cpsm = select(st(state, S_TCOLOR), st(state, S_CLUTPSM), is_indexed(t.psm));
-  t.clut = version * 512u;
+  t.clut = (version & 2047u) * 512u;
+  t.place = version >> 11u;
   t.clutoff = st(state, S_CLUTOFF);
   t.aem = st(state, S_AEM) != 0u;
   t.ta0 = st(state, S_TA0);
@@ -609,11 +614,16 @@ fn level(state: u32, n: u32) -> Level {
   return l;
 }
 
+// `plain` in the functions below is a literal of the entry point. It says that
+// the batch has no lines, that its textures are all decoded and without
+// mipmaps, and that the target has no 16-bit colours. The compiler then leaves
+// out the code for them, which makes the step about a third faster.
+
 // GsRaster._sampleLevel and _sample: level n at level 0 coordinates (u, v).
 // The taps are separate values: a loop over an array of them keeps the
 // array in memory on some GPUs.
-fn sample_level(state: u32, t: Tex, from_snap: bool, n: u32, u: f32, v: f32,
-    linear: bool) -> u32 {
+fn sample_level(plain: bool, state: u32, t: Tex, from_snap: bool, n: u32,
+    u: f32, v: f32, linear: bool) -> u32 {
   let l = level(state, n);
   let scale = 1.0 / f32(1u << n);
   let su = u * scale;
@@ -640,7 +650,15 @@ fn sample_level(state: u32, t: Tex, from_snap: bool, n: u32, u: f32, v: f32,
   // the indexed formats with a literal format, so that the address of a
   // texel takes no branch on the format
   var c: vec4u;
-  if (t.psm == T8) {
+  if (plain || t.place != 0u) {
+    let at = (t.place - 1u) * 64u;
+    let row0 = at + (wv0 << l.tw);
+    let row1 = at + (wv1 << l.tw);
+    c = vec4u(decoded[row0 + wu0]);
+    if (linear) {
+      c = vec4u(c.x, decoded[row0 + wu1], decoded[row1 + wu0], decoded[row1 + wu1]);
+    }
+  } else if (t.psm == T8) {
     c = taps(t, T8, from_snap, l, wu0, wv0, wu1, wv1, linear);
   } else if (t.psm == T4) {
     c = taps(t, T4, from_snap, l, wu0, wv0, wu1, wv1, linear);
@@ -652,7 +670,7 @@ fn sample_level(state: u32, t: Tex, from_snap: bool, n: u32, u: f32, v: f32,
 }
 
 // GsRaster._texture without the texture function
-fn texture(state: u32, attrs: u32, from_snap: bool, version: u32,
+fn texture(plain: bool, state: u32, attrs: u32, from_snap: bool, version: u32,
     fr: Frag) -> u32 {
   var u: f32;
   var v: f32;
@@ -671,7 +689,7 @@ fn texture(state: u32, attrs: u32, from_snap: bool, version: u32,
   var levels = 1u;
   var frac = 0.0;
   var linear = st(state, S_LINEAR) != 0u;
-  if (st(state, S_MIPMAP) != 0u) {
+  if (!plain && st(state, S_MIPMAP) != 0u) {
     let k = bitcast<f32>(st(state, S_K));
     var lod: f32;
     if (st(state, S_LCM) != 0u) {
@@ -697,9 +715,9 @@ fn texture(state: u32, attrs: u32, from_snap: bool, version: u32,
     }
   }
   let t = tex_state(state, version);
-  let c0 = sample_level(state, t, from_snap, n, u, v, linear);
+  let c0 = sample_level(plain, state, t, from_snap, n, u, v, linear);
   if (levels == 1u) { return c0; }
-  let c1 = sample_level(state, t, from_snap, n + 1u, u, v, linear);
+  let c1 = sample_level(plain, state, t, from_snap, n + 1u, u, v, linear);
   return bilinear(c0, c1, c0, c1, frac, 0.0);
 }
 
@@ -727,8 +745,8 @@ fn blend_channel(alpha: u32, cs: i32, cd: i32, coef: i32, clamp_on: bool) -> i32
   return select(v & 0xff, clamp8(v), clamp_on);
 }
 
-fn pixel(state: u32, attrs: u32, from_snap: bool, version: u32, x: u32, y: u32,
-    fr: Frag, fval: ptr<function, u32>, zval: ptr<function, u32>,
+fn pixel(plain: bool, state: u32, attrs: u32, from_snap: bool, version: u32,
+    x: u32, y: u32, fr: Frag, fval: ptr<function, u32>, zval: ptr<function, u32>,
     fdirty: ptr<function, bool>, zdirty: ptr<function, bool>) {
   let z = min(fr.z, st(state, S_ZMAX));
   let test = st(state, S_TEST);
@@ -745,7 +763,7 @@ fn pixel(state: u32, attrs: u32, from_snap: bool, version: u32, x: u32, y: u32,
   var b = fr.b;
   var a = fr.a;
   if ((attrs & 0x10u) != 0u) {
-    let t = texture(state, attrs, from_snap, version, fr);
+    let t = texture(plain, state, attrs, from_snap, version, fr);
     let tr = i32(t & 0xffu);
     let tg = i32((t >> 8u) & 0xffu);
     let tb = i32((t >> 16u) & 0xffu);
@@ -801,6 +819,7 @@ fn pixel(state: u32, attrs: u32, from_snap: bool, version: u32, x: u32, y: u32,
     }
   }
   let fcolor = st(state, S_FCOLOR);
+  let is_16 = !plain && (fcolor == CT16 || fcolor == CT16S);
   let fraw = *fval;
   if (((test >> 14u) & 1u) != 0u && fcolor != CT24) {
     let bit = select((fraw >> 15u) & 1u, fraw >> 31u, fcolor == CT32);
@@ -817,7 +836,7 @@ fn pixel(state: u32, attrs: u32, from_snap: bool, version: u32, x: u32, y: u32,
     var dg: i32;
     var db: i32;
     var da: i32;
-    if (fcolor == CT16 || fcolor == CT16S) {
+    if (is_16) {
       dr = i32((fraw & 31u) << 3u);
       dg = i32(((fraw >> 5u) & 31u) << 3u);
       db = i32(((fraw >> 10u) & 31u) << 3u);
@@ -835,7 +854,7 @@ fn pixel(state: u32, attrs: u32, from_snap: bool, version: u32, x: u32, y: u32,
     g = blend_channel(alpha, g, dg, coef, on);
     b = blend_channel(alpha, b, db, coef, on);
   }
-  if ((st(state, S_DTHE) & 1u) != 0u && (fcolor == CT16 || fcolor == CT16S)) {
+  if (is_16 && (st(state, S_DTHE) & 1u) != 0u) {
     let shift = (y & 3u) * 16u + (x & 3u) * 4u;
     let bits = select((st(state, S_DIMX_HI) >> (shift - 32u)) & 7u,
         (st(state, S_DIMX_LO) >> shift) & 7u, shift < 32u);
@@ -853,7 +872,7 @@ fn pixel(state: u32, attrs: u32, from_snap: bool, version: u32, x: u32, y: u32,
   let fba = st(state, S_FBA) != 0u;
   var packed: u32;
   var mask: u32;
-  if (fcolor == CT16 || fcolor == CT16S) {
+  if (is_16) {
     packed = (rr >> 3u) | ((gg >> 3u) << 5u) | ((bb >> 3u) << 10u) |
         ((aa >> 7u) << 15u);
     if (fba) { packed |= 0x8000u; }
@@ -1104,7 +1123,7 @@ fn line_pixels(i: u32, x: u32, y: u32, fval: ptr<function, u32>,
     if (line_at(ax, bx, k, steps) == i32(x) &&
         line_at(ay, by, k, steps) == i32(y)) {
       let fr = line_frag(attrs, p + 3u, p + 11u, u32(k), u32(steps));
-      pixel(prims[p + 1u], attrs, (prims[p] & 0x1000000u) != 0u, prims[p + 2u],
+      pixel(false, prims[p + 1u], attrs, (prims[p] & 0x1000000u) != 0u, prims[p + 2u],
           x, y, fr, fval, zval, fdirty, zdirty);
     }
   }
@@ -1223,18 +1242,76 @@ fn bin(@builtin(global_invocation_id) g: vec3u) {
 
 var<workgroup> scan: array<u32, 64>;
 var<workgroup> list: array<u32, 64>;
+var<workgroup> held: u32;
+// the most primitives of a tile that are drawn without `covered`
+const FEW_PRIMS = 8u;
+var<workgroup> covered: array<vec2u, 64>;
 
-fn raster_prim(prim: u32, x: u32, y: u32, fval: ptr<function, u32>,
-    zval: ptr<function, u32>, fdirty: ptr<function, bool>,
+// The pixels of the tile at tx, ty that a primitive covers, as 64 bits by rows.
+// A line gives its bounding box.
+fn coverage(i: u32, tx: u32, ty: u32) -> vec2u {
+  let o = i * SETUP_WORDS;
+  let mn = setups[o];
+  let mx = setups[o + 1u];
+  let x0 = max(mn & 0xffffu, tx);
+  let y0 = max(mn >> 16u, ty);
+  let x1 = min(mx & 0xffffu, tx + 7u);
+  let y1 = min(mx >> 16u, ty + 7u);
+  if (x0 > x1 || y0 > y1) { return vec2u(0u); }
+  let bits = (0xffu >> (7u - (x1 - x0))) << (x0 - tx);
+  let triangle = (prims[i * PRIM_WORDS] & 0xffu) == KIND_TRIANGLE;
+  var e = vec3i(0);
+  var dx = vec3i(0);
+  var dy = vec3i(0);
+  if (triangle) {
+    let ax = bitcast<i32>(setups[o + 2u]);
+    let ay = bitcast<i32>(setups[o + 3u]);
+    let bx = bitcast<i32>(setups[o + 4u]);
+    let by = bitcast<i32>(setups[o + 5u]);
+    let cx = bitcast<i32>(setups[o + 6u]);
+    let cy = bitcast<i32>(setups[o + 7u]);
+    let tl = setups[o + 9u];
+    let qx = i32(tx) * 16;
+    let qy = i32(y0) * 16;
+    // an edge that is not a top or left one takes only what is above zero
+    e = vec3i(
+        (bx - ax) * (qy - ay) - (by - ay) * (qx - ax),
+        (cx - bx) * (qy - by) - (cy - by) * (qx - bx),
+        (ax - cx) * (qy - cy) - (ay - cy) * (qx - cx)) -
+        select(vec3i(1), vec3i(0), (vec3u(tl) & vec3u(1u, 2u, 4u)) != vec3u(0u));
+    dx = vec3i(ay - by, by - cy, cy - ay) * 16;
+    dy = vec3i(bx - ax, cx - bx, ax - cx) * 16;
+  }
+  var out = vec2u(0u);
+  for (var y = y0; y <= y1; y++) {
+    var row = bits;
+    if (triangle) {
+      var inside = 0u;
+      var f = e;
+      for (var x = 0u; x < 8u; x++) {
+        if ((f.x | f.y | f.z) >= 0) { inside |= 1u << x; }
+        f += dx;
+      }
+      row &= inside;
+      e += dy;
+    }
+    let k = y - ty;
+    if (k < 4u) { out.x |= row << (k * 8u); } else { out.y |= row << (k * 8u - 32u); }
+  }
+  return out;
+}
+
+fn raster_prim(plain: bool, prim: u32, x: u32, y: u32,
+    fval: ptr<function, u32>, zval: ptr<function, u32>, fdirty: ptr<function, bool>,
     zdirty: ptr<function, bool>) {
-  if ((prims[prim * PRIM_WORDS] & 0xffu) == KIND_LINE) {
+  if (!plain && (prims[prim * PRIM_WORDS] & 0xffu) == KIND_LINE) {
     line_pixels(prim, x, y, fval, zval, fdirty, zdirty);
     return;
   }
   var fr: Frag;
   if (fragment(prim, x, y, &fr)) {
     let p = prim * PRIM_WORDS;
-    pixel(prims[p + 1u], prims[p] >> 8u, (prims[p] & 0x1000000u) != 0u,
+    pixel(plain, prims[p + 1u], prims[p] >> 8u, (prims[p] & 0x1000000u) != 0u,
         prims[p + 2u], x, y, fr, fval, zval, fdirty, zdirty);
   }
 }
@@ -1243,11 +1320,7 @@ fn raster_prim(prim: u32, x: u32, y: u32, fval: ptr<function, u32>,
 // P.b: frame bp, pages, psm, uses depth
 // P.c: depth bp, pages, psm
 // P.d: whether the bins list the primitives, words of a bit set, bins offset
-@compute @workgroup_size(8, 8)
-fn raster(@builtin(workgroup_id) wg: vec3u,
-    @builtin(num_workgroups) ng: vec3u,
-    @builtin(local_invocation_id) lid: vec3u,
-    @builtin(local_invocation_index) li: u32) {
+fn raster_tile(plain: bool, wg: vec3u, ng: vec3u, lid: vec3u, li: u32) {
   let tx = P.a.z + wg.x * 8u;
   let ty = P.a.w + wg.y * 8u;
   let x = tx + lid.x;
@@ -1273,20 +1346,69 @@ fn raster(@builtin(workgroup_id) wg: vec3u,
     let words = P.d.y;
     let summary = (words + 31u) >> 5u;
     let at = P.d.z + (wg.y * ng.x + wg.x) * (summary + words);
-    for (var s = 0u; s < summary; s++) {
-      var marked = atomicLoad(&bins[at + s]);
-      while (marked != 0u) {
-        let w = s * 32u + countTrailingZeros(marked);
-        marked &= marked - 1u;
-        var m = atomicLoad(&bins[at + summary + w]);
-        while (m != 0u) {
-          let prim = first + w * 32u + countTrailingZeros(m);
-          m &= m - 1u;
-          raster_prim(prim, x, y, &fval, &zval, &fdirty, &zdirty);
+    // Up to 64 primitives at a time. Each invocation finds the coverage of
+    // one of them, and then draws those that cover its pixel: the pixels draw
+    // different primitives at once, where a walk through small primitives in
+    // step would leave most of them idle.
+    var s = 0u;
+    var marked = atomicLoad(&bins[at]);
+    var w = 0u;
+    var m = 0u;
+    loop {
+      var n = 0u;
+      var mine = 0u;
+      loop {
+        if (m == 0u) {
+          while (marked == 0u && s + 1u < summary) {
+            s++;
+            marked = atomicLoad(&bins[at + s]);
+          }
+          if (marked == 0u) { break; }
+          w = s * 32u + countTrailingZeros(marked);
+          marked &= marked - 1u;
+          m = atomicLoad(&bins[at + summary + w]);
+          continue;
         }
+        if (n == 64u) { break; }
+        if (n == li) { mine = first + w * 32u + countTrailingZeros(m); }
+        m &= m - 1u;
+        n++;
       }
+      if (li == 0u) { held = n; }
+      let total = workgroupUniformLoad(&held);
+      if (total == 0u) { break; }
+      if (li < total) { list[li] = mine; }
+      // each pixel tests a few primitives by itself
+      var own0 = (1u << (total & 31u)) - 1u;
+      var own1 = 0u;
+      if (total > FEW_PRIMS) {
+        if (li < total) { covered[li] = coverage(mine, tx, ty); }
+        workgroupBarrier();
+        own0 = 0u;
+        let word = li >> 5u;
+        let bit = li & 31u;
+        for (var k = 0u; k < min(total, 32u); k++) {
+          own0 |= ((covered[k][word] >> bit) & 1u) << k;
+        }
+        for (var k = 32u; k < total; k++) {
+          own1 |= ((covered[k][word] >> bit) & 1u) << (k - 32u);
+        }
+      } else {
+        workgroupBarrier();
+      }
+      while (own0 != 0u) {
+        let k = countTrailingZeros(own0);
+        own0 &= own0 - 1u;
+        raster_prim(plain, list[k], x, y, &fval, &zval, &fdirty, &zdirty);
+      }
+      while (own1 != 0u) {
+        let k = 32u + countTrailingZeros(own1);
+        own1 &= own1 - 1u;
+        raster_prim(plain, list[k], x, y, &fval, &zval, &fdirty, &zdirty);
+      }
+      workgroupBarrier();
+      if (total < 64u) { break; }
     }
-    // clear the bit set for the next batch once every invocation read it
     workgroupBarrier();
     for (var w = li; w < summary + words; w += 64u) {
       atomicStore(&bins[at + w], 0u);
@@ -1313,7 +1435,7 @@ fn raster(@builtin(workgroup_id) wg: vec3u,
     if (f == 1u) { list[scan[li] - 1u] = i; }
     let total = workgroupUniformLoad(&scan[63]);
     for (var k = 0u; k < total; k++) {
-      raster_prim(list[k], x, y, &fval, &zval, &fdirty, &zdirty);
+      raster_prim(plain, list[k], x, y, &fval, &zval, &fdirty, &zdirty);
     }
     workgroupBarrier();
   }
@@ -1321,11 +1443,27 @@ fn raster(@builtin(workgroup_id) wg: vec3u,
   if (zdirty) { write_unit(zpsm, zi, zval); }
 }
 
+@compute @workgroup_size(8, 8)
+fn raster(@builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) ng: vec3u,
+    @builtin(local_invocation_id) lid: vec3u,
+    @builtin(local_invocation_index) li: u32) {
+  raster_tile(false, wg, ng, lid, li);
+}
+
+@compute @workgroup_size(8, 8)
+fn raster_plain(@builtin(workgroup_id) wg: vec3u,
+    @builtin(num_workgroups) ng: vec3u,
+    @builtin(local_invocation_id) lid: vec3u,
+    @builtin(local_invocation_index) li: u32) {
+  raster_tile(true, wg, ng, lid, li);
+}
+
 // ---- the steps before a batch ----
 
 // P.a: offset of the table of operations in data, operations, workgroups
 // An operation is 10 words: the first workgroup, the kind (0 upload, 1 CLUT
-// versions, 2 snapshot) and 8 words of parameters. Each operation has its
+// versions, 2 snapshot, 3 decoding) and 8 words of parameters. Each operation has its
 // own workgroups of 256 invocations, so that one step does the operations
 // that do not depend on each other.
 @compute @workgroup_size(256)
@@ -1347,6 +1485,8 @@ fn pre(@builtin(workgroup_id) wg: vec3u,
     upload_pixel(q, local * 256u + li);
   } else if (kind == 1u) {
     clut_version(q, local, li);
+  } else if (kind == 3u) {
+    decode_texel(q, local * 256u + li);
   } else {
     // one workgroup per page
     let page = data[data[q] + local] & 511u;
@@ -1383,6 +1523,29 @@ fn clut_version(q: u32, n: u32, li: u32) {
     }
     cluts[((data[q] + n) & 2047u) * 512u + e] = value;
   }
+}
+
+// q: psm | color format << 8, bp, pages in a row, log2 of the size as
+// tw | th << 8, version of the CLUT, first entry, TA0 | TA1 << 8 | AEM << 16,
+// place of the first texel
+fn decode_texel(q: u32, n: u32) {
+  let size = data[q + 3u];
+  let tw = size & 0xffu;
+  if (n >= (1u << (tw + (size >> 8u)))) { return; }
+  let format = data[q];
+  let alpha = data[q + 6u];
+  var t: Tex;
+  t.psm = format & 0xffu;
+  t.cpsm = format >> 8u;
+  t.clut = data[q + 4u] * 512u;
+  t.clutoff = data[q + 5u];
+  t.ta0 = alpha & 0xffu;
+  t.ta1 = (alpha >> 8u) & 0xffu;
+  t.aem = (alpha >> 16u) != 0u;
+  var l: Level;
+  l.tbp = data[q + 1u];
+  l.pages = data[q + 2u];
+  decoded[data[q + 7u] + n] = texel(t, t.psm, false, l, n & ((1u << tw) - 1u), n >> tw);
 }
 
 // q: psm, bp, bw, x | y << 16, width, pixels, data offset, bits per pixel

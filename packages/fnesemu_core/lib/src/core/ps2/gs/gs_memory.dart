@@ -30,6 +30,10 @@ class GsPsm {
   /// the same size; only the page layout differs.
   static int colorFormat(int psm) => psm >= z32 ? psm.mask4 : psm;
 
+  /// Whether a pixel of the format is an index into the CLUT.
+  static bool isIndexed(int psm) =>
+      psm == t8 || psm == t4 || psm == t8h || psm == t4hl || psm == t4hh;
+
   static bool isValid(int psm) =>
       psm == ct32 ||
       psm == ct24 ||
