@@ -19,6 +19,7 @@ struct Scan {
     magv u32
     interlaced bool
     consecutive bool
+    parity u32
 }
 
 fn color16(h u32) u32 = 0xff000000 | (((h >> 10) & 31) << 19) | (((h >> 5) & 31) << 11) | ((h & 31) << 3)
@@ -62,6 +63,7 @@ impl Ps2 {
         c.bw = field(fb, 9, 63)
         c.x = field(fb, 32, 0x7ff)
         c.y = field(fb, 43, 0x7ff)
+        c.parity = self.gsp.field
         c.width != 0 && c.height != 0 && c.width <= 2048
     }
 
@@ -69,9 +71,16 @@ impl Ps2 {
     /// interlaced. A field that has not `completed` only answers a read.
     fn read_picture(mut self, completed bool) {
         var c Scan
+        let some = self.scan(mut c)
+        self.make_picture(c, some, completed, false)
+    }
+
+    /// Makes the picture of `c`, or an empty one without `some`, from the local
+    /// memory, or from what the GPU made of it.
+    fn make_picture(mut self, c Scan, some bool, completed bool, converted bool) {
         let f = self.fields
         unsafe {
-            if !self.scan(mut c) {
+            if !some {
                 let _ = (*f).picture(0, 0, 0, 0)
                 return
             }
@@ -82,21 +91,34 @@ impl Ps2 {
                 return
             }
             let to = if c.interlaced { (*f).begin_field(c.width, c.height, 320, c.height) } else { (*f).picture(c.width, c.height, 320, c.height) }
-            for y in 0..<c.height {
-                // FFMD tells whether the field takes every row or every other
-                let row = if c.interlaced && !c.consecutive { y * 2 + self.gsp.field } else { y }
-                let at = c.y + (if c.interlaced { row / (c.magv + 1) } else { row })
-                (*self.gs).read_row(c, at, &mut to[y * c.width])
+            if converted {
+                self.take_display(to)
+            } else {
+                self.read_rows(c, to)
             }
             if c.interlaced {
-                if completed { (*f).commit_field(self.gsp.field) } else { (*f).publish_field(self.gsp.field) }
+                if completed { (*f).commit_field(c.parity) } else { (*f).publish_field(c.parity) }
             }
+        }
+    }
+
+    fn read_rows(mut self, c Scan, to *mut u32) {
+        for y in 0..<c.height {
+            // FFMD tells whether the field takes every row or every other
+            let row = if c.interlaced && !c.consecutive { y * 2 + c.parity } else { y }
+            let at = c.y + (if c.interlaced { row / (c.magv + 1) } else { row })
+            unsafe { (*self.gs).read_row(c, at, &mut to[y * c.width]) }
         }
     }
 
     /// Makes the picture for the host when no field has completed.
     fn show(mut self) {
         let fields = unsafe { (*self.fields).has_planes }
-        if self.gsp.reg[P_SMODE2] & 1 == 0 || !fields { self.read_picture(false) }
+        if self.gsp.reg[P_SMODE2] & 1 != 0 && fields { return }
+        if self.gpu_on() {
+            if unsafe { self.gpu->frozen } { return }
+            unsafe { (*self.gs).read_back() }
+        }
+        self.read_picture(false)
     }
 }

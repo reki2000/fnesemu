@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:math';
 import 'dart:typed_data';
@@ -133,6 +134,35 @@ final class SilicaCore extends Core implements FieldOutputConfig {
   set mode(Deinterlace value) =>
       _set(_core, CoreSet.deinterlace, value.index);
 
+  // ---- the GPU ----
+
+  ComputeSink? _sink;
+
+  /// The core opens the adapter of [sink] itself and draws there.
+  @override
+  set computeSink(ComputeSink? sink) {
+    if (identical(sink, _sink)) return;
+    _sink = sink;
+    if (sink == null) {
+      _set(_core, CoreSet.noGpu, 0);
+    } else if (!_pass(CoreLoad.gpu, utf8.encode(sink.name))) {
+      final error = _gpuError();
+      _set(_core, CoreSet.noGpu, 0);
+      _sink = null;
+      throw StateError(error);
+    }
+  }
+
+  String _gpuError() {
+    final text = _data(_core, CoreData.error).cast<Uint8>();
+    if (text == nullptr) return 'the GPU failed';
+    var n = 0;
+    while (text[n] != 0) {
+      n++;
+    }
+    return utf8.decode(text.asTypedList(n), allowMalformed: true);
+  }
+
   // ---- the execution ----
 
   final _result = ExecResult(0, false, false);
@@ -143,7 +173,9 @@ final class SilicaCore extends Core implements FieldOutputConfig {
     _passInput();
     _passDisc();
     final before = _get(_core, CoreGet.clocks);
-    final stopped = _run(_core, scanlines) == runStopped;
+    final result = _run(_core, scanlines);
+    if (result == runFailed) throw StateError(_gpuError());
+    final stopped = result == runStopped;
     final sram = _sram;
     if (sram != null) {
       final to = _get(_core, CoreGet.sramTo);

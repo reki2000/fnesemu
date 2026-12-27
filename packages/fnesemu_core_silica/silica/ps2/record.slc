@@ -1,9 +1,7 @@
 package ps2
 
-// Records the work of the GS for the compute program of the host, as
-// gs_compute.dart does. The module calls no GPU function: it writes
-// primitives, data and steps into its buffers and queues runs over them, and
-// the host submits the runs after each call.
+// Records the work of the GS for the compute program on the GPU: it writes
+// primitives, data and steps into its buffers and queues runs over them.
 
 import std.gpu
 
@@ -17,7 +15,6 @@ const STATE_WORDS u32 = 80
 const BIN_WORDS u32 = 4194304
 const MAX_OPS u32 = 8192
 const OP_WORDS u32 = 10
-const MAX_RUNS u32 = 64
 
 // the entry points of the program
 const STEP_SETUP u32 = 0
@@ -25,6 +22,14 @@ const STEP_RASTER u32 = 1
 const STEP_PRE u32 = 2
 const STEP_COPY u32 = 3
 const STEP_BIN u32 = 4
+const STEP_DISPLAY u32 = 5
+
+// the buffers of the program
+const BUFFER_VRAM u32 = 0
+const BUFFER_SNAPSHOT u32 = 1
+const BUFFER_PRIMS u32 = 2
+const BUFFER_DATA u32 = 4
+const BUFFER_CLUTS u32 = 5
 
 const OP_UPLOAD u32 = 0
 const OP_CLUT u32 = 1
@@ -59,17 +64,6 @@ struct GpuPrim {
     version u32
     v [3]GpuVertex
     pad u32
-}
-
-/// The part of the buffers that one submit takes, for the host.
-@repr(c)
-struct Run {
-    prim_at u32
-    prim_count u32
-    data_at u32
-    data_count u32
-    step_at u32
-    step_count u32
 }
 
 /// 512 pages of 8 KiB as a bit set.
@@ -172,23 +166,15 @@ struct Runs {
 
 @repr(c)
 struct Rec {
-    // ---- read and written by the host ----
-    /// the runs that wait for the host, which sets it to 0
-    run_count u32
-    /// a local to host transfer waits for the host
-    download u32
+    gpu *mut Gpu
     failed u32
     unsupported u32
     /// the version of the CLUT that the next primitive takes
     version u32
-    /// The buffers started again from 0, so the open run must stay below the
-    /// runs that wait.
-    wrapped bool
     chunk_steps u32
     draws u32
-    /// the pages that the recorded work writes and the host did not fetch
+    /// the pages that the recorded work writes and the GS did not read back
     dirty [16]u32
-    runs [64]Run
 
     maps Maps
 
@@ -815,9 +801,6 @@ impl Rec {
     }
 
     fn reset(mut self) {
-        self.run_count = 0
-        self.download = 0
-        self.wrapped = false
         self.prim_at = 0
         self.data_at = 0
         self.step_at = 0
@@ -857,17 +840,14 @@ impl Rec {
         unsafe { self.steps[(self.step_at + step) * 4 + at] = v }
     }
 
-    /// Whether the open run would reach the runs that wait.
-    fn blocked(self, first u32, end u32) bool = self.wrapped && self.run_count > 0 && end > first
-
     /// Takes room in the data of the run. Without room it returns the start
-    /// of the data and sets `failed`, which the host reports.
+    /// of the data and sets `failed`.
     fn alloc_data(mut self, words u32) u32 {
         let at = self.data_length
         // the open group of bins still needs room for its table, and so do
         // the operations of the step, with the next one
         let rest = self.group_batches * 8 + (self.pre_count + 1) * OP_WORDS
-        if words > DATA_WORDS || at + words + rest > DATA_WORDS || self.blocked(self.runs[0].data_at, self.data_at + at + words + rest) {
+        if words > DATA_WORDS || at + words + rest > DATA_WORDS {
             self.failed |= FAIL_DATA
             return 0
         }
@@ -877,7 +857,7 @@ impl Rec {
 
     fn raw_step(mut self, kind u32, x u32, y u32) u32 {
         let k = self.step_count
-        if k >= MAX_STEPS || self.blocked(self.runs[0].step_at, self.step_at + k + 1) {
+        if k >= MAX_STEPS {
             self.failed |= FAIL_STEPS
             return 0
         }
@@ -904,7 +884,7 @@ impl Rec {
         self.step(kind, x, (groups + x - 1) / x)
     }
 
-    /// Ends the run and queues it for the host.
+    /// Ends the run and queues it.
     fn submit(mut self) {
         if self.step_count <= 1 && self.prim_count == 0 && self.pre_count == 0 { return }
         self.flush_pre()
@@ -916,28 +896,24 @@ impl Rec {
         self.set_param(0, 0, 0)
         let prims = self.prim_count
         self.set_param(0, 1, prims)
-        if self.run_count >= MAX_RUNS {
-            self.failed |= FAIL_STEPS
-            self.begin()
-            return
+        var job GpuJob
+        job ..kind = JOB_RUN ..write_count = 2 ..count = self.step_count
+        job.write[0] ..binding = BUFFER_PRIMS ..bytes = self.prim_count.u64 * size_of(GpuPrim).u64
+        job.write[1] ..binding = BUFFER_DATA ..bytes = self.data_length.u64 * 4
+        unsafe {
+            job.write[0].data = bitcast(*const u8, &self.prims[self.prim_at])
+            job.write[1].data = bitcast(*const u8, &self.data[self.data_at])
+            job.steps = &self.steps[self.step_at * 4]
+            job.params = bitcast(*const u8, &self.params[self.step_at * PARAM_WORDS])
+            let _ = (*self.gpu).send(job)
         }
-        if self.run_count == 0 { self.wrapped = false }
-        self.runs[self.run_count] = Run{
-            prim_at: self.prim_at,
-            prim_count: self.prim_count,
-            data_at: self.data_at,
-            data_count: self.data_length,
-            step_at: self.step_at,
-            step_count: self.step_count,
-        }
-        self.run_count += 1
         // The next run follows in the buffers, which have twice the room of a
-        // run. Past the first half it starts again, below the runs that wait.
+        // run. Past the first half it starts again, once no run is in use.
         self.prim_at += self.prim_count
         self.data_at += self.data_length
         self.step_at += self.step_count
         if self.prim_at > MAX_PRIMS || self.data_at > DATA_WORDS || self.step_at > MAX_STEPS {
-            self.wrapped = true
+            unsafe { (*self.gpu).idle() }
             self.prim_at = 0
             self.data_at = 0
             self.step_at = 0
@@ -1398,7 +1374,7 @@ impl Rec {
     /// Adds the primitive to the open batch.
     fn record(mut self, g Gs, shape Shape, attrs u32, snap bool) {
         let state = self.state(g, attrs)
-        if self.prim_count >= MAX_PRIMS || self.blocked(self.runs[0].prim_at, self.prim_at + self.prim_count + 1) {
+        if self.prim_count >= MAX_PRIMS {
             self.failed |= FAIL_PRIMS
             return
         }
@@ -1602,7 +1578,7 @@ impl Rec {
             if cut {
                 self.close(false)
                 // nothing of this run is open here, so the GPU can start on it
-                if self.chunk_steps > 0 && self.step_count >= self.chunk_steps && !self.uploading && self.run_count < MAX_RUNS / 2 {
+                if self.chunk_steps > 0 && self.step_count >= self.chunk_steps && !self.uploading {
                     self.submit()
                 }
             } else if relaxed {
@@ -1998,9 +1974,7 @@ impl Gs {
             } else if direction == 2 {
                 (*self.rec).copy_local(blt, pos, w, h)
             } else if direction == 1 {
-                // the host brings the memory up to date after this call
-                (*self.rec).flush_upload()
-                self.rec->download = 1
+                self.read_back()
             }
         }
     }
@@ -2013,31 +1987,27 @@ impl Gs {
     }
 }
 
-// ---- exports ----
-
-/// Makes the recorder of `g`; null without memory. The buffers have the room
-/// of two full runs, so that one is filled while others wait for the host.
-@export(flutter)
-pub fn ps2_rec_create(g *mut Gs) *mut Rec = unsafe {
+/// Makes the recorder of `g` for `gpu`; null without memory. The buffers have
+/// the room of two full runs, so that one is filled while others are in use.
+fn rec_create(g *mut Gs, gpu *mut Gpu) *mut Rec = unsafe {
     let r = bitcast(*mut Rec, calloc(1, size_of(Rec)))
     if !has(r) { return r }
+    r->gpu = gpu
     r->prims = bitcast(*mut GpuPrim, calloc((MAX_PRIMS * 2).usize, size_of(GpuPrim)))
     r->data = bitcast(*mut u32, calloc((DATA_WORDS * 2).usize, 4))
     r->steps = bitcast(*mut u32, calloc((MAX_STEPS * 2).usize, 16))
     r->params = bitcast(*mut u32, calloc((MAX_STEPS * 2).usize, (PARAM_WORDS * 4).usize))
     if bitcast(usize, r->prims) == 0 || bitcast(usize, r->data) == 0 || bitcast(usize, r->steps) == 0 || bitcast(usize, r->params) == 0 {
-        ps2_rec_destroy(r)
+        rec_destroy(r)
         return bitcast(*mut Rec, 0.usize)
     }
     for i in 0..<64.u32 { r->maps.layouts[i] = g->layouts[i] }
     for i in 0..<45056.u32 { r->maps.table[i] = g->table[i] }
     r->chunk_steps = 64
-    (*r).reset()
     r
 }
 
-@export(flutter)
-pub fn ps2_rec_destroy(r *mut Rec) {
+fn rec_destroy(r *mut Rec) {
     unsafe {
         free(bitcast(*mut u8, r->prims))
         free(bitcast(*mut u8, r->data))
@@ -2045,49 +2015,4 @@ pub fn ps2_rec_destroy(r *mut Rec) {
         free(bitcast(*mut u8, r->params))
         free(bitcast(*mut u8, r))
     }
-}
-
-/// Gives the work of `g` to `r`, or with null back to the raster.
-@export(flutter)
-pub fn ps2_gs_set_recorder(g *mut Gs, r *mut Rec) {
-    unsafe {
-        g->rec = r
-        if has(r) { (*r).reset() }
-    }
-}
-
-/// The buffers: 0 the primitives, 1 the data, 2 the steps and 3 the
-/// parameters.
-@export(flutter)
-pub fn ps2_rec_buffer(r *mut Rec, which u32) *mut u32 = unsafe {
-    if which {
-    case 0: bitcast(*mut u32, r->prims)
-    case 1: r->data
-    case 2: r->steps
-    else: r->params
-    }
-}
-
-/// Emits all open work and the loads of the CLUT.
-@export(flutter)
-pub fn ps2_rec_close(r *mut Rec) {
-    unsafe {
-        (*r).flush_upload()
-        (*r).close(true)
-    }
-}
-
-/// Adds a step of `n` threads with `count` parameters.
-@export(flutter)
-pub fn ps2_rec_step(r *mut Rec, kind u32, n u32, params *const u32, count u32) {
-    unsafe {
-        let k = (*r).linear_step(kind, n)
-        for i in 0..<count { (*r).set_param(k, i, params[i]) }
-    }
-}
-
-/// Queues the open run.
-@export(flutter)
-pub fn ps2_rec_submit(r *mut Rec) {
-    unsafe { (*r).submit() }
 }

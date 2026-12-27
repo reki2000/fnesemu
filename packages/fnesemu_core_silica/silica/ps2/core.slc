@@ -77,19 +77,21 @@ impl Ps2 {
             for i in 0..<26.u32 { keep[i] = self.memory(i) }
             self.jit_clear()
             let host = self.host
+            let gpu = self.gpu
             let own = self.own
             let jits = self.jits
             let fields = self.fields
             let outer = self.outer
             let mask = self.bios_mask
             let loaded = self.bios_loaded
+            if self.gpu_on() { (*gpu->gpu).idle() }
             free(bitcast(*mut u8, self.gs))
             free(bitcast(*mut u8, self.gsp.held))
             let _ = memset(bitcast(*mut u8, &mut self.host), 0, size_of(Ps2))
             for i in 0..<26.u32 { self.set_memory(i, keep[i]) }
             // the registers and the memories but that of the EE
             for i in 1..<24.u32 { let _ = memset(keep[i], 0, MEMORIES[i].usize) }
-            self ..host = host ..own = own ..jits = jits ..fields = fields ..outer = outer
+            self ..host = host ..gpu = gpu ..own = own ..jits = jits ..fields = fields ..outer = outer
             self.unmapped_pc = 1
             self.gs = gs_create()
             self.bios_mask = mask
@@ -97,6 +99,7 @@ impl Ps2 {
             self.sio2.card = true
             (*fields).reset()
             self.init()
+            self.gpu_take_memory()
             self.take_disc()
             if outer->has_entry { self.ee_jump(outer->entry) }
         }
@@ -255,6 +258,7 @@ pub fn ps2_create(host *mut u8) *mut Ps2 = unsafe {
 @export(C)
 pub fn ps2_destroy(m *mut Ps2) {
     unsafe {
+        (*m).gpu_detach()
         (*m->fields).free_all()
         free(bitcast(*mut u8, m->fields))
         free(m->outer->buffer)
@@ -280,7 +284,8 @@ pub fn ps2_run(m *mut Ps2, lines u32) i32 = unsafe {
     m->rendered = 0
     m->spu2.audio_count = 0
     m->sio2.card_dirty = false
-    (*m).run(lines)
+    let result = (*m).run(lines)
+    if (*m).gpu_failed() { RUN_FAILED } else { result }
 }
 
 /// Gives a buffer of `size` bytes, which is the one of the next load.
@@ -306,11 +311,14 @@ pub fn ps2_load(m *mut Ps2, what u32, size u64) i32 = unsafe {
         0
     case LOAD_ROM: if (*m).load_elf(from, size) { 0 } else { 1 }
     case LOAD_STATE:
+        if (*m).gpu_on() { (*m->gpu->gpu).idle() }
         var s = St{buf: from, at: 0, cap: size, load: true, old: m->outer->state_version == 4, fail: false}
         (*m).state(mut s)
         (*m).state_loaded()
         (*m).jit_clear()
+        (*m).gpu_take_memory()
         if s.fail || s.at != size { 1 } else { 0 }
+    case LOAD_GPU: if (*m).gpu_attach(from, size) { 0 } else { 1 }
     else: 1
     }
 }
@@ -318,6 +326,10 @@ pub fn ps2_load(m *mut Ps2, what u32, size u64) i32 = unsafe {
 /// Writes a state into the buffer and returns its bytes.
 @export(C)
 pub fn ps2_save(m *mut Ps2) u64 = unsafe {
+    if (*m).gpu_on() {
+        (*m).gpu_picture()
+        (*m->gs).read_back()
+    }
     // the memories and the picture are the bulk of it
     let room = 0x4000000.u64
     var s = St{buf: ps2_buffer(m, room), at: 0, cap: room, load: false, old: false, fail: false}
@@ -365,6 +377,7 @@ pub fn ps2_set(m *mut Ps2, what u32, v i64) {
             o->disc_ready = v != 0
             o->disc_pending = v != 0
             (*m).take_disc()
+        case SET_NO_GPU: (*m).gpu_detach()
         case SET_STATE_VERSION: o->state_version = v.u32
         else: {}
         }
@@ -375,6 +388,7 @@ pub fn ps2_set(m *mut Ps2, what u32, v i64) {
 pub fn ps2_data(m *mut Ps2, what u32) *mut u8 = unsafe {
     if what {
     case DATA_IMAGE: bitcast(*mut u8, (*m->fields).image())
+    case DATA_ERROR: (*m).gpu_error()
     case DATA_AUDIO: bitcast(*mut u8, &mut m->spu2.audio[0])
     else: m->sio2.card_data
     }

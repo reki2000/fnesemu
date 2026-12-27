@@ -38,16 +38,19 @@ abstract final class CoreGet {
 abstract final class CoreSet {
   static const buttons = 0, axes = 1, unixSeconds = 2, deinterlace = 3;
   static const discData = 4, discSectors = 5, discReady = 6;
-  static const stateVersion = 7;
+  static const stateVersion = 7, noGpu = 8;
 }
 
 abstract final class CoreData {
-  static const image = 0, audio = 1, sram = 2;
+  static const image = 0, audio = 1, sram = 2, error = 3;
 }
 
 abstract final class CoreLoad {
-  static const bios = 0, rom = 1, state = 2;
+  static const bios = 0, rom = 1, state = 2, gpu = 3;
 }
 
 /// The result of a run that stopped at an instruction that is not there.
 const runStopped = 1;
+
+/// The result of a run in which the GPU failed.
+const runFailed = 2;

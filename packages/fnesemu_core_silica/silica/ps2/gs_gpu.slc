@@ -1,0 +1,205 @@
+package ps2
+
+// The GS on the GPU. The program of the Dart core draws into its copy of the local
+// memory. The picture of a vertical blank is made at the next one, when the GPU has
+// drawn it, so that the core does not wait for the GPU at each frame. The memory of
+// the GS is only brought up to date when something here reads it.
+
+const GS_ENTRIES Str = "setup raster pre copy bin display"
+const GS_BUFFERS u32 = 8
+const GS_KINDS [8]u32 = [
+    KIND_STORAGE, KIND_STORAGE, KIND_READ_ONLY, KIND_STORAGE,
+    KIND_READ_ONLY, KIND_STORAGE, KIND_PARAMS, KIND_STORAGE,
+]
+const GS_SIZES [8]u64 = [
+    // the memory, the snapshot, the primitives and their setup
+    4194304, 4194304, 29360128, 12582912,
+    // the data, the versions of the CLUT, a block of parameters and the bins
+    67108864, 4194304, 64, 16777216,
+]
+
+/// the reads of the picture and of the memory
+const READ_PICTURE u32 = 0
+const READ_MEMORY u32 = 1
+
+const PAGE_BYTES u32 = 8192
+const CLUT_BYTES u32 = 2048
+
+struct GsGpu {
+    gpu *mut Gpu
+    rec *mut Rec
+    /// The picture of the last vertical blank waits for the GPU, and what it shows.
+    waiting bool
+    some bool
+    scan Scan
+    /// the display did not change its kind of scan since
+    current bool
+    /// the picture that is shown is the one of a vertical blank
+    frozen bool
+}
+
+impl Gs {
+    /// Brings the local memory and the CLUT up to date.
+    fn read_back(mut self) {
+        if !has(self.rec) { return }
+        unsafe {
+            let r = self.rec
+            (*r).flush_upload()
+            (*r).close(true)
+            (*r).submit()
+            var first = NONE
+            var last u32 = 0
+            for page in 0..<512.u32 {
+                if on(r->dirty[page >> 5], page & 31) {
+                    if first == NONE { first = page }
+                    last = page
+                }
+            }
+            let gpu = r->gpu
+            if first != NONE {
+                let bytes = (last - first + 1) * PAGE_BYTES
+                (*gpu).prefetch(READ_MEMORY, BUFFER_VRAM, (first * PAGE_BYTES).u64, bytes.u64)
+                let _ = (*gpu).read(READ_MEMORY, bitcast(*mut u8, &mut self.mem[first * PAGE_BYTES / 4]))
+                for i in 0..<16.u32 { r->dirty[i] = 0 }
+            }
+            (*gpu).prefetch(READ_MEMORY, BUFFER_CLUTS, r->version.u64 * CLUT_BYTES.u64, CLUT_BYTES.u64)
+            let _ = (*gpu).read(READ_MEMORY, bitcast(*mut u8, &mut self.clut[0]))
+            self.clut_changes += 1
+        }
+    }
+}
+
+impl Ps2 {
+    fn gpu_on(self) bool = bitcast(usize, self.gpu) != 0
+
+    /// Draws on the adapter whose description contains the `size` bytes of `name`.
+    /// Returns false when that fails; `gpu_error` then has the reason.
+    fn gpu_attach(mut self, name *const u8, size u64) bool {
+        self.gpu_detach()
+        var wanted [512]u8
+        if size < 512 { unsafe { let _ = memcpy(&mut wanted[0], name, size.usize) } }
+        unsafe {
+            let g = bitcast(*mut GsGpu, calloc(1, size_of(GsGpu)))
+            g->gpu = gpu_open(&wanted[0])
+            self.gpu = g
+            (*g->gpu).program(GS_SHADER, GS_ENTRIES, &GS_KINDS[0], &GS_SIZES[0], GS_BUFFERS, PARAM_WORDS * 4, MAX_STEPS)
+            if (*g->gpu).failed() { return false }
+            g->rec = rec_create(self.gs, g->gpu)
+            if !has(g->rec) {
+                (*g->gpu).fail("out of memory")
+                return false
+            }
+        }
+        self.gpu_take_memory()
+        true
+    }
+
+    fn gpu_detach(mut self) {
+        if !self.gpu_on() { return }
+        unsafe {
+            let g = self.gpu
+            if has(g->rec) {
+                self.gpu_picture()
+                (*self.gs).read_back()
+                (*g->gpu).idle()
+                self.gs->rec = bitcast(*mut Rec, 0.usize)
+                rec_destroy(g->rec)
+            }
+            gpu_close(g->gpu)
+            free(bitcast(*mut u8, g))
+            self.gpu = bitcast(*mut GsGpu, 0.usize)
+        }
+    }
+
+    fn gpu_failed(self) bool = self.gpu_on() && unsafe { (*self.gpu->gpu).failed() || has(self.gpu->rec) && self.gpu->rec->failed != 0 }
+
+    fn gpu_error(mut self) *mut u8 {
+        if !self.gpu_on() { return bitcast(*mut u8, 0.usize) }
+        unsafe {
+            if has(self.gpu->rec) && self.gpu->rec->failed != 0 { (*self.gpu->gpu).fail("a run of the GS is too long") }
+            &mut self.gpu->gpu->error.text[0]
+        }
+    }
+
+    /// Gives the memory of a new or loaded GS to the GPU, and its work from now on.
+    fn gpu_take_memory(mut self) {
+        if !self.gpu_on() { return }
+        self.gpu_forget_picture()
+        unsafe {
+            let g = self.gpu
+            (*g->gpu).idle()
+            (*g->rec).reset()
+            self.gs->rec = g->rec
+            var job GpuJob
+            job ..kind = JOB_RUN ..write_count = 2
+            job.write[0] ..data = bitcast(*const u8, &self.gs->mem[0]) ..binding = BUFFER_VRAM ..bytes = GS_SIZES[0]
+            job.write[1] ..data = bitcast(*const u8, &self.gs->clut[0]) ..binding = BUFFER_CLUTS ..bytes = CLUT_BYTES.u64
+            let _ = (*g->gpu).send(job)
+            (*g->gpu).idle()
+        }
+    }
+
+    // ---- the picture ----
+
+    fn gpu_forget_picture(mut self) {
+        if !self.gpu_on() { return }
+        unsafe {
+            (*self.gpu->gpu).drop_read(READ_PICTURE)
+            self.gpu->waiting = false
+            self.gpu->frozen = false
+        }
+    }
+
+    fn take_display(mut self, to *mut u32) {
+        unsafe { let _ = (*self.gpu->gpu).read(READ_PICTURE, bitcast(*mut u8, to)) }
+    }
+
+    /// Makes the picture of the last vertical blank.
+    fn gpu_picture(mut self) {
+        unsafe {
+            let g = self.gpu
+            if !g->waiting { return }
+            g->waiting = false
+            let c = g->scan
+            let some = g->some
+            let current = g->current
+            let converted = g->gpu->reads[READ_PICTURE].pending
+            self.make_picture(c, some, current, converted)
+            g->frozen = !c.interlaced
+        }
+    }
+
+    /// Starts to make the picture of this vertical blank, and shows the last one.
+    fn gpu_vblank(mut self) {
+        self.gpu_picture()
+        unsafe {
+            let g = self.gpu
+            let r = g->rec
+            var c Scan
+            let some = self.scan(mut c)
+            let wide = c.psm == CT32 || c.psm == CT24
+            let fits = some && (wide || c.psm == CT16 || c.psm == CT16S) && c.width * c.height <= 1048576
+            if !fits {
+                // rare: the GS reads its own memory at once
+                if some { (*self.gs).read_back() }
+                self.make_picture(c, some, true, false)
+                g->frozen = !c.interlaced
+                return
+            }
+            (*r).flush_upload()
+            (*r).close(true)
+            let pixels = c.width * c.height
+            let pages = self.gs->layouts[c.psm].pages_in_row(c.bw)
+            let k = (*r).linear_step(STEP_DISPLAY, pixels)
+            let flags = (if c.interlaced && !c.consecutive { 1.u32 } else { 0 }) | (if c.interlaced { 2 } else { 0 })
+            let params = [c.psm, c.bp, pages, c.x | c.y << 16, c.width, c.height, flags, c.parity, c.magv + 1]
+            for i in 0..<9.u32 { (*r).set_param(k, i, params[i]) }
+            (*r).submit()
+            (*g->gpu).prefetch(READ_PICTURE, BUFFER_SNAPSHOT, 0, pixels.u64 * 4)
+            g->waiting = true
+            g->some = some
+            g->scan = c
+            g->current = true
+        }
+    }
+}

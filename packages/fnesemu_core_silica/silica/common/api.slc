@@ -29,20 +29,28 @@ const SET_DISC_DATA u32 = 4
 const SET_DISC_SECTORS u32 = 5
 const SET_DISC_READY u32 = 6
 const SET_STATE_VERSION u32 = 7
+/// draws in the core again
+const SET_NO_GPU u32 = 8
 
 /// memories
 const DATA_IMAGE u32 = 0
 const DATA_AUDIO u32 = 1
 const DATA_SRAM u32 = 2
+/// why the GPU failed, with a 0 at the end
+const DATA_ERROR u32 = 3
 
 /// what a load takes from the buffer
 const LOAD_BIOS u32 = 0
 const LOAD_ROM u32 = 1
 const LOAD_STATE u32 = 2
+/// a part of the description of the adapter that draws from now on
+const LOAD_GPU u32 = 3
 
 const RUN_DONE i32 = 0
 /// an instruction is not implemented
 const RUN_STOPPED i32 = 1
+/// the GPU failed
+const RUN_FAILED i32 = 2
 
 extern "C" {
     fn calloc(n usize, size usize) *mut u8

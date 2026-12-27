@@ -63,7 +63,11 @@ impl Ps2 {
         if i < 0 { return }
         if i.u32 {
         case 2:
-            if (self.gsp.reg[P_SMODE2] ^ v) & 3 != 0 { unsafe { (*self.fields).drop_fields() } }
+            if (self.gsp.reg[P_SMODE2] ^ v) & 3 != 0 {
+                unsafe { (*self.fields).drop_fields() }
+                // the field that the GPU still draws is of no use then
+                if self.gpu_on() { unsafe { self.gpu->current = false } }
+            }
             self.gsp.reg[P_SMODE2] = v
         case 15:
             if v & 0x200 != 0 { self.gs_reset() }
@@ -80,6 +84,7 @@ impl Ps2 {
     fn gs_reset(mut self) {
         self.gsp.field = 0
         unsafe { (*self.fields).reset() }
+        self.gpu_forget_picture()
         self.gsp.reg[P_CSR] = 0
         self.gsp.reg[P_IMR] = 0xff00
         self.gsp.interrupts = 0
@@ -104,7 +109,11 @@ impl Ps2 {
     }
 
     fn gs_vblank(mut self) {
-        if self.gsp.reg[P_SMODE2] & 1 != 0 { self.read_picture(true) }
+        if self.gpu_on() {
+            self.gpu_vblank()
+        } else if self.gsp.reg[P_SMODE2] & 1 != 0 {
+            self.read_picture(true)
+        }
         self.gsp.field = self.gsp.field ^ 1
         self.gs_event(CSR_VSINT)
     }

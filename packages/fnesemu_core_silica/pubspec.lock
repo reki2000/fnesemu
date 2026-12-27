@@ -232,7 +232,7 @@ packages:
     source: hosted
     version: "2.1.0"
   mp_compute:
-    dependency: "direct dev"
+    dependency: "direct main"
     description:
       path: "../mp_compute"
       relative: true

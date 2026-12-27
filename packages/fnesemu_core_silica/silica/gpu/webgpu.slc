@@ -1,0 +1,247 @@
+package gpu
+
+// The parts of webgpu.h and wgpu.h that the compute programs use. A handle is a
+// raw pointer, and a function pointer a number.
+
+@repr(c)
+struct WStr {
+    data *const u8
+    len usize
+}
+
+@repr(c)
+struct WCallback {
+    next *mut u8
+    mode u32
+    call usize
+    user1 *mut u8
+    user2 *mut u8
+}
+
+@repr(c)
+struct WErrorCallback {
+    next *mut u8
+    call usize
+    user1 *mut u8
+    user2 *mut u8
+}
+
+@repr(c)
+struct WFuture {
+    id u64
+}
+
+@repr(c)
+struct WInstanceExtras {
+    next *mut u8
+    kind u32
+    backends u64
+    flags u64
+    // the compilers and the versions, which 0 leaves to the library
+    rest [24]u64
+}
+
+@repr(c)
+struct WInstanceDesc {
+    next *mut WInstanceExtras
+    feature_count usize
+    features *const u32
+    limits *const u8
+}
+
+@repr(c)
+struct WEnumerate {
+    next *mut u8
+    backends u64
+}
+
+@repr(c)
+struct WAdapterInfo {
+    next *mut u8
+    vendor WStr
+    architecture WStr
+    device WStr
+    description WStr
+    backend u32
+    kind u32
+    ids [4]u32
+}
+
+@repr(c)
+struct WDeviceDesc {
+    next *mut u8
+    label WStr
+    feature_count usize
+    features *const u32
+    limits *const u64
+    queue_next *mut u8
+    queue_label WStr
+    lost WCallback
+    error WErrorCallback
+}
+
+@repr(c)
+struct WBufferDesc {
+    next *mut u8
+    label WStr
+    usage u64
+    size u64
+    mapped u32
+}
+
+@repr(c)
+struct WShaderSource {
+    next *mut u8
+    kind u32
+    code WStr
+}
+
+@repr(c)
+struct WShaderDesc {
+    next *mut WShaderSource
+    label WStr
+}
+
+@repr(c)
+struct WLayoutEntry {
+    next *mut u8
+    binding u32
+    visibility u64
+    array_size u32
+    buffer_next *mut u8
+    buffer_kind u32
+    dynamic u32
+    min_size u64
+    // no sampler, texture or storage texture
+    others [8]u64
+}
+
+@repr(c)
+struct WLayoutDesc {
+    next *mut u8
+    label WStr
+    count usize
+    entries *const WLayoutEntry
+}
+
+@repr(c)
+struct WPipelineLayoutDesc {
+    next *mut u8
+    label WStr
+    count usize
+    layouts *const *mut u8
+    immediate u32
+}
+
+@repr(c)
+struct WPipelineDesc {
+    next *mut u8
+    label WStr
+    layout *mut u8
+    stage_next *mut u8
+    module *mut u8
+    entry WStr
+    constant_count usize
+    constants *const u8
+}
+
+@repr(c)
+struct WGroupEntry {
+    next *mut u8
+    binding u32
+    buffer *mut u8
+    offset u64
+    size u64
+    sampler *mut u8
+    texture *mut u8
+}
+
+@repr(c)
+struct WGroupDesc {
+    next *mut u8
+    label WStr
+    layout *mut u8
+    count usize
+    entries *const WGroupEntry
+}
+
+/// What a callback reports, as in src/gpu_host.c.
+@repr(c)
+struct GpuEvent {
+    done u32
+    failed u32
+    handle *mut u8
+    text [496]u8
+}
+
+const STYPE_WGSL u32 = 2
+const STYPE_INSTANCE_EXTRAS u32 = 0x00030004
+/// Vulkan, Metal and Direct3D 12
+const NATIVE_BACKENDS u64 = 13
+/// the flags for adapters that are not conformant and for timestamps
+const INSTANCE_FLAGS u64 = 0x48
+const STAGE_COMPUTE u64 = 4
+const MODE_PROCESS_EVENTS u32 = 2
+const MAP_READ u64 = 1
+
+const USE_MAP_READ u64 = 1
+const USE_COPY_SRC u64 = 4
+const USE_COPY_DST u64 = 8
+const USE_UNIFORM u64 = 0x40
+const USE_STORAGE u64 = 0x80
+
+const BIND_UNIFORM u32 = 2
+const BIND_STORAGE u32 = 3
+const BIND_READ_ONLY u32 = 4
+
+extern "C" {
+    fn fsc_monitor(body usize, arg *mut u8) *mut u8
+    fn fsc_monitor_start(m *mut u8) u32
+    fn fsc_monitor_end(m *mut u8)
+    fn fsc_lock(m *mut u8)
+    fn fsc_unlock(m *mut u8)
+    fn fsc_wait(m *mut u8)
+    fn fsc_signal(m *mut u8)
+    fn fsc_gpu_callback(n u32) usize
+
+    fn wgpuCreateInstance(d *const WInstanceDesc) *mut u8
+    fn wgpuInstanceProcessEvents(i *mut u8)
+    fn wgpuInstanceEnumerateAdapters(i *mut u8, o *const WEnumerate, list *mut *mut u8) usize
+    fn wgpuAdapterGetInfo(a *mut u8, info *mut WAdapterInfo) u32
+    fn wgpuAdapterInfoFreeMembers(info WAdapterInfo)
+    fn wgpuAdapterGetLimits(a *mut u8, limits *mut u64) u32
+    fn wgpuAdapterRequestDevice(a *mut u8, d *const WDeviceDesc, c WCallback) WFuture
+    fn wgpuAdapterRelease(a *mut u8)
+    fn wgpuDeviceGetQueue(d *mut u8) *mut u8
+    fn wgpuDevicePoll(d *mut u8, wait u32, index *const u64) u32
+    fn wgpuDeviceCreateBuffer(d *mut u8, b *const WBufferDesc) *mut u8
+    fn wgpuDeviceCreateShaderModule(d *mut u8, s *const WShaderDesc) *mut u8
+    fn wgpuDeviceCreateBindGroupLayout(d *mut u8, l *const WLayoutDesc) *mut u8
+    fn wgpuDeviceCreatePipelineLayout(d *mut u8, l *const WPipelineLayoutDesc) *mut u8
+    fn wgpuDeviceCreateComputePipeline(d *mut u8, p *const WPipelineDesc) *mut u8
+    fn wgpuDeviceCreateBindGroup(d *mut u8, g *const WGroupDesc) *mut u8
+    fn wgpuDeviceCreateCommandEncoder(d *mut u8, e *const u8) *mut u8
+    fn wgpuDeviceRelease(d *mut u8)
+    fn wgpuQueueRelease(q *mut u8)
+    fn wgpuQueueWriteBuffer(q *mut u8, b *mut u8, offset u64, data *const u8, size usize)
+    fn wgpuQueueSubmitForIndex(q *mut u8, count usize, commands *const *mut u8) u64
+    fn wgpuCommandEncoderBeginComputePass(e *mut u8, d *const u8) *mut u8
+    fn wgpuCommandEncoderCopyBufferToBuffer(e *mut u8, from *mut u8, from_at u64, to *mut u8, to_at u64, size u64)
+    fn wgpuCommandEncoderFinish(e *mut u8, d *const u8) *mut u8
+    fn wgpuCommandEncoderRelease(e *mut u8)
+    fn wgpuCommandBufferRelease(c *mut u8)
+    fn wgpuComputePassEncoderSetPipeline(p *mut u8, pipe *mut u8)
+    fn wgpuComputePassEncoderSetBindGroup(p *mut u8, n u32, g *mut u8, count usize, offsets *const u32)
+    fn wgpuComputePassEncoderDispatchWorkgroups(p *mut u8, x u32, y u32, z u32)
+    fn wgpuComputePassEncoderEnd(p *mut u8)
+    fn wgpuComputePassEncoderRelease(p *mut u8)
+    fn wgpuBufferMapAsync(b *mut u8, mode u64, offset usize, size usize, c WCallback) WFuture
+    fn wgpuBufferGetConstMappedRange(b *mut u8, offset usize, size usize) *const u8
+    fn wgpuBufferUnmap(b *mut u8)
+    fn wgpuBufferRelease(b *mut u8)
+    fn wgpuShaderModuleRelease(m *mut u8)
+    fn wgpuPipelineLayoutRelease(l *mut u8)
+    fn wgpuBindGroupLayoutRelease(l *mut u8)
+    fn wgpuBindGroupRelease(g *mut u8)
+    fn wgpuComputePipelineRelease(p *mut u8)
+}

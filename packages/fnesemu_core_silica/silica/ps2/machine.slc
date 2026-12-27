@@ -19,6 +19,8 @@ struct Ps2 {
     fields *mut Fields
     outer *mut Outer
     gs *mut Gs
+    /// the GS on the GPU, or null
+    gpu *mut GsGpu
     bios *mut u8
     bios_mask u32
     bios_loaded bool

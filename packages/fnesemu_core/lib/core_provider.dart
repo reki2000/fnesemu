@@ -2,6 +2,7 @@
 library;
 
 export 'src/cdrom.dart';
+export 'src/compute_sink.dart';
 export 'src/core.dart';
 export 'src/core/ps2/iop/pad.dart' show Ps2Pad;
 export 'src/core_module.dart';

@@ -12,6 +12,8 @@ dependencies:
   fnesemu_core:
     path: ../fnesemu_core
   hooks: ^2.0.2
+  mp_compute:
+    path: ../mp_compute
   native_toolchain_c: ^0.19.2
 
 dev_dependencies:
@@ -20,8 +22,6 @@ dev_dependencies:
     path: ../cdrom_image
   image: ^4.3.0
   lints: ^5.0.0
-  mp_compute:
-    path: ../mp_compute
   mp_media_decoder:
     path: ../mp_media_decoder
   test: ^1.21.1
