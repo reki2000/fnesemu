@@ -1237,6 +1237,8 @@ fn bin(@builtin(global_invocation_id) g: vec3u) {
 var<workgroup> scan: array<u32, 64>;
 var<workgroup> list: array<u32, 64>;
 var<workgroup> held: u32;
+// the most primitives of a tile that are drawn without `covered`
+const FEW_PRIMS = 8u;
 var<workgroup> covered: array<vec2u, 64>;
 
 // The pixels of the tile at tx, ty that a primitive covers, as 64 bits by rows.
@@ -1373,20 +1375,24 @@ fn raster(@builtin(workgroup_id) wg: vec3u,
       if (li == 0u) { held = n; }
       let total = workgroupUniformLoad(&held);
       if (total == 0u) { break; }
-      if (li < total) {
-        list[li] = mine;
-        covered[li] = coverage(mine, tx, ty);
-      }
-      workgroupBarrier();
-      var own0 = 0u;
+      if (li < total) { list[li] = mine; }
+      // each pixel tests a few primitives by itself
+      var own0 = (1u << (total & 31u)) - 1u;
       var own1 = 0u;
-      let word = li >> 5u;
-      let bit = li & 31u;
-      for (var k = 0u; k < min(total, 32u); k++) {
-        own0 |= ((covered[k][word] >> bit) & 1u) << k;
-      }
-      for (var k = 32u; k < total; k++) {
-        own1 |= ((covered[k][word] >> bit) & 1u) << (k - 32u);
+      if (total > FEW_PRIMS) {
+        if (li < total) { covered[li] = coverage(mine, tx, ty); }
+        workgroupBarrier();
+        own0 = 0u;
+        let word = li >> 5u;
+        let bit = li & 31u;
+        for (var k = 0u; k < min(total, 32u); k++) {
+          own0 |= ((covered[k][word] >> bit) & 1u) << k;
+        }
+        for (var k = 32u; k < total; k++) {
+          own1 |= ((covered[k][word] >> bit) & 1u) << (k - 32u);
+        }
+      } else {
+        workgroupBarrier();
       }
       while (own0 != 0u) {
         let k = countTrailingZeros(own0);
