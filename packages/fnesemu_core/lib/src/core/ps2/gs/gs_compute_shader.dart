@@ -1365,21 +1365,24 @@ fn raster(@builtin(workgroup_id) wg: vec3u,
         covered[li] = coverage(mine, tx, ty);
       }
       workgroupBarrier();
-      var own = vec2u(0u);
-      for (var k = 0u; k < total; k++) {
-        own[k >> 5u] |= ((covered[k][li >> 5u] >> (li & 31u)) & 1u) << (k & 31u);
+      var own0 = 0u;
+      var own1 = 0u;
+      let word = li >> 5u;
+      let bit = li & 31u;
+      for (var k = 0u; k < min(total, 32u); k++) {
+        own0 |= ((covered[k][word] >> bit) & 1u) << k;
       }
-      loop {
-        var k = 0u;
-        if (own.x != 0u) {
-          k = countTrailingZeros(own.x);
-          own.x &= own.x - 1u;
-        } else if (own.y != 0u) {
-          k = 32u + countTrailingZeros(own.y);
-          own.y &= own.y - 1u;
-        } else {
-          break;
-        }
+      for (var k = 32u; k < total; k++) {
+        own1 |= ((covered[k][word] >> bit) & 1u) << (k - 32u);
+      }
+      while (own0 != 0u) {
+        let k = countTrailingZeros(own0);
+        own0 &= own0 - 1u;
+        raster_prim(list[k], x, y, &fval, &zval, &fdirty, &zdirty);
+      }
+      while (own1 != 0u) {
+        let k = 32u + countTrailingZeros(own1);
+        own1 &= own1 - 1u;
         raster_prim(list[k], x, y, &fval, &zval, &fdirty, &zdirty);
       }
       workgroupBarrier();
