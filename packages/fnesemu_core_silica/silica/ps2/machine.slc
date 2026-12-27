@@ -9,6 +9,8 @@ const LINE_CLOCKS i64 = 18740
 const VBLANK_LINE u32 = 240
 const QUANTUM i64 = 128
 const MOST_QUANTUM i64 = 2048
+/// while the IOP runs code
+const IOP_QUANTUM i64 = 512
 /// the EE clocks of an uncached read of a register, see ps2.dart
 const READ_CLOCKS i64 = 32
 
@@ -79,12 +81,12 @@ impl Ps2 {
 
     fn devices_busy(self) bool =
         self.dma_needs_service() || self.ipu.busy ||
-            self.bios_loaded && (!self.iop_quiet || self.iio.dirty || self.idma_runnable() || self.sif.f0.count > 0 ||
+            self.bios_loaded && (self.iio.dirty || self.idma_runnable() || self.sif.f0.count > 0 ||
                 self.sif.f1.count > 0 || self.cdvd.busy > 0 || self.cdvd.reading)
 
     fn next_quantum(self) i64 {
         if self.devices_busy() { return QUANTUM }
-        var q = MOST_QUANTUM
+        var q = if self.bios_loaded && !self.iop_quiet { IOP_QUANTUM } else { MOST_QUANTUM }
         let timer = self.timers_next() * 2
         if timer < q { q = timer }
         if self.dma.gif_finishing && self.dma.gif_left * 2 < q { q = self.dma.gif_left * 2 }
@@ -135,10 +137,10 @@ impl Ps2 {
         }
         self.iop_quiet = false
         for steps > 0 {
-            let slice = if steps > QUANTUM >> 3 { QUANTUM >> 3 } else { steps }
-            steps -= slice
-            if !self.iop_idle(slice.u32) { self.iop_run(slice.u32) }
-            self.iop_devices(slice)
+            let slice = if steps > IOP_QUANTUM >> 3 { IOP_QUANTUM >> 3 } else { steps }
+            let ran = if self.iop_idle(slice.u32) { slice } else { self.iop_run(slice.u32).i64 }
+            steps -= ran
+            self.iop_devices(ran)
         }
     }
 

@@ -4126,7 +4126,7 @@ static uint64_t Ps2__jit_code_word(const Ps2* self, uint32_t which, uint32_t pc)
 SLC_NOINLINE static void Ps2__ee_code_write(Ps2 *self, uint32_t o);
 static bool Ps2__ee_outside(const Ps2* self, uint32_t base, uint32_t offset);
 static bool Ps2__ee_jit(Ps2 *self, int64_t budget);
-static void Ps2__iop_run(Ps2 *self, uint32_t steps);
+static uint32_t Ps2__iop_run(Ps2 *self, uint32_t steps);
 static uint32_t Ps2__iop_jit(Ps2 *self, uint32_t budget);
 static uint32_t Ps2__vu_tag(Ps2 *self, uint32_t n);
 static void Ps2__vu_run(Ps2 *self, uint32_t n, uint32_t most);
@@ -4778,7 +4778,7 @@ static const uint32_t jit__MAX_STORES = ((uint32_t)65536ULL);
 static const uint32_t jit__MAX_GUARDS = ((uint32_t)512ULL);
 static const uint32_t jit__CONST_SLOTS = ((uint32_t)4096ULL);
 static const uint32_t jit__EXTRACT_SLOTS = ((uint32_t)65536ULL);
-static const uint32_t jit__DYN_SETS = ((uint32_t)2048ULL);
+static const uint32_t jit__DYN_SETS = ((uint32_t)16384ULL);
 static const uint32_t jit__CODE_SIZE = ((uint32_t)67108864ULL);
 static const uint32_t jit__MAX_SLOTS = ((uint32_t)524288ULL);
 static const uint32_t jit__HOT = ((uint32_t)3ULL);
@@ -5148,6 +5148,7 @@ static const int64_t LINE_CLOCKS = ((int64_t)18740LL);
 static const uint32_t VBLANK_LINE = ((uint32_t)240ULL);
 static const int64_t QUANTUM = ((int64_t)128LL);
 static const int64_t MOST_QUANTUM = ((int64_t)2048LL);
+static const int64_t IOP_QUANTUM = ((int64_t)512LL);
 static const int64_t READ_CLOCKS = ((int64_t)32LL);
 static const uint32_t MEMORIES[26] = { (uint32_t)(((uint32_t)33554432ULL)), (uint32_t)(((uint32_t)16384ULL)), (uint32_t)(((uint32_t)2097152ULL)), (uint32_t)(((uint32_t)128ULL)), (uint32_t)(((uint32_t)512ULL)), (uint32_t)(((uint32_t)32ULL)), (uint32_t)(((uint32_t)128ULL)), (uint32_t)(((uint32_t)128ULL)), (uint32_t)(((uint32_t)8ULL)), (uint32_t)(((uint32_t)4ULL)), (uint32_t)(((uint32_t)4096ULL)), (uint32_t)(((uint32_t)4096ULL)), (uint32_t)(((uint32_t)512ULL)), (uint32_t)(((uint32_t)16ULL)), (uint32_t)(((uint32_t)32ULL)), (uint32_t)(((uint32_t)32ULL)), (uint32_t)(((uint32_t)1024ULL)), (uint32_t)(((uint32_t)16384ULL)), (uint32_t)(((uint32_t)16384ULL)), (uint32_t)(((uint32_t)512ULL)), (uint32_t)(((uint32_t)16ULL)), (uint32_t)(((uint32_t)32ULL)), (uint32_t)(((uint32_t)32ULL)), (uint32_t)(((uint32_t)1024ULL)), (uint32_t)(((uint32_t)4194304ULL)), (uint32_t)(((uint32_t)8650752ULL)) };
 static const uint32_t CT32 = ((uint32_t)0ULL);
@@ -33023,7 +33024,7 @@ static bool Ps2__ee_jit(Ps2 *self, int64_t budget) {
     return true;
 }
 
-static void Ps2__iop_run(Ps2 *self, uint32_t steps) {
+static uint32_t Ps2__iop_run(Ps2 *self, uint32_t steps) {
     uint32_t left = (uint32_t)(steps);
     while ((left) > (((uint32_t)0ULL))) {
         uint32_t ran = 0;
@@ -33033,16 +33034,19 @@ static void Ps2__iop_run(Ps2 *self, uint32_t steps) {
             ran = (uint32_t)(((uint32_t)0ULL));
         }
         if ((ran) == (((uint32_t)0ULL))) {
-            Ps2__iop_step(self);
-            left = (uint32_t)(((uint64_t)(left) - (uint64_t)(((uint32_t)1ULL))));
-        } else {
-            if ((ran) < (left)) {
-                left = (uint32_t)((uint32_t)(((uint64_t)(left) - (uint64_t)(ran))));
-            } else {
-                left = (uint32_t)(((uint32_t)0ULL));
+            if ((left) < (steps)) {
+                return (uint32_t)((uint32_t)(((uint64_t)(steps) - (uint64_t)(left))));
             }
+            Ps2__iop_step(self);
+            return (uint32_t)(((uint32_t)1ULL));
+        }
+        if ((ran) < (left)) {
+            left = (uint32_t)((uint32_t)(((uint64_t)(left) - (uint64_t)(ran))));
+        } else {
+            left = (uint32_t)(((uint32_t)0ULL));
         }
     }
+    return (uint32_t)(steps);
 }
 
 static uint32_t Ps2__iop_jit(Ps2 *self, uint32_t budget) {
@@ -43046,14 +43050,19 @@ static uint32_t Ps2__upcoming_vblank(const Ps2* self) {
 }
 
 static bool Ps2__devices_busy(const Ps2* self) {
-    return ((((Ps2__dma_needs_service(self)) || (self->ipu.busy))) || (((self->bios_loaded) && ((((((((((((((!(self->iop_quiet))) || (self->iio.dirty))) || (Ps2__idma_runnable(self)))) || (((self->sif.f0.count) > (((uint32_t)0ULL)))))) || (((self->sif.f1.count) > (((uint32_t)0ULL)))))) || (((self->cdvd.busy) > (((int64_t)0LL)))))) || (self->cdvd.reading))))));
+    return ((((Ps2__dma_needs_service(self)) || (self->ipu.busy))) || (((self->bios_loaded) && (((((((((((self->iio.dirty) || (Ps2__idma_runnable(self)))) || (((self->sif.f0.count) > (((uint32_t)0ULL)))))) || (((self->sif.f1.count) > (((uint32_t)0ULL)))))) || (((self->cdvd.busy) > (((int64_t)0LL)))))) || (self->cdvd.reading))))));
 }
 
 static int64_t Ps2__next_quantum(const Ps2* self) {
     if (Ps2__devices_busy(self)) {
         return (int64_t)(QUANTUM);
     }
-    int64_t q = (int64_t)(MOST_QUANTUM);
+    int64_t q = 0;
+    if ((self->bios_loaded) && ((!(self->iop_quiet)))) {
+        q = (int64_t)(IOP_QUANTUM);
+    } else {
+        q = (int64_t)(MOST_QUANTUM);
+    }
     int64_t timer = (int64_t)((int64_t)(((uint64_t)(Ps2__timers_next(self)) * (uint64_t)(((int64_t)2LL)))));
     if ((timer) < (q)) {
         q = (int64_t)(timer);
@@ -43119,16 +43128,19 @@ static void Ps2__advance_iop(Ps2 *self, int64_t clocks) {
     self->iop_quiet = false;
     while ((steps) > (((int64_t)0LL))) {
         int64_t slice = 0;
-        if ((steps) > ((int64_t)((slc_sx((uint64_t)(QUANTUM), 64U) >> (unsigned)((uint64_t)(((int64_t)3LL)) & 63ULL))))) {
-            slice = (int64_t)((int64_t)((slc_sx((uint64_t)(QUANTUM), 64U) >> (unsigned)((uint64_t)(((int64_t)3LL)) & 63ULL))));
+        if ((steps) > ((int64_t)((slc_sx((uint64_t)(IOP_QUANTUM), 64U) >> (unsigned)((uint64_t)(((int64_t)3LL)) & 63ULL))))) {
+            slice = (int64_t)((int64_t)((slc_sx((uint64_t)(IOP_QUANTUM), 64U) >> (unsigned)((uint64_t)(((int64_t)3LL)) & 63ULL))));
         } else {
             slice = (int64_t)(steps);
         }
-        steps = (int64_t)(((uint64_t)(steps) - (uint64_t)(slice)));
-        if (!(Ps2__iop_idle(self, (uint32_t)((uint32_t)(slice))))) {
-            Ps2__iop_run(self, (uint32_t)((uint32_t)(slice)));
+        int64_t ran = 0;
+        if (Ps2__iop_idle(self, (uint32_t)((uint32_t)(slice)))) {
+            ran = (int64_t)(slice);
+        } else {
+            ran = (int64_t)(((int64_t)((uint64_t)(Ps2__iop_run(self, (uint32_t)((uint32_t)(slice)))) & 0xFFFFFFFFULL)));
         }
-        Ps2__iop_devices(self, (int64_t)(slice));
+        steps = (int64_t)(((uint64_t)(steps) - (uint64_t)(ran)));
+        Ps2__iop_devices(self, (int64_t)(ran));
     }
 }
 

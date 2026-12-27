@@ -393,17 +393,21 @@ impl Ps2 {
 
     // ---- the IOP ----
 
-    fn iop_run(mut self, steps u32) {
+    /// Runs up to `steps` steps and returns how many ran. It returns before and
+    /// after an instruction for the interpreter, which can touch a device, so
+    /// that the devices are at the clock of the access.
+    fn iop_run(mut self, steps u32) u32 {
         var left = steps
         for left > 0 {
             let ran = if self.jit_on(J_IOP) { self.iop_jit(left) } else { 0 }
             if ran == 0 {
+                if left < steps { return steps - left }
                 self.iop_step()
-                left -= 1
-            } else {
-                left = if ran < left { left - ran } else { 0 }
+                return 1
             }
+            left = if ran < left { left - ran } else { 0 }
         }
+        steps
     }
 
     /// Runs compiled code for up to `budget` instructions and returns how many

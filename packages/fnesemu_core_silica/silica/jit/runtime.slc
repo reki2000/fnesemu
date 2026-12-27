@@ -9,7 +9,7 @@ import common
 // tells the code word there. A block is compiled at its fourth entry;
 // one that does not translate is left to the interpreter until its word changes.
 
-const DYN_SETS u32 = 2048
+const DYN_SETS u32 = 16384
 const CODE_SIZE u32 = 0x4000000
 const MAX_SLOTS u32 = 0x80000
 /// the entries before a block is compiled
