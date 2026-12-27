@@ -3,6 +3,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fnesemu_core/app_api.dart';
 import 'package:fnesemu_core/core_provider.dart';
 import 'package:fnesemu_core_silica/fnesemu_core_silica.dart';
 import 'package:test/test.dart';
@@ -222,6 +223,20 @@ void main() {
   registerSilicaCores();
   final silica = installedCoreModules
       .firstWhere((m) => m.systems.any((s) => s.id == 'ps2'));
+
+  test('the controller of the app runs, saves and loads a core', () async {
+    final pictures = <ImageBuffer>[];
+    final controller = CoreController((_) {}, (_) {}, pictures.add, Sram());
+    controller.debugger.setDebugView(true);
+    final elf = _program(Random(0), [_i(9, 8, 8, 1)]);
+    await controller.init('ps2', rom: elf);
+    expect((await controller.benchmark(warmup: 1, measure: 3)).frames, 3);
+    final state = await controller.saveState();
+    await controller.init('ps2', rom: elf);
+    await controller.loadState(state);
+    expect(await controller.saveState(), state);
+    expect(pictures, isNotEmpty);
+  });
 
   final kinds = <String, int Function(Random)>{
     'integer': _integer,

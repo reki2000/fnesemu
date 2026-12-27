@@ -8,9 +8,16 @@ import 'package:native_toolchain_c/native_toolchain_c.dart';
 void main(List<String> args) async {
   await build(args, (input, output) async {
     if (!input.config.buildCodeAssets) return;
+    // Another target gets no native code, and the package reports its cores as
+    // unavailable. The recompiler has a backend for x86-64 only, and the C code
+    // needs GCC or Clang, which the Windows toolchain is not.
+    final code = input.config.code;
+    if (code.targetArchitecture != Architecture.x64 ||
+        code.targetOS == OS.windows) {
+      return;
+    }
     final wgpu = await WgpuNative.of(input);
-    if (wgpu == null) throw UnsupportedError('no wgpu-native for this target');
-    final windows = input.config.code.targetOS == OS.windows;
+    if (wgpu == null) return;
     await CBuilder.library(
       name: 'fnesemu_core_silica',
       assetName: 'src/bindings.dart',
@@ -21,15 +28,12 @@ void main(List<String> args) async {
       frameworks: wgpu.frameworks,
       defines: {'FSC_GPU': null},
       // the memories are read by other types than those of their storage
-      flags: windows
-          ? ['/MD', '-O2']
-          : [
-              '-O2',
-              '-fno-strict-aliasing',
-              if (input.config.code.targetOS != OS.macOS &&
-                  input.config.code.targetOS != OS.iOS)
-                '-Wl,--exclude-libs,ALL',
-            ],
+      flags: [
+        '-O2',
+        '-fno-strict-aliasing',
+        if (code.targetOS != OS.macOS && code.targetOS != OS.iOS)
+          '-Wl,--exclude-libs,ALL',
+      ],
     ).run(input: input, output: output);
   });
 }

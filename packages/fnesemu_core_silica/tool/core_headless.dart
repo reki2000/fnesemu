@@ -5,6 +5,6 @@ import 'package:fnesemu_core_silica/fnesemu_core_silica.dart';
 import '../../fnesemu_core/tool/core_headless.dart' as runner;
 
 Future<void> main(List<String> args) {
-  registerSilicaCores();
+  if (!registerSilicaCores()) throw UnsupportedError('no native cores');
   return runner.main(args);
 }

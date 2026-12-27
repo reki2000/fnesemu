@@ -3,7 +3,7 @@
 The emulation cores written in Silica, behind the core API of `fnesemu_core`.
 All of a frame runs in the native code, also the recompiler and the work on the GPU.
 The Dart code creates a core, passes the core API to it, and nothing else.
-Debug functions are not there yet.
+Debug functions are not there yet, so the debugger views of the app are empty.
 
 | Directory | Content |
 |---|---|
@@ -27,8 +27,14 @@ The shader of the PS2 GS comes from `gs_compute_shader.dart` of `fnesemu_core`.
 
 ## Building
 
-The build hook compiles the C files and links wgpu-native.
-On Windows the C code needs Clang.
+The build hook compiles the C files and links wgpu-native for x86-64, with GCC or Clang.
+It does nothing for Windows yet, as the C code needs Clang there, and for other CPUs.
+`registerSilicaCores()` returns false in such a build, and the cores of `fnesemu_core` run.
+
+## In the app
+
+`flutter run --dart-define=SILICA=true` uses the cores of this package.
+Without the define, the app uses those of `fnesemu_core`.
 
 ## Limits
 

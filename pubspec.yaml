@@ -23,6 +23,8 @@ dependencies:
     path: packages/mp_bigfile_picker
   fnesemu_core:
     path: packages/fnesemu_core
+  fnesemu_core_silica:
+    path: packages/fnesemu_core_silica
   cdrom_image:
     path: packages/cdrom_image
   mp_compute:
