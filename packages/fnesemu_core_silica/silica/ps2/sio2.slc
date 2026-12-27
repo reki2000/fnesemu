@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The SIO2 with the controller on port 0 and a memory card on port 2. The
 // layouts are described in sio2.dart, pad.dart and memory_card.dart.
 
@@ -31,7 +33,7 @@ struct Sio2 {
     control u32
     stat6c u32
     reply_ready bool
-    kept Kept
+    kept common.Kept
     sent [512]u8
     sent_len u32
 
@@ -66,7 +68,7 @@ impl Ps2 {
         self.sio2.terminator = 0x55
     }
 
-    fn sio2_state(mut self, mut s St) {
+    fn sio2_state(mut self, mut s common.St) {
         s.section("sio2")
         s.count(16)
         for i in 0..<16.u32 { s.vu32(mut self.sio2.send3[i]) }
@@ -277,7 +279,7 @@ impl Ps2 {
             if self.sio2.analog || self.sio2.config {
                 for i in 0..<4.u32 { data[2 + i] = self.sio2.stick[i] }
                 if command == 0x42 && self.pad_pressure() {
-                    for i in 0..<12.u32 { data[6 + i] = if on(self.sio2.buttons, PRESSURE_BIT[i]) { 0 } else { 0xff } }
+                    for i in 0..<12.u32 { data[6 + i] = if common.on(self.sio2.buttons, PRESSURE_BIT[i]) { 0 } else { 0xff } }
                 }
             }
         } else if command != 0x43 && !self.sio2.config {
@@ -390,7 +392,7 @@ impl Ps2 {
         case 0x42:
             for i in 0..<self.sent_at(2) {
                 if 3 + i >= length { break }
-                st8(self.sio2.card_data, self.sio2.page * CARD_PAGE + self.sio2.offset, self.sent_at(3 + i))
+                common.st8(self.sio2.card_data, self.sio2.page * CARD_PAGE + self.sio2.offset, self.sent_at(3 + i))
                 self.card_advance()
             }
             self.sio2.card_dirty = true
@@ -401,7 +403,7 @@ impl Ps2 {
             var sum u32 = 0
             for i in 0..<n {
                 if 4 + i >= length { break }
-                let v = ld8(self.sio2.card_data, self.sio2.page * CARD_PAGE + self.sio2.offset)
+                let v = common.ld8(self.sio2.card_data, self.sio2.page * CARD_PAGE + self.sio2.offset)
                 self.card_advance()
                 self.card_put(4 + i, length, v)
                 sum = sum ^ v
@@ -411,7 +413,7 @@ impl Ps2 {
             self.card_put(length - 1, length, self.sio2.terminator)
         case 0x82:
             let first = (self.sio2.page & ~15) * CARD_PAGE
-            for i in 0..<(16 * CARD_PAGE) { st8(self.sio2.card_data, first + i, 0xff) }
+            for i in 0..<(16 * CARD_PAGE) { common.st8(self.sio2.card_data, first + i, 0xff) }
             self.sio2.card_dirty = true
             self.card_ack(last, length)
         case 0xf0:

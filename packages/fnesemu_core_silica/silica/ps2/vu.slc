@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The two VUs. The timing rules and what is not verified are described in
 // vu.dart. A micro program runs to its end when it starts.
 
@@ -229,7 +231,7 @@ impl Vu {
         self.flag_count = 0
     }
 
-    fn state(mut self, mut s St) {
+    fn state(mut self, mut s common.St) {
         s.section(if self.quads == 256 { "vu0" } else { "vu1" })
         unsafe {
             s.typed(bitcast(*mut u8, self.code), self.words * 4)
@@ -423,13 +425,13 @@ impl Vu {
         if self.flag_count > 0 && self.flag_ready[self.flag_head] <= self.cycles { self.commit_flags(self.cycles) }
         let issued = self.cycles
         self.cycles += 1
-        if on(high, 30) { self.ending = true }
+        if common.on(high, 30) { self.ending = true }
 
         // the upper instruction reads before the lower one writes
         let writes = self.upper(high)
         let mac = self.up_mac
         let clip = self.up_clip
-        if on(high, 31) { self.set_s(S_I, low) } else { self.lower(low) }
+        if common.on(high, 31) { self.set_s(S_I, low) } else { self.lower(low) }
         if writes && self.up_reg != 0 {
             self.write_result()
             self.set_ready(self.up_reg, self.up_mask, issued + FMAC_LATENCY)

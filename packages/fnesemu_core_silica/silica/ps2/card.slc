@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // An empty memory card in the file system layout of the ps2mcfs notes: the
 // superblock in cluster 0, the indirect FAT in cluster 8, the FAT in clusters
 // 9 to 40 and the root directory in the first allocatable cluster. The last two
@@ -52,35 +54,35 @@ fn card_format(card *mut u8) {
     let p = unsafe { calloc(1, 1024) }
     unsafe { let _ = memset(card, 0xff, CARD_SIZE.usize) }
     let name = "Sony PS2 Memory Card Format 1.2.0.0"
-    for i in 0..<name.len.u32 { st8(p, i, name.byte_at(i).u32) }
-    st16(p, 0x28, 512)
-    st16(p, 0x2a, 2)
-    st16(p, 0x2c, 16)
-    st16(p, 0x2e, 0xff00)
-    st32(p, 0x30, CARD_CLUSTERS)
-    st32(p, 0x34, CARD_ALLOC)
-    st32(p, 0x38, CARD_CLUSTERS - CARD_ALLOC - 16)
-    st32(p, 0x40, 1023)
-    st32(p, 0x44, 1022)
-    st32(p, 0x50, CARD_IFC)
-    for i in 0xd0..<0x150.u32 { st8(p, i, 0xff) }
-    st8(p, 0x150, 2)
-    st8(p, 0x151, 0x2b)
+    for i in 0..<name.len.u32 { common.st8(p, i, name.byte_at(i).u32) }
+    common.st16(p, 0x28, 512)
+    common.st16(p, 0x2a, 2)
+    common.st16(p, 0x2c, 16)
+    common.st16(p, 0x2e, 0xff00)
+    common.st32(p, 0x30, CARD_CLUSTERS)
+    common.st32(p, 0x34, CARD_ALLOC)
+    common.st32(p, 0x38, CARD_CLUSTERS - CARD_ALLOC - 16)
+    common.st32(p, 0x40, 1023)
+    common.st32(p, 0x44, 1022)
+    common.st32(p, 0x50, CARD_IFC)
+    for i in 0xd0..<0x150.u32 { common.st8(p, i, 0xff) }
+    common.st8(p, 0x150, 2)
+    common.st8(p, 0x151, 0x2b)
     card_cluster(card, 0, p)
-    for i in 0..<CARD_FAT_CLUSTERS { st32(p, i * 4, CARD_FAT + i) }
+    for i in 0..<CARD_FAT_CLUSTERS { common.st32(p, i * 4, CARD_FAT + i) }
     card_cluster(card, CARD_IFC, p)
     // a free entry is 0x7fffffff; the root directory is one cluster in use
     for i in 0..<CARD_FAT_CLUSTERS {
-        for e in 0..<256.u32 { st32(p, e * 4, if i + e == 0 { 0xffffffff } else { 0x7fffffff }) }
+        for e in 0..<256.u32 { common.st32(p, e * 4, if i + e == 0 { 0xffffffff } else { 0x7fffffff }) }
         card_cluster(card, CARD_FAT + i, p)
     }
     // the root directory: "." and ".."
-    st16(p, 0, 0x8427)
-    st32(p, 4, 2)
-    st16(p, 0x200, 0xa426)
-    st8(p, 0x40, '.'.u32)
-    st8(p, 0x240, '.'.u32)
-    st8(p, 0x241, '.'.u32)
+    common.st16(p, 0, 0x8427)
+    common.st32(p, 4, 2)
+    common.st16(p, 0x200, 0xa426)
+    common.st8(p, 0x40, '.'.u32)
+    common.st8(p, 0x240, '.'.u32)
+    common.st8(p, 0x241, '.'.u32)
     card_cluster(card, CARD_ALLOC, p)
     unsafe { free(p) }
 }

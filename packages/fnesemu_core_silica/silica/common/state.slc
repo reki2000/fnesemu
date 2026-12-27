@@ -5,7 +5,7 @@ package common
 
 /// Writes a state, or reads one when `load` is set, so that one function
 /// holds the layout of a part for both directions.
-struct St {
+pub struct St {
     buf *mut u8
     at u64
     cap u64
@@ -95,7 +95,7 @@ impl St {
 
 /// Numbers by address in the order of their first write, for the registers
 /// that only keep what was written.
-struct Kept {
+pub struct Kept {
     count u32
     key [1024]u32
     val [1024]u64
@@ -133,17 +133,17 @@ impl Kept {
 
 // Accesses to a memory given by a pointer.
 
-fn ld8(p *const u8, at u32) u32 = unsafe { p[at].u32 }
-fn ld16(p *const u8, at u32) u32 = unsafe { (*bitcast(*const u16, &p[at])).u32 }
-fn ld32(p *const u8, at u32) u32 = unsafe { *bitcast(*const u32, &p[at]) }
-fn ld64(p *const u8, at u32) u64 = unsafe { *bitcast(*const u64, &p[at]) }
+pub fn ld8(p *const u8, at u32) u32 = unsafe { p[at].u32 }
+pub fn ld16(p *const u8, at u32) u32 = unsafe { (*bitcast(*const u16, &p[at])).u32 }
+pub fn ld32(p *const u8, at u32) u32 = unsafe { *bitcast(*const u32, &p[at]) }
+pub fn ld64(p *const u8, at u32) u64 = unsafe { *bitcast(*const u64, &p[at]) }
 
-fn st8(p *mut u8, at u32, v u32) { unsafe { p[at] = v.u8 } }
-fn st16(p *mut u8, at u32, v u32) { unsafe { *bitcast(*mut u16, &mut p[at]) = v.u16 } }
-fn st32(p *mut u8, at u32, v u32) { unsafe { *bitcast(*mut u32, &mut p[at]) = v } }
-fn st64(p *mut u8, at u32, v u64) { unsafe { *bitcast(*mut u64, &mut p[at]) = v } }
+pub fn st8(p *mut u8, at u32, v u32) { unsafe { p[at] = v.u8 } }
+pub fn st16(p *mut u8, at u32, v u32) { unsafe { *bitcast(*mut u16, &mut p[at]) = v.u16 } }
+pub fn st32(p *mut u8, at u32, v u32) { unsafe { *bitcast(*mut u32, &mut p[at]) = v } }
+pub fn st64(p *mut u8, at u32, v u64) { unsafe { *bitcast(*mut u64, &mut p[at]) = v } }
 
-fn is_null(p *const u8) bool = bitcast(usize, p) == 0
+pub fn is_null(p *const u8) bool = bitcast(usize, p) == 0
 
 /// Bit `n` of `v`.
-fn on(v u32, n u32) bool = (v >> n) & 1 != 0
+pub fn on(v u32, n u32) bool = (v >> n) & 1 != 0

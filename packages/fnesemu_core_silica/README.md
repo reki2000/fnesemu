@@ -19,11 +19,12 @@ Debug functions are not there yet, so the debugger views of the app are empty.
 The generated C is in Git, so that a build does not need the Silica compiler.
 After a change under `silica/`, run `SLC=<path of slc> sh tool/generate.sh`.
 
-Silica has no imports between directories.
-The script therefore puts the shared directories and the one of the core into one compilation unit per core.
+A core is one compilation unit with the shared directories that it imports.
 The shared parts must not export functions, because each core has its own copy of them.
+A core passes its functions to the recompiler as pointers (`jit.Host`).
 
 The shader of the PS2 GS comes from `gs_compute_shader.dart` of `fnesemu_core`.
+The script writes it to `silica/ps2/gs_shader.slc`, which is not in Git.
 
 ## Building
 

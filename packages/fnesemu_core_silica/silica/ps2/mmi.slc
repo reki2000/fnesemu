@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The packed instructions of the EE. HI and LO are 128 bits wide, with HI1 and
 // LO1 as their upper halves. What they leave in the words that the manual does
 // not specify is described in mmi.dart.
@@ -21,7 +23,7 @@ impl Lanes {
     fn u(self, width u32, i u32) i64 {
         unsafe {
             let p = bitcast(*const u8, &self.b[0])
-            if width == 1 { ld8(p, i).i64 } else if width == 2 { ld16(p, i * 2).i64 } else { ld32(p, i * 4).i64 }
+            if width == 1 { common.ld8(p, i).i64 } else if width == 2 { common.ld16(p, i * 2).i64 } else { common.ld32(p, i * 4).i64 }
         }
     }
 
@@ -29,7 +31,7 @@ impl Lanes {
     fn s(self, width u32, i u32) i64 {
         unsafe {
             let p = bitcast(*const u8, &self.b[0])
-            if width == 1 { ld8(p, i).i8.i64 } else if width == 2 { ld16(p, i * 2).i16.i64 } else { ld32(p, i * 4).i32.i64 }
+            if width == 1 { common.ld8(p, i).i8.i64 } else if width == 2 { common.ld16(p, i * 2).i16.i64 } else { common.ld32(p, i * 4).i32.i64 }
         }
     }
 
@@ -37,7 +39,7 @@ impl Lanes {
     fn set(mut self, width u32, i u32, v i64) {
         unsafe {
             let p = &mut self.b[0]
-            if width == 1 { st8(p, i, v.u32) } else if width == 2 { st16(p, i * 2, v.u32) } else { st32(p, i * 4, v.u32) }
+            if width == 1 { common.st8(p, i, v.u32) } else if width == 2 { common.st16(p, i * 2, v.u32) } else { common.st32(p, i * 4, v.u32) }
         }
     }
 }
@@ -49,7 +51,7 @@ fn leading_signs(v i32) i64 {
     let w = (if v < 0 { ~v } else { v }).u32
     var n i64 = 0
     for bit in 0..<31.u32 {
-        if on(w, 30 - bit) { break }
+        if common.on(w, 30 - bit) { break }
         n += 1
     }
     n
@@ -65,13 +67,13 @@ const MIN u32 = 5
 impl Ps2 {
     fn lanes(self, n u32) Lanes {
         var v = no_lanes()
-        st64(&mut v.b[0], 0, self.reg(n).u64)
-        st64(&mut v.b[0], 8, self.reg_high(n).u64)
+        common.st64(&mut v.b[0], 0, self.reg(n).u64)
+        common.st64(&mut v.b[0], 8, self.reg_high(n).u64)
         v
     }
 
     fn set_lanes(mut self, n u32, v Lanes) {
-        self.set128(n, ld64(&v.b[0], 0).i64, ld64(&v.b[0], 8).i64)
+        self.set128(n, common.ld64(&v.b[0], 0).i64, common.ld64(&v.b[0], 8).i64)
     }
 
     /// Lane i of rd is an operation on the lanes i of rs and rt, saturated to
@@ -337,12 +339,12 @@ impl Ps2 {
         case 0x1a: self.mmi_interleave(rs, rt, rd, 1, 8)
         case 0x1b:
             var v [32]u8 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-            st64(&mut v[0], 0, self.reg(rt).u64)
-            st64(&mut v[0], 8, self.reg_high(rt).u64)
-            st64(&mut v[0], 16, self.reg(rs).u64)
-            st64(&mut v[0], 24, self.reg_high(rs).u64)
+            common.st64(&mut v[0], 0, self.reg(rt).u64)
+            common.st64(&mut v[0], 8, self.reg_high(rt).u64)
+            common.st64(&mut v[0], 16, self.reg(rs).u64)
+            common.st64(&mut v[0], 24, self.reg_high(rs).u64)
             let n = unsafe { self.ee.sa[0] } & 15
-            self.set128(rd, ld64(&v[0], n).i64, ld64(&v[0], n + 8).i64)
+            self.set128(rd, common.ld64(&v[0], n).i64, common.ld64(&v[0], n + 8).i64)
         else: return false
         }
         true

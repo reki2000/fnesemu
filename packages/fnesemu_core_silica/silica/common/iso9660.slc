@@ -3,20 +3,20 @@ package common
 // What the cores read of a disc before it runs. A sector may not have been
 // read yet; a lookup is then done again from the start.
 
-const DISC_WAIT i32 = -1
-const DISC_NONE i32 = 0
-const DISC_FOUND i32 = 1
+pub const DISC_WAIT i32 = -1
+pub const DISC_NONE i32 = 0
+pub const DISC_FOUND i32 = 1
 
-struct DiscFile {
+pub struct DiscFile {
     lba u32
     size u32
 }
 
 /// Reads the 2048 bytes of user data of the sector `lba` of the data track at
 /// `first`.
-fn disc_user(host *mut u8, first u32, lba u32, mut to [2048]u8) i32 {
+pub fn disc_user(host *mut u8, first u32, lba u32, mut to [2048]u8) i32 {
     var raw [2352]u8
-    let n = unsafe { fsc_sector(host, first + lba, &mut raw[0]) }
+    let n = unsafe { read_sector(host, first + lba, &mut raw[0]) }
     if n < 0 { return DISC_WAIT }
     if n < 2352 { return DISC_NONE }
     let at u32 = if raw[15] == 2 { 24 } else { 16 }
@@ -24,10 +24,10 @@ fn disc_user(host *mut u8, first u32, lba u32, mut to [2048]u8) i32 {
     DISC_FOUND
 }
 
-fn disc_u32(b [2048]u8, at u32) u32 =
+pub fn disc_u32(b [2048]u8, at u32) u32 =
     b[at].u32 | (b[at + 1].u32 << 8) | (b[at + 2].u32 << 16) | (b[at + 3].u32 << 24)
 
-fn disc_text(b [2048]u8, at u32, text Str) bool {
+pub fn disc_text(b [2048]u8, at u32, text Str) bool {
     for i in 0..<text.len.u32 {
         if at + i >= 2048 || b[at + i] != text.byte_at(i).u8 { return false }
     }
@@ -35,7 +35,7 @@ fn disc_text(b [2048]u8, at u32, text Str) bool {
 }
 
 /// Looks for the file `name` in the root directory of the ISO 9660 volume.
-fn disc_find(host *mut u8, first u32, name Str, mut file DiscFile) i32 {
+pub fn disc_find(host *mut u8, first u32, name Str, mut file DiscFile) i32 {
     var sector [2048]u8
     let head = disc_user(host, first, 16, mut sector)
     if head != DISC_FOUND { return head }

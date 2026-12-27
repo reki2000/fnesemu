@@ -1,9 +1,9 @@
 package ps2
 
+import gpu
+
 // Records the work of the GS for the compute program on the GPU: it writes
 // primitives, data and steps into its buffers and queues runs over them.
-
-import std.gpu
 
 const MAX_PRIMS u32 = 262144
 const MAX_STEPS u32 = 65536
@@ -166,7 +166,7 @@ struct Runs {
 
 @repr(c)
 struct Rec {
-    gpu *mut Gpu
+    gpu *mut gpu.Gpu
     failed u32
     unsupported u32
     /// the version of the CLUT that the next primitive takes
@@ -896,8 +896,8 @@ impl Rec {
         self.set_param(0, 0, 0)
         let prims = self.prim_count
         self.set_param(0, 1, prims)
-        var job GpuJob
-        job ..kind = JOB_RUN ..write_count = 2 ..count = self.step_count
+        var job gpu.Job
+        job ..kind = gpu.JOB_RUN ..write_count = 2 ..count = self.step_count
         job.write[0] ..binding = BUFFER_PRIMS ..bytes = self.prim_count.u64 * size_of(GpuPrim).u64
         job.write[1] ..binding = BUFFER_DATA ..bytes = self.data_length.u64 * 4
         unsafe {
@@ -1989,7 +1989,7 @@ impl Gs {
 
 /// Makes the recorder of `g` for `gpu`; null without memory. The buffers have
 /// the room of two full runs, so that one is filled while others are in use.
-fn rec_create(g *mut Gs, gpu *mut Gpu) *mut Rec = unsafe {
+fn rec_create(g *mut Gs, gpu *mut gpu.Gpu) *mut Rec = unsafe {
     let r = bitcast(*mut Rec, calloc(1, size_of(Rec)))
     if !has(r) { return r }
     r->gpu = gpu

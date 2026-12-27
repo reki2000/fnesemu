@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // VIF0 and VIF1, which decode the commands of their DMA channels and FIFOs.
 // What they do not model is described in vif.dart.
 
@@ -54,7 +56,7 @@ struct Vif {
 }
 
 impl Vif {
-    fn state(mut self, mut s St, name Str) {
+    fn state(mut self, mut s common.St, name Str) {
         s.section(name)
         s.count(22)
         s.vu32(mut self.stat)
@@ -295,12 +297,12 @@ impl Vif {
             var x [4]u32 = [0, 0, 0, 0]
             for c in 0..<comps {
                 x[c] = if size == 0 {
-                    ld32(p, c * 4)
+                    common.ld32(p, c * 4)
                 } else if size == 1 {
-                    let v = ld16(p, c * 2)
+                    let v = common.ld16(p, c * 2)
                     if plain { v } else { v.i16.i32.u32 }
                 } else {
-                    let v = ld8(p, c)
+                    let v = common.ld8(p, c)
                     if plain { v } else { v.i8.i32.u32 }
                 }
             }
@@ -440,7 +442,7 @@ impl Ps2 {
                             done += bulk
                         } else {
                             let p = bitcast(*const u8, at)
-                            self.path_put(1, ld64(p, 0), ld64(p, 8))
+                            self.path_put(1, common.ld64(p, 0), common.ld64(p, 8))
                             done += 1
                         }
                     }
@@ -623,15 +625,15 @@ impl Ps2 {
     fn vif_write(mut self, n u32, offset u32, v u32) {
         let k = (offset >> 4) & 3
         if offset & 0xff0 {
-        case 0x000: self.vif[n].fdr = on(v, 23)
+        case 0x000: self.vif[n].fdr = common.on(v, 23)
         case 0x010:
-            if on(v, 0) { self.vif[n].reset() }
+            if common.on(v, 0) { self.vif[n].reset() }
             self.vif[n].fbrst = v
-            if on(v, 1) { self.vif[n].stat |= VIF_VFS }
-            if on(v, 2) {
+            if common.on(v, 1) { self.vif[n].stat |= VIF_VFS }
+            if common.on(v, 2) {
                 if self.vif[n].left == 0 { self.vif[n].stat |= VIF_VSS } else { self.vif[n].stop = true }
             }
-            if on(v, 3) {
+            if common.on(v, 3) {
                 self.vif[n].stat = self.vif[n].stat & ~0x3f00
                 self.vif[n].stop = false
                 self.vif_drain(n)

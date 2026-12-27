@@ -8,16 +8,16 @@ package jit
 // which stores values to the context, and ends with a terminator.
 
 /// no value or no exit
-const NO u32 = 0xffffffff
+pub const NO u32 = 0xffffffff
 
-enum Ty {
+pub enum Ty {
     I32
     I64
     /// four 32-bit lanes; lane 0 is at the lowest address
     V128
 }
 
-enum Op {
+pub enum Op {
     Const
     /// the words of the context from `imm` on
     CtxLoad
@@ -150,27 +150,27 @@ fn inst(op Op, ty Ty) Inst =
 /// the clocks are spent or a stop was asked for
 const WHY_BUDGET u32 = 1
 /// there is no code for the pc and the tag
-const WHY_MISS u32 = 2
+pub const WHY_MISS u32 = 2
 /// a code word has changed
 const WHY_INVALID u32 = 3
 /// the first reason that a frontend gives
-const WHY_USER u32 = 16
+pub const WHY_USER u32 = 16
 
 // The words of the context that every core has.
 const CTX_WHY u32 = 0
-const CTX_PC u32 = 1
-const CTX_TAG u32 = 2
+pub const CTX_PC u32 = 1
+pub const CTX_TAG u32 = 2
 /// the clocks left, signed
 const CTX_BUDGET u32 = 3
 /// a value other than 0 ends the run at the next block
 const CTX_STOP u32 = 4
-const CTX_FAULT u32 = 5
+pub const CTX_FAULT u32 = 5
 /// a pointer to the core, for the functions that compiled code calls
-const CTX_CORE u32 = 6
-const CTX_USER u32 = 8
+pub const CTX_CORE u32 = 6
+pub const CTX_USER u32 = 8
 
 /// A way out of a block. It continues at (pc, tag).
-struct Exit {
+pub struct Exit {
     why u32
     pc u32
     tag u32
@@ -216,14 +216,14 @@ enum Term {
     Exit
 }
 
-const MAX_INSTS u32 = 8192
+pub const MAX_INSTS u32 = 8192
 const MAX_EXITS u32 = 4096
 const MAX_STORES u32 = 65536
 const MAX_GUARDS u32 = 512
 const CONST_SLOTS u32 = 4096
 
 /// A block and its builder.
-struct Ir {
+pub struct Ir {
     pc u32
     tag u32
     /// the clocks of the whole block

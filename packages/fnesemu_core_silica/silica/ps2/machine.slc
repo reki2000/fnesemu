@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The machine: the clocks of the EE, the IOP and the devices, and the state.
 
 const SCANLINES u32 = 262
@@ -16,7 +18,7 @@ struct Ps2 {
     host *mut u8
     /// the memories of the machine
     own *mut u8
-    fields *mut Fields
+    fields *mut common.Fields
     outer *mut Outer
     gs *mut Gs
     /// the GS on the GPU, or null
@@ -188,7 +190,7 @@ impl Ps2 {
                     continue
                 }
                 let at = self.ee.pc
-                if !self.ee_step() { return RUN_STOPPED }
+                if !self.ee_step() { return common.RUN_STOPPED }
                 self.idle_observe(at)
                 if self.intc.dirty || self.dma.dirty { self.update_lines() }
                 if self.next_device < limit { break }
@@ -201,13 +203,13 @@ impl Ps2 {
             if self.ee.clocks >= self.next_device { self.advance_devices() }
             if self.intc.dirty || self.dma.dirty { self.update_lines() }
         }
-        RUN_DONE
+        common.RUN_DONE
     }
 
     // ---- the saved states ----
 
     /// The part of a state before that of the GS.
-    fn state_head(mut self, mut s St) {
+    fn state_head(mut self, mut s common.St) {
         s.typed(&mut self.iop.scratch[0], 1024)
         self.ee_state(mut s)
         s.section("ee io")
@@ -219,7 +221,7 @@ impl Ps2 {
     }
 
     /// The part after it.
-    fn state_tail(mut self, mut s St) {
+    fn state_tail(mut self, mut s common.St) {
         self.ipu.state(mut s)
         self.gif_state(mut s)
         self.sif_state(mut s)

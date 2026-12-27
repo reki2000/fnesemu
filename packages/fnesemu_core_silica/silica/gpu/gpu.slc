@@ -1,5 +1,7 @@
 package gpu
 
+import common
+
 // A compute program on the GPU of the host, for all cores: one WGSL module with
 // several entry points that share the buffers of one bind group. One binding may
 // hold the parameters, a block for each dispatch of a run.
@@ -16,11 +18,11 @@ const GPU_JOBS u32 = 256
 /// the reads that can be under way at once
 const GPU_READS u32 = 2
 
-const KIND_STORAGE u32 = 0
-const KIND_READ_ONLY u32 = 1
-const KIND_PARAMS u32 = 2
+pub const KIND_STORAGE u32 = 0
+pub const KIND_READ_ONLY u32 = 1
+pub const KIND_PARAMS u32 = 2
 
-const JOB_RUN u32 = 0
+pub const JOB_RUN u32 = 0
 const JOB_COPY u32 = 1
 
 const LINE_FEED u8 = 10
@@ -35,7 +37,7 @@ struct GpuWrite {
 
 /// A run: the writes, then `count` dispatches of four words, the entry point and
 /// the workgroups in x, y and z, with their parameters. Or a copy for a read.
-struct GpuJob {
+pub struct Job {
     kind u32
     write_count u32
     write [2]GpuWrite
@@ -61,7 +63,7 @@ struct GpuRead {
     pending bool
 }
 
-struct Gpu {
+pub struct Gpu {
     instance *mut u8
     adapter *mut u8
     device *mut u8
@@ -85,7 +87,7 @@ struct Gpu {
     quit bool
     sent u64
     finished u64
-    jobs [256]GpuJob
+    jobs [256]Job
 }
 
 const NO_BINDING u32 = 0xffffffff
@@ -175,12 +177,12 @@ impl Gpu {
             // An instance is never released: the driver of Vulkan can be unloaded
             // with it while its threads still run.
             self.instance = wgpuCreateInstance(&instance)
-            if is_null(self.instance) {
+            if common.is_null(self.instance) {
                 self.fail("no instance")
                 return
             }
             self.find_adapter(name)
-            if is_null(self.adapter) {
+            if common.is_null(self.adapter) {
                 self.fail("no such adapter")
                 return
             }
@@ -200,7 +202,7 @@ impl Gpu {
                 wgpuInstanceProcessEvents(self.instance)
             }
             self.device = got.handle
-            if is_null(self.device) {
+            if common.is_null(self.device) {
                 self.fail("no device")
                 return
             }
@@ -217,7 +219,7 @@ impl Gpu {
             let found = wgpuInstanceEnumerateAdapters(self.instance, &options, list)
             for i in 0..<found {
                 let adapter = list[i]
-                if is_null(self.adapter) {
+                if common.is_null(self.adapter) {
                     var info WAdapterInfo
                     let _ = wgpuAdapterGetInfo(adapter, &mut info)
                     var line Line
@@ -299,7 +301,7 @@ impl Gpu {
             let _ = wgpuDevicePoll(self.device, 1, bitcast(*const u64, 0.usize))
             if self.failed() { return }
             self.monitor = fsc_monitor(bitcast(usize, &gpu_worker), bitcast(*mut u8, &mut self.instance))
-            if is_null(self.monitor) || fsc_monitor_start(self.monitor) == 0 {
+            if common.is_null(self.monitor) || fsc_monitor_start(self.monitor) == 0 {
                 self.fail("no thread")
                 return
             }
@@ -310,7 +312,7 @@ impl Gpu {
     // ---- the queue ----
 
     /// Queues `job` and returns its number.
-    fn send(mut self, job GpuJob) u64 {
+    fn send(mut self, job Job) u64 {
         if !self.started { return 0 }
         unsafe {
             fsc_lock(self.monitor)
@@ -420,7 +422,7 @@ impl Gpu {
         let slot = self.jobs[at].slot
         let bytes = self.jobs[at].bytes
         if self.reads[slot].room < bytes {
-            if !is_null(self.reads[slot].buffer) { wgpuBufferRelease(self.reads[slot].buffer) }
+            if !common.is_null(self.reads[slot].buffer) { wgpuBufferRelease(self.reads[slot].buffer) }
             let b = self.new_buffer(bytes, USE_MAP_READ | USE_COPY_DST)
             self.reads[slot] ..buffer = b ..room = bytes
         }
@@ -440,7 +442,7 @@ impl Gpu {
         self.drop_read(slot)
         if self.failed() { return }
         self.mapped[slot] ..done = 0 ..failed = 0
-        var job GpuJob
+        var job Job
         job ..kind = JOB_COPY ..slot = slot ..binding = binding ..offset = offset ..bytes = bytes
         let n = self.send(job)
         self.reads[slot] ..job = n ..bytes = bytes ..pending = true
@@ -468,7 +470,7 @@ impl Gpu {
             }
             let bytes = self.reads[slot].bytes.usize
             let from = wgpuBufferGetConstMappedRange(self.reads[slot].buffer, 0, bytes)
-            if !is_null(to) && !is_null(from) { let _ = memcpy(to, from, bytes) }
+            if !common.is_null(to) && !common.is_null(from) { let _ = memcpy(to, from, bytes) }
             wgpuBufferUnmap(self.reads[slot].buffer)
         }
         true
@@ -490,27 +492,27 @@ impl Gpu {
                 fsc_unlock(self.monitor)
                 fsc_monitor_end(self.monitor)
             }
-            if !is_null(self.device) { let _ = wgpuDevicePoll(self.device, 1, bitcast(*const u64, 0.usize)) }
-            for i in 0..<GPU_ENTRIES { if !is_null(self.pipes[i]) { wgpuComputePipelineRelease(self.pipes[i]) } }
-            for i in 0..<GPU_BINDINGS { if !is_null(self.buffers[i]) { wgpuBufferRelease(self.buffers[i]) } }
-            for i in 0..<GPU_READS { if !is_null(self.reads[i].buffer) { wgpuBufferRelease(self.reads[i].buffer) } }
-            if !is_null(self.group) { wgpuBindGroupRelease(self.group) }
-            if !is_null(self.queue) { wgpuQueueRelease(self.queue) }
-            if !is_null(self.device) { wgpuDeviceRelease(self.device) }
-            if !is_null(self.adapter) { wgpuAdapterRelease(self.adapter) }
+            if !common.is_null(self.device) { let _ = wgpuDevicePoll(self.device, 1, bitcast(*const u64, 0.usize)) }
+            for i in 0..<GPU_ENTRIES { if !common.is_null(self.pipes[i]) { wgpuComputePipelineRelease(self.pipes[i]) } }
+            for i in 0..<GPU_BINDINGS { if !common.is_null(self.buffers[i]) { wgpuBufferRelease(self.buffers[i]) } }
+            for i in 0..<GPU_READS { if !common.is_null(self.reads[i].buffer) { wgpuBufferRelease(self.reads[i].buffer) } }
+            if !common.is_null(self.group) { wgpuBindGroupRelease(self.group) }
+            if !common.is_null(self.queue) { wgpuQueueRelease(self.queue) }
+            if !common.is_null(self.device) { wgpuDeviceRelease(self.device) }
+            if !common.is_null(self.adapter) { wgpuAdapterRelease(self.adapter) }
         }
     }
 }
 
 /// Opens an adapter; see `open`. The program is null without memory, and one that
 /// failed says so.
-fn gpu_open(name *const u8) *mut Gpu = unsafe {
+pub fn open(name *const u8) *mut Gpu = unsafe {
     let g = bitcast(*mut Gpu, calloc(1, size_of(Gpu)))
-    if !is_null(bitcast(*const u8, g)) { (*g).open(name) }
+    if !common.is_null(bitcast(*const u8, g)) { (*g).open(name) }
     g
 }
 
-fn gpu_close(g *mut Gpu) {
+pub fn close(g *mut Gpu) {
     unsafe {
         (*g).close()
         free(bitcast(*mut u8, g))

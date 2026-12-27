@@ -1,5 +1,8 @@
 package ps2
 
+import common
+import gpu
+
 // The GS on the GPU. The program of the Dart core draws into its copy of the local
 // memory. The picture of a vertical blank is made at the next one, when the GPU has
 // drawn it, so that the core does not wait for the GPU at each frame. The memory of
@@ -8,8 +11,8 @@ package ps2
 const GS_ENTRIES Str = "setup raster pre copy bin display"
 const GS_BUFFERS u32 = 8
 const GS_KINDS [8]u32 = [
-    KIND_STORAGE, KIND_STORAGE, KIND_READ_ONLY, KIND_STORAGE,
-    KIND_READ_ONLY, KIND_STORAGE, KIND_PARAMS, KIND_STORAGE,
+    gpu.KIND_STORAGE, gpu.KIND_STORAGE, gpu.KIND_READ_ONLY, gpu.KIND_STORAGE,
+    gpu.KIND_READ_ONLY, gpu.KIND_STORAGE, gpu.KIND_PARAMS, gpu.KIND_STORAGE,
 ]
 const GS_SIZES [8]u64 = [
     // the memory, the snapshot, the primitives and their setup
@@ -26,7 +29,7 @@ const PAGE_BYTES u32 = 8192
 const CLUT_BYTES u32 = 2048
 
 struct GsGpu {
-    gpu *mut Gpu
+    gpu *mut gpu.Gpu
     rec *mut Rec
     /// The picture of the last vertical blank waits for the GPU, and what it shows.
     waiting bool
@@ -50,7 +53,7 @@ impl Gs {
             var first = NONE
             var last u32 = 0
             for page in 0..<512.u32 {
-                if on(r->dirty[page >> 5], page & 31) {
+                if common.on(r->dirty[page >> 5], page & 31) {
                     if first == NONE { first = page }
                     last = page
                 }
@@ -80,7 +83,7 @@ impl Ps2 {
         if size < 512 { unsafe { let _ = memcpy(&mut wanted[0], name, size.usize) } }
         unsafe {
             let g = bitcast(*mut GsGpu, calloc(1, size_of(GsGpu)))
-            g->gpu = gpu_open(&wanted[0])
+            g->gpu = gpu.open(&wanted[0])
             self.gpu = g
             (*g->gpu).program(GS_SHADER, GS_ENTRIES, &GS_KINDS[0], &GS_SIZES[0], GS_BUFFERS, PARAM_WORDS * 4, MAX_STEPS)
             if (*g->gpu).failed() { return false }
@@ -105,7 +108,7 @@ impl Ps2 {
                 self.gs->rec = bitcast(*mut Rec, 0.usize)
                 rec_destroy(g->rec)
             }
-            gpu_close(g->gpu)
+            gpu.close(g->gpu)
             free(bitcast(*mut u8, g))
             self.gpu = bitcast(*mut GsGpu, 0.usize)
         }
@@ -130,8 +133,8 @@ impl Ps2 {
             (*g->gpu).idle()
             (*g->rec).reset()
             self.gs->rec = g->rec
-            var job GpuJob
-            job ..kind = JOB_RUN ..write_count = 2
+            var job gpu.Job
+            job ..kind = gpu.JOB_RUN ..write_count = 2
             job.write[0] ..data = bitcast(*const u8, &self.gs->mem[0]) ..binding = BUFFER_VRAM ..bytes = GS_SIZES[0]
             job.write[1] ..data = bitcast(*const u8, &self.gs->clut[0]) ..binding = BUFFER_CLUTS ..bytes = CLUT_BYTES.u64
             let _ = (*g->gpu).send(job)

@@ -1,5 +1,8 @@
 package ps2
 
+import common
+import jit
+
 // Translates the code of the EE.
 //
 // The registers stay in values until the end of the block or an exit. A general
@@ -58,9 +61,9 @@ impl RegSet {
 }
 
 struct EeCode {
-    b Ir
+    b jit.Ir
     core *mut Ps2
-    rt *mut Runtime
+    rt *mut jit.Runtime
     vectors bool
     tag u32
 
@@ -110,7 +113,7 @@ struct EeCode {
     vu_mac u32
 }
 
-const NO_EXIT Exit = Exit{why: 0, pc: 0, tag: 0, spent: 0, link: false, defer: false, id: 0, first: 0, count: 0}
+const NO_EXIT jit.Exit = jit.Exit{why: 0, pc: 0, tag: 0, spent: 0, link: false, defer: false, id: 0, first: 0, count: 0}
 
 fn bit_of(set u64, n u32) bool = (set >> n) & 1 != 0
 
@@ -192,13 +195,13 @@ impl EeCode {
 
     fn get(mut self, r u32) u32 {
         if r == 0 { return self.b.c64(0) }
-        if self.wide[r] == NO { self.wide[r] = self.b.ctx64(EX_GPR + 4 * r) }
+        if self.wide[r] == jit.NO { self.wide[r] = self.b.ctx64(EX_GPR + 4 * r) }
         self.wide[r]
     }
 
     fn word(mut self, r u32) u32 {
         if r == 0 { return self.b.c(0) }
-        if self.low[r] == NO {
+        if self.low[r] == jit.NO {
             let v = self.get(r)
             self.low[r] = self.b.trunc32(v)
         }
@@ -207,8 +210,8 @@ impl EeCode {
 
     /// Forgets what is known of a register.
     fn forget(mut self, r u32) {
-        self.wide[r] = NO
-        self.low[r] = NO
+        self.wide[r] = jit.NO
+        self.low[r] = jit.NO
         self.is_word[r] = false
         self.known[r] = false
         self.align[r] = 0
@@ -257,7 +260,7 @@ impl EeCode {
 
     /// HI, LO, HI1 or LO1 for `n` from 0 to 3.
     fn mul_get(mut self, n u32) u32 {
-        if self.mul[n] == NO { self.mul[n] = self.b.ctx64(EX_HI + 2 * n) }
+        if self.mul[n] == jit.NO { self.mul[n] = self.b.ctx64(EX_HI + 2 * n) }
         self.mul[n]
     }
 
@@ -268,7 +271,7 @@ impl EeCode {
 
     // ---- exits ----
 
-    fn snapshot(mut self, pc u32, spent u32, why u32) Exit {
+    fn snapshot(mut self, pc u32, spent u32, why u32) jit.Exit {
         self.fcr_settle()
         self.vu_settle()
         var e = self.b.exit(why, pc, self.tag, spent)
@@ -315,24 +318,24 @@ impl EeCode {
         self.tag = tag
         for r in 0..<32.u32 {
             self.forget(r)
-            self.fpr[r] = NO
-            self.fsplat[r] = NO
-            self.vf[r] = NO
+            self.fpr[r] = jit.NO
+            self.fsplat[r] = jit.NO
+            self.vf[r] = jit.NO
         }
         self.is_word[0] = true
         self.known[0] = true
         self.known_v[0] = 0
-        self.vf[32] = NO
-        for n in 0..<4.u32 { self.mul[n] = NO }
-        for n in 0..<6.u32 { self.scalar[n] = NO }
-        for n in 0..<8.u32 { self.vi_word[n] = NO }
+        self.vf[32] = jit.NO
+        for n in 0..<4.u32 { self.mul[n] = jit.NO }
+        for n in 0..<6.u32 { self.scalar[n] = jit.NO }
+        for n in 0..<8.u32 { self.vi_word[n] = jit.NO }
         self.dirty.clear()
         self.mul_dirty.clear()
         self.fdirty.clear()
         self.vf_dirty.clear()
         self.scalar_dirty.clear()
         self.vi_dirty.clear()
-        self ..facc = NO ..facc_splat = NO ..facc_dirty = false ..fcr = NO ..fcr_dirty = false ..vu_mac = NO
+        self ..facc = jit.NO ..facc_splat = jit.NO ..facc_dirty = false ..fcr = jit.NO ..fcr_dirty = false ..vu_mac = jit.NO
         self.fcr_drop()
     }
 
@@ -354,7 +357,7 @@ impl EeCode {
     /// Leaves the instruction at `at` to the interpreter.
     fn stop_at(mut self, at u32, spent u32) bool {
         if spent == 0 { return false }
-        let e = self.snapshot(at, spent, WHY_USER)
+        let e = self.snapshot(at, spent, jit.WHY_USER)
         self.b.end_exit(e, spent)
         true
     }
@@ -369,34 +372,34 @@ impl EeCode {
         for spent < EE_MOST {
             if stored && self.released(at) { return self.jump_to(at, spent) }
             let word = unsafe { (*self.core).jit_code_word(J_EE, at) }
-            if word == NO_WORD { return self.stop_at(at, spent) }
+            if word == jit.NO_WORD { return self.stop_at(at, spent) }
             let op = word.u32
             if ee_is_branch(op) || self.is_bc1(op) {
                 if stored && self.released(at + 4) { return self.jump_to(at, spent) }
                 let slot_word = unsafe { (*self.core).jit_code_word(J_EE, at + 4) }
                 let slot = slot_word.u32
                 let code = op >> 26
-                let likely = code >= 20 && code <= 23 || (code == 1 || code == 17) && on(op, 17)
-                if slot_word != NO_WORD && likely && slot >> 26 == 0 && slot & 63 == 13 && !(code == 1 && on(op, 20)) {
+                let likely = code >= 20 && code <= 23 || (code == 1 || code == 17) && common.on(op, 17)
+                if slot_word != jit.NO_WORD && likely && slot >> 26 == 0 && slot & 63 == 13 && !(code == 1 && common.on(op, 20)) {
                     // A compiler puts a BREAK in the slot to catch a division by zero. The
                     // branch is not taken and skips it.
                     self.guard(at, op)
-                    let taken = self.snapshot(at, spent, WHY_USER)
+                    let taken = self.snapshot(at, spent, jit.WHY_USER)
                     self.branch(op, at)
                     self.b.exit_if(self.b.v, taken)
                     spent += 1
                     at += 8
                     continue
                 }
-                if slot_word == NO_WORD || !self.supported(slot) || ee_is_branch(slot) || self.is_bc1(slot) { return self.stop_at(at, spent) }
+                if slot_word == jit.NO_WORD || !self.supported(slot) || ee_is_branch(slot) || self.is_bc1(slot) { return self.stop_at(at, spent) }
                 self.guard(at, op)
                 self.guard(at + 4, slot)
-                let leave = if ee_may_exit(slot) { self.snapshot(at, spent, WHY_USER) } else { NO_EXIT }
+                let leave = if ee_may_exit(slot) { self.snapshot(at, spent, jit.WHY_USER) } else { NO_EXIT }
                 let on_store = if ee_stores(slot) { self.snapshot(at, spent, WHY_STORE) } else { NO_EXIT }
                 self.branch(op, at)
                 if likely {
                     let skip = self.b.is0(self.b.v)
-                    var e = self.snapshot(at + 8, spent + 1, WHY_MISS)
+                    var e = self.snapshot(at + 8, spent + 1, jit.WHY_MISS)
                     e.link = true
                     self.b.exit_if(skip, e)
                 }
@@ -407,7 +410,7 @@ impl EeCode {
             }
             if self.is_eret(op) {
                 self.guard(at, op)
-                let e = self.snapshot(at, spent, WHY_USER)
+                let e = self.snapshot(at, spent, jit.WHY_USER)
                 self.eret(e)
                 self.flush()
                 self.b.cost = spent + 1
@@ -415,7 +418,7 @@ impl EeCode {
             }
             if !self.supported(op) { return self.stop_at(at, spent) }
             self.guard(at, op)
-            let leave = if ee_may_exit(op) { self.snapshot(at, spent, WHY_USER) } else { NO_EXIT }
+            let leave = if ee_may_exit(op) { self.snapshot(at, spent, jit.WHY_USER) } else { NO_EXIT }
             let on_store = if ee_stores(op) { self.snapshot(at, spent, WHY_STORE) } else { NO_EXIT }
             self.execute(op, leave, on_store)
             if ee_stores(op) { stored = true }
@@ -447,11 +450,11 @@ impl EeCode {
         if code == 17 {
             // the condition bit, set for BC1T and BC1TL
             var v = self.fcr_cond
-            if v == NO {
+            if v == jit.NO {
                 let fcr = self.fcr_get()
                 v = self.b.andc(fcr, FCR_CONDITION)
             }
-            cond = if t & 1 == 0 { self.b.is0(v) } else if self.fcr_cond != NO { v } else { self.b.not0(v) }
+            cond = if t & 1 == 0 { self.b.is0(v) } else if self.fcr_cond != jit.NO { v } else { self.b.not0(v) }
             self.b.end_branch(cond, target, next, self.tag, 0)
             return
         }
@@ -482,7 +485,7 @@ impl EeCode {
     /// Leaves before an instruction that sets Status to `status` when an interrupt
     /// would be taken after it, or COP0 would not be usable. The code can then go on
     /// with the same tag.
-    fn check_status(mut self, status u32, leave Exit) {
+    fn check_status(mut self, status u32, leave jit.Exit) {
         let zero = self.b.c(0)
         let cause = self.b.ctx(EX_COP0 + 13)
         let both = self.b.and(cause, status)
@@ -502,7 +505,7 @@ impl EeCode {
         self.b.exit_if(lost, leave)
     }
 
-    fn cop0(mut self, op u32, t u32, d u32, leave Exit) {
+    fn cop0(mut self, op u32, t u32, d u32, leave jit.Exit) {
         let status = EX_COP0 + 12
         let rs = (op >> 21) & 31
         if rs == 0 {
@@ -536,7 +539,7 @@ impl EeCode {
     }
 
     /// ERET from an exception. That from an error level is left to the interpreter.
-    fn eret(mut self, leave Exit) {
+    fn eret(mut self, leave jit.Exit) {
         let old = self.b.ctx(EX_COP0 + 12)
         let level = self.b.andc(old, ST_ERL)
         let cond = self.b.not0(level)
@@ -550,7 +553,7 @@ impl EeCode {
 
     // ---- integers ----
 
-    fn checked(mut self, x u32, y u32, plus bool, leave Exit) u32 {
+    fn checked(mut self, x u32, y u32, plus bool, leave jit.Exit) u32 {
         let r = if plus { self.b.add(x, y) } else { self.b.sub(x, y) }
         let turned = self.b.xor(x, r)
         let differ = self.b.xor(if plus { r } else { x }, y)
@@ -615,7 +618,7 @@ impl EeCode {
         self.b.or(up, low)
     }
 
-    fn execute(mut self, op u32, leave Exit, on_store Exit) {
+    fn execute(mut self, op u32, leave jit.Exit, on_store jit.Exit) {
         let code = op >> 26
         let s = (op >> 21) & 31
         let t = (op >> 16) & 31
@@ -719,7 +722,7 @@ impl EeCode {
         }
     }
 
-    fn special(mut self, op u32, s u32, t u32, d u32, n u32, leave Exit) {
+    fn special(mut self, op u32, s u32, t u32, d u32, n u32, leave jit.Exit) {
         let f = op & 63
         // SYNC and NOP
         if f == 15 || op == 0 { return }
@@ -810,7 +813,7 @@ impl EeCode {
     /// Leaves for an address in the UCAB segment unless the tag maps it. The page
     /// tables have the main memory in every segment, so that an access to anything
     /// else leaves by itself.
-    fn check_segment(mut self, at u32, leave Exit) {
+    fn check_segment(mut self, at u32, leave jit.Exit) {
         if self.tag & TAG_UCAB != 0 { return }
         let segment = self.b.shr_uc(at, 28)
         let k = self.b.c(3)
@@ -821,7 +824,7 @@ impl EeCode {
     /// The address `imm` after register `s`, or the one of its quadword. Leaves
     /// unless it is aligned to `size`. A test of the same register covers the
     /// offsets that keep its alignment.
-    fn address(mut self, s u32, imm u32, size u32, quad bool, leave Exit) u32 {
+    fn address(mut self, s u32, imm u32, size u32, quad bool, leave jit.Exit) u32 {
         if self.known[s] {
             var at = self.known_v[s] + imm
             if quad { at = at & ~15 }
@@ -846,7 +849,7 @@ impl EeCode {
         at
     }
 
-    fn access(mut self, code u32, s u32, t u32, imm u32, leave Exit, on_store Exit) {
+    fn access(mut self, code u32, s u32, t u32, imm u32, leave jit.Exit, on_store jit.Exit) {
         let size u32 = if code { case 32, 36, 40: 1  case 33, 37, 41: 2  case 55, 63: 8  else: 4 }
         let at = self.address(s, imm, size, false, leave)
         if bit_of(STORES, code) {
@@ -861,7 +864,7 @@ impl EeCode {
     }
 
     /// LQ and SQ, which ignore the low four bits of the address.
-    fn quad(mut self, store bool, s u32, t u32, imm u32, leave Exit, on_store Exit) {
+    fn quad(mut self, store bool, s u32, t u32, imm u32, leave jit.Exit, on_store jit.Exit) {
         let at = self.address(s, imm, 1, true, leave)
         if self.vectors {
             if !store {
@@ -911,7 +914,7 @@ impl EeCode {
 
     /// LDL, LDR, LWL, LWR and their stores: the aligned unit that holds the address
     /// is merged with the register.
-    fn access_part(mut self, code u32, s u32, t u32, imm u32, leave Exit, on_store Exit) {
+    fn access_part(mut self, code u32, s u32, t u32, imm u32, leave jit.Exit, on_store jit.Exit) {
         let wide = code == 26 || code == 27 || code == 44 || code == 45
         let left = code == 26 || code == 34 || code == 42 || code == 44
         let size u32 = if wide { 8 } else { 4 }
@@ -925,7 +928,7 @@ impl EeCode {
             let most = self.b.cu(size * 8 - 8)
             n = self.b.sub(most, n)
         }
-        let memory = self.b.load(size, at, false, if wide { Ty.I64 } else { Ty.I32 }, leave)
+        let memory = self.b.load(size, at, false, if wide { jit.Ty.I64 } else { jit.Ty.I32 }, leave)
         let v = if wide { self.get(t) } else { self.word(t) }
         let store = code >= 40
         let mask = self.part_mask(wide, n, left != store)

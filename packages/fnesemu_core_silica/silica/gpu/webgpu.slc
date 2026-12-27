@@ -195,6 +195,9 @@ const BIND_STORAGE u32 = 3
 const BIND_READ_ONLY u32 = 4
 
 extern "C" {
+    fn calloc(n usize, size usize) *mut u8
+    fn free(p *mut u8)
+    fn memcpy(to *mut u8, from *const u8, n usize) *mut u8
     fn fsc_monitor(body usize, arg *mut u8) *mut u8
     fn fsc_monitor_start(m *mut u8) u32
     fn fsc_monitor_end(m *mut u8)

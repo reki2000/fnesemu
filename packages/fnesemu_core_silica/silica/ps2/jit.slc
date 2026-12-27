@@ -1,5 +1,8 @@
 package ps2
 
+import common
+import jit
+
 // Runs the three processors with compiled code: what they share with it, and when
 // it may run. silica/jit has the recompiler, and jit_ee.slc, jit_vu.slc and
 // jit_iop.slc translate the code.
@@ -10,7 +13,7 @@ const J_VU0 u32 = 2
 const J_VU1 u32 = 3
 
 // The context of the EE: the registers as `Ee` and `Vu` have them.
-const EX_GPR u32 = CTX_USER
+const EX_GPR u32 = jit.CTX_USER
 /// HI, LO, HI1 and LO1
 const EX_HI u32 = EX_GPR + 128
 const EX_FPR u32 = EX_HI + 8
@@ -26,7 +29,7 @@ const EX_WORDS u32 = EX_SA + 1
 // The context of a VU. While VX_STATUS_DIRTY is set, VX_STATUS is that before the
 // latest MAC flags, which VX_MAC and, ORed, VX_MAC_OR have. Flag slot k has the
 // result of the pair k + 1 before the next one.
-const VX_VF u32 = CTX_USER
+const VX_VF u32 = jit.CTX_USER
 const VX_ACC u32 = VX_VF + 128
 const VX_VI u32 = VX_ACC + 4
 const VX_READY u32 = VX_VI + 8
@@ -76,7 +79,7 @@ struct Tags {
 }
 
 struct JitSet {
-    rt [4]*mut Runtime
+    rt [4]*mut jit.Runtime
     tags [2]Tags
     ee *mut EeCode
     iop *mut IopCode
@@ -173,10 +176,10 @@ impl Vu {
 
 // ---- what the recompiler asks ----
 
-fn jit_translate(core *mut u8, which u32, pc u32, tag u32) *mut Ir = unsafe {
+fn jit_translate(core *mut u8, which u32, pc u32, tag u32) *mut jit.Ir = unsafe {
     let m = bitcast(*mut Ps2, core)
     let j = m->jits
-    let nothing = bitcast(*mut Ir, 0.usize)
+    let nothing = bitcast(*mut jit.Ir, 0.usize)
     if which {
     case J_EE: if (*j->ee).translate(pc, tag) { &mut j->ee->b } else { nothing }
     case J_IOP: if (*j->iop).translate(pc, tag) { &mut j->iop->b } else { nothing }
@@ -188,7 +191,7 @@ fn jit_word(core *mut u8, which u32, pc u32) u64 = unsafe { (*bitcast(*mut Ps2, 
 
 // ---- what compiled code calls ----
 
-fn core_of(ctx *mut u32) *mut Ps2 = unsafe { *bitcast(*mut *mut Ps2, &mut ctx[CTX_CORE]) }
+fn core_of(ctx *mut u32) *mut Ps2 = unsafe { *bitcast(*mut *mut Ps2, &mut ctx[jit.CTX_CORE]) }
 
 /// The value of a COP0 register of the IOP, with the interrupt line in Cause.
 fn help_mfc0(n u32, b u32, c u32, ctx *mut u32) u32 = unsafe {
@@ -224,17 +227,18 @@ fn ee_can_fetch(pc u32) bool = (0x33.u32 >> (pc >> 29)) & 1 != 0 && pc & 3 == 0 
 impl Ps2 {
     /// Makes the runtimes, and moves the registers into their contexts.
     fn jit_create(mut self) {
-        if !jit_supported() { return }
+        if !jit.supported() { return }
         unsafe {
             let j = self.jits
             let me = bitcast(*mut u8, &mut self.host)
+            let code = jit.Host{translate: &jit_translate, word: &jit_word}
             j->ee = bitcast(*mut EeCode, calloc(1, size_of(EeCode)))
             j->iop = bitcast(*mut IopCode, calloc(1, size_of(IopCode)))
             j->vu = bitcast(*mut VuCode, calloc(1, size_of(VuCode)))
 
-            let e = runtime_create(me, J_EE, EX_WORDS, 0xffffffff, CODE_SHIFT, true)
+            let e = jit.runtime_create(code, me, J_EE, EX_WORDS, 0xffffffff, CODE_SHIFT, true)
             j->rt[J_EE] = e
-            if !is_null(bitcast(*mut u8, e)) {
+            if !common.is_null(bitcast(*mut u8, e)) {
                 e->flags = &mut self.bus.code[0]
                 e->flag_base = bitcast(u64, self.bus.ram)
                 // the user segment with its uncached and UCAB views, and the kernel
@@ -253,9 +257,9 @@ impl Ps2 {
                 self.set_memory(15, bitcast(*mut u8, &mut e->ctx[EX_SCALARS]))
             }
 
-            let i = runtime_create(me, J_IOP, IX_WORDS, 0x1fffffff, 12, false)
+            let i = jit.runtime_create(code, me, J_IOP, IX_WORDS, 0x1fffffff, 12, false)
             j->rt[J_IOP] = i
-            if !is_null(bitcast(*mut u8, i)) {
+            if !common.is_null(bitcast(*mut u8, i)) {
                 i->eager = true
                 (*i).map_code(0, IOP_RAM, self.iop.ram)
                 i->functions[HELP_MFC0] = bitcast(u64, &help_mfc0)
@@ -266,12 +270,12 @@ impl Ps2 {
             }
 
             // the translator of the VUs needs the vectors
-            if !jit_vectors() { return }
+            if !jit.vectors_supported() { return }
             j->vu->core = bitcast(*mut Ps2, me)
             for n in 0..<2.u32 {
-                let v = runtime_create(me, J_VU0 + n, VX_WORDS, 0xffff, 12, true)
+                let v = jit.runtime_create(code, me, J_VU0 + n, VX_WORDS, 0xffff, 12, true)
                 j->rt[J_VU0 + n] = v
-                if is_null(bitcast(*mut u8, v)) { continue }
+                if common.is_null(bitcast(*mut u8, v)) { continue }
                 v->functions[HELP_KICK] = bitcast(u64, &help_kick)
                 v->functions[HELP_TOP] = bitcast(u64, &help_top)
                 v->functions[HELP_ITOP] = if n == 0 { bitcast(u64, &help_itop0) } else { bitcast(u64, &help_itop1) }
@@ -291,7 +295,7 @@ impl Ps2 {
     fn jit_free(mut self) {
         unsafe {
             let j = self.jits
-            for n in 0..<4.u32 { runtime_free(j->rt[n]) }
+            for n in 0..<4.u32 { jit.runtime_free(j->rt[n]) }
             free(bitcast(*mut u8, j->ee))
             free(bitcast(*mut u8, j->iop))
             free(bitcast(*mut u8, j->vu))
@@ -311,22 +315,22 @@ impl Ps2 {
     }
 
     @inline(always)
-    fn jit(self, which u32) *mut Runtime = unsafe { self.jits->rt[which] }
+    fn jit(self, which u32) *mut jit.Runtime = unsafe { self.jits->rt[which] }
 
     @inline(always)
-    fn jit_on(self, which u32) bool = !is_null(bitcast(*mut u8, self.jit(which)))
+    fn jit_on(self, which u32) bool = !common.is_null(bitcast(*mut u8, self.jit(which)))
 
     @inline(always)
     fn jit_ctx(self, which u32) *mut u32 = unsafe { self.jit(which)->ctx }
 
     /// The code word at `pc`, or NO_WORD.
     fn jit_code_word(self, which u32, pc u32) u64 {
-        if which >= J_VU0 { return ld64(bitcast(*const u8, self.vu[which - J_VU0].code), pc * 8) }
+        if which >= J_VU0 { return common.ld64(bitcast(*const u8, self.vu[which - J_VU0].code), pc * 8) }
         let phys = pc & 0x1fffffff
-        if which == J_EE { return if ee_can_fetch(pc) { ld32(self.bus.ram, phys).u64 } else { NO_WORD } }
-        if phys < 0x800000 { return ld32(self.iop.ram, phys & (IOP_RAM - 1)).u64 }
-        if phys >= 0x1fc00000 { return ld32(self.bios, (phys - 0x1fc00000) & self.bios_mask).u64 }
-        NO_WORD
+        if which == J_EE { return if ee_can_fetch(pc) { common.ld32(self.bus.ram, phys).u64 } else { jit.NO_WORD } }
+        if phys < 0x800000 { return common.ld32(self.iop.ram, phys & (IOP_RAM - 1)).u64 }
+        if phys >= 0x1fc00000 { return common.ld32(self.bios, (phys - 0x1fc00000) & self.bios_mask).u64 }
+        jit.NO_WORD
     }
 
     // ---- the EE ----
@@ -355,8 +359,8 @@ impl Ps2 {
         let status = self.c0(C0_STATUS)
         var tag = (status >> 29) & 3
         if self.bus.ucab_identity { tag |= 4 }
-        if on(status, 28) || status & 6 != 0 || status & 0x18 == 0 { tag |= 8 }
-        let word = ld32(self.bus.ram, pc & 0x1fffffff)
+        if common.on(status, 28) || status & 6 != 0 || status & 0x18 == 0 { tag |= 8 }
+        let word = common.ld32(self.bus.ram, pc & 0x1fffffff)
         if pc == self.unmapped_pc && word == self.unmapped_word &&
             self.ee_outside((word >> 21) & 31, word.i16.i32.u32) { return false }
         if self.ee.branch_pending || self.ee.next_pc != pc + 4 || self.ee_interrupt_ready() { return false }
@@ -368,11 +372,11 @@ impl Ps2 {
         let why = unsafe { (*j).run(entry, pc, tag, most.i32) }
         let x = self.jit_ctx(J_EE)
         let spent = unsafe { j->spent }
-        let to = unsafe { x[CTX_PC] }
-        if why == WHY_STORE { unsafe { (*j).store_exit(x[CTX_FAULT]) } }
+        let to = unsafe { x[jit.CTX_PC] }
+        if why == WHY_STORE { unsafe { (*j).store_exit(x[jit.CTX_FAULT]) } }
         if spent == 0 {
             // remember a LW that left for its address
-            if why == WHY_USER && to == pc && word >> 26 == 35 &&
+            if why == jit.WHY_USER && to == pc && word >> 26 == 35 &&
                 self.ee_outside((word >> 21) & 31, word.i16.i32.u32) {
                 self.unmapped_pc = pc
                 self.unmapped_word = word
@@ -421,14 +425,14 @@ impl Ps2 {
             let spent = j->spent
             self.iop.clocks += spent.i64
             if spent > 0 {
-                self.iop.pc = x[CTX_PC]
-                self.iop.next_pc = x[CTX_PC] + 4
+                self.iop.pc = x[jit.CTX_PC]
+                self.iop.next_pc = x[jit.CTX_PC] + 4
             }
-            self.iop.next_delay_reg = x[CTX_TAG]
+            self.iop.next_delay_reg = x[jit.CTX_TAG]
             self.iop.next_delay_val = x[IX_PENDING].i64
             self.iop.hi = x[IX_HI]
             self.iop.lo = x[IX_LO]
-            if why == WHY_STORE { (*j).store_exit(x[CTX_FAULT]) }
+            if why == WHY_STORE { (*j).store_exit(x[jit.CTX_FAULT]) }
             spent.u32
         }
     }
@@ -500,10 +504,10 @@ impl Ps2 {
                 if n == 0 { self.vu0_copy(x, true) }
                 let why = unsafe { (*j).run(entry, self.vu[n].pc, tag, budget) }
                 if n == 0 { self.vu0_copy(x, false) }
-                self.vu[n].take(x, unsafe { x[CTX_PC] })
+                self.vu[n].take(x, unsafe { x[jit.CTX_PC] })
                 let spent = unsafe { j->spent }
                 left -= spent
-                if why == WHY_USER {
+                if why == jit.WHY_USER {
                     self.vu[n].running = false
                     return
                 }

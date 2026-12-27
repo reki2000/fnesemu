@@ -1,5 +1,7 @@
 package ps2
 
+import jit
+
 // Translates the instructions of the EE on packed integers. The two halves of a
 // register are values of 64 bits.
 
@@ -127,18 +129,18 @@ impl EeCode {
         let sa = self.b.ctx(EX_SA)
         let eight = self.b.andc(sa, 8)
         let far = self.b.not0(eight)
-        var words = [NO, NO, NO, NO]
+        var words = [jit.NO, jit.NO, jit.NO, jit.NO]
         words[0] = self.get(t)
         words[1] = self.high(t)
         words[2] = self.get(s)
         words[3] = self.high(s)
-        var from = [NO, NO, NO]
+        var from = [jit.NO, jit.NO, jit.NO]
         for i in 0..<3.u32 { from[i] = self.b.select(far, words[i + 1], words[i]) }
         let bytes = self.b.andc(sa, 7)
         let bits = self.b.shlc(bytes, 3)
         let most = self.b.c(63)
         let rest = self.b.sub(most, bits)
-        var out = [NO, NO]
+        var out = [jit.NO, jit.NO]
         for i in 0..<2.u32 {
             let low = self.b.shr_u(from[i], bits)
             let up = self.b.shlc(from[i + 1], 1)
@@ -166,7 +168,7 @@ impl EeCode {
         self.b.mul(low, k)
     }
 
-    fn logic(mut self, op Op, s u32, t u32, d u32, inverted bool) {
+    fn logic(mut self, op jit.Op, s u32, t u32, d u32, inverted bool) {
         let x = self.get(s)
         let y = self.get(t)
         var low = self.b.bin(op, x, y)
@@ -282,7 +284,7 @@ impl EeCode {
             let low = self.get(t)
             let high = self.get(s)
             self.put_both(d, low, high)
-        else: self.logic(if sa == 0x12 { Op.And } else { Op.Xor }, s, t, d, false)
+        else: self.logic(if sa == 0x12 { jit.Op.And } else { jit.Op.Xor }, s, t, d, false)
         }
     }
 

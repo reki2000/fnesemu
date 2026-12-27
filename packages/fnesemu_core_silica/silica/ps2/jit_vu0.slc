@@ -1,5 +1,7 @@
 package ps2
 
+import jit
+
 // Translates COP2: the instructions of VU0 that the EE runs one by one. Results,
 // flags and Q are there at once, as in Ps2.vu_macro.
 
@@ -15,7 +17,7 @@ impl EeCode {
     // ---- registers ----
 
     fn vf_get(mut self, r u32) u32 {
-        if self.vf[r] == NO { self.vf[r] = self.b.ctx128(EX_VF + 4 * r) }
+        if self.vf[r] == jit.NO { self.vf[r] = self.b.ctx128(EX_VF + 4 * r) }
         self.vf[r]
     }
 
@@ -32,7 +34,7 @@ impl EeCode {
     }
 
     fn scalar_get(mut self, k u32) u32 {
-        if self.scalar[k] == NO { self.scalar[k] = self.b.ctx(EX_SCALARS + k) }
+        if self.scalar[k] == jit.NO { self.scalar[k] = self.b.ctx(EX_SCALARS + k) }
         self.scalar[k]
     }
 
@@ -42,7 +44,7 @@ impl EeCode {
     }
 
     fn vi_pair(mut self, n u32) u32 {
-        if self.vi_word[n >> 1] == NO { self.vi_word[n >> 1] = self.b.ctx(EX_VI + (n >> 1)) }
+        if self.vi_word[n >> 1] == jit.NO { self.vi_word[n >> 1] = self.b.ctx(EX_VI + (n >> 1)) }
         self.vi_word[n >> 1]
     }
 
@@ -66,8 +68,8 @@ impl EeCode {
     /// the last operation, and the sticky ones of all.
     fn vu_settle(mut self) {
         let all = self.vu_mac
-        if all == NO { return }
-        self.vu_mac = NO
+        if all == jit.NO { return }
+        self.vu_mac = jit.NO
         let mac = self.scalar_get(S_MAC)
         let status = self.scalar_get(S_STATUS)
         let kept = self.b.andc(status, 0xff0)
@@ -111,14 +113,14 @@ impl EeCode {
         case 20: S_R
         case 21: S_I
         case 22: S_Q
-        else: NO
+        else: jit.NO
     }
 
     fn control(mut self, n u32) u32 {
         if n < 16 { return self.vi_get(n) }
         if n == 16 { self.vu_settle() }
         let k = self.control_scalar(n)
-        if k == NO { self.b.c(0) } else { self.scalar_get(k) }
+        if k == jit.NO { self.b.c(0) } else { self.scalar_get(k) }
     }
 
     fn set_control(mut self, n u32, v u32) {
@@ -127,8 +129,8 @@ impl EeCode {
             return
         }
         let k = self.control_scalar(n)
-        if k == NO { return }
-        if n == 16 { self.vu_mac = NO }
+        if k == jit.NO { return }
+        if n == 16 { self.vu_mac = jit.NO }
         if n == 17 { self.vu_settle() }
         let bits = if n { case 16: self.b.andc(v, 0xfff)  case 17: self.b.andc(v, 0xffff)  case 18: self.b.andc(v, 0xffffff)  else: v }
         self.scalar_set(k, bits)
@@ -211,7 +213,7 @@ impl EeCode {
             // OPMULA
             let x = self.vf_get(fs)
             let y = self.vf_get(ft)
-            let v = self.b.arithmetic(.VMul, x, y, NO, OUTER_A | OUTER_B << 8)
+            let v = self.b.arithmetic(.VMul, x, y, jit.NO, OUTER_A | OUTER_B << 8)
             self.vu_result(v, 14, VREG_ACC)
         case 0x30, 0x31:
             // MOVE and MR32
@@ -238,13 +240,13 @@ impl EeCode {
         if mask != 0 { mac = self.b.mac(v) }
         if mask != 0 && mask != 15 { mac = self.b.andc(mac, mask * 0x1111) }
         self.scalar_set(S_MAC, mac)
-        self.vu_mac = if self.vu_mac == NO { mac } else { self.b.or(self.vu_mac, mac) }
+        self.vu_mac = if self.vu_mac == jit.NO { mac } else { self.b.or(self.vu_mac, mac) }
         self.vf_set(fd, mask, v)
     }
 
     /// The operation `kind` of a register with the operand `by`, as VuCode.fmac.
     fn vu_fmac(mut self, kind u32, by u32, mask u32, fs u32, ft u32, fd u32) {
-        var y = NO
+        var y = jit.NO
         if by == BY_Q || by == BY_I {
             let scalar = self.scalar_get(if by == BY_Q { S_Q } else { S_I })
             y = self.b.splat(scalar)
@@ -258,7 +260,7 @@ impl EeCode {
             self.vf_set(fd, mask, v)
             return
         }
-        let acc = if kind == OP_MADD || kind == OP_MSUB { self.vf_get(VREG_ACC) } else { NO }
+        let acc = if kind == OP_MADD || kind == OP_MSUB { self.vf_get(VREG_ACC) } else { jit.NO }
         let v = self.b.arithmetic(ARITHMETIC[kind], x, y, acc, 0xe4 | (if by < 4 { by * 0x55 } else { 0xe4 }) << 8)
         self.vu_result(v, mask, fd)
     }

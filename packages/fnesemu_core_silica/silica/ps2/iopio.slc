@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The registers of the IOP address space: interrupts, DMA, timers and the
 // SIF. Other addresses retain what was written.
 
@@ -38,7 +40,7 @@ struct IopIo {
     t_fraction [6]i64
     pending_clocks i64
     quiet_clocks i64
-    kept Kept
+    kept common.Kept
     /// the interrupt output may have changed
     dirty bool
     sif1_left u32
@@ -94,7 +96,7 @@ impl Ps2 {
         self.ohci_reset()
     }
 
-    fn iio_state(mut self, mut s St) {
+    fn iio_state(mut self, mut s common.St) {
         s.section("iop io")
         s.count(17)
         s.vu32(mut self.iio.stat)
@@ -305,13 +307,13 @@ impl Ps2 {
 
     fn idma_enabled(self, ch u32) bool =
         self.iio.dmacen & 1 != 0 &&
-            (if ch < 7 { on(self.iio.dpcr, ch * 4 + 3) } else { on(self.iio.dpcr2, (ch - 7) * 4 + 3) })
+            (if ch < 7 { common.on(self.iio.dpcr, ch * 4 + 3) } else { common.on(self.iio.dpcr2, (ch - 7) * 4 + 3) })
 
     /// DICR.31: the bus error flag, or the master enable with any channel
     /// flag. DMACINTEN bit 0 leaves only the bus error.
     fn idma_master(self) bool {
-        if on(self.iio.dicr, 15) { return true }
-        if self.iio.dmacinten & 1 == 0 || !on(self.iio.dicr, 23) { return false }
+        if common.on(self.iio.dicr, 15) { return true }
+        if self.iio.dmacinten & 1 == 0 || !common.on(self.iio.dicr, 23) { return false }
         (self.iio.dicr >> 24) & 0x7f != 0 || (self.iio.dicr2 >> 24) & 0x3f != 0
     }
 
@@ -333,7 +335,7 @@ impl Ps2 {
     }
 
     fn idma_tag_irq(mut self, ch u32) {
-        if on(self.iio.dicr2, ch) { self.idma_flag(ch) }
+        if common.on(self.iio.dicr2, ch) { self.idma_flag(ch) }
     }
 
     fn idma_run(mut self, ch u32) {
@@ -350,7 +352,7 @@ impl Ps2 {
         }
         if !done { return }
         self.iio.ch[ch].chcr &= ~IDMA_START
-        let enabled = if ch < 7 { on(self.iio.dicr, 16 + ch) } else { on(self.iio.dicr2, 9 + ch) }
+        let enabled = if ch < 7 { common.on(self.iio.dicr, 16 + ch) } else { common.on(self.iio.dicr2, 9 + ch) }
         if enabled { self.idma_flag(ch) }
     }
 
@@ -405,8 +407,8 @@ impl Ps2 {
                 let _ = self.sif.f1.pop()
                 let _ = self.sif.f1.pop()
                 self.iio.sif1_address = w0 & 0xffffff
-                self.iio.sif1_end = on(w0, 31)
-                self.iio.sif1_irq = on(w0, 30)
+                self.iio.sif1_end = common.on(w0, 31)
+                self.iio.sif1_irq = common.on(w0, 30)
                 self.iio.sif1_left = w1
                 self.iio.sif1_pad = (4 - (w1 & 3)) & 3
             }
@@ -460,8 +462,8 @@ impl Ps2 {
             self.sif.f0.push(0)
             self.sif0_push(w0 & 0xffffff, w1)
             self.iio.ch[9].tadr += 16
-            if on(w0, 30) { self.idma_tag_irq(9) }
-            if on(w0, 31) { break }
+            if common.on(w0, 30) { self.idma_tag_irq(9) }
+            if common.on(w0, 31) { break }
         }
         true
     }
@@ -581,21 +583,21 @@ impl Ps2 {
             self.iio.t_fraction[t] = 0
         case 8:
             self.iio.t_target[t] = (v & wide).i64
-            if !on(self.iio.t_mode[t], 7) { self.iio.t_mode[t] |= 0x400 }
+            if !common.on(self.iio.t_mode[t], 7) { self.iio.t_mode[t] |= 0x400 }
         else: {}
         }
         self.iio.quiet_clocks = self.iop_timers_quiet()
     }
 
     /// whether timer `t` counts horizontal blanks instead of clocks
-    fn counts_lines(self, t u32) bool = (t == 1 || t == 3) && on(self.iio.t_mode[t], 8)
+    fn counts_lines(self, t u32) bool = (t == 1 || t == 3) && common.on(self.iio.t_mode[t], 8)
 
     /// The ticks of timer `t` per IOP clock as a fraction. Timer 0 with bit 8
     /// counts the 13.5 MHz pixel clock.
     fn timer_rate(self, t u32) (i64, i64) {
         let mode = self.iio.t_mode[t]
-        if t == 0 && on(mode, 8) { return (1125, 3072) }
-        if t == 2 && on(mode, 9) { return (1, 8) }
+        if t == 0 && common.on(mode, 8) { return (1125, 3072) }
+        if t == 2 && common.on(mode, 9) { return (1, 8) }
         if t >= 4 { return (1, TIMER_DIV[(mode >> 13) & 3]) }
         (1, 1)
     }
@@ -653,12 +655,12 @@ impl Ps2 {
         let target = self.iio.t_target[t]
         var count = before + ticks
         if before < target && count >= target {
-            self.iop_timer_event(t, 0x800, on(mode, 4))
-            if on(mode, 3) { count -= target }
+            self.iop_timer_event(t, 0x800, common.on(mode, 4))
+            if common.on(mode, 3) { count -= target }
         }
         if count >= limit {
             count = count % limit
-            self.iop_timer_event(t, 0x1000, on(mode, 5))
+            self.iop_timer_event(t, 0x1000, common.on(mode, 5))
         }
         self.iio.t_count[t] = count
     }
@@ -670,10 +672,10 @@ impl Ps2 {
         self.iio.t_mode[t] |= flag
         let mode = self.iio.t_mode[t]
         if !enabled { return }
-        let open = on(mode, 10)
+        let open = common.on(mode, 10)
         if mode & 0xc0 == 0xc0 {
             self.iio.t_mode[t] ^= 0x400
-        } else if open && !on(mode, 6) {
+        } else if open && !common.on(mode, 6) {
             self.iio.t_mode[t] &= ~0x400
         }
         if open { self.iop_raise(TIMER_IRQ[t]) }

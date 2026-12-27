@@ -1,16 +1,18 @@
 package ps2
 
+import jit
+
 // Translates COP1. The arithmetic is that of the vectors, whose lanes are all
 // equal, with the results in binary32.
 
 impl EeCode {
     fn fget(mut self, r u32) u32 {
-        if self.fpr[r] == NO { self.fpr[r] = self.b.ctx(EX_FPR + r) }
+        if self.fpr[r] == jit.NO { self.fpr[r] = self.b.ctx(EX_FPR + r) }
         self.fpr[r]
     }
 
     fn fget_splat(mut self, r u32) u32 {
-        if self.fsplat[r] == NO {
+        if self.fsplat[r] == jit.NO {
             let v = self.fget(r)
             self.fsplat[r] = self.b.splat(v)
         }
@@ -19,13 +21,13 @@ impl EeCode {
 
     fn fput(mut self, r u32, v u32) {
         self.fpr[r] = v
-        self.fsplat[r] = NO
+        self.fsplat[r] = jit.NO
         self.fdirty.add(r)
     }
 
     fn acc_splat(mut self) u32 {
-        if self.facc_splat == NO {
-            if self.facc == NO { self.facc = self.b.ctx(EX_FACC) }
+        if self.facc_splat == jit.NO {
+            if self.facc == jit.NO { self.facc = self.b.ctx(EX_FACC) }
             self.facc_splat = self.b.splat(self.facc)
         }
         self.facc_splat
@@ -39,26 +41,26 @@ impl EeCode {
 
     /// Forgets the flags that were not added yet.
     fn fcr_drop(mut self) {
-        self ..fcr_base = NO ..last_cause = NO ..all_cause = NO ..last_mac = NO ..all_mac = NO ..fcr_cond = NO
+        self ..fcr_base = jit.NO ..last_cause = jit.NO ..all_cause = jit.NO ..last_mac = jit.NO ..all_mac = jit.NO ..fcr_cond = jit.NO
     }
 
     fn fcr_begin(mut self) {
-        if self.fcr == NO { self.fcr = self.b.ctx(EX_FCR31) }
-        if self.fcr_base == NO { self.fcr_base = self.fcr }
+        if self.fcr == jit.NO { self.fcr = self.b.ctx(EX_FCR31) }
+        if self.fcr_base == jit.NO { self.fcr_base = self.fcr }
     }
 
     fn fcr_raise(mut self, cause u32) {
         self.fcr_begin()
         self.last_cause = cause
-        self.last_mac = NO
-        self.all_cause = if self.all_cause == NO { cause } else { self.b.or(self.all_cause, cause) }
+        self.last_mac = jit.NO
+        self.all_cause = if self.all_cause == jit.NO { cause } else { self.b.or(self.all_cause, cause) }
     }
 
     fn fcr_raise_mac(mut self, mac u32) {
         self.fcr_begin()
         self.last_mac = mac
-        self.last_cause = NO
-        self.all_mac = if self.all_mac == NO { mac } else { self.b.or(self.all_mac, mac) }
+        self.last_cause = jit.NO
+        self.all_mac = if self.all_mac == jit.NO { mac } else { self.b.or(self.all_mac, mac) }
     }
 
     /// The cause bits of the overflow and the underflow of lane 0.
@@ -71,15 +73,15 @@ impl EeCode {
 
     fn fcr_settle(mut self) {
         let base = self.fcr_base
-        if base == NO { return }
-        let cause = if self.last_mac == NO { self.last_cause } else { self.mac_cause(self.last_mac) }
+        if base == jit.NO { return }
+        let cause = if self.last_mac == jit.NO { self.last_cause } else { self.mac_cause(self.last_mac) }
         var all = self.all_cause
-        if self.all_mac != NO {
+        if self.all_mac != jit.NO {
             let raised = self.mac_cause(self.all_mac)
-            all = if all == NO { raised } else { self.b.or(all, raised) }
+            all = if all == jit.NO { raised } else { self.b.or(all, raised) }
         }
-        let sticky = if all == NO { NO } else { self.b.shr_uc(all, 11) }
-        let bits = if cause == NO && sticky == NO { self.b.c(0) } else if cause == NO { sticky } else if sticky == NO { cause } else { self.b.or(cause, sticky) }
+        let sticky = if all == jit.NO { jit.NO } else { self.b.shr_uc(all, 11) }
+        let bits = if cause == jit.NO && sticky == jit.NO { self.b.c(0) } else if cause == jit.NO { sticky } else if sticky == jit.NO { cause } else { self.b.or(cause, sticky) }
         let kept = self.b.andc(base, ~CAUSES)
         let cond = self.fcr_cond
         self.fcr = self.b.or(kept, bits)
@@ -90,7 +92,7 @@ impl EeCode {
 
     fn fcr_get(mut self) u32 {
         self.fcr_settle()
-        if self.fcr == NO { self.fcr = self.b.ctx(EX_FCR31) }
+        if self.fcr == jit.NO { self.fcr = self.b.ctx(EX_FCR31) }
         self.fcr
     }
 
@@ -195,11 +197,11 @@ impl EeCode {
 
     fn cop1_single(mut self, f u32, fs u32, ft u32, fd u32) {
         if f < 3 || f >= 0x18 && f <= 0x1f {
-            let op = if f { case 0, 0x18: Op.VAdd  case 1, 0x19: Op.VSub  case 2, 0x1a: Op.VMul  case 0x1c, 0x1e: Op.VMadd  else: Op.VMsub }
+            let op = if f { case 0, 0x18: jit.Op.VAdd  case 1, 0x19: jit.Op.VSub  case 2, 0x1a: jit.Op.VMul  case 0x1c, 0x1e: jit.Op.VMadd  else: jit.Op.VMsub }
             self.fcr_begin()
             let x = self.fget_splat(fs)
             let y = self.fget_splat(ft)
-            let acc = if op == .VMadd || op == .VMsub { self.acc_splat() } else { NO }
+            let acc = if op == .VMadd || op == .VMsub { self.acc_splat() } else { jit.NO }
             let v = self.b.arithmetic(op, x, y, acc, 0xe4 | 0xe4 << 8)
             let mac = self.b.mac(v)
             self.fcr_raise_mac(mac)

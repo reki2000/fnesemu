@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The DMA controller of the EE. What it models and what is not verified is
 // described in dmac.dart.
 
@@ -71,7 +73,7 @@ fn dma_channel(a u32) u32 =
     }
 
 impl Ps2 {
-    fn dma_state(mut self, mut s St) {
+    fn dma_state(mut self, mut s common.St) {
         s.section("dmac")
         for i in 0..<10.u32 {
             s.count(7)
@@ -236,13 +238,13 @@ impl Ps2 {
         }
         let id = (chcr >> 28) & 7
         self.dma.ch[i].in_packet = true
-        self.dma.ch[i].packet_ends = id == 0 || id == 7 || on(chcr, 31) && chcr & DMA_TIE != 0
+        self.dma.ch[i].packet_ends = id == 0 || id == 7 || common.on(chcr, 31) && chcr & DMA_TIE != 0
     }
 
     /// The physical address of a DMA address, whose bit 31 selects the
     /// scratchpad.
     @inline(always)
-    fn dma_place(self, a u32) u32 = if on(a, 31) { SCRATCH + (a & 0x3ff0) } else { a & 0x7ffffff0 }
+    fn dma_place(self, a u32) u32 = if common.on(a, 31) { SCRATCH + (a & 0x3ff0) } else { a & 0x7ffffff0 }
 
     fn dma_load(mut self, a u32) {
         let p = self.dma_place(a)
@@ -418,7 +420,7 @@ impl Ps2 {
     fn dma_bulk(mut self, i u32) u32 {
         let madr = self.dma.ch[i].madr
         let qwc = self.dma.ch[i].qwc
-        if !self.dma_from_memory(i) || on(madr, 31) || self.dma_in_ring(i) || i == self.dma_stall_drain() { return 0 }
+        if !self.dma_from_memory(i) || common.on(madr, 31) || self.dma_in_ring(i) || i == self.dma_stall_drain() { return 0 }
         let a = madr & 0x7ffffff0
         if a >= EE_RAM || a + qwc * 16 > EE_RAM { return 0 }
         let src = unsafe { bitcast(*const u32, &self.bus.ram[a]) }
@@ -465,7 +467,7 @@ impl Ps2 {
                 self.dma.ch[i].qwc = tag.u32 & 0xffff
                 self.dma.ch[i].madr = (tag >> 32).u32 & 0x7ffffff0
                 self.dma.sif0_end = (tag.u32 >> 28) & 7 == 7
-                self.dma.sif0_irq = on(tag.u32, 31)
+                self.dma.sif0_irq = common.on(tag.u32, 31)
             }
             if !self.dma_normal(i) { return false }
             let done = self.dma.sif0_end || self.dma.sif0_irq && self.dma.ch[i].chcr & DMA_TIE != 0
@@ -561,7 +563,7 @@ impl Ps2 {
             self.dma.ch[i].chcr = chcr
             self.dma.ch[i].madr = madr
             self.dma.ch[i].tadr = next
-            let stops = end || on(tag.u32, 31) && chcr & DMA_TIE != 0
+            let stops = end || common.on(tag.u32, 31) && chcr & DMA_TIE != 0
             if !self.dma_normal(i) {
                 self.dma.ch[i].in_packet = true
                 self.dma.ch[i].packet_ends = stops

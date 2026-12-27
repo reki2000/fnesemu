@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The privileged registers of the GS, and the stop at a second SIGNAL.
 
 const P_SMODE2 u32 = 2
@@ -190,8 +192,8 @@ impl Ps2 {
             let d = (regs >> (index * 4)).u32 & 15
             index += 1
             if index == nreg { index = 0 }
-            let low = ld64(p, 0)
-            let high = ld64(p, 8)
+            let low = common.ld64(p, 0)
+            let high = common.ld64(p, 8)
             if d {
             case 1:
                 self.gs_write(1, (low & 0xff) | (((low >> 32) & 0xff) << 8) | ((high & 0xff) << 16) |
@@ -235,7 +237,7 @@ impl Ps2 {
         }
         for k in 0..<quads {
             let p = unsafe { bitcast(*const u8, &src[k * 4]) }
-            self.gs_hold(HELD_QUAD, ld64(p, 0), ld64(p, 8))
+            self.gs_hold(HELD_QUAD, common.ld64(p, 0), common.ld64(p, 8))
         }
     }
 

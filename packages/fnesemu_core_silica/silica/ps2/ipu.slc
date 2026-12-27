@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The IPU: decodes MPEG-1 and MPEG-2 using ISO/IEC 11172-2 and 13818-2. The
 // sources of its behavior are named in ipu.dart. Commands wait for missing
 // input and retry when it arrives: a step that runs out of data sets `under`
@@ -120,7 +122,7 @@ impl Quad {
         false
     }
 
-    fn state(mut self, mut s St) {
+    fn state(mut self, mut s common.St) {
         unsafe { s.typed(bitcast(*mut u8, &mut self.q[0]), 16) }
     }
 }
@@ -141,7 +143,7 @@ impl Ipu {
         }
     }
 
-    fn state(mut self, mut s St) {
+    fn state(mut self, mut s common.St) {
         s.section("ipu")
         s.count(15)
         s.vu32(mut self.idp)
@@ -251,8 +253,8 @@ impl Ipu {
                 self.in_cap = self.in_cap * 2
             }
         }
-        st64(&mut self.input[0], self.in_len, low)
-        st64(&mut self.input[0], self.in_len + 8, high)
+        common.st64(&mut self.input[0], self.in_len, low)
+        common.st64(&mut self.input[0], self.in_len + 8, high)
         self.in_len += 16
     }
 
@@ -423,17 +425,17 @@ impl Ps2 {
         if a & 0xff {
         case 0x00: self.ipu_start(v)
         case 0x10:
-            if on(v, 30) {
+            if common.on(v, 30) {
                 // a reset during a command raises the interrupt
                 let was = self.ipu.busy
                 self.ipu.reset()
                 if was { self.intc_raise(INT_IPU) }
             }
             self.ipu.idp = (v >> 16) & 3
-            self.ipu.alternate = on(v, 20)
-            self.ipu.vlc1 = on(v, 21)
-            self.ipu.nonlinear = on(v, 22)
-            self.ipu.mpeg1 = on(v, 23)
+            self.ipu.alternate = common.on(v, 20)
+            self.ipu.vlc1 = common.on(v, 21)
+            self.ipu.nonlinear = common.on(v, 22)
+            self.ipu.mpeg1 = common.on(v, 23)
             self.ipu.picture = (v >> 24) & 7
         else: {}
         }
@@ -597,7 +599,7 @@ impl Ps2 {
             for i in 0..<64.u32 {
                 let v = self.ipu_bits(8)
                 if self.ipu.under { return false }
-                if on(option, 27) { self.ipu.inter_q[ZIGZAG[i]] = v.u8 } else { self.ipu.intra_q[ZIGZAG[i]] = v.u8 }
+                if common.on(option, 27) { self.ipu.inter_q[ZIGZAG[i]] = v.u8 } else { self.ipu.intra_q[ZIGZAG[i]] = v.u8 }
             }
         case 6:
             for i in 0..<16.u32 {
@@ -644,8 +646,8 @@ impl Ps2 {
             if self.ipu.under { return }
             self.ipu.skip = false
         }
-        if on(option, 26) { self.ipu.reset_dc() }
-        let intra = on(option, 27)
+        if common.on(option, 26) { self.ipu.reset_dc() }
+        let intra = common.on(option, 27)
         var cbp u32 = 0x3f
         if !intra {
             let e = self.ipu_vlc(V_CBP)
@@ -660,7 +662,7 @@ impl Ps2 {
         self.ipu_macroblock(intra, cbp, self.ipu.qsc, false)
         if self.ipu.under { return }
         for i in 0..<96.u32 {
-            let v = ld64(bitcast(*const u8, &self.ipu.mb[i * 4]), 0)
+            let v = common.ld64(bitcast(*const u8, &self.ipu.mb[i * 4]), 0)
             self.ipu.emit(v)
         }
     }
@@ -793,7 +795,7 @@ impl Ps2 {
             self.ipu.ecd = true
             return true
         }
-        let field_dct = on(option, 24) && self.ipu_bits(1) == 1
+        let field_dct = common.on(option, 24) && self.ipu_bits(1) == 1
         var qsc = self.ipu.qsc
         if (kind >> 16) & 16 != 0 { qsc = self.ipu_bits(5) }
         if self.ipu.under { return false }
@@ -801,7 +803,7 @@ impl Ps2 {
         if self.ipu.under { return false }
         self.ipu.cbp = 0x3f
         for i in 0..<384.u32 { self.ipu.mb[i] = clip8(self.ipu.mb[i].i32).i16 }
-        self.ipu.convert(on(option, 27), on(option, 26), on(option, 25))
+        self.ipu.convert(common.on(option, 27), common.on(option, 26), common.on(option, 25))
         // the slice ends at the next start code: 23 zero bits
         if !self.ipu_need(23) { return false }
         let ended = self.ipu.peek_raw(23) == 0
@@ -817,7 +819,7 @@ impl Ps2 {
             if self.ipu.under { return false }
             self.ipu.mb[i] = v.i16
         }
-        self.ipu.convert(on(self.ipu.option, 27), on(self.ipu.option, 26), false)
+        self.ipu.convert(common.on(self.ipu.option, 27), common.on(self.ipu.option, 26), false)
         self.ipu.left -= 1
         self.ipu.left == 0
     }
@@ -826,8 +828,8 @@ impl Ps2 {
     /// colour table.
     fn ipu_pack(mut self) bool {
         if self.ipu.left == 0 { return true }
-        let rgb16 = on(self.ipu.option, 27)
-        let dither = on(self.ipu.option, 26)
+        let rgb16 = common.on(self.ipu.option, 27)
+        let dither = common.on(self.ipu.option, 26)
         var word u64 = 0
         var bits u32 = 0
         for p in 0..<256.u32 {

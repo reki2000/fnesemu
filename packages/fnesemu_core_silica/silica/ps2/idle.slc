@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // Skips the passes of a loop of the EE that waits. ee_idle_loop.dart tells
 // which loops these are.
 
@@ -95,9 +97,9 @@ impl Ps2 {
         let w = self.idle.spin_word
         let branch = self.idle.spin_pass - 2
         for i in 0..<branch {
-            if ld32(self.bus.ram, w + i * 4) != 0 { return false }
+            if common.ld32(self.bus.ram, w + i * 4) != 0 { return false }
         }
-        if ld32(self.bus.ram, w + branch * 4) != self.idle.spin_branch || ld32(self.bus.ram, w + branch * 4 + 4) != 0 {
+        if common.ld32(self.bus.ram, w + branch * 4) != self.idle.spin_branch || common.ld32(self.bus.ram, w + branch * 4 + 4) != 0 {
             return false
         }
         let passes = self.idle_passes(limit, self.idle.spin_pass)
@@ -115,10 +117,10 @@ impl Ps2 {
             let a = at + i * 4
             // the words of the loop stay on one page
             if (a + 4) & ~0xfff != at & ~0xfff || base + i * 4 + 4 >= EE_RAM { return false }
-            let w = ld32(self.bus.ram, base + i * 4)
+            let w = common.ld32(self.bus.ram, base + i * 4)
             if w == 0 { continue }
             if w >> 26 != 4 || (w >> 21) & 31 != (w >> 16) & 31 || branch_target(w, a) != at { return false }
-            if ld32(self.bus.ram, base + i * 4 + 4) != 0 { return false }
+            if common.ld32(self.bus.ram, base + i * 4 + 4) != 0 { return false }
             self.idle.spin_on = true
             self.idle.spin_pc = at
             self.idle.spin_word = base

@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The I/O processor: a MIPS I (R3000A class) CPU without the GTE, and its
 // memory map. A load lands after the next instruction, unless that writes the
 // register itself.
@@ -59,56 +61,56 @@ impl Ps2 {
 
     fn iop_read8(mut self, a u32) u32 {
         let phys = a & 0x1fffffff
-        if phys < 0x00800000 { return ld8(self.iop.ram, phys & 0x1fffff) }
+        if phys < 0x00800000 { return common.ld8(self.iop.ram, phys & 0x1fffff) }
         let p = self.iop_place(phys, false)
-        if bitcast(usize, p) != 0 { return ld8(p, 0) }
+        if bitcast(usize, p) != 0 { return common.ld8(p, 0) }
         self.port_read(phys, 1) & 0xff
     }
 
     fn iop_read16(mut self, a u32) u32 {
         let phys = a & 0x1fffffff
-        if phys < 0x00800000 { return ld16(self.iop.ram, phys & 0x1fffff) }
+        if phys < 0x00800000 { return common.ld16(self.iop.ram, phys & 0x1fffff) }
         let p = self.iop_place(phys, false)
-        if bitcast(usize, p) != 0 { return ld16(p, 0) }
+        if bitcast(usize, p) != 0 { return common.ld16(p, 0) }
         self.port_read(phys, 2) & 0xffff
     }
 
     fn iop_read32(mut self, a u32) u32 {
         let phys = a & 0x1fffffff
-        if phys < 0x00800000 { return ld32(self.iop.ram, phys & 0x1fffff) }
+        if phys < 0x00800000 { return common.ld32(self.iop.ram, phys & 0x1fffff) }
         let p = self.iop_place(phys, false)
-        if bitcast(usize, p) != 0 { return ld32(p, 0) }
+        if bitcast(usize, p) != 0 { return common.ld32(p, 0) }
         self.port_read(phys, 4)
     }
 
     fn iop_write8(mut self, a u32, v u32) {
         let phys = a & 0x1fffffff
         if phys < 0x00800000 {
-            st8(self.iop.ram, phys & 0x1fffff, v)
+            common.st8(self.iop.ram, phys & 0x1fffff, v)
             return
         }
         let p = self.iop_place(phys, true)
-        if bitcast(usize, p) != 0 { st8(p, 0, v) } else { self.port_write(phys, 1, v & 0xff) }
+        if bitcast(usize, p) != 0 { common.st8(p, 0, v) } else { self.port_write(phys, 1, v & 0xff) }
     }
 
     fn iop_write16(mut self, a u32, v u32) {
         let phys = a & 0x1fffffff
         if phys < 0x00800000 {
-            st16(self.iop.ram, phys & 0x1fffff, v)
+            common.st16(self.iop.ram, phys & 0x1fffff, v)
             return
         }
         let p = self.iop_place(phys, true)
-        if bitcast(usize, p) != 0 { st16(p, 0, v) } else { self.port_write(phys, 2, v & 0xffff) }
+        if bitcast(usize, p) != 0 { common.st16(p, 0, v) } else { self.port_write(phys, 2, v & 0xffff) }
     }
 
     fn iop_write32(mut self, a u32, v u32) {
         let phys = a & 0x1fffffff
         if phys < 0x00800000 {
-            st32(self.iop.ram, phys & 0x1fffff, v)
+            common.st32(self.iop.ram, phys & 0x1fffff, v)
             return
         }
         let p = self.iop_place(phys, true)
-        if bitcast(usize, p) != 0 { st32(p, 0, v) } else { self.port_write(phys, 4, v) }
+        if bitcast(usize, p) != 0 { common.st32(p, 0, v) } else { self.port_write(phys, 4, v) }
     }
 
     // ---- the CPU ----
@@ -119,7 +121,7 @@ impl Ps2 {
     @inline(always)
     fn iw(mut self, n u32, v u32) { unsafe { self.iop.r[n] = v } }
 
-    fn iop_isolated(self) bool = on(self.iop.cop0[IOP_STATUS], 16)
+    fn iop_isolated(self) bool = common.on(self.iop.cop0[IOP_STATUS], 16)
 
     fn iop_reset(mut self) {
         for i in 0..<32.u32 {
@@ -139,7 +141,7 @@ impl Ps2 {
         self.iop.line = false
     }
 
-    fn iop_state(mut self, mut s St) {
+    fn iop_state(mut self, mut s common.St) {
         s.section("iop")
         unsafe {
             s.typed(bitcast(*mut u8, self.iop.r), 128)
@@ -233,7 +235,7 @@ impl Ps2 {
         }
         self.iop.cop0[IOP_CAUSE] = cause
         self.iop.cop0[IOP_STATUS] = (sr & ~0x3f) | ((sr << 2) & 0x3c)
-        let vector u32 = if on(sr, 22) { 0xbfc00180 } else { 0x80000080 }
+        let vector u32 = if common.on(sr, 22) { 0xbfc00180 } else { 0x80000080 }
         self.iop.pc = vector
         self.iop.next_pc = vector + 4
         self.iop.in_delay_slot = false
@@ -314,7 +316,7 @@ impl Ps2 {
 
     fn iop_div(mut self, a u32, b u32) {
         if b == 0 {
-            self.iop.lo = if on(a, 31) { 1 } else { 0xffffffff }
+            self.iop.lo = if common.on(a, 31) { 1 } else { 0xffffffff }
             self.iop.hi = a
         } else if a == 0x80000000 && b == 0xffffffff {
             self.iop.lo = 0x80000000
@@ -361,7 +363,7 @@ impl Ps2 {
         case 0x06: self.iop_branch(a.i32 <= 0, rel)
         case 0x07: self.iop_branch(a.i32 > 0, rel)
         case 0x08:
-            if on(~(a ^ rel.u32) & (ea ^ a), 31) { self.iop_exception(EXC_OV, 0) } else { self.iop_set(rt, ea) }
+            if common.on(~(a ^ rel.u32) & (ea ^ a), 31) { self.iop_exception(EXC_OV, 0) } else { self.iop_set(rt, ea) }
         case 0x09: self.iop_set(rt, ea)
         case 0x0a: self.iop_set(rt, if a.i32 < rel { 1 } else { 0 })
         case 0x0b: self.iop_set(rt, if a < rel.u32 { 1 } else { 0 })
@@ -451,11 +453,11 @@ impl Ps2 {
         case 0x1b: self.iop_divu(a, b)
         case 0x20:
             let r = a + b
-            if on(~(a ^ b) & (r ^ a), 31) { self.iop_exception(EXC_OV, 0) } else { self.iop_set(rd, r) }
+            if common.on(~(a ^ b) & (r ^ a), 31) { self.iop_exception(EXC_OV, 0) } else { self.iop_set(rd, r) }
         case 0x21: self.iop_set(rd, a + b)
         case 0x22:
             let r = a - b
-            if on((a ^ b) & (r ^ a), 31) { self.iop_exception(EXC_OV, 0) } else { self.iop_set(rd, r) }
+            if common.on((a ^ b) & (r ^ a), 31) { self.iop_exception(EXC_OV, 0) } else { self.iop_set(rd, r) }
         case 0x23: self.iop_set(rd, a - b)
         case 0x24: self.iop_set(rd, a & b)
         case 0x25: self.iop_set(rd, a | b)

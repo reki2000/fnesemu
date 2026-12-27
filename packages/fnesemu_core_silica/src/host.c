@@ -1,5 +1,4 @@
-/* The table of the cores for the host, and what the Silica sources cannot do
- * themselves: the language has no calls through a pointer. */
+/* The table of the cores for the host. */
 #include <stdint.h>
 
 #if defined(_WIN32)
@@ -47,9 +46,4 @@ CORE(ps2)
 EXPORT const CoreApi *fsc_core(uint32_t n) {
     static const CoreApi *const cores[] = {&ps2};
     return n < sizeof cores / sizeof *cores ? cores[n] : 0;
-}
-
-/* The host of a core is the function that reads a raw sector of its disc. */
-int32_t fsc_sector(uint8_t *host, uint32_t lba, uint8_t *to) {
-    return ((int32_t (*)(uint32_t, uint8_t *))(intptr_t)host)(lba, to);
 }

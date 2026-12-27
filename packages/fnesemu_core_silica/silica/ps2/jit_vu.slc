@@ -1,5 +1,8 @@
 package ps2
 
+import common
+import jit
+
 // Translates the micro programs of the VUs.
 //
 // A block starts at a pair and keeps the timing of Ps2.vu_step. It follows static
@@ -81,7 +84,7 @@ const UNIT_Q u32 = 0
 const UNIT_P u32 = 1
 
 struct VuCode {
-    b Ir
+    b jit.Ir
     core *mut Ps2
     // the VU of the block
     code *mut u32
@@ -138,13 +141,13 @@ struct VuCode {
     // and the constant that it is the sum of. Both are valid in the round of the
     // block.
     round u32
-    splat_round [MAX_INSTS]u32
-    splats [MAX_INSTS]u32
-    sum_round [MAX_INSTS]u32
-    sum_of [MAX_INSTS]u32
-    sum_plus [MAX_INSTS]i64
+    splat_round [jit.MAX_INSTS]u32
+    splats [jit.MAX_INSTS]u32
+    sum_round [jit.MAX_INSTS]u32
+    sum_of [jit.MAX_INSTS]u32
+    sum_plus [jit.MAX_INSTS]i64
     /// ready values that the clock has waited for
-    waited [MAX_INSTS]u32
+    waited [jit.MAX_INSTS]u32
 
     /// the round in which a pair got its guards
     guarded [2048]u32
@@ -157,7 +160,7 @@ struct VuCode {
 
     // the stores of a write back go to this exit
     collecting bool
-    out Exit
+    out jit.Exit
 
     /// the link of the branch whose pair is translated: its register or 0, or NO
     /// for a pair without a branch
@@ -246,7 +249,7 @@ const ACC_FORMS [20]u32 = [
     0x64, 0xff, 0x65, 0xff, 0x04, 0x24, 0x05, 0x25, 0x14, 0x34, 0x15, 0x35,
     0x06, 0x26, 0x66, 0xff, 0x16, 0x36, 0xff, 0xff,
 ]
-const ARITHMETIC [7]Op = [Op.VAdd, Op.VSub, Op.VMadd, Op.VMsub, Op.VMul, Op.VMul, Op.VMul]
+const ARITHMETIC [7]jit.Op = [jit.Op.VAdd, jit.Op.VSub, jit.Op.VMadd, jit.Op.VMsub, jit.Op.VMul, jit.Op.VMul, jit.Op.VMul]
 const FRACTIONS [4]u32 = [0, 4, 12, 15]
 
 // the lanes y, z, x and z, x, y of the outer product
@@ -255,7 +258,7 @@ const OUTER_B u32 = 0xd2
 
 /// a / b in binary32 on the magnitudes of images, which have no infinity: a
 /// divisor of the largest exponent gives zero. A zero divisor gives anything.
-fn single_divide(mut b Ir, x u32, y u32) u32 {
+fn single_divide(mut b jit.Ir, x u32, y u32) u32 {
     let most = b.cu(0x7f7fffff)
     let huge = b.lt_u(most, y)
     let zero = b.c(0)
@@ -264,7 +267,7 @@ fn single_divide(mut b Ir, x u32, y u32) u32 {
 }
 
 /// a / sqrt(b), rounded once
-fn single_divide_root(mut b Ir, x u32, y u32) u32 {
+fn single_divide_root(mut b jit.Ir, x u32, y u32) u32 {
     let most = b.cu(0x7f7fffff)
     let huge = b.lt_u(most, y)
     let zero = b.c(0)
@@ -276,7 +279,7 @@ fn single_divide_root(mut b Ir, x u32, y u32) u32 {
     b.select(huge, zero, narrow)
 }
 
-fn single_sqrt(mut b Ir, x u32) u32 {
+fn single_sqrt(mut b jit.Ir, x u32) u32 {
     let most = b.cu(0x7f7fffff)
     let huge = b.lt_u(most, x)
     let top = b.cu(0x5f7fffff)
@@ -285,13 +288,13 @@ fn single_sqrt(mut b Ir, x u32) u32 {
 }
 
 /// Whether the exponent field of an image is 0, which makes it a zero.
-fn image_is0(mut b Ir, bits u32) u32 {
+fn image_is0(mut b jit.Ir, bits u32) u32 {
     let e = b.andc(bits, 0x7f800000)
     b.is0(e)
 }
 
 /// The exact value of an image in binary64.
-fn image_wide(mut b Ir, bits u32) u32 {
+fn image_wide(mut b jit.Ir, bits u32) u32 {
     let long = b.zext32(bits)
     // the exponent and the fraction moved into place, the bias added
     let low = b.c64(0x7fffffff)
@@ -361,30 +364,30 @@ impl VuCode {
         self.round += 1
         self.b.begin(pc, tag)
         for k in 0..<132.u32 {
-            self.lanes[k] = NO
+            self.lanes[k] = jit.NO
             self.lane_dirty[k] = false
             self.own[k] = false
         }
-        for n in 0..<33.u32 { self.vec[n] = NO }
+        for n in 0..<33.u32 { self.vec[n] = jit.NO }
         for n in 0..<16.u32 {
-            self.vi[n] = NO
+            self.vi[n] = jit.NO
             self.vi_dirty[n] = false
         }
-        for n in 0..<8.u32 { self.vi_word[n] = NO }
+        for n in 0..<8.u32 { self.vi_word[n] = jit.NO }
         for k in 0..<128.u32 {
-            self.ready[k] = NO
+            self.ready[k] = jit.NO
             self.ready_dirty[k] = false
             self.ready_pair[k] = -1
         }
         self.cycles = self.b.ctx64(VX_CYCLES)
         self.unit[UNIT_Q] = LateUnit{value_word: VX_Q, pending_word: VX_Q_VALUE, busy_word: VX_Q_BUSY, ready_word: VX_Q_READY,
-            most: 13, value: NO, pending: NO, busy: NO, ready: NO, dirty: false, idle: false, pair: -1, latency: 13}
+            most: 13, value: jit.NO, pending: jit.NO, busy: jit.NO, ready: jit.NO, dirty: false, idle: false, pair: -1, latency: 13}
         self.unit[UNIT_P] = LateUnit{value_word: VX_P, pending_word: VX_P_VALUE, busy_word: VX_P_BUSY, ready_word: VX_P_READY,
-            most: 54, value: NO, pending: NO, busy: NO, ready: NO, dirty: false, idle: false, pair: -1, latency: 54}
-        self ..i = NO ..i_dirty = false ..r = NO ..r_dirty = false
-        self.f = FlagState{mac: NO, status: NO, mac_or: NO, status_dirty: NO, clip: NO, dirty: false}
-        self ..flag_count = 0 ..slots_loaded = false ..kick_before = NO ..kick = NO
-        self ..laps = 1 ..collecting = false ..link = NO
+            most: 54, value: jit.NO, pending: jit.NO, busy: jit.NO, ready: jit.NO, dirty: false, idle: false, pair: -1, latency: 54}
+        self ..i = jit.NO ..i_dirty = false ..r = jit.NO ..r_dirty = false
+        self.f = FlagState{mac: jit.NO, status: jit.NO, mac_or: jit.NO, status_dirty: jit.NO, clip: jit.NO, dirty: false}
+        self ..flag_count = 0 ..slots_loaded = false ..kick_before = jit.NO ..kick = jit.NO
+        self ..laps = 1 ..collecting = false ..link = jit.NO
     }
 
     fn guard(mut self, pc u32) {
@@ -401,7 +404,7 @@ impl VuCode {
         var at = pc
         for {
             // the pair after an XGKICK always belongs to its block
-            if self.kick_before == NO && (self.p.u32 >= VU_BLOCK_PAIRS || self.is_full()) { break }
+            if self.kick_before == jit.NO && (self.p.u32 >= VU_BLOCK_PAIRS || self.is_full()) { break }
             let low = self.low(at)
             let high = self.high(at)
             if !vu_supported(low, high) { break }
@@ -409,23 +412,23 @@ impl VuCode {
             let low2 = self.low(next)
             let high2 = self.high(next)
             let branch = vu_is_branch(low, high)
-            let ending = on(high, 30)
+            let ending = common.on(high, 30)
             if branch || ending || vu_is_kick(low, high) {
                 // the next pair belongs to this block
-                if self.p.u32 + 1 >= VU_BLOCK_PAIRS || !vu_supported(low2, high2) || vu_is_branch(low2, high2) || on(high2, 30) { break }
+                if self.p.u32 + 1 >= VU_BLOCK_PAIRS || !vu_supported(low2, high2) || vu_is_branch(low2, high2) || common.on(high2, 30) { break }
                 if branch && (ending || vu_is_kick(low2, high2)) { break }
                 // the pair after an XGKICK must not need one more itself
                 if !branch && !ending && vu_is_kick(low2, high2) { break }
             }
             self.guard(at)
             if branch {
-                let kicked = self.kick_before != NO
+                let kicked = self.kick_before != jit.NO
                 self.branch(at, low)
                 self.guard(next)
                 self.pair(next)
                 // the block ends where the branch pair delivered an XGKICK
-                let follow = if kicked { NO } else { self.follow(pc, at, low) }
-                if follow == NO {
+                let follow = if kicked { jit.NO } else { self.follow(pc, at, low) }
+                if follow == jit.NO {
                     self.flush_to()
                     self.b.cost = self.p.u32
                     return true
@@ -441,8 +444,8 @@ impl VuCode {
                 self.no_waits()
                 self.mark_all(VU_AGE)
                 self.flush(true)
-                if self.kick_before != NO { self.b.put(VX_KICK, self.kick_before) }
-                let e = self.b.exit(WHY_USER, (next + 1) & (self.pairs - 1), tag, NO)
+                if self.kick_before != jit.NO { self.b.put(VX_KICK, self.kick_before) }
+                let e = self.b.exit(jit.WHY_USER, (next + 1) & (self.pairs - 1), tag, jit.NO)
                 self.b.end_exit(e, self.p.u32)
                 return true
             }
@@ -474,31 +477,31 @@ impl VuCode {
     fn follow(mut self, start u32, at u32, low u32) u32 {
         let most = VU_BLOCK_PAIRS
         let p = self.p.u32
-        if p + 2 > most || self.is_full() || self.b.term == .Dyn { return NO }
+        if p + 2 > most || self.is_full() || self.b.term == .Dyn { return jit.NO }
         var next u32 = 0
         if self.b.term == .Jump {
-            if !self.trace { return NO }
+            if !self.trace { return jit.NO }
             next = self.b.to
         } else if self.b.to == start {
             // room for another lap of the loop at the entry
             if p + p / self.laps > most || self.b.count + self.b.count / self.laps > VU_VALUES ||
-                self.b.vectors + self.b.vectors / self.laps > VU_VECTORS { return NO }
+                self.b.vectors + self.b.vectors / self.laps > VU_VECTORS { return jit.NO }
             next = start
         } else if self.trace {
-            next = if on(low, 10) { self.b.to } else { self.b.to2 }
+            next = if common.on(low, 10) { self.b.to } else { self.b.to2 }
             // A block that ends inside a loop would start others in it, each with
             // its own copy of the loop.
             if next <= at {
                 let lap = at + 2 - next
                 if p + lap > most || self.b.count + self.b.count * lap / p > VU_VALUES ||
-                    self.b.vectors + self.b.vectors * lap / p > VU_VECTORS { return NO }
+                    self.b.vectors + self.b.vectors * lap / p > VU_VECTORS { return jit.NO }
             }
         } else if self.b.to > at {
             next = self.b.to2
         } else {
-            return NO
+            return jit.NO
         }
-        if vu_supported(self.low(next), self.high(next)) { next } else { NO }
+        if vu_supported(self.low(next), self.high(next)) { next } else { jit.NO }
     }
 
     /// Translates the pair at `pc`.
@@ -525,19 +528,19 @@ impl VuCode {
         self.issued = t
         self.cycles = self.plus(t, 1)
         self.ready_new = self.plus(t, VU_AGE.i64)
-        self.kick = NO
+        self.kick = jit.NO
 
         self.upper(high)
         if high >> 31 != 0 {
             self.i = self.b.cu(low)
             self.i_dirty = true
-        } else if self.link != NO {
+        } else if self.link != jit.NO {
             self.set_vi(self.link, self.link_v)
         } else {
             self.lower(low)
         }
         if self.up_reg != 0 {
-            if self.up_vector != NO {
+            if self.up_vector != jit.NO {
                 self.set_vector(self.up_reg, self.up_mask, self.up_vector)
             } else {
                 for c in 0..<4.u32 {
@@ -546,11 +549,11 @@ impl VuCode {
             }
             self.set_ready(self.up_reg, self.up_mask)
         }
-        if self.up_mac != NO || self.up_clip != NO {
+        if self.up_mac != jit.NO || self.up_clip != jit.NO {
             self.add_flag(FlagResult{ready: self.ready_new, mac: self.up_mac, clip: self.up_clip, pair: self.p, slot: false, consumed: false})
         }
-        if self.kick_before != NO {
-            let _ = self.b.call(HELP_KICK, self.kick_before, NO, NO)
+        if self.kick_before != jit.NO {
+            let _ = self.b.call(HELP_KICK, self.kick_before, jit.NO, jit.NO)
         }
         self.kick_before = self.kick
         self.p += 1
@@ -560,8 +563,8 @@ impl VuCode {
 
     fn lane(mut self, reg u32, c u32) u32 {
         let k = reg * 4 + c
-        if self.lanes[k] == NO {
-            self.lanes[k] = if self.vec[reg] != NO { self.b.extract(self.vec[reg], c) } else { self.b.ctx(VX_VF + k) }
+        if self.lanes[k] == jit.NO {
+            self.lanes[k] = if self.vec[reg] != jit.NO { self.b.extract(self.vec[reg], c) } else { self.b.ctx(VX_VF + k) }
         }
         self.lanes[k]
     }
@@ -582,12 +585,12 @@ impl VuCode {
         for c in 0..<4.u32 {
             if self.own[base + c] { owned += 1 }
         }
-        if v != NO && owned == 0 { return v }
-        if v == NO && owned < 4 { v = self.b.ctx128(VX_VF + base) }
+        if v != jit.NO && owned == 0 { return v }
+        if v == jit.NO && owned < 4 { v = self.b.ctx128(VX_VF + base) }
         for c in 0..<4.u32 {
             if !self.own[base + c] { continue }
             self.own[base + c] = false
-            v = if v == NO { self.b.splat(self.lanes[base + c]) } else { self.b.insert(v, self.lanes[base + c], c) }
+            v = if v == jit.NO { self.b.splat(self.lanes[base + c]) } else { self.b.insert(v, self.lanes[base + c], c) }
         }
         self.vec[reg] = v
         v
@@ -615,7 +618,7 @@ impl VuCode {
             let k = reg * 4 + c
             self.own[k] = false
             if (blend >> c) & 1 == 0 { continue }
-            self.lanes[k] = NO
+            self.lanes[k] = jit.NO
             self.lane_dirty[k] = true
         }
         self.vec[reg] = merged
@@ -623,8 +626,8 @@ impl VuCode {
 
     fn get_vi(mut self, n u32) u32 {
         if n == 0 { return self.b.c(0) }
-        if self.vi[n] == NO {
-            if self.vi_word[n >> 1] == NO { self.vi_word[n >> 1] = self.b.ctx(VX_VI + (n >> 1)) }
+        if self.vi[n] == jit.NO {
+            if self.vi_word[n >> 1] == jit.NO { self.vi_word[n >> 1] = self.b.ctx(VX_VI + (n >> 1)) }
             let word = self.vi_word[n >> 1]
             self.vi[n] = if n & 1 != 0 { self.b.shr_uc(word, 16) } else { self.b.andc(word, 0xffff) }
         }
@@ -638,7 +641,7 @@ impl VuCode {
     }
 
     fn ready_of(mut self, k u32) u32 {
-        if self.ready[k] == NO { self.ready[k] = self.b.ctx64(VX_READY + 2 * k) }
+        if self.ready[k] == jit.NO { self.ready[k] = self.b.ctx64(VX_READY + 2 * k) }
         self.ready[k]
     }
 
@@ -655,31 +658,31 @@ impl VuCode {
     }
 
     fn i_value(mut self) u32 {
-        if self.i == NO { self.i = self.b.ctx(VX_I) }
+        if self.i == jit.NO { self.i = self.b.ctx(VX_I) }
         self.i
     }
 
     fn r_value(mut self) u32 {
-        if self.r == NO { self.r = self.b.ctx(VX_R) }
+        if self.r == jit.NO { self.r = self.b.ctx(VX_R) }
         self.r
     }
 
     // ---- Q and P ----
 
     fn unit_value(mut self, u u32) u32 {
-        if self.unit[u].value == NO { self.unit[u].value = self.b.ctx(self.unit[u].value_word) }
+        if self.unit[u].value == jit.NO { self.unit[u].value = self.b.ctx(self.unit[u].value_word) }
         self.unit[u].value
     }
     fn unit_pending(mut self, u u32) u32 {
-        if self.unit[u].pending == NO { self.unit[u].pending = self.b.ctx(self.unit[u].pending_word) }
+        if self.unit[u].pending == jit.NO { self.unit[u].pending = self.b.ctx(self.unit[u].pending_word) }
         self.unit[u].pending
     }
     fn unit_busy(mut self, u u32) u32 {
-        if self.unit[u].busy == NO { self.unit[u].busy = self.b.ctx(self.unit[u].busy_word) }
+        if self.unit[u].busy == jit.NO { self.unit[u].busy = self.b.ctx(self.unit[u].busy_word) }
         self.unit[u].busy
     }
     fn unit_ready(mut self, u u32) u32 {
-        if self.unit[u].ready == NO { self.unit[u].ready = self.b.ctx64(self.unit[u].ready_word) }
+        if self.unit[u].ready == jit.NO { self.unit[u].ready = self.b.ctx64(self.unit[u].ready_word) }
         self.unit[u].ready
     }
 
@@ -744,17 +747,17 @@ impl VuCode {
     fn flush_unit(mut self, u u32) {
         if !self.unit[u].dirty { return }
         let s = self.unit[u]
-        if s.value != NO { self.write(s.value_word, s.value) }
+        if s.value != jit.NO { self.write(s.value_word, s.value) }
         let busy = self.unit_busy(u)
         self.write(s.busy_word, busy)
-        if s.pending != NO { self.write(s.pending_word, s.pending) }
-        if s.ready != NO { self.write(s.ready_word, s.ready) }
+        if s.pending != jit.NO { self.write(s.pending_word, s.pending) }
+        if s.ready != jit.NO { self.write(s.ready_word, s.ready) }
     }
 
     // ---- upper instructions ----
 
     fn upper(mut self, ir u32) {
-        self ..up_reg = 0 ..up_mask = 0 ..up_vector = NO ..up_mac = NO ..up_clip = NO
+        self ..up_reg = 0 ..up_mask = 0 ..up_vector = jit.NO ..up_mac = jit.NO ..up_clip = jit.NO
         let mask = (ir >> 21) & 15
         let ft = (ir >> 16) & 31
         let fs = (ir >> 11) & 31
@@ -810,7 +813,7 @@ impl VuCode {
             // OPMULA
             let x = self.vector(fs)
             let y = self.vector(ft)
-            let v = self.b.arithmetic(.VMul, x, y, NO, OUTER_A | OUTER_B << 8)
+            let v = self.b.arithmetic(.VMul, x, y, jit.NO, OUTER_A | OUTER_B << 8)
             self.fmac_result(v, 14, VREG_ACC)
         }
     }
@@ -818,8 +821,8 @@ impl VuCode {
     /// The operation `kind` of a register with the operand `by`, to `fd`, which can
     /// be the accumulator.
     fn fmac(mut self, kind u32, by u32, mask u32, fs u32, ft u32, fd u32) {
-        let scalar = if by { case BY_Q: self.unit_now(UNIT_Q)  case BY_I: self.i_value()  case BY_ALL: NO  else: self.lane(ft, by) }
-        let whole = by < 4 && self.vec[ft] != NO && !self.own[ft * 4 + (by & 3)]
+        let scalar = if by { case BY_Q: self.unit_now(UNIT_Q)  case BY_I: self.i_value()  case BY_ALL: jit.NO  else: self.lane(ft, by) }
+        let whole = by < 4 && self.vec[ft] != jit.NO && !self.own[ft * 4 + (by & 3)]
         if kind == OP_MAX || kind == OP_MINI {
             self ..up_reg = fd ..up_mask = mask
             if lanes_of(mask) >= 2 {
@@ -828,13 +831,13 @@ impl VuCode {
                 self.up_vector = if kind == OP_MAX { self.b.vmax(x, y) } else { self.b.vmin(x, y) }
                 return
             }
-            let scalar_key = if scalar != NO { self.key(scalar) } else { NO }
+            let scalar_key = if scalar != jit.NO { self.key(scalar) } else { jit.NO }
             for c in 0..<4.u32 {
                 if mask & (8.u32 >> c) == 0 { continue }
                 let x = self.lane(fs, c)
-                let y = if scalar != NO { scalar } else { self.lane(ft, c) }
+                let y = if scalar != jit.NO { scalar } else { self.lane(ft, c) }
                 let kx = self.key(x)
-                let ky = if scalar != NO { scalar_key } else { self.key(y) }
+                let ky = if scalar != jit.NO { scalar_key } else { self.key(y) }
                 let other = if kind == OP_MAX { self.b.lt_s(kx, ky) } else { self.b.lt_s(ky, kx) }
                 self.up_lanes[c] = self.b.select(other, y, x)
             }
@@ -843,7 +846,7 @@ impl VuCode {
         let y = if whole { self.vec[ft] } else if by == BY_ALL { self.vector(ft) } else { self.splat(scalar) }
         let lanes u32 = if whole { by * 0x55 } else if by == BY_ALL { 0xe4 } else { 0 }
         let x = self.vector(fs)
-        let acc = if kind == OP_MADD || kind == OP_MSUB { self.vector(VREG_ACC) } else { NO }
+        let acc = if kind == OP_MADD || kind == OP_MSUB { self.vector(VREG_ACC) } else { jit.NO }
         let v = self.b.arithmetic(ARITHMETIC[kind], x, y, acc, 0xe4 | lanes << 8)
         self.fmac_result(v, mask, fd)
     }
@@ -908,7 +911,7 @@ impl VuCode {
         self.link = if op == 0x21 || op == 0x25 { it } else { 0 }
         self.link_v = self.b.cu(pc + 2)
         self.pair(pc)
-        self.link = NO
+        self.link = jit.NO
     }
 
     fn lane_address(mut self, quad u32, c u32) u32 {
@@ -1062,13 +1065,13 @@ impl VuCode {
             // MOVE and MR32
             if it == 0 { return }
             self.set_ready(it, mask)
-            if self.vec[fs] != NO && lanes_of(mask) >= 2 {
+            if self.vec[fs] != jit.NO && lanes_of(mask) >= 2 {
                 var v = self.vector(fs)
                 if code == 0x31 { v = self.b.shuffle(v, 0x39) }
                 self.set_vector(it, mask, v)
                 return
             }
-            var from = [NO, NO, NO, NO]
+            var from = [jit.NO, jit.NO, jit.NO, jit.NO]
             for c in 0..<4.u32 {
                 if code == 0x31 || mask & (8.u32 >> c) != 0 { from[c] = self.lane(fs, (c + (code & 1)) & 3) }
             }
@@ -1161,10 +1164,10 @@ impl VuCode {
             let v = self.unit_now(UNIT_P)
             self.write_scalar(it, mask, v)
         case 0x68:
-            let v = self.b.call(HELP_TOP, NO, NO, NO)
+            let v = self.b.call(HELP_TOP, jit.NO, jit.NO, jit.NO)
             self.set_vi(vt, v)
         case 0x69:
-            let v = self.b.call(HELP_ITOP, NO, NO, NO)
+            let v = self.b.call(HELP_ITOP, jit.NO, jit.NO, jit.NO)
             let low = self.b.andc(v, 0x3ff)
             self.set_vi(vt, low)
         case 0x6c:
@@ -1305,23 +1308,23 @@ impl VuCode {
     fn keeps_status(self) bool = self.tag & TAG_STATUS != 0
 
     fn mac_value(mut self) u32 {
-        if self.f.mac == NO { self.f.mac = self.b.ctx(VX_MAC) }
+        if self.f.mac == jit.NO { self.f.mac = self.b.ctx(VX_MAC) }
         self.f.mac
     }
     fn clip_value(mut self) u32 {
-        if self.f.clip == NO { self.f.clip = self.b.ctx(VX_CLIP) }
+        if self.f.clip == jit.NO { self.f.clip = self.b.ctx(VX_CLIP) }
         self.f.clip
     }
     fn status_base(mut self) u32 {
-        if self.f.status == NO { self.f.status = self.b.ctx(VX_STATUS) }
+        if self.f.status == jit.NO { self.f.status = self.b.ctx(VX_STATUS) }
         self.f.status
     }
     fn mac_or_value(mut self) u32 {
-        if self.f.mac_or == NO { self.f.mac_or = self.b.ctx(VX_MAC_OR) }
+        if self.f.mac_or == jit.NO { self.f.mac_or = self.b.ctx(VX_MAC_OR) }
         self.f.mac_or
     }
     fn status_dirty_value(mut self) u32 {
-        if self.f.status_dirty == NO { self.f.status_dirty = self.b.ctx(VX_STATUS_DIRTY) }
+        if self.f.status_dirty == jit.NO { self.f.status_dirty = self.b.ctx(VX_STATUS_DIRTY) }
         self.f.status_dirty
     }
 
@@ -1428,7 +1431,7 @@ impl VuCode {
 
     /// Applies a result unless its slot is empty.
     fn apply_ready(mut self, f FlagResult) {
-        var present = NO
+        var present = jit.NO
         if f.slot || f.consumed {
             let gone = self.b.c64(VX_FLAG_NONE)
             present = self.b.ne(f.ready, gone)
@@ -1442,15 +1445,15 @@ impl VuCode {
         let zero = self.b.c(0)
         let empty = self.b.lt_s(v, zero)
         let present = self.b.is0(empty)
-        if when == NO { present } else { self.b.and(when, present) }
+        if when == jit.NO { present } else { self.b.and(when, present) }
     }
 
     /// Applies a result when `when` is not 0, or always for NO.
     fn apply(mut self, f FlagResult, when u32) {
         self.f.dirty = true
-        if f.mac != NO {
+        if f.mac != jit.NO {
             let cond = self.with_slot(f, f.mac, when)
-            if cond == NO {
+            if cond == jit.NO {
                 self.f.mac = f.mac
                 if self.keeps_status() {
                     let all = self.mac_or_value()
@@ -1469,13 +1472,13 @@ impl VuCode {
                 self.f.status_dirty = self.b.or(changed, cond)
             }
         }
-        if f.clip != NO {
+        if f.clip != jit.NO {
             let cond = self.with_slot(f, f.clip, when)
             let old = self.clip_value()
             let up = self.b.shlc(old, 6)
             let both = self.b.or(up, f.clip)
             let v = self.b.andc(both, 0xffffff)
-            self.f.clip = if cond == NO { v } else { self.b.select(cond, v, old) }
+            self.f.clip = if cond == jit.NO { v } else { self.b.select(cond, v, old) }
         }
     }
 
@@ -1483,7 +1486,7 @@ impl VuCode {
     /// slots, and the older ones applied. Leaves out the MAC flags unless they are
     /// needed.
     fn flush_flags(mut self, mac_needed bool) {
-        let nothing = FlagResult{ready: NO, mac: NO, clip: NO, pair: 0, slot: false, consumed: false}
+        let nothing = FlagResult{ready: jit.NO, mac: jit.NO, clip: jit.NO, pair: 0, slot: false, consumed: false}
         var slots = [nothing, nothing, nothing]
         if !self.slots_loaded {
             for n in 0..<VX_FLAGS {
@@ -1498,25 +1501,25 @@ impl VuCode {
         }
         for k in 0..<VX_FLAGS {
             let f = slots[k]
-            if f.ready == NO || !mac_needed && f.clip == NO {
+            if f.ready == jit.NO || !mac_needed && f.clip == jit.NO {
                 // the ready cycle hides what the slot had
                 let gone = self.b.c64(VX_FLAG_NONE)
                 self.write(VX_FLAG_READY + 2 * k, gone)
                 continue
             }
             self.write(VX_FLAG_READY + 2 * k, f.ready)
-            let mac = if mac_needed && f.mac != NO { f.mac } else { self.b.c(-1) }
+            let mac = if mac_needed && f.mac != jit.NO { f.mac } else { self.b.c(-1) }
             self.write(VX_FLAG_MAC + k, mac)
-            let clip = if f.clip != NO { f.clip } else { self.b.c(-1) }
+            let clip = if f.clip != jit.NO { f.clip } else { self.b.c(-1) }
             self.write(VX_FLAG_CLIP + k, clip)
         }
         if !self.f.dirty { return }
         let f = self.f
-        if f.mac != NO && mac_needed { self.write(VX_MAC, f.mac) }
-        if f.clip != NO { self.write(VX_CLIP, f.clip) }
-        if f.status != NO { self.write(VX_STATUS, f.status) }
-        if f.mac_or != NO { self.write(VX_MAC_OR, f.mac_or) }
-        if f.status_dirty != NO { self.write(VX_STATUS_DIRTY, f.status_dirty) }
+        if f.mac != jit.NO && mac_needed { self.write(VX_MAC, f.mac) }
+        if f.clip != jit.NO { self.write(VX_CLIP, f.clip) }
+        if f.status != jit.NO { self.write(VX_STATUS, f.status) }
+        if f.mac_or != jit.NO { self.write(VX_MAC_OR, f.mac_or) }
+        if f.status_dirty != jit.NO { self.write(VX_STATUS_DIRTY, f.status_dirty) }
     }
 
     /// Whether the program from `pc` can read MAC flags that were set before it, or
@@ -1544,7 +1547,7 @@ impl VuCode {
             let high = self.high(at)
             let op = if high >> 31 == 0 { low >> 25 } else { 0 }
             // from FSEQ to FMOR, and the end of the program
-            if op >= 0x14 && op <= 0x1b || on(high, 30) { return true }
+            if op >= 0x14 && op <= 0x1b || common.on(high, 30) { return true }
             if since >= 0 { since += 1 } else if vu_sets_mac(high) { since = 1 }
             if !vu_is_branch(low, high) {
                 at = (at + 1) & mask
@@ -1554,7 +1557,7 @@ impl VuCode {
             let low2 = self.low(at + 1)
             let high2 = self.high(at + 1)
             let op2 = if high2 >> 31 == 0 { low2 >> 25 } else { 0 }
-            if since < VU_AGE && op2 >= 0x14 && op2 <= 0x1b || on(high2, 30) || vu_is_branch(low2, high2) { return true }
+            if since < VU_AGE && op2 >= 0x14 && op2 <= 0x1b || common.on(high2, 30) || vu_is_branch(low2, high2) { return true }
             if since >= 0 { since += 1 } else if vu_sets_mac(high2) { since = 1 }
             if op >= 0x28 && self.mac_read(at + 2, since) { return true }
             at = (at + 1 + vu_rel11(low).u32) & mask
@@ -1576,7 +1579,7 @@ impl VuCode {
         let high = self.high(pc)
         self.mark_pair(low, high, age)
         // the pairs of the next program are not known
-        if on(high, 30) {
+        if common.on(high, 30) {
             self.mark_all(age - 1)
             return
         }
@@ -1586,7 +1589,7 @@ impl VuCode {
         }
         let low2 = self.low(pc + 1)
         let high2 = self.high(pc + 1)
-        if !vu_has_target(low) || on(high2, 30) || vu_is_branch(low2, high2) {
+        if !vu_has_target(low) || common.on(high2, 30) || vu_is_branch(low2, high2) {
             self.mark_all(age - 1)
             return
         }
@@ -1635,9 +1638,9 @@ impl VuCode {
 
     /// An exit in the middle of the block to `pc`, with the write back. The flags
     /// stay as they are, as the write back applies those that are seen by then.
-    fn exit_to(mut self, pc u32) Exit {
+    fn exit_to(mut self, pc u32) jit.Exit {
         let before = self.f
-        self.out = self.b.exit(WHY_USER, pc, self.tag, self.p.u32)
+        self.out = self.b.exit(jit.WHY_USER, pc, self.tag, self.p.u32)
         self.out ..link = true ..defer = self.trace
         self.collecting = true
         self.no_waits()
@@ -1651,7 +1654,7 @@ impl VuCode {
     fn flush(mut self, mac_needed bool) {
         for reg in 1..<33.u32 {
             let base = reg * 4
-            if self.vec[reg] != NO {
+            if self.vec[reg] != jit.NO {
                 if self.lane_dirty[base] || self.lane_dirty[base + 1] || self.lane_dirty[base + 2] || self.lane_dirty[base + 3] {
                     let v = self.vector(reg)
                     self.write(VX_VF + base, v)
@@ -1688,7 +1691,7 @@ impl VuCode {
 
 /// The bits from `shift` on for the zero, sign, underflow and overflow fields of the
 /// MAC flags that are not 0.
-fn mac_groups(mut b Ir, mac u32, shift u32) u32 {
+fn mac_groups(mut b jit.Ir, mac u32, shift u32) u32 {
     var r = b.c(0)
     for g in 0..<4.u32 {
         let field = b.andc(mac, 0xf.u32 << (g * 4))

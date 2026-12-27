@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The SPU2: two cores of 24 voices that share 2 MiB of sound memory. The
 // sources of its behavior are named in spu2.dart.
 
@@ -141,7 +143,7 @@ impl Volume {
     fn write(mut self, v u32) {
         self.reg = v
         self.cycles = 0
-        if !on(v, 15) {
+        if !common.on(v, 15) {
             self.level = (v << 1).i16.i32
             self.sweeping = false
         } else {
@@ -154,7 +156,7 @@ impl Volume {
         self.cycles = 0
     }
 
-    fn state(mut self, mut s St) {
+    fn state(mut self, mut s common.St) {
         s.count(4)
         s.vu32(mut self.reg)
         s.vi32(mut self.level)
@@ -166,9 +168,9 @@ impl Volume {
     fn clock(mut self) {
         let v = self.reg
         let rate = v & 0x7f
-        let exponential = on(v, 14)
-        let decrease = on(v, 13)
-        let negative = on(v, 12)
+        let exponential = common.on(v, 14)
+        let decrease = common.on(v, 13)
+        let negative = common.on(v, 12)
         let shift = rate >> 2
         var cycles = env_cycles_of(shift)
         var l = self.level
@@ -219,7 +221,7 @@ impl Fir {
         (sum / 0x8000).i32
     }
 
-    fn state(mut self, mut s St) {
+    fn state(mut self, mut s common.St) {
         s.count(39)
         for i in 0..<39.u32 {
             s.vi32(mut self.buf[i])
@@ -272,7 +274,7 @@ impl Voice {
         self.pending_decode = true
     }
 
-    fn state(mut self, mut s St) {
+    fn state(mut self, mut s common.St) {
         s.count(18)
         s.vu32(mut self.left.reg)
         s.vu32(mut self.right.reg)
@@ -315,7 +317,7 @@ impl Voice {
     fn envelope(mut self) {
         if self.phase {
         case 1:
-            self.env_step((self.adsr1 >> 8) & 0x7f, false, on(self.adsr1, 15))
+            self.env_step((self.adsr1 >> 8) & 0x7f, false, common.on(self.adsr1, 15))
             if self.env >= 0x7fff {
                 self.env = 0x7fff
                 self.phase = V_DECAY
@@ -325,11 +327,11 @@ impl Voice {
             if self.env <= (((self.adsr1 & 15) + 1) << 11).i32 { self.phase = V_SUSTAIN }
         case 3:
             let rate = (self.adsr2 >> 6) & 0x7f
-            self.env_step(rate, on(self.adsr2, 14), on(self.adsr2, 15))
+            self.env_step(rate, common.on(self.adsr2, 14), common.on(self.adsr2, 15))
             // a linear increase with a step on every sample
             self.env_full = self.env == 0x7fff && self.adsr2 & 0xc000 == 0 && rate < 48
         case 4:
-            self.env_step((self.adsr2 & 31) << 2, true, on(self.adsr2, 5))
+            self.env_step((self.adsr2 & 31) << 2, true, common.on(self.adsr2, 5))
             if self.env == 0 { self.phase = V_OFF }
         else: {}
         }
@@ -470,7 +472,7 @@ impl Reverb {
         }
     }
 
-    fn state(mut self, mut s St) {
+    fn state(mut self, mut s common.St) {
         s.count(2)
         s.vu32(mut self.work)
         s.vb(mut self.render_l)
@@ -481,7 +483,7 @@ impl Reverb {
 
 impl SpuCore {
     fn set_adma(mut self, v u32) {
-        let active = on(v, self.index)
+        let active = common.on(v, self.index)
         if active && !self.adma_active {
             self.adma_pos = 0
             self.adma_play = 0
@@ -494,7 +496,7 @@ impl SpuCore {
 
     fn key_off(mut self, bits u32) {
         for i in 0..<24.u32 {
-            if on(bits, i) {
+            if common.on(bits, i) {
                 if self.voice[i].phase != V_OFF { self.voice[i].phase = V_RELEASE }
                 self.voice[i].env_full = false
             }
@@ -503,7 +505,7 @@ impl SpuCore {
 
     fn key_on(mut self, bits u32) {
         for i in 0..<24.u32 {
-            if on(bits, i) {
+            if common.on(bits, i) {
                 self.voice[i].key_on()
                 self.active |= 1.u32 << i
                 self.endx &= ~(1.u32 << i)
@@ -511,7 +513,7 @@ impl SpuCore {
         }
     }
 
-    fn state(mut self, mut s St) {
+    fn state(mut self, mut s common.St) {
         unsafe { s.typed(bitcast(*mut u8, &mut self.regs[0]), 1024) }
         s.count(14)
         s.vu32(mut self.attr)
@@ -589,7 +591,7 @@ impl Ps2 {
         }
     }
 
-    fn spu2_state(mut self, mut s St) {
+    fn spu2_state(mut self, mut s common.St) {
         s.section("spu2")
         unsafe {
             s.typed(bitcast(*mut u8, &mut self.spu2.ram[0]), 0x200000)
@@ -723,7 +725,7 @@ impl Ps2 {
         case 0x19a:
             self.spu2.core[c].attr = v
             // clearing the interrupt enable acknowledges the interrupt
-            if !on(v, 6) { self.spu2.irq_info &= ~(4.u32 << c) }
+            if !common.on(v, 6) { self.spu2.irq_info &= ~(4.u32 << c) }
         case 0x19c: self.spu2.core[c].irqa = set_half(self.spu2.core[c].irqa, v, true, 15)
         case 0x19e: self.spu2.core[c].irqa = set_half(self.spu2.core[c].irqa, v, false, 15)
         case 0x1a0: self.spu2.core[c].key_on(v)
@@ -748,7 +750,7 @@ impl Ps2 {
     /// The IOP clocks before the next AutoDMA request, or before the next
     /// sample when an SPU2 interrupt is enabled.
     fn spu2_next_event(self) i64 {
-        let irq = on(self.spu2.core[0].attr | self.spu2.core[1].attr, 6)
+        let irq = common.on(self.spu2.core[0].attr | self.spu2.core[1].attr, 6)
         let active = self.spu2.core[0].active | self.spu2.core[1].active != 0 ||
             self.spu2.core[0].adma_active || self.spu2.core[1].adma_active
         var soonest = 1.i64 << 40
@@ -797,10 +799,10 @@ impl Ps2 {
     /// Raises the interrupt of a core whose address is in the range.
     @inline
     fn spu2_check_irq(mut self, at u32, length u32) {
-        if !on(self.spu2.core[0].attr | self.spu2.core[1].attr, 6) { return }
+        if !common.on(self.spu2.core[0].attr | self.spu2.core[1].attr, 6) { return }
         for i in 0..<2.u32 {
             let a = self.spu2.core[i].irqa
-            if on(self.spu2.core[i].attr, 6) && a >= at && a < at + length && !on(self.spu2.irq_info, 2 + i) {
+            if common.on(self.spu2.core[i].attr, 6) && a >= at && a < at + length && !common.on(self.spu2.irq_info, 2 + i) {
                 self.spu2.irq_info |= 4.u32 << i
                 self.iop_raise(IRQ_SPU2)
             }
@@ -825,7 +827,7 @@ impl Ps2 {
         unsafe {
             let header = ram[nax].u32
             let flags = header >> 8
-            if on(flags, 2) && !v->lsa_set { v->lsa = nax }
+            if common.on(flags, 2) && !v->lsa_set { v->lsa = nax }
             var shift = header & 15
             if shift > 12 { shift = 9 }
             let f = (header >> 4) & 7
@@ -907,7 +909,7 @@ impl Ps2 {
                 var r = if mmix & SIN_R != 0 { in_r } else { 0 }
                 if c->mvol_l.sweeping { c->mvol_l.clock() }
                 if c->mvol_r.sweeping { c->mvol_r.clock() }
-                let effect = on(c->attr, 7)
+                let effect = common.on(c->attr, 7)
                 if c->active == 0 && !c->adma_active && !effect {
                     left = l * c->mvol_l.level.i64 >> 15
                     right = r * c->mvol_r.level.i64 >> 15

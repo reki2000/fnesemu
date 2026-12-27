@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The EE core, an R5900. A general register is two adjacent 64-bit words, and
 // most instructions touch only the low one.
 
@@ -108,7 +110,7 @@ impl Ps2 {
         self.ee.in_delay_slot = false
     }
 
-    fn ee_state(mut self, mut s St) {
+    fn ee_state(mut self, mut s common.St) {
         s.section("r5900")
         unsafe {
             s.typed(bitcast(*mut u8, self.ee.gpr), 512)

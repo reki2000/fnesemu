@@ -198,8 +198,3 @@ uint32_t fsc_host_features(void) {
 #endif
   return features;
 }
-
-/* The language has no calls through a pointer. */
-uint32_t fsc_enter(uint8_t *code, uint64_t entry) {
-  return ((uint32_t(*)(uint64_t))(uintptr_t)code)(entry);
-}

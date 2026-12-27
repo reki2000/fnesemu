@@ -1,5 +1,7 @@
 package jit
 
+import common
+
 // An encoder of x86-64 instructions: 32 and 64-bit integers, SSE scalars, the
 // vectors in VEX or in legacy SSE forms, and jumps to labels.
 
@@ -81,7 +83,7 @@ impl Asm {
     }
 
     fn u32(mut self, v u32) {
-        st32(self.code, self.at, v)
+        common.st32(self.code, self.at, v)
         self.at += 4
     }
 
@@ -442,7 +444,7 @@ impl Asm {
     fn link(mut self) {
         for n in 0..<self.use_count {
             let at = self.use_at[n]
-            st32(self.code, at, self.labels[self.use_label[n]] - (at + 4))
+            common.st32(self.code, at, self.labels[self.use_label[n]] - (at + 4))
         }
     }
 }

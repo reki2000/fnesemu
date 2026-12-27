@@ -1,5 +1,7 @@
 package ps2
 
+import jit
+
 // Translates the code of the IOP.
 //
 // A block ends after a branch and its delay slot. A loaded value lands after the
@@ -12,7 +14,7 @@ package ps2
 // branch of its delay slot, to the interpreter. So do instructions that are not
 // translated.
 
-const IX_REGS u32 = CTX_USER
+const IX_REGS u32 = jit.CTX_USER
 const IX_HI u32 = IX_REGS + 32
 const IX_LO u32 = IX_HI + 1
 /// the value of the load in its delay
@@ -20,7 +22,7 @@ const IX_PENDING u32 = IX_LO + 1
 const IX_WORDS u32 = IX_PENDING + 1
 
 /// a store to a device or to a page with code
-const WHY_STORE u32 = WHY_USER + 1
+const WHY_STORE u32 = jit.WHY_USER + 1
 
 const HELP_MFC0 u32 = 0
 const HELP_DIV u32 = 1
@@ -38,9 +40,9 @@ enum Kind {
 }
 
 struct IopCode {
-    b Ir
+    b jit.Ir
     core *mut Ps2
-    rt *mut Runtime
+    rt *mut jit.Runtime
     pc u32
     tag u32
     /// the values of the registers, or NO
@@ -96,7 +98,7 @@ fn iop_ctx(reg u32) u32 = IX_REGS + reg
 impl IopCode {
     fn get(mut self, reg u32) u32 {
         if reg == 0 { return self.b.c(0) }
-        if self.r[reg] == NO { self.r[reg] = self.b.ctx(iop_ctx(reg)) }
+        if self.r[reg] == jit.NO { self.r[reg] = self.b.ctx(iop_ctx(reg)) }
         self.r[reg]
     }
 
@@ -127,13 +129,13 @@ impl IopCode {
         self.count += 1
     }
 
-    fn commit(mut self) { self.commit_all(0, NO, 0, NO) }
-    fn result(mut self, reg u32, v u32) { self.commit_all(reg, v, 0, NO) }
-    fn loaded(mut self, reg u32, v u32) { self.commit_all(0, NO, reg, v) }
+    fn commit(mut self) { self.commit_all(0, jit.NO, 0, jit.NO) }
+    fn result(mut self, reg u32, v u32) { self.commit_all(reg, v, 0, jit.NO) }
+    fn loaded(mut self, reg u32, v u32) { self.commit_all(0, jit.NO, reg, v) }
 
     fn interpret_at(mut self, addr u32) {
         self.flush()
-        let e = self.b.exit(WHY_USER, addr, self.pending_reg, NO)
+        let e = self.b.exit(jit.WHY_USER, addr, self.pending_reg, jit.NO)
         self.b.end_exit(e, self.count)
     }
 
@@ -145,7 +147,7 @@ impl IopCode {
     /// The code word at `addr`, or NO_WORD. A word of the RAM is guarded.
     fn fetch(mut self, addr u32) u64 {
         let word = unsafe { (*self.core).jit_code_word(J_IOP, addr) }
-        if word != NO_WORD && addr & 0x1fffffff < 0x800000 {
+        if word != jit.NO_WORD && addr & 0x1fffffff < 0x800000 {
             let _ = unsafe { (*self.rt).protect(addr, self.pc, self.tag) }
             self.b.guard(addr, word.u32, true)
         }
@@ -154,20 +156,20 @@ impl IopCode {
 
     fn translate(mut self, pc u32, tag u32) bool {
         self.b.begin(pc, tag)
-        self ..pc = pc ..tag = tag ..count = 0 ..pending_reg = tag ..pending = NO
+        self ..pc = pc ..tag = tag ..count = 0 ..pending_reg = tag ..pending = jit.NO
         for r in 0..<34.u32 {
-            self.r[r] = NO
+            self.r[r] = jit.NO
             self.dirty[r] = false
         }
         if tag != 0 { self.pending = self.b.ctx(IX_PENDING) }
         for n in 0..<IOP_MOST + 1 {
             let addr = pc + 4 * n
             let word = self.fetch(addr)
-            if n > 0 && (word == NO_WORD || n >= IOP_MOST) {
+            if n > 0 && (word == jit.NO_WORD || n >= IOP_MOST) {
                 self.jump_to(addr)
                 return true
             }
-            if word == NO_WORD {
+            if word == jit.NO_WORD {
                 self.interpret_at(addr)
                 return true
             }
@@ -179,7 +181,7 @@ impl IopCode {
             }
             if kind == .Branch {
                 let slot = self.fetch(addr + 4)
-                let slot_kind = if slot == NO_WORD { Kind.Interpret } else { iop_kind(slot.u32) }
+                let slot_kind = if slot == jit.NO_WORD { Kind.Interpret } else { iop_kind(slot.u32) }
                 if slot_kind == .Interpret || slot_kind == .Branch {
                     self.interpret_at(addr)
                     return true
@@ -219,8 +221,8 @@ impl IopCode {
         self.at_count = n
     }
 
-    fn access_exit(mut self, write bool) Exit {
-        var e = self.b.exit(if write { WHY_STORE } else { WHY_USER }, self.at_pc, self.at_tag, self.at_spent)
+    fn access_exit(mut self, write bool) jit.Exit {
+        var e = self.b.exit(if write { WHY_STORE } else { jit.WHY_USER }, self.at_pc, self.at_tag, self.at_spent)
         for n in 0..<self.at_count { self.b.exit_store(mut e, self.at_word[n], self.at_v[n]) }
         e
     }
@@ -261,13 +263,13 @@ impl IopCode {
         if op == 0 {
             // the target is read before the link is written
             let to = self.get(rs)
-            let link = if ins & 63 == 9 { self.b.cu(next) } else { NO }
+            let link = if ins & 63 == 9 { self.b.cu(next) } else { jit.NO }
             self.result(if ins & 63 == 9 { (ins >> 11) & 31 } else { 0 }, link)
             self.b.end_dyn(to, 0, 0)
             return
         }
         if op == 2 || op == 3 {
-            let link = if op == 3 { self.b.cu(next) } else { NO }
+            let link = if op == 3 { self.b.cu(next) } else { jit.NO }
             self.result(if op == 3 { 31 } else { 0 }, link)
             self.b.end_jump(((addr + 4) & 0xf0000000) | ((ins & 0x3ffffff) << 2), 0, 0)
             return
@@ -299,7 +301,7 @@ impl IopCode {
             let x = self.get(rs)
             cond = self.b.lt_s(k, x)
         }
-        let link = if links { self.b.cu(next) } else { NO }
+        let link = if links { self.b.cu(next) } else { jit.NO }
         self.result(if links { 31 } else { 0 }, link)
         self.b.end_branch(cond, target, next, 0, 0)
     }
@@ -346,7 +348,7 @@ impl IopCode {
         }
         if op == 0x10 {
             let n = self.b.cu(rd)
-            let v = self.b.call(HELP_MFC0, n, NO, NO)
+            let v = self.b.call(HELP_MFC0, n, jit.NO, jit.NO)
             self.loaded(rt, v)
             return
         }
@@ -418,7 +420,7 @@ impl IopCode {
             // the result is in the context
             let _ = self.b.call(HELP_DIV, x, y, signed)
             for r in 32..<34.u32 {
-                self.r[r] = NO
+                self.r[r] = jit.NO
                 self.dirty[r] = false
             }
             self.commit()

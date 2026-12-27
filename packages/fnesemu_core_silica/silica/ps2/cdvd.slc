@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The CDVD controller. N commands complete asynchronously through I_STAT and
 // the CDVD interrupt; S commands return data through a FIFO. See cdvd.dart for
 // the sources of the timing.
@@ -73,7 +75,7 @@ fn bcd(v i64) u32 = ((v / 10) * 16 + v % 10).u32
 fn from_bcd(v u32) i64 = ((v >> 4) * 10 + (v & 15)).i64
 
 impl Ps2 {
-    fn cdvd_state(mut self, mut s St) {
+    fn cdvd_state(mut self, mut s common.St) {
         s.section("cdvd")
         s.count(14)
         s.vu32(mut self.cdvd.istat)
@@ -284,11 +286,11 @@ impl Ps2 {
         if self.cdvd.wait < self.cdvd_block_cycles(self.cdvd.block) { return }
         let lba = self.cdvd.lba
         // -1: the drive has not read it yet
-        let n = unsafe { fsc_sector(self.host, lba, &mut self.cdvd.raw[0]) }
+        let n = unsafe { common.read_sector(self.host, lba, &mut self.cdvd.raw[0]) }
         if n < 0 { return }
         var n0 i32 = 0
         if lba < 12 {
-            n0 = unsafe { fsc_sector(self.host, 0, &mut self.cdvd.first[0]) }
+            n0 = unsafe { common.read_sector(self.host, 0, &mut self.cdvd.first[0]) }
             if n0 < 0 { return }
         }
         self.cdvd.wait = 0

@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // What the CDVD tells of the disc: the kind of the medium, the end of its first
 // layer and the ID of the game.
 
@@ -18,31 +20,31 @@ struct DiscInfo {
 /// PS2 DVDs are mastered as UDF bridge discs and PS2 CDs as plain ISO 9660
 /// ones, so the volume recognition sequence of UDF tells a DVD.
 fn disc_is_dvd(host *mut u8, first u32, sectors u32) i32 {
-    if sectors > CD_SECTORS { return DISC_FOUND }
+    if sectors > CD_SECTORS { return common.DISC_FOUND }
     var s [2048]u8
     for lba in 16..<32.u32 {
-        let got = disc_user(host, first, lba, mut s)
-        if got != DISC_FOUND { return got }
-        if disc_text(s, 1, "BEA01") || disc_text(s, 1, "NSR02") || disc_text(s, 1, "NSR03") { return DISC_FOUND }
-        if !disc_text(s, 1, "CD001") && !disc_text(s, 1, "BOOT2") && !disc_text(s, 1, "CDW02") { return DISC_NONE }
+        let got = common.disc_user(host, first, lba, mut s)
+        if got != common.DISC_FOUND { return got }
+        if common.disc_text(s, 1, "BEA01") || common.disc_text(s, 1, "NSR02") || common.disc_text(s, 1, "NSR03") { return common.DISC_FOUND }
+        if !common.disc_text(s, 1, "CD001") && !common.disc_text(s, 1, "BOOT2") && !common.disc_text(s, 1, "CDW02") { return common.DISC_NONE }
     }
-    DISC_NONE
+    common.DISC_NONE
 }
 
 /// An image holds no layer information, but each layer of a DVD has its own
 /// ISO 9660 volume: the size of the first one leads to the second.
 fn disc_layer0(host *mut u8, first u32, sectors u32, mut size u32) i32 {
     var s [2048]u8
-    let got = disc_user(host, first, 16, mut s)
-    if got != DISC_FOUND { return got }
-    if !disc_text(s, 1, "CD001") { return DISC_NONE }
-    let n = disc_u32(s, 80)
-    if n <= 16 || n >= sectors - first { return DISC_NONE }
-    let next = disc_user(host, first, n, mut s)
-    if next != DISC_FOUND { return next }
-    if s[0] != 1 || !disc_text(s, 1, "CD001") { return DISC_NONE }
+    let got = common.disc_user(host, first, 16, mut s)
+    if got != common.DISC_FOUND { return got }
+    if !common.disc_text(s, 1, "CD001") { return common.DISC_NONE }
+    let n = common.disc_u32(s, 80)
+    if n <= 16 || n >= sectors - first { return common.DISC_NONE }
+    let next = common.disc_user(host, first, n, mut s)
+    if next != common.DISC_FOUND { return next }
+    if s[0] != 1 || !common.disc_text(s, 1, "CD001") { return common.DISC_NONE }
     size = n
-    DISC_FOUND
+    common.DISC_FOUND
 }
 
 fn is_blank(c u8) bool = c == 32 || c >= 9 && c <= 13
@@ -52,7 +54,7 @@ fn disc_boot_id(s [2048]u8, size u32, mut d DiscInfo) {
     var at u32 = 0
     for at < size {
         for at < size && is_blank(s[at]) { at += 1 }
-        if disc_text(s, at, "BOOT2") {
+        if common.disc_text(s, at, "BOOT2") {
             at += 5
             for at < size && is_blank(s[at]) { at += 1 }
             if at < size && s[at] == '='.u8 {
@@ -89,16 +91,16 @@ fn disc_boot_id(s [2048]u8, size u32, mut d DiscInfo) {
 /// Looks up everything. Returns false while a sector is not read yet.
 fn disc_look(host *mut u8, first u32, sectors u32, mut d DiscInfo) bool {
     let kind = disc_is_dvd(host, first, sectors)
-    if kind == DISC_WAIT { return false }
-    d.dvd = kind == DISC_FOUND
-    if d.dvd && disc_layer0(host, first, sectors, mut d.layer0) == DISC_WAIT { return false }
-    var file DiscFile
-    let found = disc_find(host, first, "SYSTEM.CNF", mut file)
-    if found == DISC_WAIT { return false }
-    if found == DISC_NONE { return true }
+    if kind == common.DISC_WAIT { return false }
+    d.dvd = kind == common.DISC_FOUND
+    if d.dvd && disc_layer0(host, first, sectors, mut d.layer0) == common.DISC_WAIT { return false }
+    var file common.DiscFile
+    let found = common.disc_find(host, first, "SYSTEM.CNF", mut file)
+    if found == common.DISC_WAIT { return false }
+    if found == common.DISC_NONE { return true }
     var s [2048]u8
-    let got = disc_user(host, first, file.lba, mut s)
-    if got == DISC_WAIT { return false }
-    if got == DISC_FOUND { disc_boot_id(s, if file.size < 2048 { file.size } else { 2048 }, mut d) }
+    let got = common.disc_user(host, first, file.lba, mut s)
+    if got == common.DISC_WAIT { return false }
+    if got == common.DISC_FOUND { disc_boot_id(s, if file.size < 2048 { file.size } else { 2048 }, mut d) }
     true
 }

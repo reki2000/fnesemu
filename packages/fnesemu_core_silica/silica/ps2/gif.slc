@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The GIF: three paths that each parse their own stream of GIF tags and write
 // to the GS. They are not arbitrated. PATH3 has the FIFO of 16 quadwords.
 
@@ -40,7 +42,7 @@ fn takes_run(regs u64, nreg u32) bool {
 }
 
 impl Path {
-    fn state(mut self, mut s St) {
+    fn state(mut self, mut s common.St) {
         s.count(6)
         s.vu32(mut self.loops)
         s.vu32(mut self.flg)
@@ -70,7 +72,7 @@ impl Ps2 {
         for i in 0..<3.u32 { self.gif.path[i].last_eop = true }
     }
 
-    fn gif_state(mut self, mut s St) {
+    fn gif_state(mut self, mut s common.St) {
         s.section("gif")
         s.count(6)
         s.vu32(mut self.gif.ctrl)
@@ -155,7 +157,7 @@ impl Ps2 {
                 q = (q + run) & (quads - 1)
             } else {
                 let p = unsafe { bitcast(*const u8, &data[q * 4]) }
-                self.path_put(i, ld64(p, 0), ld64(p, 8))
+                self.path_put(i, common.ld64(p, 0), common.ld64(p, 8))
                 n += 1
                 q = (q + 1) & (quads - 1)
             }

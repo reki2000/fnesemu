@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The memory map and the TLB of the EE. An access that faults leaves its cause
 // in `fault` and gives 0; the instruction then takes no effect.
 
@@ -83,7 +85,7 @@ impl Bus {
         self.tlb_flush()
     }
 
-    fn tlb_state(mut self, mut s St) {
+    fn tlb_state(mut self, mut s common.St) {
         for i in 0..<TLB_COUNT {
             s.count(5)
             s.vu32(mut self.tlb[i].mask)
@@ -244,7 +246,7 @@ impl Ps2 {
     @inline(always)
     fn ee_rptr(mut self, a u32) *mut u8 {
         let p = self.bus.rpage[a >> 12]
-        if !is_null(p) { return unsafe { &mut p[a & 0xfff] } }
+        if !common.is_null(p) { return unsafe { &mut p[a & 0xfff] } }
         self.ee_place(a, false)
     }
 
@@ -253,8 +255,8 @@ impl Ps2 {
     @inline(always)
     fn ee_wptr(mut self, a u32, size u32) *mut u8 {
         let page = self.bus.wpage[a >> 12]
-        let p = if !is_null(page) { unsafe { &mut page[a & 0xfff] } } else { self.ee_place(a, true) }
-        if !is_null(p) {
+        let p = if !common.is_null(page) { unsafe { &mut page[a & 0xfff] } } else { self.ee_place(a, true) }
+        if !common.is_null(p) {
             let o = bitcast(usize, p) - bitcast(usize, self.bus.ram)
             if o < EE_RAM.usize {
                 self.note_ee(o.u32)
@@ -285,58 +287,58 @@ impl Ps2 {
     @inline
     fn read8(mut self, a u32) u32 {
         let p = self.ee_rptr(a)
-        if is_null(p) { self.ee_io_read(1).u32 & 0xff } else { ld8(p, 0) }
+        if common.is_null(p) { self.ee_io_read(1).u32 & 0xff } else { common.ld8(p, 0) }
     }
 
     @inline
     fn read16(mut self, a u32) u32 {
         let p = self.ee_rptr(a)
-        if is_null(p) { self.ee_io_read(2).u32 & 0xffff } else { ld16(p, 0) }
+        if common.is_null(p) { self.ee_io_read(2).u32 & 0xffff } else { common.ld16(p, 0) }
     }
 
     @inline
     fn read32(mut self, a u32) u32 {
         let p = self.ee_rptr(a)
-        if is_null(p) { self.ee_io_read(4).u32 } else { ld32(p, 0) }
+        if common.is_null(p) { self.ee_io_read(4).u32 } else { common.ld32(p, 0) }
     }
 
     @inline
     fn read64(mut self, a u32) u64 {
         let p = self.ee_rptr(a)
-        if is_null(p) { self.ee_io_read(8) } else { ld64(p, 0) }
+        if common.is_null(p) { self.ee_io_read(8) } else { common.ld64(p, 0) }
     }
 
     @inline
     fn write8(mut self, a u32, v u32) {
         let p = self.ee_wptr(a, 1)
-        if is_null(p) { self.ee_io_write(1, (v & 0xff).u64) } else { st8(p, 0, v) }
+        if common.is_null(p) { self.ee_io_write(1, (v & 0xff).u64) } else { common.st8(p, 0, v) }
     }
 
     @inline
     fn write16(mut self, a u32, v u32) {
         let p = self.ee_wptr(a, 2)
-        if is_null(p) { self.ee_io_write(2, (v & 0xffff).u64) } else { st16(p, 0, v) }
+        if common.is_null(p) { self.ee_io_write(2, (v & 0xffff).u64) } else { common.st16(p, 0, v) }
     }
 
     @inline
     fn write32(mut self, a u32, v u32) {
         let p = self.ee_wptr(a, 4)
-        if is_null(p) { self.ee_io_write(4, v.u64) } else { st32(p, 0, v) }
+        if common.is_null(p) { self.ee_io_write(4, v.u64) } else { common.st32(p, 0, v) }
     }
 
     @inline
     fn write64(mut self, a u32, v u64) {
         let p = self.ee_wptr(a, 8)
-        if is_null(p) { self.ee_io_write(8, v) } else { st64(p, 0, v) }
+        if common.is_null(p) { self.ee_io_write(8, v) } else { common.st64(p, 0, v) }
     }
 
     // ---- the DMA, at physical addresses ----
 
     @inline
     fn phys_read64(mut self, a u32) u64 {
-        if a <= EE_RAM - 8 { return ld64(self.bus.ram, a) }
-        if a >= SCRATCH && a < SCRATCH + 0x4000 { return ld64(self.bus.scratch, a - SCRATCH) }
-        if a >= 0x1fc00000 && a < 0x20000000 { return ld64(self.bios, a - 0x1fc00000) }
+        if a <= EE_RAM - 8 { return common.ld64(self.bus.ram, a) }
+        if a >= SCRATCH && a < SCRATCH + 0x4000 { return common.ld64(self.bus.scratch, a - SCRATCH) }
+        if a >= 0x1fc00000 && a < 0x20000000 { return common.ld64(self.bios, a - 0x1fc00000) }
         if a >= 0x10000000 && a < 0x20000000 { return self.dev_read(a, 8) }
         0
     }
@@ -345,9 +347,9 @@ impl Ps2 {
     fn phys_write64(mut self, a u32, v u64) {
         if a <= EE_RAM - 8 {
             self.note_ee(a)
-            st64(self.bus.ram, a, v)
+            common.st64(self.bus.ram, a, v)
         } else if a >= SCRATCH && a < SCRATCH + 0x4000 {
-            st64(self.bus.scratch, a - SCRATCH, v)
+            common.st64(self.bus.scratch, a - SCRATCH, v)
         } else if a >= 0x10000000 && a < 0x20000000 {
             self.dev_write(a, 8, v)
         }

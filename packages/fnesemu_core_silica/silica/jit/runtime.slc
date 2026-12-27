@@ -1,10 +1,12 @@
 package jit
 
+import common
+
 // The compiled blocks of a processor, and how it runs them.
 //
 // Blocks are found by their pc and a tag, which holds what else the code depends
-// on. A core gives two functions: jit_translate() makes the block at a pc, and
-// jit_word() tells the code word there. A block is compiled at its fourth entry;
+// on. A core gives two functions: `translate` makes the block at a pc, and `word`
+// tells the code word there. A block is compiled at its fourth entry;
 // one that does not translate is left to the interpreter until its word changes.
 
 const DYN_SETS u32 = 2048
@@ -15,17 +17,20 @@ const HOT u32 = 3
 /// store exits, or writes of the interpreter, before a code page is given up
 const PAGE_LIMIT u32 = 16
 const RETIRED u32 = 4
-/// what jit_word gives for a pc without code
-const NO_WORD u64 = 0x8000000000000000
+/// what Host.word gives for a pc without code
+pub const NO_WORD u64 = 0x8000000000000000
 
 extern "C" {
+    fn calloc(n usize, size usize) *mut u8
+    fn free(p *mut u8)
+    fn memset(p *mut u8, v i32, n usize) *mut u8
+    fn memcpy(to *mut u8, from *const u8, n usize) *mut u8
     /// bit 0 for AVX2, bit 1 for FMA, bit 2 for Win64, bit 3 for x86-64, bit 4 for SSE4.2
     fn fsc_host_features() u32
     fn fsc_pages(size u64, code bool) *mut u8
     fn fsc_free_pages(p *mut u8, size u64)
     /// copies code to its place and makes it executable
     fn fsc_publish(to *mut u8, from *const u8, size u64) bool
-    fn fsc_enter(code *mut u8, entry u64) u32
 }
 
 /// A map from numbers to numbers.
@@ -85,7 +90,16 @@ struct Mapping {
     host u64
 }
 
-struct Runtime {
+/// The functions of a core. Each takes the core and the number of a processor.
+pub struct Host {
+    /// Makes the block at (pc, tag), or returns null when there is no code for it.
+    translate fn(*mut u8, u32, u32, u32) *mut Ir
+    /// The code word at a pc, or NO_WORD.
+    word fn(*mut u8, u32, u32) u64
+}
+
+pub struct Runtime {
+    host Host
     core *mut u8
     /// which processor of the core it is
     which u32
@@ -229,18 +243,19 @@ fn room_for(p *mut u8, count u32, mut room u32, size usize) *mut u8 {
 }
 
 /// Whether this host runs compiled code, and with vectors.
-fn jit_supported() bool = unsafe { fsc_host_features() & 8 != 0 }
-fn jit_vectors() bool = unsafe { has_vectors(fsc_host_features()) }
+pub fn supported() bool = unsafe { fsc_host_features() & 8 != 0 }
+pub fn vectors_supported() bool = unsafe { has_vectors(fsc_host_features()) }
 fn has_vectors(features u32) bool = features & 8 != 0 && (features & 3 == 3 || features & 16 != 0)
 
 /// Makes the runtime of the processor `which` of `core`, whose context has `words`
 /// words, or null. `single` selects the single precision mode.
-fn runtime_create(core *mut u8, which u32, words u32, addr_mask u32, page_shift u32, single bool) *mut Runtime = unsafe {
+pub fn runtime_create(host Host, core *mut u8, which u32, words u32, addr_mask u32, page_shift u32, single bool) *mut Runtime = unsafe {
     let nothing = bitcast(*mut Runtime, 0.usize)
     let features = fsc_host_features()
     if features & 8 == 0 { return nothing }
     let t = bitcast(*mut Runtime, calloc(1, size_of(Runtime)))
     let pages = (addr_mask >> page_shift).u64 + 1
+    t->host = host
     t->core = core
     t->which = which
     t->win64 = features & 4 != 0
@@ -261,7 +276,7 @@ fn runtime_create(core *mut u8, which u32, words u32, addr_mask u32, page_shift 
     t->size = at
     let tables = fsc_pages(at, false)
     t->code = fsc_pages(CODE_SIZE.u64, true)
-    if is_null(tables) || is_null(t->code) {
+    if common.is_null(tables) || common.is_null(t->code) {
         free(bitcast(*mut u8, t))
         return nothing
     }
@@ -280,9 +295,9 @@ fn runtime_create(core *mut u8, which u32, words u32, addr_mask u32, page_shift 
     t
 }
 
-fn runtime_free(t *mut Runtime) {
+pub fn runtime_free(t *mut Runtime) {
     unsafe {
-        if is_null(bitcast(*mut u8, t)) { return }
+        if common.is_null(bitcast(*mut u8, t)) { return }
         fsc_free_pages(bitcast(*mut u8, t->ctx), t->size)
         fsc_free_pages(t->code, CODE_SIZE.u64)
         t->index.free_all()
@@ -358,7 +373,7 @@ impl Runtime {
 
     fn set_writes(mut self, host u64, write bool) {
         unsafe {
-            if !is_null(self.flags) { self.flags[(host - self.flag_base) >> self.page_shift] = if write { 0 } else { 1 } }
+            if !common.is_null(self.flags) { self.flags[(host - self.flag_base) >> self.page_shift] = if write { 0 } else { 1 } }
             for n in 0..<self.map_count {
                 let m = self.maps[n]
                 if host < m.host || host - m.host >= m.size.u64 { continue }
@@ -587,9 +602,9 @@ impl Runtime {
             self.clear()
         }
         unsafe {
-            let b = jit_translate(self.core, self.which, pc, tag)
+            let b = self.host.translate(self.core, self.which, pc, tag)
             var size u32 = 0
-            if !is_null(bitcast(*mut u8, b)) && !b->full {
+            if !common.is_null(bitcast(*mut u8, b)) && !b->full {
                 (*self.optimizer).run(b)
                 if !b->full {
                     let to = &mut self.code[self.code_end]
@@ -603,7 +618,7 @@ impl Runtime {
             }
             let n = self.block_of(pc, tag)
             if size == 0 {
-                self.blocks[n].refused = jit_word(self.core, self.which, pc)
+                self.blocks[n].refused = self.host.word(self.core, self.which, pc)
                 return 0
             }
             let entry = bitcast(u64, self.code) + self.code_end.u64
@@ -644,7 +659,7 @@ impl Runtime {
                 self.publish_dyn(pc, tag, entry)
                 return entry
             }
-            let word = jit_word(self.core, self.which, pc)
+            let word = self.host.word(self.core, self.which, pc)
             if word == NO_WORD || self.blocks[n].refused == word { return 0 }
             if self.blocks[n].old_count > 0 && self.restore(n) { return self.blocks[n].entry }
             self.blocks[n].entries += 1
@@ -666,7 +681,7 @@ impl Runtime {
             x[CTX_PC] = from
             x[CTX_TAG] = from_tag
             for code != 0 {
-                why = fsc_enter(self.code, code)
+                why = bitcast(fn(u64) u32, self.code)(code)
                 let pc = x[CTX_PC]
                 let tag = x[CTX_TAG]
                 if why == WHY_INVALID {

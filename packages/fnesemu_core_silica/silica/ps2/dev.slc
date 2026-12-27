@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The interrupt controller, the timers, the link to the IOP and the register
 // map of the EE.
 
@@ -56,7 +58,7 @@ impl Ring {
         v
     }
 
-    fn state(mut self, mut s St) {
+    fn state(mut self, mut s common.St) {
         let n = s.length(self.count, 0x100000)
         if s.load {
             self.at = 0
@@ -80,8 +82,8 @@ struct Sif {
 
 /// The registers that read back as written, and the two RDRAM devices.
 struct EeSys {
-    regs Kept
-    rdram [2]Kept
+    regs common.Kept
+    rdram [2]common.Kept
     vif_fifo Quad
 }
 
@@ -127,7 +129,7 @@ impl Ps2 {
 
     // ---- the timers ----
 
-    fn timers_state(mut self, mut s St) {
+    fn timers_state(mut self, mut s common.St) {
         s.count(4)
         for t in 0..<4.u32 { s.vu32(mut self.tm.count[t]) }
         s.count(4)
@@ -267,7 +269,7 @@ impl Ps2 {
 
     // ---- the link to the IOP ----
 
-    fn sif_state(mut self, mut s St) {
+    fn sif_state(mut self, mut s common.St) {
         s.count(6)
         s.vu32(mut self.sif.mscom)
         s.vu32(mut self.sif.smcom)
@@ -388,14 +390,14 @@ impl Ps2 {
         if is_ipu_fifo(a) { return self.ipu_read_fifo(a) }
         if is_vu_memory(a) {
             let p = self.vu_memory(a)
-            if is_null(p) { return 0 }
-            return if size == 8 { ld64(p, 0) } else { ld32(p, 0).u64 }
+            if common.is_null(p) { return 0 }
+            return if size == 8 { common.ld64(p, 0) } else { common.ld32(p, 0).u64 }
         }
         if is_iop_ram(a) {
             let o = a - 0x1c000000
-            if size == 1 { return ld8(self.iop.ram, o).u64 }
-            if size == 2 { return ld16(self.iop.ram, o).u64 }
-            return if size == 4 { ld32(self.iop.ram, o).u64 } else { ld64(self.iop.ram, o) }
+            if size == 1 { return common.ld8(self.iop.ram, o).u64 }
+            if size == 2 { return common.ld16(self.iop.ram, o).u64 }
+            return if size == 4 { common.ld32(self.iop.ram, o).u64 } else { common.ld64(self.iop.ram, o) }
         }
         if is_cdvd(a) { return self.cdvd_read(a).u64 }
         if is_sys(a) { return self.sys_read(a) }
@@ -454,8 +456,8 @@ impl Ps2 {
                 return
             }
             let p = self.vu_memory(a)
-            if is_null(p) { return }
-            if size == 8 { st64(p, 0, v) } else { st32(p, 0, v.u32) }
+            if common.is_null(p) { return }
+            if size == 8 { common.st64(p, 0, v) } else { common.st32(p, 0, v.u32) }
             return
         }
         if a >= 0x10004000 && a < 0x10006000 {
@@ -488,13 +490,13 @@ impl Ps2 {
         } else if is_iop_ram(a) {
             let o = a - 0x1c000000
             if size == 1 {
-                st8(self.iop.ram, o, v.u32)
+                common.st8(self.iop.ram, o, v.u32)
             } else if size == 2 {
-                st16(self.iop.ram, o, v.u32)
+                common.st16(self.iop.ram, o, v.u32)
             } else if size == 4 {
-                st32(self.iop.ram, o, v.u32)
+                common.st32(self.iop.ram, o, v.u32)
             } else {
-                st64(self.iop.ram, o, v)
+                common.st64(self.iop.ram, o, v)
             }
             self.iop_quiet = false
         } else if is_cdvd(a) {
