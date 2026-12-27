@@ -200,7 +200,7 @@ impl Ps2 {
         }
         self.state_picture(mut s)
         let n = s.length((self.gsp.held_end - self.gsp.held_at) + 1, 0x4000000)
-        let q = s.long((if self.gs_stopped() { self.gsp.held_q } else { self.gs_q() }).i64).u32
+        let _ = s.long(self.gs_q().i64)
         if s.load {
             self.gsp.held_at = 0
             self.gsp.held_end = 0
@@ -209,9 +209,12 @@ impl Ps2 {
                 let a = s.long(0).u64
                 self.gs_hold(kind, a, s.long(0).u64)
             }
-            self.gsp.held_q = q
         } else {
-            for i in self.gsp.held_at..<self.gsp.held_end { let _ = s.long(unsafe { self.gsp.held[i].i64 }) }
+            for i in self.gsp.held_at..<self.gsp.held_end {
+                let v = unsafe { self.gsp.held[i] }
+                // the register, without its scanline
+                let _ = s.long((if (i - self.gsp.held_at) % 3 == 1 { v & 0xff } else { v }).i64)
+            }
         }
     }
 
@@ -334,6 +337,7 @@ pub fn ps2_load(m *mut Ps2, what u32, size u64) i32 = unsafe {
         (*m).state_loaded()
         (*m).jit_clear()
         (*m).gpu_take_memory()
+        (*m).gs_apply_held()
         if s.fail || s.at != size { 1 } else { 0 }
     case common.LOAD_GPU: if (*m).gpu_attach(from, size) { 0 } else { 1 }
     else: 1

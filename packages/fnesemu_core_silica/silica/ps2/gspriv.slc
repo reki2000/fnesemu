@@ -2,7 +2,7 @@ package ps2
 
 import common
 
-// The privileged registers of the GS, and the stop at a second SIGNAL.
+// The privileged registers of the GS, and the events that wait for the CPU.
 
 const P_SMODE2 u32 = 2
 const P_CSR u32 = 15
@@ -17,6 +17,8 @@ const CSR_VSINT u64 = 8
 const HELD_REGISTER u64 = 0
 const HELD_Q u64 = 1
 const HELD_QUAD u64 = 2
+/// the scanline of an event that the CPU did not clear yet for sure
+const NO_LINE u32 = 0xffffffff
 
 extern "C" {
     fn realloc(p *mut u8, n usize) *mut u8
@@ -27,13 +29,13 @@ struct GsPriv {
     reg [19]u64
     field u32
     interrupts u32
-    /// The writes that wait for the CPU to clear SIGNAL, by the kind, the
-    /// register and the data, and the Q value after them.
+    /// The events that wait for the CPU to clear SIGNAL, by the kind, the register with
+    /// its scanline, and the data. A state may also hold writes of the drawing, which
+    /// `gs_apply_held` takes out.
     held *mut u64
     held_room u32
     held_at u32
     held_end u32
-    held_q u32
 }
 
 fn priv_index(a u32) i32 {
@@ -75,16 +77,16 @@ impl Ps2 {
             self.gsp.reg[P_SMODE2] = v
         case 15:
             if v & 0x200 != 0 { self.gs_reset() }
-            self.gsp.reg[P_CSR] = self.gsp.reg[P_CSR] & ~(v & 31)
-            self.gsp.interrupts = self.gsp.interrupts & ~(v.u32 & 31)
-            if v & 3 != 0 {
-                unsafe {
+            unsafe {
+                // an event that waits behind a SIGNAL did not come yet
+                if self.gsp.reg[P_CSR] & CSR_SIGNAL == 0 {
                     for b in 0..<2.u32 {
                         if common.on(v.u32, b) { self.gst->cleared[b] = self.gst->line }
                     }
-                    self.gs_post(.Clear(v.u32 & 3), bitcast(*const u8, 0.usize), 0)
                 }
             }
+            self.gsp.reg[P_CSR] = self.gsp.reg[P_CSR] & ~(v & 31)
+            self.gsp.interrupts = self.gsp.interrupts & ~(v.u32 & 31)
         case 16:
             if ~v & self.gsp.reg[P_IMR] & 0x300 != 0 { self.gs_expect() }
             self.gsp.reg[P_IMR] = v
@@ -92,7 +94,6 @@ impl Ps2 {
         case 18:
             self.gs_sync()
             self.gsp.reg[P_SIGLBLID] = v
-            self.gs_give()
         else: self.gsp.reg[i.u32] = v
         }
     }
@@ -139,10 +140,7 @@ impl Ps2 {
     // ---- the writes of the paths ----
 
     @inline(always)
-    fn gs_stopped(self) bool = self.gsp.held_at < self.gsp.held_end
-
-    @inline(always)
-    fn gs_q(self) u32 = if self.gs_stopped() { self.gsp.held_q } else { unsafe { self.gs->cur.q } }
+    fn gs_q(self) u32 = unsafe { self.gs->cur.q }
 
     fn gs_hold(mut self, kind u64, a u64, b u64) {
         if self.gsp.held_end + 3 > self.gsp.held_room {
@@ -161,80 +159,18 @@ impl Ps2 {
 
     @inline
     fn gs_write(mut self, r u32, v u64) {
-        if self.gs_stopped() || r == 0x60 && unsafe { self.gst->signal } {
-            if !self.gs_stopped() { self.gsp.held_q = self.gs_q() }
-            self.gs_hold(HELD_REGISTER, r.u64, v)
-            if r == 1 { self.gsp.held_q = (v >> 32).u32 }
-            return
-        }
-        self.gs_register(r, v)
-    }
-
-    fn gs_register(mut self, r u32, v u64) {
         if r < 0x60 {
             unsafe { (*self.gs).write_register(r, v) }
-            return
-        }
-        let mask = v >> 32
-        let old = unsafe { self.gst->label }
-        if r {
-        case 0x60:
-            unsafe { self.gst->label = (old & ~mask) | (v & mask) }
-            self.gs_event(1)
-        case 0x61: self.gs_event(2)
-        case 0x62: unsafe { self.gst->label = (old & 0xffffffff) | ((((old >> 32) & ~mask) | (v & mask)) << 32) }
-        else: {}
+        } else if r <= 0x62 {
+            self.gs_event(r, v)
         }
     }
 
-    fn gs_set_q(mut self, bits u64) {
-        if self.gs_stopped() {
-            self.gs_hold(HELD_Q, 0, bits)
-            self.gsp.held_q = bits.u32
-            return
-        }
-        unsafe { self.gs->cur.q = bits.u32 }
-    }
+    fn gs_set_q(mut self, bits u64) { unsafe { self.gs->cur.q = bits.u32 } }
 
     /// Takes quadwords of a PACKED tag for which `takes_run` holds.
     fn gs_run(mut self, src *const u32, quads u32, regs u64, nreg u32, first u32) {
-        if !self.gs_stopped() {
-            unsafe { (*self.gs).packed_run(src, quads, regs, nreg, first) }
-            return
-        }
-        var index = first
-        for k in 0..<quads {
-            let p = unsafe { bitcast(*const u8, &src[k * 4]) }
-            let d = (regs >> (index * 4)).u32 & 15
-            index += 1
-            if index == nreg { index = 0 }
-            let low = common.ld64(p, 0)
-            let high = common.ld64(p, 8)
-            if d {
-            case 1:
-                self.gs_write(1, (low & 0xff) | (((low >> 32) & 0xff) << 8) | ((high & 0xff) << 16) |
-                    (((high >> 32) & 0xff) << 24) | (self.gsp.held_q.u64 << 32))
-            case 2:
-                self.gs_write(2, low)
-                self.gs_set_q(high)
-            case 3: self.gs_write(3, (low & 0x3fff) | (((low >> 32) & 0x3fff) << 16))
-            case 4, 5, 12, 13:
-                let fog = d & 1 == 0
-                let kick = d < 6 && (high >> 47) & 1 == 0
-                let xy = (low & 0xffff) | (((low >> 32) & 0xffff) << 16)
-                self.gs_write((if fog { 4.u32 } else { 5 }) + (if kick { 0 } else { 8 }),
-                    xy | (if fog { (((high >> 4) & 0xffffff) << 32) | (((high >> 36) & 0xff) << 56) } else { high << 32 }))
-            else: {}
-            }
-        }
-    }
-
-    fn gs_host_quad(mut self, low u64, high u64) {
-        if self.gs_stopped() {
-            self.gs_hold(HELD_QUAD, low, high)
-            return
-        }
-        self.gs_quad(low, high)
+        unsafe { (*self.gs).packed_run(src, quads, regs, nreg, first) }
     }
 
     fn gs_quad(mut self, low u64, high u64) {
@@ -246,39 +182,30 @@ impl Ps2 {
         unsafe { (*self.gs).words_in(src, count) }
     }
 
-    fn gs_host_quads(mut self, src *const u32, quads u32) {
-        if !self.gs_stopped() {
-            self.gs_words(src, quads * 4)
-            return
-        }
-        for k in 0..<quads {
-            let p = unsafe { bitcast(*const u8, &src[k * 4]) }
-            self.gs_hold(HELD_QUAD, common.ld64(p, 0), common.ld64(p, 8))
-        }
-    }
-
-    /// Applies the held writes up to the next stop.
-    fn gs_resume(mut self) {
-        let end = self.gsp.held_end
-        var k = self.gsp.held_at
-        for k < end {
+    /// Applies the writes of the drawing that a state holds. The events stay.
+    fn gs_apply_held(mut self) {
+        var to = self.gsp.held_at
+        var k = to
+        for k < self.gsp.held_end {
             let kind = unsafe { self.gsp.held[k] }
             let a = unsafe { self.gsp.held[k + 1] }
-            let b = unsafe { self.gsp.held[k + 2] }
-            if kind == HELD_REGISTER {
-                if a == 0x60 && unsafe { self.gst->signal } { break }
-                self.gs_register(a.u32, b)
-            } else if kind == HELD_Q {
-                unsafe { self.gs->cur.q = b.u32 }
-            } else {
-                self.gs_quad(a, b)
-            }
+            let v = unsafe { self.gsp.held[k + 2] }
             k += 3
+            if kind == HELD_Q {
+                self.gs_set_q(v)
+            } else if kind == HELD_QUAD {
+                self.gs_quad(a, v)
+            } else if a & 0xff < 0x60 {
+                self.gs_write(a.u32 & 0xff, v)
+            } else {
+                unsafe {
+                    self.gsp.held[to] = kind
+                    self.gsp.held[to + 1] = (a & 0xff) | (NO_LINE.u64 << 32)
+                    self.gsp.held[to + 2] = v
+                }
+                to += 3
+            }
         }
-        self.gsp.held_at = k
-        if k == end {
-            self.gsp.held_at = 0
-            self.gsp.held_end = 0
-        }
+        self.gsp.held_end = to
     }
 }

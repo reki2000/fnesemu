@@ -167,7 +167,7 @@ impl Ps2 {
             self.path_value(i, low)
             if self.gif.path[i].left > 0 { self.path_value(i, high) }
         } else {
-            self.gs_host_quad(low, high)
+            self.gs_quad(low, high)
             self.gif.path[i].left -= 1
         }
     }
@@ -177,7 +177,7 @@ impl Ps2 {
     fn path_image(mut self, i u32, src *const u32, quads u32) u32 {
         if self.gif.path[i].left == 0 || self.gif.path[i].flg != 2 { return 0 }
         let n = if quads < self.gif.path[i].left { quads } else { self.gif.path[i].left }
-        self.gs_host_quads(src, n)
+        self.gs_words(src, n * 4)
         self.gif.path[i].left -= n
         n
     }

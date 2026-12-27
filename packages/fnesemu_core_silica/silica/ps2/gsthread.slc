@@ -11,6 +11,10 @@ import std.thread
 // of scanlines ahead. SIGNAL and FINISH reach the CPU that many scanlines after the
 // line in which they were sent, so a run does not depend on the speed of the threads.
 //
+// The GS stops at a SIGNAL while the one before is set. Here the drawing goes on, as
+// the order of the writes is the same: only SIGNAL, FINISH and LABEL wait, on the side
+// of the EE, until the CPU clears SIGNAL.
+//
 // While work is under way, this thread owns VU1, the paths, the held writes, the local
 // memory and the GPU. The other one takes them after `gs_sync`.
 
@@ -19,16 +23,11 @@ const TO_GS_BYTES usize = 0x800000
 /// the most quadwords of a message
 const MOST_QUADS u32 = 8192
 
-/// The scanlines that the EE may be ahead: while interrupts of the drawing follow each
-/// other, while they come, while they are enabled but none came for long, and while
-/// they are masked.
-const LEAD_CHAIN u32 = 0
+/// The scanlines that the EE may be ahead: while interrupts of the drawing come, while
+/// they are enabled but none came for long, and while they are masked.
 const LEAD_INTERRUPT u32 = 16
 const LEAD_QUIET u32 = 131
 const LEAD_FREE u32 = 262
-/// Interrupts within this many scanlines follow each other. Each waits for the answer of
-/// the CPU to the one before, so late ones would add up to more than a frame.
-const CHAIN_LINES u32 = 100
 /// How long interrupts are expected after one came, and after a start: 10 seconds and 8
 /// frames.
 const EXPECT_LINES u32 = 157200
@@ -48,8 +47,6 @@ enum ToGs {
     Start(u32, u32, u32)
     /// the path, with the quadwords
     Quads(u32)
-    /// the bits of CSR that the CPU clears
-    Clear(u32)
     /// whether there is a picture, with its `Scan`
     Vblank(bool)
     Line(u32)
@@ -60,11 +57,19 @@ enum ToGs {
 struct FromGs {
     line u32
     sync bool
-    /// SIGNAL and FINISH that are still set, and those that were
-    flags u32
-    raised u32
-    label u64
+    /// the number of events up to here
+    events u32
 }
+
+/// A write to SIGNAL, FINISH or LABEL.
+struct GsEvent {
+    v u64
+    r u32
+}
+
+/// The room for events that the EE did not take yet. Those of `LEAD_FREE` scanlines
+/// fit; later ones would replace them.
+const EVENTS u32 = 16384
 
 /// The thread and what both ends keep about it. It stays when the machine is reset.
 struct GsThread {
@@ -79,25 +84,22 @@ struct GsThread {
     /// the scanline of the latest work, and the one after the latest picture
     work_line u32
     picture_line u32
-    /// the last scanline whose flags the CPU has cleared
+    /// the last scanline whose flags the CPU has cleared before it saw them
     cleared [2]u32
-    /// the scanlines up to which interrupts and those that follow each other are expected
+    /// the scanline up to which interrupts are expected
     expect_line u32
-    chain_line u32
-    /// the scanline of the last interrupt
-    last_line u32
     /// what the CPU does not see yet
     early [512]FromGs
     early_at u32
     early_count u32
+    /// the events that the EE has taken
+    event_at u32
 
     // ---- of the thread ----
     /// The registers of UNPACK.
     vif Vif
-    signal bool
-    flags u32
-    raised u32
-    label u64
+    events [EVENTS]GsEvent
+    event_count u32
 }
 
 @unsafe_send
@@ -181,30 +183,57 @@ impl Ps2 {
         }
     }
 
-    /// Shows the CPU what was sent up to `line`.
+    /// Takes the events that were sent up to `line`, and shows them to the CPU.
     fn gs_deliver(mut self, line u32) {
         unsafe {
             let t = self.gst
             for t->early_count > 0 {
                 let r = t->early[t->early_at]
-                if r.line > line { return }
+                if r.line > line { break }
                 t->early_at = (t->early_at + 1) & (LEAD_ROOM - 1)
                 t->early_count -= 1
-                self.gsp.reg[P_SIGLBLID] = r.label
-                if r.raised == 0 { continue }
-                t->expect_line = t->line + EXPECT_LINES
-                if t->line - t->last_line < CHAIN_LINES { t->chain_line = t->expect_line }
-                t->last_line = t->line
-                var flags = r.flags
-                for b in 0..<2.u32 {
-                    if r.line <= t->cleared[b] && !r.sync { flags = flags & ~(1.u32 << b) }
+                for t->event_at != r.events {
+                    let e = t->events[t->event_at & (EVENTS - 1)]
+                    t->event_at += 1
+                    self.gs_hold(HELD_REGISTER, e.r.u64 | ((if r.sync { NO_LINE } else { r.line }).u64 << 32), e.v)
                 }
-                self.gsp.reg[P_CSR] = self.gsp.reg[P_CSR] | flags.u64
-                self.gs_interrupt()
-                // The CPU cleared a flag before it saw it, but the interrupt came.
-                if r.raised & ~flags & ~(self.gsp.reg[P_IMR] >> 8).u32 & 3 != 0 { self.intc_raise(INT_GS) }
             }
         }
+        self.gs_next()
+    }
+
+    /// Shows the CPU the events up to the next one that waits for it to clear SIGNAL.
+    fn gs_next(mut self) {
+        for self.gsp.held_at < self.gsp.held_end {
+            let k = self.gsp.held_at
+            let a = unsafe { self.gsp.held[k + 1] }
+            let v = unsafe { self.gsp.held[k + 2] }
+            let r = a.u32 & 0xff
+            if r == 0x60 && self.gsp.reg[P_CSR] & CSR_SIGNAL != 0 { return }
+            self.gsp.held_at = k + 3
+            let mask = v >> 32
+            let old = self.gsp.reg[P_SIGLBLID]
+            if r == 0x62 {
+                self.gsp.reg[P_SIGLBLID] = (old & 0xffffffff) | ((((old >> 32) & ~mask) | (v & mask)) << 32)
+                continue
+            }
+            if r == 0x60 { self.gsp.reg[P_SIGLBLID] = (old & ~mask) | (v & mask) }
+            let b = r & 1
+            unsafe {
+                let t = self.gst
+                t->expect_line = t->line + EXPECT_LINES
+                if (a >> 32).u32 <= t->cleared[b] {
+                    // The CPU cleared the flag before it saw it, but the interrupt came.
+                    if r == 0x60 { t->cleared[0] = 0 }
+                    if !common.on(self.gsp.reg[P_IMR].u32, 8 + b) { self.intc_raise(INT_GS) }
+                    continue
+                }
+            }
+            self.gsp.reg[P_CSR] = self.gsp.reg[P_CSR] | (1.u64 << b)
+            self.gs_interrupt()
+        }
+        self.gsp.held_at = 0
+        self.gsp.held_end = 0
     }
 
     fn gs_working(self) bool = unsafe { !self.gst->clean && self.gst->reached <= self.gst->work_line }
@@ -219,7 +248,6 @@ impl Ps2 {
             self.gs_deliver(t->line)
             t->clean = true
             t->picture_line = 0
-            self.gsp.reg[P_SIGLBLID] = t->label
             for i in 0..<4.u32 {
                 self.vif[1].row[i] = t->vif.row[i]
                 self.vif[1].col[i] = t->vif.col[i]
@@ -232,7 +260,6 @@ impl Ps2 {
         unsafe {
             let t = self.gst
             if t->line + START_LINES > t->expect_line { t->expect_line = t->line + START_LINES }
-            if t->expect_line > t->chain_line { t->chain_line = t->expect_line }
         }
     }
 
@@ -240,8 +267,6 @@ impl Ps2 {
     fn gs_give(mut self) {
         unsafe {
             let t = self.gst
-            t->label = self.gsp.reg[P_SIGLBLID]
-            t->signal = self.gsp.reg[P_CSR] & CSR_SIGNAL != 0
             for i in 0..<4.u32 {
                 t->vif.row[i] = self.vif[1].row[i]
                 t->vif.col[i] = self.vif[1].col[i]
@@ -262,16 +287,17 @@ impl Ps2 {
                 (*t).to.send(.Line(t->line))
             }
             let masked = (self.gsp.reg[P_IMR] >> 8).u32 & 3 == 3
-            let lead = if masked { LEAD_FREE } else if t->line < t->chain_line { LEAD_CHAIN } else if t->line < t->expect_line { LEAD_INTERRUPT } else { LEAD_QUIET }
+            let lead = if masked { LEAD_FREE } else if t->line < t->expect_line { LEAD_INTERRUPT } else { LEAD_QUIET }
             self.gs_catch_up(lead)
         }
     }
 
     /// Brings the flags up to date for a read of the CPU. A program that uses SIGNAL
-    /// sees them at once: the drawing waits for its answer at each one, and late answers
-    /// would add up to more than a frame.
+    /// sees them at once: it often waits for each one, and late ones would add up to
+    /// more than a frame.
     fn gs_flags(mut self) {
         if unsafe { self.gst->line < self.gst->expect_line } { self.gs_sync() } else { self.gs_catch_up(LEAD_INTERRUPT) }
+        self.gs_next()
     }
 
     /// Shows the CPU what was sent up to `lead` scanlines before this one.
@@ -317,12 +343,6 @@ impl Ps2 {
             case .Start(at, top, itop):
                 self.vu_start(1, if at == VU_CONTINUE { self.vu[1].pc } else { at }, top, itop)
             case .Quads(i): self.path_quads(i, words, bytes >> 4)
-            case .Clear(bits):
-                t->flags = t->flags & ~bits
-                if bits & 1 != 0 {
-                    t->signal = false
-                    if self.gs_stopped() { self.gs_resume() }
-                }
             case .Vblank(some):
                 let c = *bitcast(*const Scan, data)
                 self.gpu_vblank(c, some)
@@ -335,18 +355,15 @@ impl Ps2 {
     fn gs_reach(mut self, line u32, sync bool, mut to thread.PipeSender[FromGs]) {
         unsafe {
             let t = self.gst
-            to.send(FromGs{line: line, sync: sync, flags: t->flags, raised: t->raised, label: t->label})
-            t->flags = 0
-            t->raised = 0
+            to.send(FromGs{line: line, sync: sync, events: t->event_count})
         }
     }
 
-    fn gs_event(mut self, flag u32) {
+    fn gs_event(mut self, r u32, v u64) {
         unsafe {
             let t = self.gst
-            t->flags |= flag
-            t->raised |= flag
-            if flag == 1 { t->signal = true }
+            t->events[t->event_count & (EVENTS - 1)] = GsEvent{v: v, r: r}
+            t->event_count += 1
         }
     }
 }
