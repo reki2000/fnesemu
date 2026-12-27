@@ -1,0 +1,322 @@
+package ps2
+
+// Translates the instructions of the EE on packed integers. The two halves of a
+// register are values of 64 bits.
+
+const HALVES i64 = 0x0000ffff0000ffff
+const BYTES i64 = 0x00ff00ff00ff00ff
+const LOW_WORD i64 = 0xffffffff
+const HIGH_WORD i64 = -0x100000000
+
+impl EeCode {
+    fn mask64(mut self, v u32, k i64) u32 {
+        let mask = self.b.c64(k)
+        self.b.and(v, mask)
+    }
+
+    /// The low word of `x` below that of `y`.
+    fn low_words(mut self, x u32, y u32) u32 {
+        let low = self.mask64(x, LOW_WORD)
+        let high = self.b.shlc(y, 32)
+        self.b.or(low, high)
+    }
+
+    /// The high word of `x` below that of `y`.
+    fn high_words(mut self, x u32, y u32) u32 {
+        let low = self.b.shr_uc(x, 32)
+        let high = self.mask64(y, HIGH_WORD)
+        self.b.or(low, high)
+    }
+
+    /// The number of bits after the sign bit that equal it.
+    fn leading_signs(mut self, word u32) u32 {
+        let sign = self.b.shr_sc(word, 31)
+        let same = self.b.xor(word, sign)
+        let up = self.b.shlc(same, 1)
+        let one = self.b.c(1)
+        var x = self.b.or(up, one)
+        var count = self.b.c(0)
+        for k in 0..<5.u32 {
+            let step = 16.u32 >> k
+            let limit = self.b.cu(1.u32 << (32 - step))
+            let clear = self.b.lt_u(x, limit)
+            let bit = self.b.shlc(clear, 4 - k)
+            count = self.b.or(count, bit)
+            let moved = self.b.shlc(x, step)
+            x = self.b.select(clear, moved, x)
+        }
+        count
+    }
+
+    /// Spreads the low four elements of `size` bytes to twice their distance.
+    fn spread(mut self, value u32, size u32) u32 {
+        let word = self.b.trunc32(value)
+        let v = self.b.zext32(word)
+        let far = self.b.shlc(v, 16)
+        let both = self.b.or(v, far)
+        let halves = self.mask64(both, HALVES)
+        if size == 2 { return halves }
+        let near = self.b.shlc(halves, 8)
+        let all = self.b.or(halves, near)
+        self.mask64(all, BYTES)
+    }
+
+    /// Gathers the even elements in the low word.
+    fn gather(mut self, value u32, size u32) u32 {
+        var v = value
+        if size == 1 {
+            v = self.mask64(v, BYTES)
+            let near = self.b.shr_uc(v, 8)
+            v = self.b.or(v, near)
+        }
+        v = self.mask64(v, HALVES)
+        let far = self.b.shr_uc(v, 16)
+        let both = self.b.or(v, far)
+        let word = self.b.trunc32(both)
+        self.b.zext32(word)
+    }
+
+    /// The low four elements of `y` and `x` in turn.
+    fn mix(mut self, x u32, y u32, size u32) u32 {
+        let low = self.spread(y, size)
+        let other = self.spread(x, size)
+        let high = self.b.shlc(other, size * 8)
+        self.b.or(low, high)
+    }
+
+    fn interleave(mut self, d u32, x u32, y u32, size u32) {
+        let low = self.mix(x, y, size)
+        let x2 = self.b.shr_uc(x, 32)
+        let y2 = self.b.shr_uc(y, 32)
+        let high = self.mix(x2, y2, size)
+        self.put_both(d, low, high)
+    }
+
+    fn pack(mut self, low u32, high u32, size u32) u32 {
+        let first = self.gather(low, size)
+        let second = self.gather(high, size)
+        let up = self.b.shlc(second, 32)
+        self.b.or(first, up)
+    }
+
+    /// PSLLH, PSRLH, PSLLW, PSRLW and PSRAW of one half.
+    fn packed_shift(mut self, f u32, v u32, amount u32) u32 {
+        if f == 0x3f {
+            let k = self.b.cu(amount)
+            let wide = self.b.shr_s(v, k)
+            let high = self.mask64(wide, HIGH_WORD)
+            let word = self.b.trunc32(v)
+            let low = self.b.shr_s(word, k)
+            let low64 = self.b.zext32(low)
+            return self.b.or(high, low64)
+        }
+        let halves = f < 0x38
+        let ones u64 = if halves { 0xffff } else { 0xffffffff }
+        let n = if halves { amount & 15 } else { amount }
+        let right = f & 2 != 0
+        let lane = if right { ones >> n } else { (ones << n) & ones }
+        let words = lane | lane << 32
+        let mask = if halves { words | words << 16 } else { words }
+        let k = self.b.cu(n)
+        let moved = if right { self.b.shr_u(v, k) } else { self.b.shl(v, k) }
+        self.mask64(moved, bitcast(i64, mask))
+    }
+
+    /// QFSRV: two registers as 256 bits, shifted right by the bytes in SA.
+    fn funnel_shift(mut self, s u32, t u32, d u32) {
+        let sa = self.b.ctx(EX_SA)
+        let eight = self.b.andc(sa, 8)
+        let far = self.b.not0(eight)
+        var words = [NO, NO, NO, NO]
+        words[0] = self.get(t)
+        words[1] = self.high(t)
+        words[2] = self.get(s)
+        words[3] = self.high(s)
+        var from = [NO, NO, NO]
+        for i in 0..<3.u32 { from[i] = self.b.select(far, words[i + 1], words[i]) }
+        let bytes = self.b.andc(sa, 7)
+        let bits = self.b.shlc(bytes, 3)
+        let most = self.b.c(63)
+        let rest = self.b.sub(most, bits)
+        var out = [NO, NO]
+        for i in 0..<2.u32 {
+            let low = self.b.shr_u(from[i], bits)
+            let up = self.b.shlc(from[i + 1], 1)
+            let high = self.b.shl(up, rest)
+            out[i] = self.b.or(low, high)
+        }
+        self.put_both(d, out[0], out[1])
+    }
+
+    /// PREVH of one half: the halfwords in the other order.
+    fn reverse_halves(mut self, v u32) u32 {
+        let up = self.b.shlc(v, 32)
+        let down = self.b.shr_uc(v, 32)
+        let words = self.b.or(up, down)
+        let right = self.b.shr_uc(words, 16)
+        let low = self.mask64(right, HALVES)
+        let kept = self.mask64(words, HALVES)
+        let high = self.b.shlc(kept, 16)
+        self.b.or(low, high)
+    }
+
+    fn copy_half(mut self, v u32) u32 {
+        let low = self.mask64(v, 0xffff)
+        let k = self.b.c64(0x0001000100010001)
+        self.b.mul(low, k)
+    }
+
+    fn logic(mut self, op Op, s u32, t u32, d u32, inverted bool) {
+        let x = self.get(s)
+        let y = self.get(t)
+        var low = self.b.bin(op, x, y)
+        if inverted { low = self.b.not(low) }
+        let x2 = self.high(s)
+        let y2 = self.high(t)
+        var high = self.b.bin(op, x2, y2)
+        if inverted { high = self.b.not(high) }
+        self.put_both(d, low, high)
+    }
+
+    fn mmi(mut self, op u32, s u32, t u32, d u32, sa u32) {
+        let f = op & 63
+        if f {
+        case 0x04:
+            // PLZCW
+            let v = self.get(s)
+            let up = self.b.shr_uc(v, 32)
+            let high = self.b.trunc32(up)
+            let high_count = self.leading_signs(high)
+            let low = self.b.trunc32(v)
+            let low_count = self.leading_signs(low)
+            let low64 = self.b.zext32(low_count)
+            let high64 = self.b.zext32(high_count)
+            let moved = self.b.shlc(high64, 32)
+            let r = self.b.or(low64, moved)
+            self.put(d, r)
+        case 0x30:
+            // PMFHL.LW
+            let low = self.pair_of(0)
+            let high = self.pair_of(2)
+            self.put_both(d, low, high)
+        case 0x34, 0x36, 0x3c, 0x3e, 0x3f:
+            let v = self.get(t)
+            let low = self.packed_shift(f, v, sa)
+            let v2 = self.high(t)
+            let high = self.packed_shift(f, v2, sa)
+            self.put_both(d, low, high)
+        case 0x10, 0x12:
+            let v = self.mul_get(if f == 0x10 { 2 } else { 3 })
+            self.put(d, v)
+        case 0x11, 0x13:
+            let v = self.get(s)
+            self.mul_set(if f == 0x11 { 2 } else { 3 }, v)
+        case 0x00, 0x01: self.multiply(s, t, d, f == 0x00, 0, true)
+        case 0x18, 0x19: self.multiply(s, t, d, f == 0x18, 2, false)
+        case 0x20, 0x21: self.multiply(s, t, d, f == 0x20, 2, true)
+        case 0x1a, 0x1b: self.divide(s, t, f == 0x1a, 2)
+        case 0x08: self.mmi0(s, t, d, sa)
+        case 0x28:
+            if sa == 0x1b {
+                self.funnel_shift(s, t, d)
+                return
+            }
+            // PEXTUW, PEXTUH and PEXTUB
+            let y = self.high(t)
+            let x = self.high(s)
+            if sa == 0x12 {
+                let low = self.low_words(y, x)
+                let high = self.high_words(y, x)
+                self.put_both(d, low, high)
+            } else {
+                self.interleave(d, x, y, if sa == 0x16 { 2 } else { 1 })
+            }
+        case 0x09: self.mmi2(s, t, d, sa)
+        else: self.mmi3(s, t, d, sa)
+        }
+    }
+
+    fn mmi0(mut self, s u32, t u32, d u32, sa u32) {
+        let y = self.get(t)
+        let x = self.get(s)
+        if sa {
+        case 0x16, 0x1a: self.interleave(d, x, y, if sa == 0x16 { 2 } else { 1 })
+        case 0x17, 0x1b:
+            // PPACH and PPACB
+            let size u32 = if sa == 0x17 { 2 } else { 1 }
+            let y2 = self.high(t)
+            let low = self.pack(y, y2, size)
+            let x2 = self.high(s)
+            let high = self.pack(x, x2, size)
+            self.put_both(d, low, high)
+        case 0x12:
+            // PEXTLW
+            let low = self.low_words(y, x)
+            let high = self.high_words(y, x)
+            self.put_both(d, low, high)
+        else:
+            // PPACW
+            let y2 = self.high(t)
+            let x2 = self.high(s)
+            let low = self.low_words(y, y2)
+            let high = self.low_words(x, x2)
+            self.put_both(d, low, high)
+        }
+    }
+
+    fn mmi2(mut self, s u32, t u32, d u32, sa u32) {
+        if sa {
+        case 0x08, 0x09:
+            // PMFHI and PMFLO
+            let low = self.mul_get(sa & 1)
+            let high = self.mul_get(2 + (sa & 1))
+            self.put_both(d, low, high)
+        case 0x1b:
+            let v = self.get(t)
+            let low = self.reverse_halves(v)
+            let v2 = self.high(t)
+            let high = self.reverse_halves(v2)
+            self.put_both(d, low, high)
+        case 0x0e:
+            // PCPYLD
+            let low = self.get(t)
+            let high = self.get(s)
+            self.put_both(d, low, high)
+        else: self.logic(if sa == 0x12 { Op.And } else { Op.Xor }, s, t, d, false)
+        }
+    }
+
+    fn mmi3(mut self, s u32, t u32, d u32, sa u32) {
+        if sa {
+        case 0x08, 0x09:
+            // PMTHI and PMTLO
+            let low = self.get(s)
+            self.mul_set(sa & 1, low)
+            let high = self.high(s)
+            self.mul_set(2 + (sa & 1), high)
+        case 0x1b:
+            let v = self.get(t)
+            let low = self.copy_half(v)
+            let v2 = self.high(t)
+            let high = self.copy_half(v2)
+            self.put_both(d, low, high)
+        case 0x0e:
+            // PCPYUD
+            let low = self.high(s)
+            let high = self.high(t)
+            self.put_both(d, low, high)
+        case 0x12:
+            // POR, which often copies a register
+            let from = if t == 0 { s } else { t }
+            if self.vectors && d != 0 && (t == 0 || s == 0) && (from == 0 || !self.dirty.holds(from)) {
+                if from == d { return }
+                let v = self.vector_of(from)
+                self.put_vector(d, v)
+                return
+            }
+            if from == d && (t == 0 || s == 0) { return }
+            self.logic(.Or, s, t, d, false)
+        else: self.logic(.Or, s, t, d, true)
+        }
+    }
+}

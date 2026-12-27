@@ -1,0 +1,265 @@
+package ps2
+
+// Translates COP2: the instructions of VU0 that the EE runs one by one. Results,
+// flags and Q are there at once, as in Ps2.vu_macro.
+
+fn macro_supported(op u32) bool {
+    let f = op & 63
+    if f < 0x36 { return f != 0x33 }
+    if f < 0x3c { return false }
+    let code = ((op >> 6) & 31) << 2 | (op & 3)
+    code < 0x30 || code == 0x30 || code == 0x31 || code >= 0x3b && code <= 0x3d
+}
+
+impl EeCode {
+    // ---- registers ----
+
+    fn vf_get(mut self, r u32) u32 {
+        if self.vf[r] == NO { self.vf[r] = self.b.ctx128(EX_VF + 4 * r) }
+        self.vf[r]
+    }
+
+    /// Writes the fields `mask` of a VF register or of the accumulator.
+    fn vf_set(mut self, r u32, mask u32, v u32) {
+        if r == 0 || mask == 0 { return }
+        var merged = v
+        if mask != 15 {
+            let old = self.vf_get(r)
+            merged = self.b.blend(old, v, blend_of(mask))
+        }
+        self.vf[r] = merged
+        self.vf_dirty.add(r)
+    }
+
+    fn scalar_get(mut self, k u32) u32 {
+        if self.scalar[k] == NO { self.scalar[k] = self.b.ctx(EX_SCALARS + k) }
+        self.scalar[k]
+    }
+
+    fn scalar_set(mut self, k u32, v u32) {
+        self.scalar[k] = v
+        self.scalar_dirty.add(k)
+    }
+
+    fn vi_pair(mut self, n u32) u32 {
+        if self.vi_word[n >> 1] == NO { self.vi_word[n >> 1] = self.b.ctx(EX_VI + (n >> 1)) }
+        self.vi_word[n >> 1]
+    }
+
+    fn vi_get(mut self, n u32) u32 {
+        if n == 0 { return self.b.c(0) }
+        let word = self.vi_pair(n)
+        if n & 1 != 0 { self.b.shr_uc(word, 16) } else { self.b.andc(word, 0xffff) }
+    }
+
+    fn vi_set(mut self, n u32, v u32) {
+        if n == 0 { return }
+        let word = self.vi_pair(n)
+        let low = self.b.andc(v, 0xffff)
+        let kept = self.b.andc(word, if n & 1 != 0 { 0xffff } else { 0xffff0000 })
+        let part = if n & 1 != 0 { self.b.shlc(low, 16) } else { low }
+        self.vi_word[n >> 1] = self.b.or(kept, part)
+        self.vi_dirty.add(n >> 1)
+    }
+
+    /// Adds the MAC flags since the last time to the status: the current flags of
+    /// the last operation, and the sticky ones of all.
+    fn vu_settle(mut self) {
+        let all = self.vu_mac
+        if all == NO { return }
+        self.vu_mac = NO
+        let mac = self.scalar_get(S_MAC)
+        let status = self.scalar_get(S_STATUS)
+        let kept = self.b.andc(status, 0xff0)
+        let now = mac_groups(mut self.b, mac, 0)
+        let sticky = if all == mac { self.b.shlc(now, 6) } else { mac_groups(mut self.b, all, 6) }
+        let both = self.b.or(now, sticky)
+        let v = self.b.or(kept, both)
+        self.scalar_set(S_STATUS, v)
+    }
+
+    fn cop2(mut self, op u32) {
+        let rs = (op >> 21) & 31
+        let t = (op >> 16) & 31
+        let d = (op >> 11) & 31
+        if rs {
+        case 1:
+            // QMFC2
+            if t == 0 { return }
+            let v = self.vf_get(d)
+            self.put_vector(t, v)
+        case 5:
+            // QMTC2
+            if self.dirty.holds(t) { self.b.put(EX_GPR + 4 * t, self.wide[t]) }
+            let v = self.b.ctx128(EX_GPR + 4 * t)
+            self.vf_set(d, 15, v)
+        case 2:
+            let v = self.control(d)
+            self.put_word(t, v)
+        case 6:
+            let v = self.word(t)
+            self.set_control(d, v)
+        else: self.vu_macro_code(op)
+        }
+    }
+
+    /// The scalar of a control register, or NO.
+    fn control_scalar(self, n u32) u32 = if n {
+        case 16: S_STATUS
+        case 17: S_MAC
+        case 18: S_CLIP
+        case 20: S_R
+        case 21: S_I
+        case 22: S_Q
+        else: NO
+    }
+
+    fn control(mut self, n u32) u32 {
+        if n < 16 { return self.vi_get(n) }
+        if n == 16 { self.vu_settle() }
+        let k = self.control_scalar(n)
+        if k == NO { self.b.c(0) } else { self.scalar_get(k) }
+    }
+
+    fn set_control(mut self, n u32, v u32) {
+        if n < 16 {
+            self.vi_set(n, v)
+            return
+        }
+        let k = self.control_scalar(n)
+        if k == NO { return }
+        if n == 16 { self.vu_mac = NO }
+        if n == 17 { self.vu_settle() }
+        let bits = if n { case 16: self.b.andc(v, 0xfff)  case 17: self.b.andc(v, 0xffff)  case 18: self.b.andc(v, 0xffffff)  else: v }
+        self.scalar_set(k, bits)
+    }
+
+    // ---- instructions ----
+
+    fn vu_macro_code(mut self, ir u32) {
+        let mask = (ir >> 21) & 15
+        let ft = (ir >> 16) & 31
+        let fs = (ir >> 11) & 31
+        let fd = (ir >> 6) & 31
+        let op = ir & 63
+        if op < 0x1c {
+            self.vu_fmac(op >> 2, op & 3, mask, fs, ft, fd)
+        } else if op == 0x2e {
+            let x = self.vf_get(fs)
+            let y = self.vf_get(ft)
+            let acc = self.vf_get(VREG_ACC)
+            let v = self.b.arithmetic(.VMsub, x, y, acc, OUTER_A | OUTER_B << 8)
+            self.vu_result(v, 14, fd)
+        } else if op < 0x30 {
+            let form = UPPER_FORMS[op - 0x1c]
+            self.vu_fmac(form >> 4, form & 15, mask, fs, ft, fd)
+        } else if op < 0x36 {
+            let x = self.vi_get(fs & 15)
+            if op == 0x32 {
+                let v = self.b.addc(x, (ir << 21).i32 >> 27)
+                self.vi_set(ft & 15, v)
+                return
+            }
+            let y = self.vi_get(ft & 15)
+            let v = if op { case 0x30: self.b.add(x, y)  case 0x31: self.b.sub(x, y)  case 0x34: self.b.and(x, y)  else: self.b.or(x, y) }
+            self.vi_set(fd & 15, v)
+        } else {
+            self.vu_special(ir, mask, fs, ft)
+        }
+    }
+
+    fn vu_special(mut self, ir u32, mask u32, fs u32, ft u32) {
+        let sub = (ir >> 6) & 31
+        let col = ir & 3
+        if sub < 4 || sub == 6 {
+            self.vu_fmac(sub, col, mask, fs, ft, VREG_ACC)
+            return
+        }
+        if sub == 4 || sub == 5 {
+            let x = self.vf_get(fs)
+            let v = if sub == 4 { self.b.vitof(x, FRACTIONS[col]) } else { self.b.vftoi(x, FRACTIONS[col]) }
+            self.vf_set(ft, mask, v)
+            return
+        }
+        let form = if sub < 12 { ACC_FORMS[(sub - 7) * 4 + col] } else { 0xff }
+        if form != 0xff {
+            self.vu_fmac(form >> 4, form & 15, mask, fs, ft, VREG_ACC)
+            return
+        }
+        if sub << 2 | col {
+        case 0x1d:
+            // ABS
+            var v = self.vf_get(fs)
+            for c in 0..<4.u32 {
+                if mask & (8.u32 >> c) == 0 { continue }
+                let lane = self.b.extract(v, c)
+                let positive = self.b.andc(lane, 0x7fffffff)
+                v = self.b.insert(v, positive, c)
+            }
+            self.vf_set(ft, mask, v)
+        case 0x1f:
+            // CLIP
+            let old = self.scalar_get(S_CLIP)
+            let up = self.b.shlc(old, 6)
+            let x = self.vf_get(fs)
+            let y = self.vf_get(ft)
+            let now = self.b.vclip(x, y)
+            let both = self.b.or(up, now)
+            let v = self.b.andc(both, 0xffffff)
+            self.scalar_set(S_CLIP, v)
+        case 0x2e:
+            // OPMULA
+            let x = self.vf_get(fs)
+            let y = self.vf_get(ft)
+            let v = self.b.arithmetic(.VMul, x, y, NO, OUTER_A | OUTER_B << 8)
+            self.vu_result(v, 14, VREG_ACC)
+        case 0x30, 0x31:
+            // MOVE and MR32
+            var v = self.vf_get(fs)
+            if col == 1 { v = self.b.shuffle(v, 0x39) }
+            self.vf_set(ft, mask, v)
+        case 0x3c:
+            // MTIR
+            let v = self.vf_get(fs)
+            let lane = self.b.extract(v, (ir >> 21) & 3)
+            self.vi_set(ft & 15, lane)
+        case 0x3d:
+            // MFIR
+            let x = self.vi_get(fs & 15)
+            let signed = self.b.sext16(x)
+            let v = self.b.splat(signed)
+            self.vf_set(ft, mask, v)
+        else: {} // NOP and WAITQ
+        }
+    }
+
+    fn vu_result(mut self, v u32, mask u32, fd u32) {
+        var mac = self.b.c(0)
+        if mask != 0 { mac = self.b.mac(v) }
+        if mask != 0 && mask != 15 { mac = self.b.andc(mac, mask * 0x1111) }
+        self.scalar_set(S_MAC, mac)
+        self.vu_mac = if self.vu_mac == NO { mac } else { self.b.or(self.vu_mac, mac) }
+        self.vf_set(fd, mask, v)
+    }
+
+    /// The operation `kind` of a register with the operand `by`, as VuCode.fmac.
+    fn vu_fmac(mut self, kind u32, by u32, mask u32, fs u32, ft u32, fd u32) {
+        var y = NO
+        if by == BY_Q || by == BY_I {
+            let scalar = self.scalar_get(if by == BY_Q { S_Q } else { S_I })
+            y = self.b.splat(scalar)
+        } else {
+            y = self.vf_get(ft)
+        }
+        let x = self.vf_get(fs)
+        if kind == OP_MAX || kind == OP_MINI {
+            if by < 4 { y = self.b.shuffle(y, by * 0x55) }
+            let v = if kind == OP_MAX { self.b.vmax(x, y) } else { self.b.vmin(x, y) }
+            self.vf_set(fd, mask, v)
+            return
+        }
+        let acc = if kind == OP_MADD || kind == OP_MSUB { self.vf_get(VREG_ACC) } else { NO }
+        let v = self.b.arithmetic(ARITHMETIC[kind], x, y, acc, 0xe4 | (if by < 4 { by * 0x55 } else { 0xe4 }) << 8)
+        self.vu_result(v, mask, fd)
+    }
+}

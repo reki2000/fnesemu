@@ -290,6 +290,24 @@ fn image_is0(mut b Ir, bits u32) u32 {
     b.is0(e)
 }
 
+/// The exact value of an image in binary64.
+fn image_wide(mut b Ir, bits u32) u32 {
+    let long = b.zext32(bits)
+    // the exponent and the fraction moved into place, the bias added
+    let low = b.c64(0x7fffffff)
+    let body = b.and(long, low)
+    let moved = b.shlc(body, 29)
+    let bias = b.c64(0x3800000000000000)
+    let magnitude = b.add(moved, bias)
+    let high = b.shlc(long, 32)
+    let top = b.c64(SIGN64)
+    let sign = b.and(high, top)
+    let packed = b.or(magnitude, sign)
+    let is0 = image_is0(mut b, bits)
+    let zero = b.c64(0)
+    b.select(is0, zero, packed)
+}
+
 impl VuCode {
     // ---- cycles ----
     //
@@ -1218,23 +1236,9 @@ impl VuCode {
 
     // ---- the EFU, in binary64 ----
 
-    /// The exact value of a lane.
     fn wide(mut self, reg u32, c u32) u32 {
         let bits = self.lane(reg, c)
-        let long = self.b.zext32(bits)
-        // the exponent and the fraction moved into place, the bias added
-        let low = self.b.c64(0x7fffffff)
-        let body = self.b.and(long, low)
-        let moved = self.b.shlc(body, 29)
-        let bias = self.b.c64(0x3800000000000000)
-        let magnitude = self.b.add(moved, bias)
-        let high = self.b.shlc(long, 32)
-        let top = self.b.c64(SIGN64)
-        let sign = self.b.and(high, top)
-        let packed = self.b.or(magnitude, sign)
-        let is0 = image_is0(mut self.b, bits)
-        let zero = self.b.c64(0)
-        self.b.select(is0, zero, packed)
+        image_wide(mut self.b, bits)
     }
 
     /// The image of a binary64 result, truncated.
