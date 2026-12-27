@@ -128,8 +128,8 @@ class GsRaster {
       _th = math.min((t0 >> 30).mask4, 10);
       _tcc = (t0 >> 34).mask1;
       _tfx = (t0 >> 35).mask2;
-      _clutPsm = _clutFormat(t0);
-      _clutOffset = _clutStart(t0, _clutPsm);
+      _clutPsm = clutFormat(t0);
+      _clutOffset = clutStart(t0, _clutPsm);
       _texLayout = mem.layout(_tpsm);
       _texPages = _texLayout.pagesInRow(_tbw);
       final c = _ctx.clamp;
@@ -826,23 +826,17 @@ class GsRaster {
     _cbp1 = v[1];
   }
 
-  static int _clutFormat(int tex0) => switch ((tex0 >> 51).mask4) {
+  /// the format of the CLUT entries
+  static int clutFormat(int tex0) => switch ((tex0 >> 51).mask4) {
         0 => GsPsm.ct32,
         1 => GsPsm.ct24,
         0xa => GsPsm.ct16s,
         _ => GsPsm.ct16,
       };
 
-  static bool _isIndexed(int psm) =>
-      psm == GsPsm.t8 ||
-      psm == GsPsm.t8h ||
-      psm == GsPsm.t4 ||
-      psm == GsPsm.t4hl ||
-      psm == GsPsm.t4hh;
-
   /// the first buffer entry of the texture: CSA selects a group of 16
   /// entries for the 4-bit formats and for the 16-bit CLUT formats
-  static int _clutStart(int tex0, int clutPsm) {
+  static int clutStart(int tex0, int clutPsm) {
     final csa = (tex0 >> 56).mask5;
     if (GsPsm.bits(clutPsm) == 16) return csa * 16;
     return GsPsm.pixelBits((tex0 >> 20).mask6) == 4 ? (csa.mask4) * 16 : 0;
@@ -852,7 +846,7 @@ class GsRaster {
   /// write asks for it. The load is done for the indexed formats only.
   void loadClut(int tex0) {
     final psm = (tex0 >> 20).mask6;
-    if (!_isIndexed(psm)) return;
+    if (!GsPsm.isIndexed(psm)) return;
     final cbp = (tex0 >> 37).mask14;
     switch ((tex0 >> 61).mask3) {
       case 1:
@@ -870,8 +864,8 @@ class GsRaster {
       default:
         return;
     }
-    final cpsm = _clutFormat(tex0);
-    final start = _clutStart(tex0, cpsm);
+    final cpsm = clutFormat(tex0);
+    final start = clutStart(tex0, cpsm);
     final eight = GsPsm.pixelBits(psm) == 8;
     final count = eight ? 256 : 16;
     final resident = gs.residentSink;

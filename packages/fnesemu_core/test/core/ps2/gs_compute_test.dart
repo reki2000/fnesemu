@@ -103,7 +103,8 @@ class _Program implements ComputeProgram {
   void run(Uint32List dispatches, int count, Uint32List params,
       {bool wait = true}) {
     for (var k = 0; k < count; k++) {
-      final entry = dispatches[k * 4];
+      // the raster step of plain batches counts as the other one
+      final entry = dispatches[k * 4] == 6 ? 1 : dispatches[k * 4];
       if (dispatches[k * 4 + 1] == 0) continue;
       entries.add(entry);
       if (entry == 1) {
@@ -253,6 +254,12 @@ Gs _gs([FieldOutput? output]) => Gs(output: output)
   ..writeRegister(0x4e, 1 << 32)
   ..writeRegister(0x40, 63 << 16 | 95 << 48)
   ..writeRegister(0x00, Gs.primSprite);
+
+/// the raster steps of both kinds
+int _rasters(Gs gs) {
+  final counts = gs.compute!.stepCounts;
+  return (counts['raster'] ?? 0) + (counts['raster_plain'] ?? 0);
+}
 
 void _sprite(Gs gs) {
   gs.writeRegister(0x01, 0x00554433);
@@ -631,7 +638,7 @@ void main() {
     expect(states[4], states[0]);
     expect(states[5], isNot(states[0]));
     expect(states[6], isNot(states[5]));
-    expect(gs.compute!.stepCounts['raster'], 2);
+    expect(_rasters(gs), 2);
   });
 
   test('a state that comes back in a run is not recorded again', () {
@@ -668,7 +675,7 @@ void main() {
     }
     gs.vblank();
     final program = sink.made!;
-    expect(gs.compute!.stepCounts['raster'], 5);
+    expect(_rasters(gs), 5);
     expect(gs.compute!.stepCounts['bin'], 1);
     // the bin step comes before the first raster step
     expect(program.entries.indexOf(4), lessThan(program.entries.indexOf(1)));
@@ -899,7 +906,7 @@ void main() {
     }
     gs.vblank();
     final program = sink.made!;
-    expect(gs.compute!.stepCounts['raster'], 600);
+    expect(_rasters(gs), 600);
     final groups = program.binTables;
     expect(groups.length, greaterThan(1));
     expect(groups.fold<int>(0, (n, g) => n + g.length), 600);
@@ -931,7 +938,7 @@ void main() {
       ..writeRegister(0x05, 16 * 16 | (16 * 16) << 16);
     gs.vblank();
     // must split into 2 raster batches and snapshot page 1 before the second
-    expect(gs.compute!.stepCounts['raster'], 2);
+    expect(_rasters(gs), 2);
     expect(gs.compute!.opCounts['snapshot'], 1);
   });
 
@@ -1016,7 +1023,7 @@ void main() {
       gs.writeRegister(0x00, Gs.primSprite | 1 << 4);
       textured(gs, 8, 8, u, v, q);
       gs.vblank();
-      return gs.compute!.stepCounts['raster']!;
+      return _rasters(gs);
     }
 
     test('a range of the texture away from the pages just drawn does not '
@@ -1057,7 +1064,7 @@ void main() {
         gs.writeRegister(0x05, 8 * 16 | (2 * write + 2) * 16 << 16);
       }
       gs.vblank();
-      return gs.compute!.stepCounts['raster']!;
+      return _rasters(gs);
     }
 
     test('sprites that read their own columns share a batch', () {
@@ -1095,7 +1102,7 @@ void main() {
       gs.writeRegister(0x03, 8 * 16 | 2 * 16 << 16);
       gs.writeRegister(0x05, 8 * 16 | 2 * 16 << 16);
       gs.vblank();
-      expect(gs.compute!.stepCounts['raster'], 2);
+      expect(_rasters(gs), 2);
     });
   });
 
@@ -1166,7 +1173,7 @@ void main() {
 
     int rasters(Gs gs) {
       gs.vblank();
-      return gs.compute!.stepCounts['raster']!;
+      return _rasters(gs);
     }
 
     // A writes a column of page 0. B reads another one of it and writes
@@ -1263,7 +1270,7 @@ void main() {
       gs.writeRegister(0x00, Gs.primSprite | 1 << 4 | 1 << 8);
       sprite(u0, u1, 10);
       gs.vblank();
-      return gs.compute!.stepCounts['raster']!;
+      return _rasters(gs);
     }
 
     test('the texels of a page that was not drawn do not split the batch', () {
@@ -1296,7 +1303,7 @@ void main() {
       }
       gs.vblank();
       // Two batches total (page 0 draw, then page 2 textured draws) and no snap.
-      expect(gs.compute!.stepCounts['raster'], 2);
+      expect(_rasters(gs), 2);
       final prims = sink.made!.buffers[2]!;
       for (var i = 0; i < 3; i++) {
         expect(prims[i * primWords] >> 24 & 1, 0, reason: 'prim $i');
@@ -1348,8 +1355,13 @@ void main() {
       gs.writeRegister(0x03, (94 * 16) | (16 * 16) << 16);
       gs.writeRegister(0x05, (32 * 16) | (16 * 16) << 16);
       gs.vblank();
-      expect(gs.compute!.stepCounts['raster'], 2);
-      expect(sink.made!.preOps.length, 1);
+      expect(_rasters(gs), 2);
+      // the texture is decoded before and after the upload
+      expect(sink.made!.preOps, [
+        [3],
+        [0],
+        [3]
+      ]);
     });
 
     test('inverted region clamp disables whole-texture shortcut', () {
@@ -1391,7 +1403,7 @@ void main() {
       gs.writeRegister(0x03, (120 * 16) | (16 * 16) << 16);
       gs.writeRegister(0x05, (60 * 16) | (30 * 16) << 16);
       gs.vblank();
-      expect(gs.compute!.stepCounts['raster'], 1);
+      expect(_rasters(gs), 1);
       final bin = sink.made!.binTables.single.single;
       // Batch count and tile bounds are packed in bin words 2..5.
       expect(bin[2], 2);
@@ -1422,7 +1434,7 @@ void main() {
       gs.writeRegister(0x03, (30 * 16) | (16 * 16) << 16);
       gs.writeRegister(0x05, (14 * 16) | (14 * 16) << 16);
       gs.vblank();
-      expect(gs.compute!.stepCounts['raster'], 2);
+      expect(_rasters(gs), 2);
     });
 
     test('packed STQ bits survive vertex recording, SIGNAL hold, and state restore',
@@ -1502,6 +1514,98 @@ void main() {
     });
   });
 
+  group('decoded textures', () {
+    /// a 64 x 32 texture of 32 bits in page 2, drawn to page 0
+    (Gs, _Program) scene({int tex1 = 0, int psm = 0}) {
+      final sink = _Sink();
+      final gs = _gs()..computeSink = sink;
+      gs.writeRegister(0x06, 64 | 1 << 14 | psm << 20 | 6 << 26 | 5 << 30);
+      gs.writeRegister(0x14, tex1);
+      gs.writeRegister(0x00, Gs.primSprite | 1 << 4 | 1 << 8);
+      return (gs, sink.made!);
+    }
+
+    void draw(Gs gs, [int size = 32]) {
+      gs.writeRegister(0x03, 0);
+      gs.writeRegister(0x05, 0);
+      gs.writeRegister(0x03, size * 16 | size * 16 << 16);
+      gs.writeRegister(0x05, size * 16 | size * 16 << 16);
+    }
+
+    int place(_Program p, int n) => p.buffers[2]![n * primWords + 2] >> 11;
+
+    test('a texture is decoded once until its memory is written', () {
+      final (gs, program) = scene();
+      draw(gs);
+      draw(gs);
+      gs.vblank();
+      expect(gs.compute!.opCounts['decode'], 1);
+      expect(place(program, 0), isNot(0));
+      expect(place(program, 1), place(program, 0));
+      expect(gs.compute!.stepCounts['raster_plain'], 1);
+      draw(gs);
+      gs.vblank();
+      expect(gs.compute!.opCounts['decode'], 1);
+      // a pixel of the texture
+      gs.writeRegister(0x50, 64 << 32 | 1 << 48);
+      gs.writeRegister(0x51, 0);
+      gs.writeRegister(0x52, 2 | 1 << 32);
+      gs.writeRegister(0x53, 0);
+      gs.hostQuads(Uint32List(4), 0, 1);
+      draw(gs);
+      gs.vblank();
+      expect(gs.compute!.opCounts['decode'], 2);
+      expect(gs.compute!.stepCounts['raster'], isNull);
+    });
+
+    test('a texture of few pixels is not decoded again', () {
+      final (gs, program) = scene();
+      draw(gs, 4);
+      gs.vblank();
+      expect(gs.compute!.opCounts['decode'], 1);
+      gs.writeRegister(0x50, 64 << 32 | 1 << 48);
+      gs.writeRegister(0x51, 0);
+      gs.writeRegister(0x52, 2 | 1 << 32);
+      gs.writeRegister(0x53, 0);
+      gs.hostQuads(Uint32List(4), 0, 1);
+      draw(gs, 4);
+      gs.vblank();
+      expect(gs.compute!.opCounts['decode'], 1);
+      expect(place(program, 0), 0);
+      expect(gs.compute!.stepCounts['raster'], 1);
+    });
+
+    test('a mipmapped texture is read from the local memory', () {
+      // MXL 1 and MMIN 2
+      final (gs, program) = scene(tex1: 1 << 2 | 2 << 6);
+      draw(gs);
+      gs.vblank();
+      expect(gs.compute!.opCounts['decode'], isNull);
+      expect(place(program, 0), 0);
+      expect(gs.compute!.stepCounts['raster_plain'], isNull);
+    });
+
+    test('an indexed texture is decoded again for other CLUT entries', () {
+      final (gs, _) = scene(psm: 0x13);
+      final tex0 = 64 | 1 << 14 | 0x13 << 20 | 6 << 26 | 5 << 30;
+      void load(int cbp) => gs.writeRegister(0x06, tex0 | cbp << 37 | 1 << 61);
+      load(3 * 32);
+      draw(gs);
+      load(4 * 32);
+      draw(gs);
+      load(3 * 32);
+      draw(gs);
+      gs.vblank();
+      expect(gs.compute!.opCounts['decode'], greaterThan(1));
+      final decodes = gs.compute!.opCounts['decode']!;
+      // the same entries as those of the last draw
+      load(3 * 32);
+      draw(gs);
+      gs.vblank();
+      expect(gs.compute!.opCounts['decode'], decodes);
+    });
+  });
+
   test('primitives inside the pages of the batch join it', () {
     final sink = _Sink();
     final gs = _gs()..computeSink = sink;
@@ -1518,7 +1622,7 @@ void main() {
     sprite(3, 5, 9, 11);
     sprite(1, 1, 60, 30);
     gs.vblank();
-    expect(gs.compute!.stepCounts['raster'], 1);
+    expect(_rasters(gs), 1);
     expect(sink.made!.rasterBins.length, 1);
     // a textured sprite that reads the page that the batch wrote splits it
     sprite(0, 0, 8, 8);
@@ -1528,7 +1632,7 @@ void main() {
     gs.writeRegister(0x03, 0);
     sprite(0, 0, 8, 8);
     gs.vblank();
-    expect(gs.compute!.stepCounts['raster'], greaterThan(1));
+    expect(_rasters(gs), greaterThan(1));
   });
 
   test('a load of the CLUT that repeats the last one makes no version', () {
@@ -1664,7 +1768,7 @@ void main() {
       gs.writeRegister(0x06, tex0(0x14, 0, 0));
       _sprite(gs);
       gs.vblank();
-      expect(gs.compute!.stepCounts['raster'], 2);
+      expect(_rasters(gs), 2);
     });
   });
 

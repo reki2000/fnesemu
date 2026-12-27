@@ -13,6 +13,7 @@ import '../../../util/int.dart';
 import 'gs.dart';
 import 'gs_compute_shader.dart';
 import 'gs_memory.dart';
+import 'gs_raster.dart';
 
 const primWords = 28;
 const stateWords = 80;
@@ -23,12 +24,16 @@ const _versions = 2048;
 
 // step kinds: the indices of the entry points in [_entryPoints]
 const _setup = 0, _raster = 1, _pre = 2, _copy = 3, _bin = 4, _display = 5;
-const _entryPoints = ['setup', 'raster', 'pre', 'copy', 'bin', 'display'];
+// the raster of a batch with [GsCompute._batchPlain] and no 16-bit colors
+const _rasterPlain = 6;
+const _entryPoints = [
+  'setup', 'raster', 'pre', 'copy', 'bin', 'display', 'raster_plain', //
+];
 
 // the kinds of the operations of a [_pre] step, which does the operations
 // that do not depend on each other in one dispatch
-const _opUpload = 0, _opClut = 1, _opSnapshot = 2;
-const _opNames = ['upload', 'clut', 'snapshot'];
+const _opUpload = 0, _opClut = 1, _opSnapshot = 2, _opDecode = 3;
+const _opNames = ['upload', 'clut', 'snapshot', 'decode'];
 const _opWords = 10, _maxOps = 8192;
 
 // the binding that [_display] writes the pixels to: the snapshot, which no
@@ -38,6 +43,16 @@ const _snapBinding = 1;
 // the words of the bit sets of the primitives that meet each tile of a batch,
 // with their summary words
 const _binWords = 4 * 1024 * 1024;
+
+// the room for decoded textures, the unit of their places in it, and the most
+// textures that one batch has decoded
+const _decodedWords = 8 * 1024 * 1024, _decodedUnit = 64;
+const _maxDecodes = 1024;
+
+// A decoded texel costs much less than a pixel that reads its texels from the
+// local memory, so a texture is decoded when it is drawn on at least this part
+// of its size.
+const _decodeGain = 32;
 
 // the bindings of the program
 const _vramBinding = 0, _primBinding = 2, _dataBinding = 4, _clutBinding = 5;
@@ -50,6 +65,7 @@ const _bindings = [
   ComputeBinding(ComputeBindingKind.storage, _versions * 512 * 4), // CLUTs
   ComputeBinding(ComputeBindingKind.params, 64),
   ComputeBinding(ComputeBindingKind.storage, _binWords * 4), // bins
+  ComputeBinding(ComputeBindingKind.storage, _decodedWords * 4), // textures
 ];
 
 /// 512 pages of 8 KiB as a bit set
@@ -167,6 +183,32 @@ class _Blocks {
     }
     return false;
   }
+}
+
+/// A texture that primitives took, and its place among the decoded textures.
+class _Texture {
+  /// the buffer and the size, and a hash of what else its colors come from
+  int key = -1, colors = 0;
+
+  /// the write to the memory after which [pages] were last seen unwritten
+  int since = 0;
+
+  /// the pixels drawn since the last look, those with the present texels, and
+  /// those with the texels before, which often come back for each frame
+  int area = 0, credit = 0, expected = 0;
+
+  /// the place in the ring of decoded textures, or -1
+  int at = -1;
+
+  /// The pages of the texture. A decoding that waits holds the set, so
+  /// another texture gets a new one.
+  _Pages pages = _Pages();
+}
+
+/// A hash of 64 bits.
+int _hash(int v) {
+  final a = (v ^ v >>> 31) * 0x9e3779b97f4a7c15;
+  return a ^ a >>> 29;
 }
 
 /// Runs the GS on a [ComputeSink]. While attached, it takes the work of
@@ -416,6 +458,7 @@ class GsCompute implements GsResidentSink {
     _lastGeneration = -1;
     _fastEpoch = -1;
     _batchEpoch++;
+    _forgetTextures();
   }
 
   @override
@@ -456,8 +499,9 @@ class GsCompute implements GsResidentSink {
   /// Adds an operation of [kind] on [groups] workgroups to the step that
   /// runs before the next step of another kind. The operations of a step run
   /// at once, so one that writes pages another reads or writes, or that
-  /// reads pages another writes, ends the step first. A CLUT group can read
-  /// the entries that an earlier group wrote, so it does too.
+  /// reads pages another writes, ends the step first. A CLUT group and the
+  /// decoding of a texture can read the entries that an earlier group wrote,
+  /// so they do too.
   void _addPre(int kind, int groups, List<int> params,
       {_Pages? writes, _Blocks? blocks, _Pages? reads}) {
     if (groups == 0) return;
@@ -465,7 +509,7 @@ class GsCompute implements GsResidentSink {
     // a block, as the blocks are what the pages hold apart.
     if (_preCount > 0 &&
         (_preCount == _maxOps ||
-            kind == _opClut && _preClut ||
+            (kind == _opClut || kind == _opDecode) && _preClut ||
             writes != null &&
                 (blocks != null
                         ? blocks.meets(_preBlocks)
@@ -695,6 +739,7 @@ class GsCompute implements GsResidentSink {
       _pageWrite.fillRange(0, 512, 0);
       _memoryWrites = 0;
       _clutSerial++;
+      _forgetTextures();
     }
     _memoryWrites++;
   }
@@ -716,6 +761,31 @@ class GsCompute implements GsResidentSink {
     final runs = table.runs, words = _groupRuns;
     for (var k = 0; k < runs.length; k++) {
       words[(start >> 3) + k & _runWords - 1] = runs[k];
+    }
+    // what the runs hold: their source, and the last write to it
+    var last = 0;
+    for (var k = 0; k < table.pageCount; k++) {
+      final written = _pageWrite[table.pages[k]];
+      if (written > last) last = written;
+    }
+    final id = _hash(table.key) ^ _hash(last | _runSalt << 32);
+    if (table.count == 256 && start == 0) {
+      _lowId = id;
+      _lowSplit = false;
+      return;
+    }
+    if (start < 256) _splitLowId();
+    for (var k = 0; k < table.count >> 4; k++) {
+      _runIds[((start >> 4) + k).mask5] = _hash(id ^ k);
+    }
+  }
+
+  /// Gives the runs below entry 256 their own numbers.
+  void _splitLowId() {
+    if (_lowSplit) return;
+    _lowSplit = true;
+    for (var k = 0; k < 16; k++) {
+      _runIds[k] = _hash(_lowId ^ k);
     }
   }
 
@@ -856,6 +926,9 @@ class GsCompute implements GsResidentSink {
   var _key = Int64List(14), _lastKey = Int64List(14);
   int _lastKeyLength = 0;
   int _batchFirst = 0, _batchCount = 0;
+
+  /// whether the open batch has no lines and all its textures are decoded
+  bool _batchPlain = true;
   int _batchFrame = -1, _batchZ = -1;
   bool _batchUsesZ = false;
   int _bx0 = 0, _by0 = 0, _bx1 = 0, _by1 = 0;
@@ -911,7 +984,10 @@ class GsCompute implements GsResidentSink {
       _binUsed += size;
       _groupPrims += _batchCount;
     }
-    _step(_raster, tilesX, tilesY, [
+    final format = GsPsm.colorFormat(fpsm);
+    final plain =
+        _batchPlain && format != GsPsm.ct16 && format != GsPsm.ct16s;
+    _step(plain ? _rasterPlain : _raster, tilesX, tilesY, [
       _batchFirst, _batchCount, x0, y0, //
       fbp, gs.mem.layout(fpsm).pagesInRow(fbw), fpsm, _batchUsesZ ? 1 : 0,
       zbp, gs.mem.layout(zpsm).pagesInRow(fbw), zpsm, 0,
@@ -935,6 +1011,7 @@ class GsCompute implements GsResidentSink {
   void _close({required bool materialize}) {
     if (materialize) _materialize();
     _emitGroup();
+    _emitDecodes();
     _emitBatch();
   }
 
@@ -1081,23 +1158,13 @@ class GsCompute implements GsResidentSink {
     final tbp = t0.mask14, tbw = (t0 >> 14).mask6, tpsm = (t0 >> 20).mask6;
     final tw = ((t0 >> 26).mask4) < 10 ? (t0 >> 26).mask4 : 10;
     final th = ((t0 >> 30).mask4) < 10 ? (t0 >> 30).mask4 : 10;
-    final cpsm = switch ((t0 >> 51).mask4) {
-      0 => GsPsm.ct32,
-      1 => GsPsm.ct24,
-      0xa => GsPsm.ct16s,
-      _ => GsPsm.ct16,
-    };
-    final csa = (t0 >> 56).mask5;
+    final cpsm = GsRaster.clutFormat(t0);
     s[at + 27] = tpsm;
     s[at + 28] = GsPsm.colorFormat(tpsm);
     s[at + 29] = (t0 >> 34).mask1;
     s[at + 30] = (t0 >> 35).mask2;
     s[at + 31] = cpsm;
-    s[at + 32] = GsPsm.bits(cpsm) == 16
-        ? csa * 16
-        : GsPsm.pixelBits(tpsm) == 4
-            ? (csa.mask4) * 16
-            : 0;
+    s[at + 32] = GsRaster.clutStart(t0, cpsm);
     final cl = c.clamp;
     s[at + 33] = cl.mask2;
     s[at + 34] = (cl >> 2).mask2;
@@ -1237,7 +1304,7 @@ class GsCompute implements GsResidentSink {
       if (y1 > _by1) _by1 = y1;
       _batchCount++;
       _colValid = false;
-      _record(kind, attrs, v, false);
+      _record(kind, attrs, v, false, (x1 - x0 + 1) * (y1 - y0 + 1));
       return;
     }
 
@@ -1288,7 +1355,7 @@ class GsCompute implements GsResidentSink {
     if (fast) {
       _batchCount++;
       _colValid = false;
-      _record(kind, attrs, v, false);
+      _record(kind, attrs, v, false, (x1 - x0 + 1) * (y1 - y0 + 1));
       return;
     }
     // A primitive whose pages the batch holds already adds nothing to the
@@ -1325,7 +1392,7 @@ class GsCompute implements GsResidentSink {
       final swap = _lastKey;
       _lastKey = key;
       _key = swap;
-      _record(kind, attrs, v, false);
+      _record(kind, attrs, v, false, (x1 - x0 + 1) * (y1 - y0 + 1));
       return;
     }
     _target.clear();
@@ -1368,6 +1435,7 @@ class GsCompute implements GsResidentSink {
     if (snap) _batchSnap.addAll(_tex);
     if (_batchCount == 0) {
       _batchFirst = _primCount;
+      _batchPlain = true;
       _batchFrame = frame;
       _batchZ = zbuf;
       _bx0 = x0;
@@ -1409,17 +1477,214 @@ class GsCompute implements GsResidentSink {
       _lastKey = key;
       _key = swap;
     }
-    _record(kind, attrs, v, snap);
+    _record(kind, attrs, v, snap, (x1 - x0 + 1) * (y1 - y0 + 1));
   }
 
-  /// Adds the primitive to the open batch.
-  void _record(int kind, int attrs, List<GsVertex> v, bool snap) {
+  // ---- decoded textures ----
+
+  // A texel takes the address in the pages, a read of the memory and often one
+  // of the CLUT. A texture that enough pixels take is decoded to one word per
+  // texel first, by an operation before the batch. The words hold until a write
+  // to its pages.
+  static const _textureSlots = 512;
+  final _textures =
+      List<_Texture>.generate(_textureSlots, (_) => _Texture());
+
+  /// the operations that decode textures for the open batch, and the pages
+  /// that they read
+  final _decodes = Uint32List(_maxDecodes * 8), _decodeOp = Uint32List(8);
+  final _decodePages = <_Pages>[];
+
+  /// the end of the ring of decoded textures, and the first place in it that
+  /// the open batch reads, or -1
+  int _ring = 0, _batchRing = -1;
+
+  /// what each run of the CLUT holds, as a hash of its source and of the last
+  /// write to it, and a number that tells the stamps of the writes apart
+  final _runIds = Int64List(32);
+  int _runSalt = 0;
+
+  /// the number of all runs below entry 256 while one load gave them, in place
+  /// of those in [_runIds]
+  int _lowId = 0;
+  bool _lowSplit = true;
+
+  /// the texture of the last primitive with its place, and what it was looked
+  /// up for
+  _Texture? _lastTexture;
+  int _lastPlace = 0, _placeEpoch = -1, _placeGeneration = -1;
+  int _placeVersion = -1, _placeContext = -1;
+
+  void _forgetTextures() {
+    for (final t in _textures) {
+      t.key = -1;
+    }
+    _placeEpoch = -1;
+    _runSalt++;
+    _lowSplit = true;
+    for (var i = 0; i < 32; i++) {
+      _runIds[i] = _hash(i | _runSalt << 32);
+    }
+  }
+
+  /// The place of the decoded texture for a primitive on [pixels], in units
+  /// from 1, or 0 when the shader has to read the memory.
+  @pragma('vm:prefer-inline')
+  int _texturePlace(int attrs, int kind, int pixels) {
+    if (_placeEpoch != _batchEpoch ||
+        _placeGeneration != gs.stateGeneration ||
+        _placeVersion != _version ||
+        _placeContext != attrs & 0x200) {
+      _placeEpoch = _batchEpoch;
+      _placeGeneration = gs.stateGeneration;
+      _placeVersion = _version;
+      _placeContext = attrs & 0x200;
+      _lastTexture = null;
+      _lastPlace = _findTexture(gs.contexts[(attrs >> 9) & 1]);
+    }
+    if (_lastTexture case final t?) t.area += kind == 1 ? pixels >> 1 : pixels;
+    return _lastPlace;
+  }
+
+  int _findTexture(GsContext c) {
+    final t0 = c.tex0, t1 = c.tex1, cl = c.clamp;
+    final mmin = (t1 >> 6).mask3;
+    if ((mmin == 1 || mmin >= 4) != t1.bit5 ||
+        (t1 >> 2).mask3 > 0 && mmin >= 2) {
+      return 0; // mipmaps
+    }
+    final tw = (t0 >> 26).mask4 < 10 ? (t0 >> 26).mask4 : 10;
+    final th = (t0 >> 30).mask4 < 10 ? (t0 >> 30).mask4 : 10;
+    // The shader finds a texel by its place in the size of the texture, which
+    // the region modes can leave.
+    if (cl.bit1 || cl.bit3) {
+      final (u0, u1) = _range(
+          -1, 1 << 20, cl.mask2, tw, (cl >> 4).mask10, (cl >> 14).mask10);
+      final (w0, w1) = _range(-1, 1 << 20, (cl >> 2).mask2, th,
+          (cl >> 24).mask10, (cl >> 34).mask10);
+      if ((u0 | u1) >> tw != 0 || (w0 | w1) >> th != 0) return 0;
+    }
+    final psm = (t0 >> 20).mask6, bp = t0.mask14, bw = (t0 >> 14).mask6;
+    final bits = GsPsm.pixelBits(psm);
+    final indexed = GsPsm.isIndexed(psm);
+    final cpsm = indexed ? GsRaster.clutFormat(t0) : GsPsm.colorFormat(psm);
+    final offset = indexed ? GsRaster.clutStart(t0, cpsm) : 0;
+    final texa = gs.texa;
+    final alpha = cpsm == GsPsm.ct32
+        ? 0
+        : texa.mask8 | (texa >> 32).mask8 << 8 | (texa >> 15).mask1 << 16;
+    var colors = alpha | cpsm << 26;
+    if (indexed) {
+      if (bits == 8 && offset == 0 && !_lowSplit) {
+        colors = _hash(colors ^ _lowId);
+      } else {
+        _splitLowId();
+        for (var k = 0; k < (bits == 4 ? 1 : 16); k++) {
+          colors = _hash(colors ^ _runIds[((offset >> 4) + k).mask5]);
+        }
+      }
+    }
+    final key = t0 & 0x3ffffffff;
+    final slot = (key ^ key >> 14 ^ key >> 26 ^ (offset >> 4) * 5).mask9;
+    final t = _textures[slot];
+    if (t.key != key) {
+      t
+        ..key = key
+        ..colors = ~colors
+        ..area = 0
+        ..credit = 0
+        ..pages = _Pages();
+      _markRect(t.pages, psm, bp, bw, 0, 0, (1 << tw) - 1, (1 << th) - 1);
+    }
+    // the open batch must not write what the decoder reads before it
+    if (t.pages.meets(_batchWrites) || t.pages.meets(_target)) return 0;
+    if (t.colors != colors || !_unwritten(t)) {
+      t
+        ..colors = colors
+        ..expected = t.credit + t.area
+        ..credit = 0
+        ..area = 0
+        ..at = -1;
+    }
+    t
+      ..since = _memoryWrites
+      ..credit += t.area
+      ..area = 0;
+    _lastTexture = t;
+    if (t.at + _decodedWords < _ring) t.at = -1;
+    if (t.at < 0) {
+      // a texture that was not drawn yet counts as one that is worth it
+      final size = 1 << tw + th;
+      final drawn = t.credit > t.expected ? t.credit : t.expected;
+      final n = _decodePages.length;
+      if (drawn != 0 && drawn * _decodeGain < size || n == _maxDecodes) {
+        return 0;
+      }
+      final words = (size + _decodedUnit - 1) & -_decodedUnit;
+      var at = _ring;
+      final place = at % _decodedWords;
+      if (place + words > _decodedWords) at += _decodedWords - place;
+      // the batch reads all of its textures at once
+      if (_batchRing >= 0 && at + words > _batchRing + _decodedWords) return 0;
+      _ring = at + words;
+      t.at = at;
+      _decodes
+        ..[n * 8] = psm | cpsm << 8
+        ..[n * 8 + 1] = bp
+        ..[n * 8 + 2] = gs.mem.layout(psm).pagesInRow(bw)
+        ..[n * 8 + 3] = tw | th << 8
+        ..[n * 8 + 4] = _version
+        ..[n * 8 + 5] = offset
+        ..[n * 8 + 6] = alpha
+        ..[n * 8 + 7] = at % _decodedWords;
+      _decodePages.add(t.pages);
+    }
+    if (_batchRing < 0 || t.at < _batchRing) _batchRing = t.at;
+    return t.at % _decodedWords ~/ _decodedUnit + 1;
+  }
+
+  /// Whether no page of the texture was written since the last look.
+  bool _unwritten(_Texture t) {
+    if (t.since == _memoryWrites) return true;
+    final written = _pageWrite, bits = t.pages.bits, since = t.since;
+    for (var i = 0; i < 16; i++) {
+      var w = bits[i];
+      while (w != 0) {
+        if (written[i * 32 + (w & -w).bitLength - 1] > since) return false;
+        w &= w - 1;
+      }
+    }
+    return true;
+  }
+
+  /// Queues the decoding of the textures that the open batch takes.
+  void _emitDecodes() {
+    _batchRing = -1;
+    if (_decodePages.isEmpty) return;
+    for (var i = 0; i < _decodePages.length; i++) {
+      final op = _decodeOp, size = _decodes[i * 8 + 3];
+      op.setRange(0, 8, _decodes, i * 8);
+      _addPre(_opDecode, (1 << size.mask8 + (size >> 8)) + 255 >> 8,
+          op, reads: _decodePages[i]);
+    }
+    _decodePages.clear();
+  }
+
+  /// Adds the primitive to the open batch. Its rectangle has [pixels].
+  void _record(
+      int kind, int attrs, List<GsVertex> v, bool snap, int pixels) {
+    var place = 0;
+    if (attrs.bit4) {
+      if (!snap) place = _texturePlace(attrs, kind, pixels);
+      if (place == 0) _batchPlain = false;
+    }
+    if (kind == 4) _batchPlain = false;
     if (_primCount >= _maxPrims) throw StateError('too many primitives');
     final o = _primCount++ * primWords;
     final p = _prims;
     p[o] = kind | attrs << 8 | (snap ? 1 << 24 : 0);
     p[o + 1] = _state(attrs);
-    p[o + 2] = _version;
+    p[o + 2] = _version | place << 11;
     for (var k = 0; k < v.length; k++) {
       final q = o + 3 + k * 8, w = v[k];
       p[q] = (w.x.mask16) | (w.y.mask16) << 16;
