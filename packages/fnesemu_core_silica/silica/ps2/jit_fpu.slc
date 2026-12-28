@@ -108,9 +108,7 @@ impl EeCode {
     // ---- instructions ----
 
     mut fn cop1(op u32) {
-        let t = (op >> 16) & 31
-        let fs = (op >> 11) & 31
-        let fd = (op >> 6) & 31
+        let bits (_ 11, t 5, fs 5, fd 5, _ 6) = op
         if (op >> 21) & 31 {
             0 => {
                 let v = self.fget(fs)

@@ -80,9 +80,7 @@ impl Ps2 {
 
     /// Runs a COP1 instruction other than BC1.
     mut fn fpu_execute(ins u32) bool {
-        let ft = (ins >> 16) & 31
-        let fs = (ins >> 11) & 31
-        let fd = (ins >> 6) & 31
+        let bits (_ 11, ft 5, fs 5, fd 5, _ 6) = ins
         if (ins >> 21) & 31 {
             0 => self.set_reg(ft, self.fpr(fs).i32.i64)
             2 => self.set_reg(ft, if fs == 31 { self.fcr().i64 } else if fs == 0 { 0x2e00 } else { 0 })

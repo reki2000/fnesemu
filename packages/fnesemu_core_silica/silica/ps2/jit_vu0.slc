@@ -81,9 +81,7 @@ impl EeCode {
     }
 
     mut fn cop2(op u32) {
-        let rs = (op >> 21) & 31
-        let t = (op >> 16) & 31
-        let d = (op >> 11) & 31
+        let bits (_ 6, rs 5, t 5, d 5, _ 11) = op
         if rs {
             1 => {
                 // QMFC2
@@ -143,11 +141,7 @@ impl EeCode {
     // ---- instructions ----
 
     mut fn vu_macro_code(ir u32) {
-        let mask = (ir >> 21) & 15
-        let ft = (ir >> 16) & 31
-        let fs = (ir >> 11) & 31
-        let fd = (ir >> 6) & 31
-        let op = ir & 63
+        let bits (_ 7, mask 4, ft 5, fs 5, fd 5, op 6) = ir
         if op < 0x1c {
             self.vu_fmac(op >> 2, op & 3, mask, fs, ft, fd)
         } else if op == 0x2e {
@@ -175,8 +169,7 @@ impl EeCode {
     }
 
     mut fn vu_special(ir u32, mask u32, fs u32, ft u32) {
-        let sub = (ir >> 6) & 31
-        let col = ir & 3
+        let bits (_ 21, sub 5, _ 4, col 2) = ir
         if sub < 4 || sub == 6 {
             self.vu_fmac(sub, col, mask, fs, ft, VREG_ACC)
             return

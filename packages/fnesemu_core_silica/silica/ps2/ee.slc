@@ -294,9 +294,7 @@ impl Ps2 {
 
     mut fn ee_execute(ins u32, at u32) bool {
         let op = ins >> 26
-        let rs = (ins >> 21) & 31
-        let rt = (ins >> 16) & 31
-        let rd = (ins >> 11) & 31
+        let bits (_ 6, rs 5, rt 5, rd 5, _ 11) = ins
         let imm = (ins & 0xffff).i64
         let simm = ins.i16.i64
         let a = self.reg(rs)

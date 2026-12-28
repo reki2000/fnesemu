@@ -219,8 +219,7 @@ impl Ps2 {
             _ => 0
         }
         if size == 0 { return false }
-        let base = (word >> 21) & 31
-        let rt = (word >> 16) & 31
+        let bits (_ 6, base 5, rt 5, _ 16) = word
         if rt == 0 || base == rt { return false }
         let address = self.reg(base).u32 + word.i16.u32
         if address & (size - 1) != 0 { return false }

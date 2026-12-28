@@ -213,8 +213,7 @@ impl Ps2 {
         var at u32 = 0
         for k in 0..<commands {
             let word = self.sio2.send3[k]
-            let port = word & 3
-            let length = (word >> 18) & 0x1ff
+            let bits (_ 5, length 9, _ 16, port 2) = word
             var n u32 = 0
             if per_block {
                 n = if length < self.sio2.block_len[k] { length } else { self.sio2.block_len[k] }
@@ -271,7 +270,7 @@ impl Ps2 {
         } else {
             0x41
         }
-        var data [18]u32 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        var data [18]u32 = [0; 18]
         var known = true
         if command == 0x42 || command == 0x43 && !self.sio2.config {
             data[0] = self.sio2.buttons & 0xff

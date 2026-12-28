@@ -166,9 +166,7 @@ impl EeCode {
 
     fn supported(op u32) bool {
         let code = op >> 26
-        let rs = (op >> 21) & 31
-        let rd = (op >> 11) & 31
-        let f = op & 63
+        let bits (_ 6, rs 5, _ 5, rd 5, _ 5, f 6) = op
         if code {
             0 => bit_of(SPECIALS, f)
             1 => (op >> 16) & 31 == 24 || (op >> 16) & 31 == 25
@@ -433,8 +431,7 @@ impl EeCode {
     /// Makes a branch the end of the block, and writes its link.
     mut fn branch(op u32, at u32) {
         var code = op >> 26
-        let s = (op >> 21) & 31
-        let t = (op >> 16) & 31
+        let bits (_ 6, s 5, t 5, _ 16) = op
         let next = at + 8
         let target = at + 4 + (op.i16.i32 << 2).u32
         if code == 0 {
@@ -622,10 +619,7 @@ impl EeCode {
 
     mut fn execute(op u32, leave jit.Exit, on_store jit.Exit) {
         let code = op >> 26
-        let s = (op >> 21) & 31
-        let t = (op >> 16) & 31
-        let d = (op >> 11) & 31
-        let n = (op >> 6) & 31
+        let bits (_ 6, s 5, t 5, d 5, n 5, _ 6) = op
         let imm = op.i16.i32
         let immu = op & 0xffff
         if code {

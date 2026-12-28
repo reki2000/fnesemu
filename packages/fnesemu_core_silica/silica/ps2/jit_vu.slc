@@ -205,8 +205,7 @@ fn vu_sets_mac(high u32) bool {
         // all but MAX and MINI below 0x30
         return op < 0x10 || op >= 0x18 && op < 0x30 && op != 0x1d && op != 0x1f && op != 0x2b && op != 0x2f
     }
-    let sub = (high >> 6) & 31
-    let col = high & 3
+    let bits (_ 21, sub 5, _ 4, col 2) = high
     sub < 4 || sub == 6 || sub == 8 || sub == 9 || sub == 7 && col & 1 == 0 || (sub == 10 || sub == 11) && col < 3
 }
 
@@ -759,11 +758,7 @@ impl VuCode {
 
     mut fn upper(ir u32) {
         self ..up_reg = 0 ..up_mask = 0 ..up_vector = jit.NO ..up_mac = jit.NO ..up_clip = jit.NO
-        let mask = (ir >> 21) & 15
-        let ft = (ir >> 16) & 31
-        let fs = (ir >> 11) & 31
-        let fd = (ir >> 6) & 31
-        let op = ir & 63
+        let bits (_ 7, mask 4, ft 5, fs 5, fd 5, op 6) = ir
         if op < 0x1c {
             self.fmac(op >> 2, op & 3, mask, fs, ft, fd)
         } else if op == 0x2e {
@@ -781,8 +776,7 @@ impl VuCode {
     }
 
     mut fn upper_special(ir u32, mask u32, fs u32, ft u32) {
-        let sub = (ir >> 6) & 31
-        let col = ir & 3
+        let bits (_ 21, sub 5, _ 4, col 2) = ir
         if sub < 4 || sub == 6 {
             self.fmac(sub, col, mask, fs, ft, VREG_ACC)
             return
@@ -965,9 +959,7 @@ impl VuCode {
 
     mut fn lower(ir u32) {
         let op = ir >> 25
-        let mask = (ir >> 21) & 15
-        let it = (ir >> 16) & 31
-        let fs = (ir >> 11) & 31
+        let bits (_ 7, mask 4, it 5, fs 5, _ 11) = ir
         let vt = it & 15
         let vs = fs & 15
         if op == 0x40 {
@@ -1070,8 +1062,7 @@ impl VuCode {
             return
         }
         let code = ((ir >> 6) & 31) << 2 | (f & 3)
-        let fsf = (ir >> 21) & 3
-        let ftf = (ir >> 23) & 3
+        let bits (_ 7, ftf 2, fsf 2, _ 21) = ir
         if code {
             0x30 | 0x31 => {
                 // MOVE and MR32

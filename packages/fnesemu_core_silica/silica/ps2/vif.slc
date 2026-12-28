@@ -195,7 +195,7 @@ impl Vif {
             }
         }
         let bits = if size == 3 { 16 } else { 32.u32 >> size }
-        var x [4]u32 = [0, 0, 0, 0]
+        var x [4]u32 = [0; 4]
         var k u32 = 0
         for i in 0..<vectors {
             let slot = i % write
@@ -260,27 +260,9 @@ impl Vif {
                 return
             }
             // a constant format leaves only the loop of that format
-            if format | (if plain && format > 3 { 16.u32 } else { 0 }) {
-                0 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 0, false, 0, true)
-                1 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 1, false, 0, true)
-                2 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 2, false, 0, true)
-                3 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 3, false, 0, true)
-                4 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 4, false, 0, true)
-                5 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 5, false, 0, true)
-                6 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 6, false, 0, true)
-                7 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 7, false, 0, true)
-                8 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 8, false, 0, true)
-                9 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 9, false, 0, true)
-                10 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 10, false, 0, true)
-                11 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 11, false, 0, true)
-                20 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 4, true, 0, true)
-                21 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 5, true, 0, true)
-                22 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 6, true, 0, true)
-                23 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 7, true, 0, true)
-                24 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 8, true, 0, true)
-                25 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 9, true, 0, true)
-                26 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 10, true, 0, true)
-                _ => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 11, true, 0, true)
+            let kind = format | (if plain && format > 3 { 16.u32 } else { 0 })
+            inline if kind {
+                0..=11 | 20..=27 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, kind & 15, kind > 15, 0, true)
             }
         }
 
@@ -302,7 +284,7 @@ impl Vif {
                     slot = 0
                     line += cycle
                 }
-                var x [4]u32 = [0, 0, 0, 0]
+                var x [4]u32 = [0; 4]
                 for c in 0..<comps {
                     x[c] = if size == 0 {
                         common.ld32(p, c * 4)
@@ -541,9 +523,7 @@ impl Ps2 {
     }
 
     mut fn vif_decode(n u32, w u32) {
-        let imm = w & 0xffff
-        let num = (w >> 16) & 0xff
-        let cmd = (w >> 24) & 0x7f
+        let bits (_ 1, cmd 7, num 8, imm 16) = w
         self.vif[n].set_code(w)
         // VIF0 skips the codes that only VIF1 defines
         if cmd {

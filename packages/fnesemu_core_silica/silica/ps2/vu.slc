@@ -106,9 +106,7 @@ fn decode_stall(upper u32, lower_word u32) u64 {
     stall_group(mut d, mut n, (upper >> 11) & 31, read & 15)
     stall_group(mut d, mut n, (upper >> 16) & 31, read >> 4)
     let op = lower >> 25
-    let mask = (lower >> 21) & 15
-    let fs = (lower >> 11) & 31
-    let ft = (lower >> 16) & 31
+    let bits (_ 7, mask 4, ft 5, fs 5, _ 11) = lower
     if op == 1 {
         stall_group(mut d, mut n, fs, mask)
     } else if op == 0x40 && lower & 0x3c == 0x3c {
@@ -141,8 +139,7 @@ fn decode_stall(upper u32, lower_word u32) u64 {
 /// The fields of fs in bits 0 to 3 and of ft in bits 4 to 7 that an upper
 /// instruction reads.
 fn upper_read_fields(ins u32) u32 {
-    let op = ins & 63
-    let mask = (ins >> 21) & 15
+    let bits (_ 7, mask 4, _ 15, op 6) = ins
     if op < 0x1c { return mask | ((8.u32 >> (op & 3)) << 4) }
     if op < 0x28 { return mask }
     if op == 0x2e { return 0xee }
@@ -457,10 +454,7 @@ impl Vu {
     /// Runs the upper instruction. Its VF result, when there is one, is left
     /// for `write_result` and it returns true.
     mut fn upper(ins u32) bool {
-        let mask = (ins >> 21) & 15
-        let ft = (ins >> 16) & 31
-        let fs = (ins >> 11) & 31
-        let op = ins & 63
+        let bits (_ 7, mask 4, ft 5, fs 5, _ 5, op 6) = ins
         self.up_reg = (ins >> 6) & 31
         self.up_mask = mask
         self.up_mac = -1
@@ -553,8 +547,7 @@ impl Vu {
     }
 
     mut fn special(ins u32, mask u32, ft u32, fs u32) bool {
-        let sub = (ins >> 6) & 31
-        let col = ins & 3
+        let bits (_ 21, sub 5, _ 4, col 2) = ins
         if sub < 4 || sub == 6 {
             self.fmac(sub, col, mask, fs, ft, true)
             return false
@@ -644,9 +637,7 @@ impl Vu {
     mut fn branch(to u32) { self.pending = (to & (self.words / 2 - 1)).i32 }
 
     mut fn lower(ins u32) {
-        let mask = (ins >> 21) & 15
-        let it = (ins >> 16) & 31
-        let fs = (ins >> 11) & 31
+        let bits (_ 7, mask 4, it 5, fs 5, _ 11) = ins
         let imm = sign11(ins)
         let imm15 = ((mask << 11) | (ins & 0x7ff)) & 0x7fff
         let imm12 = ((ins >> 10) & 0x800) | (ins & 0x7ff)
@@ -694,8 +685,7 @@ impl Vu {
     }
 
     mut fn lower_special(ins u32, mask u32, it u32, fs u32) {
-        let op = ins & 63
-        let id = (ins >> 6) & 15
+        let bits (_ 22, id 4, op 6) = ins
         let a = self.i(fs)
         let b = self.i(it)
         if op {
@@ -708,8 +698,7 @@ impl Vu {
         }
         if op < 0x3c { return }
         let code = (((ins >> 6) & 31) << 2) | (op & 3)
-        let fsf = (ins >> 21) & 3
-        let ftf = (ins >> 23) & 3
+        let bits (_ 7, ftf 2, fsf 2, _ 21) = ins
         let top = self.quads - 1
         if code {
             0x30 => {
