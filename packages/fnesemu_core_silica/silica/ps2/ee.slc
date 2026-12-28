@@ -203,7 +203,7 @@ impl Ps2 {
         }
         let at = self.ee.pc
         self.ee.in_delay_slot = self.ee.branch_pending
-        let ins = self.read32(at)
+        let ins = self.read[u32](at)
         if self.bus.fault != 0 {
             self.ee_fault(at)
             return true
@@ -357,21 +357,21 @@ impl Ps2 {
             }
             28 => return self.mmi_execute(ins, rs, rt, rd)
             30 => {
-                let low = self.read64(ea & ~15).i64
-                let high = self.read64((ea & ~15) + 8).i64
+                let low = self.read[i64](ea & ~15)
+                let high = self.read[i64]((ea & ~15) + 8)
                 if rt != 0 && self.bus.fault == 0 { self.set128(rt, low, high) }
             }
             31 => {
-                self.write64(ea & ~15, b.u64)
-                if self.bus.fault == 0 { self.write64((ea & ~15) + 8, self.reg_high(rt).u64) }
+                self.write[u64](ea & ~15, b.u64)
+                if self.bus.fault == 0 { self.write[u64]((ea & ~15) + 8, self.reg_high(rt).u64) }
             }
             32 => {
-                let v = self.read8(ea).i8.i64
+                let v = self.read[i8](ea).i64
                 self.ee_loaded(rt, v)
             }
             33 => {
                 if self.ee_aligned(ea, 1, false) {
-                    let v = self.read16(ea).i16.i64
+                    let v = self.read[i16](ea).i64
                     self.ee_loaded(rt, v)
                 }
             }
@@ -381,17 +381,17 @@ impl Ps2 {
             }
             35 => {
                 if self.ee_aligned(ea, 3, false) {
-                    let v = self.read32(ea).i32.i64
+                    let v = self.read[i32](ea).i64
                     self.ee_loaded(rt, v)
                 }
             }
             36 => {
-                let v = self.read8(ea).i64
+                let v = self.read[u8](ea).i64
                 self.ee_loaded(rt, v)
             }
             37 => {
                 if self.ee_aligned(ea, 1, false) {
-                    let v = self.read16(ea).i64
+                    let v = self.read[u16](ea).i64
                     self.ee_loaded(rt, v)
                 }
             }
@@ -401,14 +401,14 @@ impl Ps2 {
             }
             39 => {
                 if self.ee_aligned(ea, 3, false) {
-                    let v = self.read32(ea).i64
+                    let v = self.read[u32](ea).i64
                     self.ee_loaded(rt, v)
                 }
             }
-            40 => self.write8(ea, b.u32)
-            41 => if self.ee_aligned(ea, 1, true) { self.write16(ea, b.u32) }
+            40 => self.write[u8](ea, b.u8)
+            41 => if self.ee_aligned(ea, 1, true) { self.write[u16](ea, b.u16) }
             42 => self.ee_store_part(ea, 4, true, b)
-            43 => if self.ee_aligned(ea, 3, true) { self.write32(ea, b.u32) }
+            43 => if self.ee_aligned(ea, 3, true) { self.write[u32](ea, b.u32) }
             44 => self.ee_store_part(ea, 8, true, b)
             45 => self.ee_store_part(ea, 8, false, b)
             46 => self.ee_store_part(ea, 4, false, b)
@@ -416,7 +416,7 @@ impl Ps2 {
             49 => {
                 if self.ee_unusable(1, at) { return true }
                 if self.ee_aligned(ea, 3, false) {
-                    let v = self.read32(ea)
+                    let v = self.read[u32](ea)
                     if self.bus.fault == 0 { unsafe { self.ee.fpr[rt] = v } }
                 }
             }
@@ -424,30 +424,30 @@ impl Ps2 {
                 if self.ee_unusable(2, at) { return true }
                 if self.ee_aligned(ea, 15, false) && rt != 0 {
                     for i in 0..<4 {
-                        let v = self.read32(ea + i * 4)
+                        let v = self.read[u32](ea + i * 4)
                         if self.bus.fault == 0 { self.vu[0].set_lane(rt, i, v) }
                     }
                 }
             }
             55 => {
                 if self.ee_aligned(ea, 7, false) {
-                    let v = self.read64(ea).i64
+                    let v = self.read[i64](ea)
                     self.ee_loaded(rt, v)
                 }
             }
             57 => {
                 if self.ee_unusable(1, at) { return true }
-                if self.ee_aligned(ea, 3, true) { self.write32(ea, unsafe { self.ee.fpr[rt] }) }
+                if self.ee_aligned(ea, 3, true) { self.write[u32](ea, unsafe { self.ee.fpr[rt] }) }
             }
             62 => {
                 if self.ee_unusable(2, at) { return true }
                 if self.ee_aligned(ea, 15, true) {
                     for i in 0..<4 {
-                        if self.bus.fault == 0 { self.write32(ea + i * 4, self.vu[0].lane(rt, i)) }
+                        if self.bus.fault == 0 { self.write[u32](ea + i * 4, self.vu[0].lane(rt, i)) }
                     }
                 }
             }
-            63 => if self.ee_aligned(ea, 7, true) { self.write64(ea, b.u64) }
+            63 => if self.ee_aligned(ea, 7, true) { self.write[u64](ea, b.u64) }
             _ => return false
         }
         true
@@ -658,10 +658,10 @@ impl Ps2 {
         if left {
             for j in 0..=k {
                 let sh = (size - 1 - k + j) * 8
-                v = (v & ~(0xff.u64 << sh)) | (self.read8(a - k + j).u64 << sh)
+                v = (v & ~(0xff.u64 << sh)) | (self.read[u8](a - k + j).u64 << sh)
             }
         } else {
-            for j in 0..<size - k { v = (v & ~(0xff.u64 << (j * 8))) | (self.read8(a + j).u64 << (j * 8)) }
+            for j in 0..<size - k { v = (v & ~(0xff.u64 << (j * 8))) | (self.read[u8](a + j).u64 << (j * 8)) }
         }
         v.i64
     }
@@ -670,11 +670,11 @@ impl Ps2 {
         let k = a & (size - 1)
         if left {
             for j in 0..=k {
-                if self.bus.fault == 0 { self.write8(a - k + j, (v.u64 >> ((size - 1 - k + j) * 8)).u32) }
+                if self.bus.fault == 0 { self.write[u8](a - k + j, (v.u64 >> ((size - 1 - k + j) * 8)).u8) }
             }
         } else {
             for j in 0..<size - k {
-                if self.bus.fault == 0 { self.write8(a + j, (v.u64 >> (j * 8)).u32) }
+                if self.bus.fault == 0 { self.write[u8](a + j, (v.u64 >> (j * 8)).u8) }
             }
         }
     }

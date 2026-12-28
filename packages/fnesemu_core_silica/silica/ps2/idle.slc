@@ -157,7 +157,7 @@ impl Ps2 {
     }
 
     mut fn idle_same_code() bool {
-        let same = self.read32(self.idle.pc) == self.idle.load_word && self.read32(self.idle.branch_at) == self.idle.branch_word
+        let same = self.read[u32](self.idle.pc) == self.idle.load_word && self.read[u32](self.idle.branch_at) == self.idle.branch_word
         if self.bus.fault != 0 {
             self.bus.fault = 0
             return false
@@ -210,7 +210,7 @@ impl Ps2 {
 
     mut fn idle_find(at u32) bool {
         if at & 3 != 0 { return false }
-        let word = self.read32(at)
+        let word = self.read[u32](at)
         let op = word >> 26
         let size u32 = if op {
             32 | 36 => 1
@@ -228,12 +228,12 @@ impl Ps2 {
         for i in 1..<17 {
             let a = at + i * 4
             if (a + 4) & ~0xfff != at & ~0xfff { return false }
-            let w = self.read32(a)
+            let w = self.read[u32](a)
             if !is_branch(w) {
                 if !only_computes(w) { return false }
                 continue
             }
-            if branch_target(w, a) != at || !only_computes(self.read32(a + 4)) { return false }
+            if branch_target(w, a) != at || !only_computes(self.read[u32](a + 4)) { return false }
             self.idle.pc = at
             self.idle.load_word = word
             self.idle.branch_at = a

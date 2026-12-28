@@ -403,7 +403,7 @@ impl Ps2 {
             var left = idma_words(self.iio.ch[10])
             for left > 0 && self.sif.f1.count > 0 {
                 let w = self.sif.f1.pop()
-                self.iop_write32(self.iio.ch[10].madr, w)
+                self.iop_write[u32](self.iio.ch[10].madr, w)
                 self.iio.ch[10].madr += 4
                 left -= 1
             }
@@ -426,7 +426,7 @@ impl Ps2 {
             for self.iio.sif1_left > 0 {
                 if self.sif.f1.count.u64 < self.iio.sif1_left.u64 + self.iio.sif1_pad.u64 { return false }
                 let w = self.sif.f1.pop()
-                self.iop_write32(self.iio.sif1_address, w)
+                self.iop_write[u32](self.iio.sif1_address, w)
                 self.iio.sif1_address += 4
                 self.iio.sif1_left -= 1
                 if self.iio.sif1_left == 0 {
@@ -447,7 +447,7 @@ impl Ps2 {
 
     mut fn sif0_push(address u32, count u32) {
         for i in 0..<count {
-            let w = self.iop_read32(address + i * 4)
+            let w = self.iop_read[u32](address + i * 4)
             self.sif.f0.push(w)
         }
         for i in 0..<((4 - (count & 3)) & 3) { self.sif.f0.push(0) }
@@ -463,10 +463,10 @@ impl Ps2 {
         }
         for n in 0..<0x10000.u32 {
             let at = self.iio.ch[9].tadr
-            let w0 = self.iop_read32(at)
-            let w1 = self.iop_read32(at + 4)
-            let w2 = self.iop_read32(at + 8)
-            let w3 = self.iop_read32(at + 12)
+            let w0 = self.iop_read[u32](at)
+            let w1 = self.iop_read[u32](at + 4)
+            let w2 = self.iop_read[u32](at + 8)
+            let w3 = self.iop_read[u32](at + 12)
             self.sif.f0.push(w2)
             self.sif.f0.push(w3)
             self.sif.f0.push(0)
@@ -484,7 +484,7 @@ impl Ps2 {
         if self.iio.cdvd_left < 0 { self.iio.cdvd_left = idma_words(self.iio.ch[3]).i64 * 4 }
         for self.iio.cdvd_left > 0 && self.cdvd.data_pos < self.cdvd.data_len {
             let v = self.cdvd.data[self.cdvd.data_pos].u32
-            self.iop_write8(self.iio.ch[3].madr, v)
+            self.iop_write[u8](self.iio.ch[3].madr, v.u8)
             self.cdvd.data_pos += 1
             self.iio.ch[3].madr += 1
             self.iio.cdvd_left -= 1
@@ -501,7 +501,7 @@ impl Ps2 {
         let count = if c.bcr >> 16 == 0 { 1.u32 } else { c.bcr >> 16 }
         for b in 0..<count {
             for i in 0..<size {
-                let v = self.iop_read8(c.madr + b * size + i)
+                let v = self.iop_read[u8](c.madr + b * size + i).u32
                 self.sio2_block_byte(v.u8)
             }
             self.sio2_block_end(size)
@@ -519,7 +519,7 @@ impl Ps2 {
             for b in 0..<count {
                 for i in 0..<self.sio2.reply_len[b] {
                     if i >= size { break }
-                    self.iop_write8(c.madr + b * size + i, self.sio2.reply[b * 512 + i].u32)
+                    self.iop_write[u8](c.madr + b * size + i, self.sio2.reply[b * 512 + i].u8)
                 }
             }
             self.sio2.replies = 0
@@ -530,7 +530,7 @@ impl Ps2 {
         self.sio2.reply_ready = false
         for i in 0..<(idma_words(c) * 4) {
             let v = self.sio2_receive()
-            self.iop_write8(c.madr + i, v)
+            self.iop_write[u8](c.madr + i, v.u8)
         }
         true
     }
@@ -542,14 +542,14 @@ impl Ps2 {
         if self.iio.ch[ch].chcr & 1 == 0 {
             for i in 0..<(idma_words(self.iio.ch[ch]) * 2) {
                 let v = self.spu2_read_transfer(core)
-                self.iop_write16(self.iio.ch[ch].madr, v)
+                self.iop_write[u16](self.iio.ch[ch].madr, v.u16)
                 self.iio.ch[ch].madr += 2
             }
             return true
         }
         if !self.spu2.core[core].adma_active {
             for i in 0..<(idma_words(self.iio.ch[ch]) * 2) {
-                let v = self.iop_read16(self.iio.ch[ch].madr)
+                let v = self.iop_read[u16](self.iio.ch[ch].madr).u32
                 self.spu2_write_transfer(core, v)
                 self.iio.ch[ch].madr += 2
             }

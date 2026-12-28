@@ -133,6 +133,12 @@ impl Kept {
 
 // Accesses to a memory given by a pointer.
 
+/// Reads and writes a value at a byte offset, which needs no alignment.
+@inline(always)
+pub fn load[T](p *const u8, at u32) T = unsafe { *bitcast(*const T, &p[at]) }
+@inline(always)
+pub fn store[T](p *mut u8, at u32, v T) { unsafe { *bitcast(*mut T, &mut p[at]) = v } }
+
 pub fn ld8(p *const u8, at u32) u32 = unsafe { p[at].u32 }
 pub fn ld16(p *const u8, at u32) u32 = unsafe { (*bitcast(*const u16, &p[at])).u32 }
 pub fn ld32(p *const u8, at u32) u32 = unsafe { *bitcast(*const u32, &p[at]) }

@@ -776,8 +776,8 @@ impl Ps2 {
     mut fn spu2_adma_block(i u32, from u32) {
         let at = 0x2000 + i * 0x400 + self.spu2.core[i].adma_write * 0x100
         for k in 0..<256 {
-            self.spu2.ram[at + k] = self.iop_read16(from + k * 2).u16
-            self.spu2.ram[at + 0x200 + k] = self.iop_read16(from + 512 + k * 2).u16
+            self.spu2.ram[at + k] = self.iop_read[u16](from + k * 2)
+            self.spu2.ram[at + 0x200 + k] = self.iop_read[u16](from + 512 + k * 2)
         }
         self.spu2.core[0].rev.wake_for(at, at + 0x300)
         self.spu2.core[1].rev.wake_for(at, at + 0x300)

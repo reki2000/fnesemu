@@ -284,51 +284,16 @@ impl Ps2 {
     }
 
     @inline
-    mut fn read8(a u32) u32 {
+    mut fn read[T](a u32) T {
         let p = self.ee_rptr(a)
-        if common.is_null(p) { self.ee_io_read(1).u32 & 0xff } else { common.ld8(p, 0) }
+        if common.is_null(p) { self.ee_io_read(sizeOf(T).u32).T } else { common.load[T](p, 0) }
     }
 
     @inline
-    mut fn read16(a u32) u32 {
-        let p = self.ee_rptr(a)
-        if common.is_null(p) { self.ee_io_read(2).u32 & 0xffff } else { common.ld16(p, 0) }
-    }
-
-    @inline
-    mut fn read32(a u32) u32 {
-        let p = self.ee_rptr(a)
-        if common.is_null(p) { self.ee_io_read(4).u32 } else { common.ld32(p, 0) }
-    }
-
-    @inline
-    mut fn read64(a u32) u64 {
-        let p = self.ee_rptr(a)
-        if common.is_null(p) { self.ee_io_read(8) } else { common.ld64(p, 0) }
-    }
-
-    @inline
-    mut fn write8(a u32, v u32) {
-        let p = self.ee_wptr(a, 1)
-        if common.is_null(p) { self.ee_io_write(1, (v & 0xff).u64) } else { common.st8(p, 0, v) }
-    }
-
-    @inline
-    mut fn write16(a u32, v u32) {
-        let p = self.ee_wptr(a, 2)
-        if common.is_null(p) { self.ee_io_write(2, (v & 0xffff).u64) } else { common.st16(p, 0, v) }
-    }
-
-    @inline
-    mut fn write32(a u32, v u32) {
-        let p = self.ee_wptr(a, 4)
-        if common.is_null(p) { self.ee_io_write(4, v.u64) } else { common.st32(p, 0, v) }
-    }
-
-    @inline
-    mut fn write64(a u32, v u64) {
-        let p = self.ee_wptr(a, 8)
-        if common.is_null(p) { self.ee_io_write(8, v) } else { common.st64(p, 0, v) }
+    mut fn write[T](a u32, v T) {
+        let size = sizeOf(T).u32
+        let p = self.ee_wptr(a, size)
+        if common.is_null(p) { self.ee_io_write(size, v.u64) } else { common.store[T](p, 0, v) }
     }
 
     // ---- the DMA, at physical addresses ----
