@@ -59,23 +59,23 @@ struct Dmac {
 
 fn dma_channel(a u32) u32 =
     if a & 0xfc00 {
-    0x8000 => 0
-    0x9000 => 1
-    0xa000 => 2
-    0xb000 => 3
-    0xb400 => 4
-    0xc000 => 5
-    0xc400 => 6
-    0xc800 => 7
-    0xd000 => 8
-    0xd400 => 9
-    _ => D_NONE
+        0x8000 => 0
+        0x9000 => 1
+        0xa000 => 2
+        0xb000 => 3
+        0xb400 => 4
+        0xc000 => 5
+        0xc400 => 6
+        0xc800 => 7
+        0xd000 => 8
+        0xd400 => 9
+        _ => D_NONE
     }
 
 impl Ps2 {
     mut fn dma_state(mut s common.St) {
         s.section("dmac")
-        for i in 0..<10.u32 {
+        for i in 0..<10 {
             s.count(7)
             s.vu32(mut self.dma.ch[i].chcr)
             s.vu32(mut self.dma.ch[i].madr)
@@ -115,26 +115,26 @@ impl Ps2 {
 
     fn dma_stall_source() u32 =
         if (self.dma.ctrl >> 4) & 3 {
-        1 => D_SIF0
-        2 => D_FROM_SPR
-        3 => D_FROM_IPU
-        _ => D_NONE
+            1 => D_SIF0
+            2 => D_FROM_SPR
+            3 => D_FROM_IPU
+            _ => D_NONE
         }
 
     fn dma_stall_drain() u32 =
         if (self.dma.ctrl >> 6) & 3 {
-        1 => D_VIF1
-        2 => D_GIF
-        3 => D_SIF1
-        _ => D_NONE
+            1 => D_VIF1
+            2 => D_GIF
+            3 => D_SIF1
+            _ => D_NONE
         }
 
     /// The drain channel of the MFIFO.
     fn dma_drain() u32 =
         if (self.dma.ctrl >> 2) & 3 {
-        2 => D_VIF1
-        3 => D_GIF
-        _ => D_NONE
+            2 => D_VIF1
+            3 => D_GIF
+            _ => D_NONE
         }
 
     /// Whether a channel is in a REFS packet that may not read at D_STADR yet.
@@ -157,27 +157,27 @@ impl Ps2 {
         if a == 0x1000f520 { return self.dma.enabler }
         if a >= 0x1000e000 {
             return if a & 0xff {
-            0x00 => self.dma.ctrl
-            0x10 => self.dma.stat
-            0x20 => self.dma.pcr
-            0x30 => self.dma.sqwc
-            0x40 => self.dma.rbsr
-            0x50 => self.dma.rbor
-            0x60 => self.dma.stadr
-            _ => 0
+                0x00 => self.dma.ctrl
+                0x10 => self.dma.stat
+                0x20 => self.dma.pcr
+                0x30 => self.dma.sqwc
+                0x40 => self.dma.rbsr
+                0x50 => self.dma.rbor
+                0x60 => self.dma.stadr
+                _ => 0
             }
         }
         let i = dma_channel(a)
         if i == D_NONE { return 0 }
         if a & 0xf0 {
-        0x00 => self.dma.ch[i].chcr
-        0x10 => self.dma.ch[i].madr
-        0x20 => self.dma.ch[i].qwc
-        0x30 => self.dma.ch[i].tadr
-        0x40 => self.dma.ch[i].asr0
-        0x50 => self.dma.ch[i].asr1
-        0x80 => self.dma.ch[i].sadr
-        _ => 0
+            0x00 => self.dma.ch[i].chcr
+            0x10 => self.dma.ch[i].madr
+            0x20 => self.dma.ch[i].qwc
+            0x30 => self.dma.ch[i].tadr
+            0x40 => self.dma.ch[i].asr0
+            0x50 => self.dma.ch[i].asr1
+            0x80 => self.dma.ch[i].sadr
+            _ => 0
         }
     }
 
@@ -188,45 +188,45 @@ impl Ps2 {
         }
         if a >= 0x1000e000 {
             if a & 0xff {
-            0x00 => self.dma.ctrl = v
-            0x10 => {
-                // the low half clears and the high half toggles
-                self.dma.stat = (self.dma.stat & 0xffff & ~v) | ((self.dma.stat ^ v) & 0xffff0000)
-                self.dma.dirty = true
-            }
-            0x20 => self.dma.pcr = v
-            0x30 => self.dma.sqwc = v
-            0x40 => self.dma.rbsr = v
-            0x50 => self.dma.rbor = v
-            0x60 => self.dma_set_stadr(v)
-            _ => {}
+                0x00 => self.dma.ctrl = v
+                0x10 => {
+                    // the low half clears and the high half toggles
+                    self.dma.stat = (self.dma.stat & 0xffff & ~v) | ((self.dma.stat ^ v) & 0xffff0000)
+                    self.dma.dirty = true
+                }
+                0x20 => self.dma.pcr = v
+                0x30 => self.dma.sqwc = v
+                0x40 => self.dma.rbsr = v
+                0x50 => self.dma.rbor = v
+                0x60 => self.dma_set_stadr(v)
+                _ => {}
             }
             return
         }
         let i = dma_channel(a)
         if i == D_NONE { return }
         if a & 0xf0 {
-        0x00 => {
-            // while a channel runs, only STR can be written
-            if self.dma.ch[i].chcr & DMA_STR != 0 {
-                if v & DMA_STR == 0 { self.dma.ch[i].chcr = self.dma.ch[i].chcr & ~DMA_STR }
-                return
+            0x00 => {
+                // while a channel runs, only STR can be written
+                if self.dma.ch[i].chcr & DMA_STR != 0 {
+                    if v & DMA_STR == 0 { self.dma.ch[i].chcr = self.dma.ch[i].chcr & ~DMA_STR }
+                    return
+                }
+                self.dma.ch[i].chcr = v
+                if i == D_SIF0 {
+                    self.dma.sif0_end = false
+                    self.dma.sif0_irq = false
+                }
+                if v & DMA_STR != 0 { self.dma_restart(i) }
+                if self.dma_active(i) { self.dma_run(i) }
             }
-            self.dma.ch[i].chcr = v
-            if i == D_SIF0 {
-                self.dma.sif0_end = false
-                self.dma.sif0_irq = false
-            }
-            if v & DMA_STR != 0 { self.dma_restart(i) }
-            if self.dma_active(i) { self.dma_run(i) }
-        }
-        0x10 => self.dma.ch[i].madr = v
-        0x20 => self.dma.ch[i].qwc = v & 0xffff
-        0x30 => self.dma.ch[i].tadr = v
-        0x40 => self.dma.ch[i].asr0 = v
-        0x50 => self.dma.ch[i].asr1 = v
-        0x80 => self.dma.ch[i].sadr = v
-        _ => {}
+            0x10 => self.dma.ch[i].madr = v
+            0x20 => self.dma.ch[i].qwc = v & 0xffff
+            0x30 => self.dma.ch[i].tadr = v
+            0x40 => self.dma.ch[i].asr0 = v
+            0x50 => self.dma.ch[i].asr1 = v
+            0x80 => self.dma.ch[i].sadr = v
+            _ => {}
         }
     }
 
@@ -274,7 +274,7 @@ impl Ps2 {
     /// Whether `dma_service` would move data.
     fn dma_needs_service() bool =
         self.dma_active(D_SIF0) && self.sif.f0.count >= 4 || self.dma_active(D_TO_IPU) && self.ipu.can_put() ||
-            self.dma_active(D_FROM_IPU) && self.ipu.out_count > 0
+        self.dma_active(D_FROM_IPU) && self.ipu.out_count > 0
 
     mut fn dma_advance(clocks i64) {
         if !self.dma.gif_finishing { return }
@@ -297,16 +297,16 @@ impl Ps2 {
         let drain = self.dma_drain()
         if i == D_FROM_SPR && drain != D_NONE { self.dma.ch[i].madr = self.dma_ring(self.dma.ch[i].madr) }
         if (self.dma.ch[i].chcr >> 2) & 3 {
-        0 => if !self.dma_normal(i) { return }
-        1 => {
-            if i == D_SIF0 {
-                if !self.dma_dest_chain(i) { return }
-            } else if !self.dma_chain(i) {
-                return
+            0 => if !self.dma_normal(i) { return }
+            1 => {
+                if i == D_SIF0 {
+                    if !self.dma_dest_chain(i) { return }
+                } else if !self.dma_chain(i) {
+                    return
+                }
             }
-        }
-        2 => self.dma_interleave(i)
-        _ => {}
+            2 => self.dma_interleave(i)
+            _ => {}
         }
         if i == D_FROM_SPR && self.dma_drain() != D_NONE {
             self.dma_finish(i)
@@ -338,16 +338,16 @@ impl Ps2 {
         let low = self.dma.quad[0]
         let high = self.dma.quad[1]
         if i {
-        0 | 1 => self.vif_put(i, low, high)
-        2 => self.path3_put(low, high)
-        4 => self.ipu.put(low, high)
-        6 => {
-            self.sif.f1.push(low.u32)
-            self.sif.f1.push((low >> 32).u32)
-            self.sif.f1.push(high.u32)
-            self.sif.f1.push((high >> 32).u32)
-        }
-        _ => {}
+            0 | 1 => self.vif_put(i, low, high)
+            2 => self.path3_put(low, high)
+            4 => self.ipu.put(low, high)
+            6 => {
+                self.sif.f1.push(low.u32)
+                self.sif.f1.push((low >> 32).u32)
+                self.sif.f1.push(high.u32)
+                self.sif.f1.push((high >> 32).u32)
+            }
+            _ => {}
         }
     }
 
@@ -355,30 +355,30 @@ impl Ps2 {
         self.dma.quad[0] = 0
         self.dma.quad[1] = 0
         if i {
-        1 => {
-            if self.vif[1].fdr {
-                self.gs_sync()
-                for k in 0..<2.u32 {
-                    let low = unsafe { (*self.gs).read_word() }.u64
-                    self.dma.quad[k] = low | (unsafe { (*self.gs).read_word() }.u64 << 32)
+            1 => {
+                if self.vif[1].fdr {
+                    self.gs_sync()
+                    for k in 0..<2 {
+                        let low = unsafe { (*self.gs).read_word() }.u64
+                        self.dma.quad[k] = low | (unsafe { (*self.gs).read_word() }.u64 << 32)
+                    }
                 }
             }
-        }
-        3 => {
-            if self.ipu.out_count >= 2 {
-                self.dma.quad[0] = self.ipu.pop()
-                self.dma.quad[1] = self.ipu.pop()
-            }
-        }
-        5 => {
-            if self.sif.f0.count >= 4 {
-                for k in 0..<2.u32 {
-                    let low = self.sif.f0.pop().u64
-                    self.dma.quad[k] = low | (self.sif.f0.pop().u64 << 32)
+            3 => {
+                if self.ipu.out_count >= 2 {
+                    self.dma.quad[0] = self.ipu.pop()
+                    self.dma.quad[1] = self.ipu.pop()
                 }
             }
-        }
-        _ => {}
+            5 => {
+                if self.sif.f0.count >= 4 {
+                    for k in 0..<2 {
+                        let low = self.sif.f0.pop().u64
+                        self.dma.quad[k] = low | (self.sif.f0.pop().u64 << 32)
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -386,12 +386,12 @@ impl Ps2 {
     @inline(always)
     fn dma_ready(i u32) bool =
         if i {
-        0 | 1 => self.vif[i].can_put()
-        2 => self.path3_can_put()
-        3 => self.ipu.out_count > 0
-        4 => self.ipu.can_put()
-        5 => self.sif.f0.count >= 4
-        _ => true
+            0 | 1 => self.vif[i].can_put()
+            2 => self.path3_can_put()
+            3 => self.ipu.out_count > 0
+            4 => self.ipu.can_put()
+            5 => self.sif.f0.count >= 4
+            _ => true
         }
 
     /// Moves one quadword in the direction of the channel.
@@ -545,29 +545,29 @@ impl Ps2 {
             var end = false
             let asp = (chcr >> 4) & 3
             if id {
-            0 => {
-                madr = target
-                end = true
-            }
-            1 => next = madr + qwc * 16
-            2 => next = target
-            3 | 4 => madr = target
-            5 => {
-                self.dma.ch[i].madr = madr
-                if asp >= 2 { return true }
-                if asp == 0 { self.dma.ch[i].asr0 = madr + qwc * 16 } else { self.dma.ch[i].asr1 = madr + qwc * 16 }
-                chcr = (chcr & ~0x30) | ((asp + 1) << 4)
-                next = target
-            }
-            6 => {
-                if asp == 0 {
+                0 => {
+                    madr = target
                     end = true
-                } else {
-                    next = if asp == 1 { self.dma.ch[i].asr0 } else { self.dma.ch[i].asr1 }
-                    chcr = (chcr & ~0x30) | ((asp - 1) << 4)
                 }
-            }
-            _ => end = true
+                1 => next = madr + qwc * 16
+                2 => next = target
+                3 | 4 => madr = target
+                5 => {
+                    self.dma.ch[i].madr = madr
+                    if asp >= 2 { return true }
+                    if asp == 0 { self.dma.ch[i].asr0 = madr + qwc * 16 } else { self.dma.ch[i].asr1 = madr + qwc * 16 }
+                    chcr = (chcr & ~0x30) | ((asp + 1) << 4)
+                    next = target
+                }
+                6 => {
+                    if asp == 0 {
+                        end = true
+                    } else {
+                        next = if asp == 1 { self.dma.ch[i].asr0 } else { self.dma.ch[i].asr1 }
+                        chcr = (chcr & ~0x30) | ((asp - 1) << 4)
+                    }
+                }
+                _ => end = true
             }
             // the data after the tag is in the ring too
             if i == self.dma_drain() && id != 0 && id != 3 && id != 4 { madr = self.dma_ring(madr) }

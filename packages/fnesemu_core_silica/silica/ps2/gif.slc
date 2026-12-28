@@ -107,7 +107,7 @@ impl Path {
 
 impl Ps2 {
     mut fn gif_init() {
-        for i in 0..<3.u32 {
+        for i in 0..<3 {
             self.gif.path[i].last_eop = true
             self.gif.sent[i].last = true
         }
@@ -122,7 +122,7 @@ impl Ps2 {
         s.vu(mut self.gif.tag_low)
         s.vu(mut self.gif.tag_high)
         s.vu32(mut self.gif.last_path)
-        for i in 0..<3.u32 { self.gif.path[i].state(mut s) }
+        for i in 0..<3 { self.gif.path[i].state(mut s) }
         let n = s.length(self.gif.wait_count * 2, 32)
         for i in 0..<n { s.vu(mut self.gif.wait[(self.gif.wait_at * 2 + i) & 31]) }
         self.gif.wait_count = n / 2
@@ -236,28 +236,28 @@ impl Ps2 {
         let d = self.gif.path[i].next()
         let adc = (high >> 47) & 1 != 0
         if d {
-        0 => self.gs_write(0, low & 0x7ff)
-        1 => {
-            self.gs_write(1, (low & 0xff) | (((low >> 32) & 0xff) << 8) | ((high & 0xff) << 16) |
-                (((high >> 32) & 0xff) << 24) | (self.gs_q().u64 << 32))
-        }
-        2 => {
-            self.gs_write(2, low)
-            self.gs_set_q(high)
-        }
-        3 => self.gs_write(3, (low & 0x3fff) | (((low >> 32) & 0x3fff) << 16))
-        4 | 12 => {
-            self.gs_write(if d == 12 || adc { 0x0c } else { 0x04 }, (low & 0xffff) | (((low >> 32) & 0xffff) << 16) |
-                (((high >> 4) & 0xffffff) << 32) | (((high >> 36) & 0xff) << 56))
-        }
-        5 | 13 => {
-            self.gs_write(if d == 13 || adc { 0x0d } else { 0x05 }, (low & 0xffff) | (((low >> 32) & 0xffff) << 16) |
-                (high << 32))
-        }
-        6 | 7 | 8 | 9 => self.gs_write(d, low)
-        10 => self.gs_write(10, ((high >> 36) & 0xff) << 56)
-        14 => self.gs_write(high.u32 & 0xff, low)
-        _ => {}
+            0 => self.gs_write(0, low & 0x7ff)
+            1 => {
+                self.gs_write(1, (low & 0xff) | (((low >> 32) & 0xff) << 8) | ((high & 0xff) << 16) |
+                        (((high >> 32) & 0xff) << 24) | (self.gs_q().u64 << 32))
+            }
+            2 => {
+                self.gs_write(2, low)
+                self.gs_set_q(high)
+            }
+            3 => self.gs_write(3, (low & 0x3fff) | (((low >> 32) & 0x3fff) << 16))
+            4 | 12 => {
+                self.gs_write(if d == 12 || adc { 0x0c } else { 0x04 }, (low & 0xffff) | (((low >> 32) & 0xffff) << 16) |
+                        (((high >> 4) & 0xffffff) << 32) | (((high >> 36) & 0xff) << 56))
+            }
+            5 | 13 => {
+                self.gs_write(if d == 13 || adc { 0x0d } else { 0x05 }, (low & 0xffff) | (((low >> 32) & 0xffff) << 16) |
+                        (high << 32))
+            }
+            6 | 7 | 8 | 9 => self.gs_write(d, low)
+            10 => self.gs_write(10, ((high >> 36) & 0xff) << 56)
+            14 => self.gs_write(high.u32 & 0xff, low)
+            _ => {}
         }
     }
 
@@ -271,7 +271,7 @@ impl Ps2 {
     /// Whether PATH3 is masked or stopped, which takes effect between packets.
     fn path3_holds() bool =
         (self.gif.mode & 1 != 0 || self.gif.vif_mask || self.gif.ctrl & 8 != 0) &&
-            self.gif.sent[2].left == 0 && self.gif.sent[2].last
+        self.gif.sent[2].left == 0 && self.gif.sent[2].last
 
     fn path3_can_put() bool = self.gif.wait_count < 16
 
@@ -291,7 +291,7 @@ impl Ps2 {
 
     /// Takes the places in the packets from the paths themselves, after `gs_sync`.
     mut fn paths_follow() {
-        for i in 0..<3.u32 {
+        for i in 0..<3 {
             let left = self.gif.path[i].left
             self.gif.sent[i].left = if self.gif.path[i].flg == 1 { (left + 1) / 2 } else { left }
             self.gif.sent[i].last = self.gif.path[i].last_eop
@@ -328,28 +328,28 @@ impl Ps2 {
         if a & 0xfff0 >= 0x3040 { self.gs_sync() }
         let last = self.gif.last_path
         if a & 0xfff0 {
-        0x3010 => self.gif.mode
-        0x3020 => {
-            // a packet of PATH1 has ended with its program
-            let active = if self.gif.sent[1].left > 0 { 2.u32 } else if self.gif.sent[2].left > 0 { 3 } else { 0 }
-            (self.gif.mode & 5) | (if self.gif.vif_mask { 2.u32 } else { 0 }) | (self.gif.ctrl & 8) |
-                (if self.gif.wait_count > 0 { 0x40.u32 } else { 0 }) | (if active != 0 { 0x200.u32 } else { 0 }) |
-                (active << 10) | (self.gif.wait_count << 24)
-        }
-        0x3040 => self.gif.tag_low.u32
-        0x3050 => (self.gif.tag_low >> 32).u32
-        0x3060 => self.gif.tag_high.u32
-        0x3070 => (self.gif.tag_high >> 32).u32
-        0x3080 => {
-            if last == 0 {
-                0
-            } else {
-                (self.gif.path[last - 1].loops_left() & 0x7fff) | (self.gif.path[last - 1].index << 16)
+            0x3010 => self.gif.mode
+            0x3020 => {
+                // a packet of PATH1 has ended with its program
+                let active = if self.gif.sent[1].left > 0 { 2.u32 } else if self.gif.sent[2].left > 0 { 3 } else { 0 }
+                (self.gif.mode & 5) | (if self.gif.vif_mask { 2.u32 } else { 0 }) | (self.gif.ctrl & 8) |
+                    (if self.gif.wait_count > 0 { 0x40.u32 } else { 0 }) | (if active != 0 { 0x200.u32 } else { 0 }) |
+                    (active << 10) | (self.gif.wait_count << 24)
             }
-        }
-        0x3090 => self.gif.path[2].loops_left() & 0x7fff
-        0x30a0 => if last == 3 { self.gif.tag_low.u32 } else { 0 }
-        _ => 0
+            0x3040 => self.gif.tag_low.u32
+            0x3050 => (self.gif.tag_low >> 32).u32
+            0x3060 => self.gif.tag_high.u32
+            0x3070 => (self.gif.tag_high >> 32).u32
+            0x3080 => {
+                if last == 0 {
+                    0
+                } else {
+                    (self.gif.path[last - 1].loops_left() & 0x7fff) | (self.gif.path[last - 1].index << 16)
+                }
+            }
+            0x3090 => self.gif.path[2].loops_left() & 0x7fff
+            0x30a0 => if last == 3 { self.gif.tag_low.u32 } else { 0 }
+            _ => 0
         }
     }
 
@@ -359,24 +359,24 @@ impl Ps2 {
             return
         }
         if a & 0xfff0 {
-        0x3000 => {
-            self.gif.ctrl = v.u32 & 8
-            if v & 1 != 0 {
-                self.gs_sync()
-                self.path_reset(0)
-                self.path_reset(1)
-                self.path_reset(2)
-                self.paths_follow()
-                self.gif.vif_mask = false
-                self.gif.mode = 0
+            0x3000 => {
+                self.gif.ctrl = v.u32 & 8
+                if v & 1 != 0 {
+                    self.gs_sync()
+                    self.path_reset(0)
+                    self.path_reset(1)
+                    self.path_reset(2)
+                    self.paths_follow()
+                    self.gif.vif_mask = false
+                    self.gif.mode = 0
+                }
+                self.path3_resume()
             }
-            self.path3_resume()
-        }
-        0x3010 => {
-            self.gif.mode = v.u32 & 5
-            self.path3_resume()
-        }
-        _ => {}
+            0x3010 => {
+                self.gif.mode = v.u32 & 5
+                self.path3_resume()
+            }
+            _ => {}
         }
     }
 }

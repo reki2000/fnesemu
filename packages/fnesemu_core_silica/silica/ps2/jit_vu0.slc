@@ -85,27 +85,27 @@ impl EeCode {
         let t = (op >> 16) & 31
         let d = (op >> 11) & 31
         if rs {
-        1 => {
-            // QMFC2
-            if t == 0 { return }
-            let v = self.vf_get(d)
-            self.put_vector(t, v)
-        }
-        5 => {
-            // QMTC2
-            if self.dirty.holds(t) { self.b.put(EX_GPR + 4 * t, self.wide[t]) }
-            let v = self.b.ctx128(EX_GPR + 4 * t)
-            self.vf_set(d, 15, v)
-        }
-        2 => {
-            let v = self.control(d)
-            self.put_word(t, v)
-        }
-        6 => {
-            let v = self.word(t)
-            self.set_control(d, v)
-        }
-        _ => self.vu_macro_code(op)
+            1 => {
+                // QMFC2
+                if t == 0 { return }
+                let v = self.vf_get(d)
+                self.put_vector(t, v)
+            }
+            5 => {
+                // QMTC2
+                if self.dirty.holds(t) { self.b.put(EX_GPR + 4 * t, self.wide[t]) }
+                let v = self.b.ctx128(EX_GPR + 4 * t)
+                self.vf_set(d, 15, v)
+            }
+            2 => {
+                let v = self.control(d)
+                self.put_word(t, v)
+            }
+            6 => {
+                let v = self.word(t)
+                self.set_control(d, v)
+            }
+            _ => self.vu_macro_code(op)
         }
     }
 
@@ -193,55 +193,55 @@ impl EeCode {
             return
         }
         if sub << 2 | col {
-        0x1d => {
-            // ABS
-            var v = self.vf_get(fs)
-            for c in 0..<4.u32 {
-                if mask & (8.u32 >> c) == 0 { continue }
-                let lane = self.b.extract(v, c)
-                let positive = self.b.andc(lane, 0x7fffffff)
-                v = self.b.insert(v, positive, c)
+            0x1d => {
+                // ABS
+                var v = self.vf_get(fs)
+                for c in 0..<4 {
+                    if mask & (8.u32 >> c) == 0 { continue }
+                    let lane = self.b.extract(v, c)
+                    let positive = self.b.andc(lane, 0x7fffffff)
+                    v = self.b.insert(v, positive, c)
+                }
+                self.vf_set(ft, mask, v)
             }
-            self.vf_set(ft, mask, v)
-        }
-        0x1f => {
-            // CLIP
-            let old = self.scalar_get(S_CLIP)
-            let up = self.b.shlc(old, 6)
-            let x = self.vf_get(fs)
-            let y = self.vf_get(ft)
-            let now = self.b.vclip(x, y)
-            let both = self.b.or(up, now)
-            let v = self.b.andc(both, 0xffffff)
-            self.scalar_set(S_CLIP, v)
-        }
-        0x2e => {
-            // OPMULA
-            let x = self.vf_get(fs)
-            let y = self.vf_get(ft)
-            let v = self.b.arithmetic(.VMul, x, y, jit.NO, OUTER_A | OUTER_B << 8)
-            self.vu_result(v, 14, VREG_ACC)
-        }
-        0x30 | 0x31 => {
-            // MOVE and MR32
-            var v = self.vf_get(fs)
-            if col == 1 { v = self.b.shuffle(v, 0x39) }
-            self.vf_set(ft, mask, v)
-        }
-        0x3c => {
-            // MTIR
-            let v = self.vf_get(fs)
-            let lane = self.b.extract(v, (ir >> 21) & 3)
-            self.vi_set(ft & 15, lane)
-        }
-        0x3d => {
-            // MFIR
-            let x = self.vi_get(fs & 15)
-            let signed = self.b.sext16(x)
-            let v = self.b.splat(signed)
-            self.vf_set(ft, mask, v)
-        }
-        _ => {} // NOP and WAITQ
+            0x1f => {
+                // CLIP
+                let old = self.scalar_get(S_CLIP)
+                let up = self.b.shlc(old, 6)
+                let x = self.vf_get(fs)
+                let y = self.vf_get(ft)
+                let now = self.b.vclip(x, y)
+                let both = self.b.or(up, now)
+                let v = self.b.andc(both, 0xffffff)
+                self.scalar_set(S_CLIP, v)
+            }
+            0x2e => {
+                // OPMULA
+                let x = self.vf_get(fs)
+                let y = self.vf_get(ft)
+                let v = self.b.arithmetic(.VMul, x, y, jit.NO, OUTER_A | OUTER_B << 8)
+                self.vu_result(v, 14, VREG_ACC)
+            }
+            0x30 | 0x31 => {
+                // MOVE and MR32
+                var v = self.vf_get(fs)
+                if col == 1 { v = self.b.shuffle(v, 0x39) }
+                self.vf_set(ft, mask, v)
+            }
+            0x3c => {
+                // MTIR
+                let v = self.vf_get(fs)
+                let lane = self.b.extract(v, (ir >> 21) & 3)
+                self.vi_set(ft & 15, lane)
+            }
+            0x3d => {
+                // MFIR
+                let x = self.vi_get(fs & 15)
+                let signed = self.b.sext16(x)
+                let v = self.b.splat(signed)
+                self.vf_set(ft, mask, v)
+            }
+            _ => {} // NOP and WAITQ
         }
     }
 

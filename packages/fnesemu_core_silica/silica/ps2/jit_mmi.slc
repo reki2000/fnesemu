@@ -38,7 +38,7 @@ impl EeCode {
         let one = self.b.c(1)
         var x = self.b.or(up, one)
         var count = self.b.c(0)
-        for k in 0..<5.u32 {
+        for k in 0..<5 {
             let step = 16.u32 >> k
             let limit = self.b.cu(1.u32 << (32 - step))
             let clear = self.b.lt_u(x, limit)
@@ -135,13 +135,13 @@ impl EeCode {
         words[2] = self.get(s)
         words[3] = self.high(s)
         var from = [jit.NO, jit.NO, jit.NO]
-        for i in 0..<3.u32 { from[i] = self.b.select(far, words[i + 1], words[i]) }
+        for i in 0..<3 { from[i] = self.b.select(far, words[i + 1], words[i]) }
         let bytes = self.b.andc(sa, 7)
         let bits = self.b.shlc(bytes, 3)
         let most = self.b.c(63)
         let rest = self.b.sub(most, bits)
         var out = [jit.NO, jit.NO]
-        for i in 0..<2.u32 {
+        for i in 0..<2 {
             let low = self.b.shr_u(from[i], bits)
             let up = self.b.shlc(from[i + 1], 1)
             let high = self.b.shl(up, rest)
@@ -183,64 +183,64 @@ impl EeCode {
     mut fn mmi(op u32, s u32, t u32, d u32, sa u32) {
         let f = op & 63
         if f {
-        0x04 => {
-            // PLZCW
-            let v = self.get(s)
-            let up = self.b.shr_uc(v, 32)
-            let high = self.b.trunc32(up)
-            let high_count = self.leading_signs(high)
-            let low = self.b.trunc32(v)
-            let low_count = self.leading_signs(low)
-            let low64 = self.b.zext32(low_count)
-            let high64 = self.b.zext32(high_count)
-            let moved = self.b.shlc(high64, 32)
-            let r = self.b.or(low64, moved)
-            self.put(d, r)
-        }
-        0x30 => {
-            // PMFHL.LW
-            let low = self.pair_of(0)
-            let high = self.pair_of(2)
-            self.put_both(d, low, high)
-        }
-        0x34 | 0x36 | 0x3c | 0x3e | 0x3f => {
-            let v = self.get(t)
-            let low = self.packed_shift(f, v, sa)
-            let v2 = self.high(t)
-            let high = self.packed_shift(f, v2, sa)
-            self.put_both(d, low, high)
-        }
-        0x10 | 0x12 => {
-            let v = self.mul_get(if f == 0x10 { 2 } else { 3 })
-            self.put(d, v)
-        }
-        0x11 | 0x13 => {
-            let v = self.get(s)
-            self.mul_set(if f == 0x11 { 2 } else { 3 }, v)
-        }
-        0x00 | 0x01 => self.multiply(s, t, d, f == 0x00, 0, true)
-        0x18 | 0x19 => self.multiply(s, t, d, f == 0x18, 2, false)
-        0x20 | 0x21 => self.multiply(s, t, d, f == 0x20, 2, true)
-        0x1a | 0x1b => self.divide(s, t, f == 0x1a, 2)
-        0x08 => self.mmi0(s, t, d, sa)
-        0x28 => {
-            if sa == 0x1b {
-                self.funnel_shift(s, t, d)
-                return
+            0x04 => {
+                // PLZCW
+                let v = self.get(s)
+                let up = self.b.shr_uc(v, 32)
+                let high = self.b.trunc32(up)
+                let high_count = self.leading_signs(high)
+                let low = self.b.trunc32(v)
+                let low_count = self.leading_signs(low)
+                let low64 = self.b.zext32(low_count)
+                let high64 = self.b.zext32(high_count)
+                let moved = self.b.shlc(high64, 32)
+                let r = self.b.or(low64, moved)
+                self.put(d, r)
             }
-            // PEXTUW, PEXTUH and PEXTUB
-            let y = self.high(t)
-            let x = self.high(s)
-            if sa == 0x12 {
-                let low = self.low_words(y, x)
-                let high = self.high_words(y, x)
+            0x30 => {
+                // PMFHL.LW
+                let low = self.pair_of(0)
+                let high = self.pair_of(2)
                 self.put_both(d, low, high)
-            } else {
-                self.interleave(d, x, y, if sa == 0x16 { 2 } else { 1 })
             }
-        }
-        0x09 => self.mmi2(s, t, d, sa)
-        _ => self.mmi3(s, t, d, sa)
+            0x34 | 0x36 | 0x3c | 0x3e | 0x3f => {
+                let v = self.get(t)
+                let low = self.packed_shift(f, v, sa)
+                let v2 = self.high(t)
+                let high = self.packed_shift(f, v2, sa)
+                self.put_both(d, low, high)
+            }
+            0x10 | 0x12 => {
+                let v = self.mul_get(if f == 0x10 { 2 } else { 3 })
+                self.put(d, v)
+            }
+            0x11 | 0x13 => {
+                let v = self.get(s)
+                self.mul_set(if f == 0x11 { 2 } else { 3 }, v)
+            }
+            0x00 | 0x01 => self.multiply(s, t, d, f == 0x00, 0, true)
+            0x18 | 0x19 => self.multiply(s, t, d, f == 0x18, 2, false)
+            0x20 | 0x21 => self.multiply(s, t, d, f == 0x20, 2, true)
+            0x1a | 0x1b => self.divide(s, t, f == 0x1a, 2)
+            0x08 => self.mmi0(s, t, d, sa)
+            0x28 => {
+                if sa == 0x1b {
+                    self.funnel_shift(s, t, d)
+                    return
+                }
+                // PEXTUW, PEXTUH and PEXTUB
+                let y = self.high(t)
+                let x = self.high(s)
+                if sa == 0x12 {
+                    let low = self.low_words(y, x)
+                    let high = self.high_words(y, x)
+                    self.put_both(d, low, high)
+                } else {
+                    self.interleave(d, x, y, if sa == 0x16 { 2 } else { 1 })
+                }
+            }
+            0x09 => self.mmi2(s, t, d, sa)
+            _ => self.mmi3(s, t, d, sa)
         }
     }
 
@@ -248,93 +248,93 @@ impl EeCode {
         let y = self.get(t)
         let x = self.get(s)
         if sa {
-        0x16 | 0x1a => self.interleave(d, x, y, if sa == 0x16 { 2 } else { 1 })
-        0x17 | 0x1b => {
-            // PPACH and PPACB
-            let size u32 = if sa == 0x17 { 2 } else { 1 }
-            let y2 = self.high(t)
-            let low = self.pack(y, y2, size)
-            let x2 = self.high(s)
-            let high = self.pack(x, x2, size)
-            self.put_both(d, low, high)
-        }
-        0x12 => {
-            // PEXTLW
-            let low = self.low_words(y, x)
-            let high = self.high_words(y, x)
-            self.put_both(d, low, high)
-        }
-        _ => {
-            // PPACW
-            let y2 = self.high(t)
-            let x2 = self.high(s)
-            let low = self.low_words(y, y2)
-            let high = self.low_words(x, x2)
-            self.put_both(d, low, high)
-        }
+            0x16 | 0x1a => self.interleave(d, x, y, if sa == 0x16 { 2 } else { 1 })
+            0x17 | 0x1b => {
+                // PPACH and PPACB
+                let size u32 = if sa == 0x17 { 2 } else { 1 }
+                let y2 = self.high(t)
+                let low = self.pack(y, y2, size)
+                let x2 = self.high(s)
+                let high = self.pack(x, x2, size)
+                self.put_both(d, low, high)
+            }
+            0x12 => {
+                // PEXTLW
+                let low = self.low_words(y, x)
+                let high = self.high_words(y, x)
+                self.put_both(d, low, high)
+            }
+            _ => {
+                // PPACW
+                let y2 = self.high(t)
+                let x2 = self.high(s)
+                let low = self.low_words(y, y2)
+                let high = self.low_words(x, x2)
+                self.put_both(d, low, high)
+            }
         }
     }
 
     mut fn mmi2(s u32, t u32, d u32, sa u32) {
         if sa {
-        0x08 | 0x09 => {
-            // PMFHI and PMFLO
-            let low = self.mul_get(sa & 1)
-            let high = self.mul_get(2 + (sa & 1))
-            self.put_both(d, low, high)
-        }
-        0x1b => {
-            let v = self.get(t)
-            let low = self.reverse_halves(v)
-            let v2 = self.high(t)
-            let high = self.reverse_halves(v2)
-            self.put_both(d, low, high)
-        }
-        0x0e => {
-            // PCPYLD
-            let low = self.get(t)
-            let high = self.get(s)
-            self.put_both(d, low, high)
-        }
-        _ => self.logic(if sa == 0x12 { jit.Op.And } else { jit.Op.Xor }, s, t, d, false)
+            0x08 | 0x09 => {
+                // PMFHI and PMFLO
+                let low = self.mul_get(sa & 1)
+                let high = self.mul_get(2 + (sa & 1))
+                self.put_both(d, low, high)
+            }
+            0x1b => {
+                let v = self.get(t)
+                let low = self.reverse_halves(v)
+                let v2 = self.high(t)
+                let high = self.reverse_halves(v2)
+                self.put_both(d, low, high)
+            }
+            0x0e => {
+                // PCPYLD
+                let low = self.get(t)
+                let high = self.get(s)
+                self.put_both(d, low, high)
+            }
+            _ => self.logic(if sa == 0x12 { jit.Op.And } else { jit.Op.Xor }, s, t, d, false)
         }
     }
 
     mut fn mmi3(s u32, t u32, d u32, sa u32) {
         if sa {
-        0x08 | 0x09 => {
-            // PMTHI and PMTLO
-            let low = self.get(s)
-            self.mul_set(sa & 1, low)
-            let high = self.high(s)
-            self.mul_set(2 + (sa & 1), high)
-        }
-        0x1b => {
-            let v = self.get(t)
-            let low = self.copy_half(v)
-            let v2 = self.high(t)
-            let high = self.copy_half(v2)
-            self.put_both(d, low, high)
-        }
-        0x0e => {
-            // PCPYUD
-            let low = self.high(s)
-            let high = self.high(t)
-            self.put_both(d, low, high)
-        }
-        0x12 => {
-            // POR, which often copies a register
-            let from = if t == 0 { s } else { t }
-            if self.vectors && d != 0 && (t == 0 || s == 0) && (from == 0 || !self.dirty.holds(from)) {
-                if from == d { return }
-                let v = self.vector_of(from)
-                self.put_vector(d, v)
-                return
+            0x08 | 0x09 => {
+                // PMTHI and PMTLO
+                let low = self.get(s)
+                self.mul_set(sa & 1, low)
+                let high = self.high(s)
+                self.mul_set(2 + (sa & 1), high)
             }
-            if from == d && (t == 0 || s == 0) { return }
-            self.logic(.Or, s, t, d, false)
-        }
-        _ => self.logic(.Or, s, t, d, true)
+            0x1b => {
+                let v = self.get(t)
+                let low = self.copy_half(v)
+                let v2 = self.high(t)
+                let high = self.copy_half(v2)
+                self.put_both(d, low, high)
+            }
+            0x0e => {
+                // PCPYUD
+                let low = self.high(s)
+                let high = self.high(t)
+                self.put_both(d, low, high)
+            }
+            0x12 => {
+                // POR, which often copies a register
+                let from = if t == 0 { s } else { t }
+                if self.vectors && d != 0 && (t == 0 || s == 0) && (from == 0 || !self.dirty.holds(from)) {
+                    if from == d { return }
+                    let v = self.vector_of(from)
+                    self.put_vector(d, v)
+                    return
+                }
+                if from == d && (t == 0 || s == 0) { return }
+                self.logic(.Or, s, t, d, false)
+            }
+            _ => self.logic(.Or, s, t, d, true)
         }
     }
 }

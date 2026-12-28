@@ -50,7 +50,7 @@ fn clamp(v i64, low i64, high i64) i64 = if v < low { low } else if v > high { h
 fn leading_signs(v i32) i64 {
     let w = (if v < 0 { ~v } else { v }).u32
     var n i64 = 0
-    for bit in 0..<31.u32 {
+    for bit in 0..<31 {
         if common.on(w, 30 - bit) { break }
         n += 1
     }
@@ -87,12 +87,12 @@ impl Ps2 {
             let x = if signed_ { a.s(width, i) } else { a.u(width, i) }
             let y = if signed_ { b.s(width, i) } else { b.u(width, i) }
             var v = if op {
-            0 => x + y
-            1 => x - y
-            2 => if x > y { -1.i64 } else { 0 }
-            3 => if x == y { -1.i64 } else { 0 }
-            4 => if x > y { x } else { y }
-            _ => if x < y { x } else { y }
+                0 => x + y
+                1 => x - y
+                2 => if x > y { -1.i64 } else { 0 }
+                3 => if x == y { -1.i64 } else { 0 }
+                4 => if x > y { x } else { y }
+                _ => if x < y { x } else { y }
             }
             if high != 0 { v = clamp(v, low, high) }
             r.set(width, i, v)
@@ -156,39 +156,39 @@ impl Ps2 {
     mut fn mmi_execute(ins u32, rs u32, rt u32, rd u32) bool {
         let sa = (ins >> 6) & 31
         if ins & 63 {
-        0x00 => self.mmi_madd(rs, rt, rd, true, 0)
-        0x01 => self.mmi_madd(rs, rt, rd, false, 0)
-        0x04 => {
-            let v = self.reg(rs)
-            self.set_reg(rd, (leading_signs((v >> 32).i32) << 32) | leading_signs(v.i32))
-        }
-        0x08 => return self.mmi0(sa, rs, rt, rd)
-        0x09 => return self.mmi2(sa, rs, rt, rd)
-        0x10 => self.set_reg(rd, self.mul(HI1))
-        0x11 => self.set_mul(HI1, self.reg(rs))
-        0x12 => self.set_reg(rd, self.mul(LO1))
-        0x13 => self.set_mul(LO1, self.reg(rs))
-        0x18 => self.ee_mult(2, rd, self.reg(rs).i32.i64 * self.reg(rt).i32.i64)
-        0x19 => self.ee_mult(2, rd, (self.reg(rs).u32.u64 * self.reg(rt).u32.u64).i64)
-        0x1a => self.ee_div(2, self.reg(rs).i32, self.reg(rt).i32)
-        0x1b => self.ee_divu(2, self.reg(rs).u32, self.reg(rt).u32)
-        0x20 => self.mmi_madd(rs, rt, rd, true, 2)
-        0x21 => self.mmi_madd(rs, rt, rd, false, 2)
-        0x28 => return self.mmi1(sa, rs, rt, rd)
-        0x29 => return self.mmi3(sa, rs, rt, rd)
-        0x30 => return self.mmi_pmfhl(sa, rd)
-        0x31 => {
-            if sa != 0 { return false }
-            let a = self.lanes(rs)
-            self.mmi_even(a.s(4, 0), a.s(4, 1), a.s(4, 2), a.s(4, 3))
-        }
-        0x34 => self.mmi_shift(rt, rd, 2, 0, sa & 15)
-        0x36 => self.mmi_shift(rt, rd, 2, 1, sa & 15)
-        0x37 => self.mmi_shift(rt, rd, 2, 2, sa & 15)
-        0x3c => self.mmi_shift(rt, rd, 4, 0, sa)
-        0x3e => self.mmi_shift(rt, rd, 4, 1, sa)
-        0x3f => self.mmi_shift(rt, rd, 4, 2, sa)
-        _ => return false
+            0x00 => self.mmi_madd(rs, rt, rd, true, 0)
+            0x01 => self.mmi_madd(rs, rt, rd, false, 0)
+            0x04 => {
+                let v = self.reg(rs)
+                self.set_reg(rd, (leading_signs((v >> 32).i32) << 32) | leading_signs(v.i32))
+            }
+            0x08 => return self.mmi0(sa, rs, rt, rd)
+            0x09 => return self.mmi2(sa, rs, rt, rd)
+            0x10 => self.set_reg(rd, self.mul(HI1))
+            0x11 => self.set_mul(HI1, self.reg(rs))
+            0x12 => self.set_reg(rd, self.mul(LO1))
+            0x13 => self.set_mul(LO1, self.reg(rs))
+            0x18 => self.ee_mult(2, rd, self.reg(rs).i32.i64 * self.reg(rt).i32.i64)
+            0x19 => self.ee_mult(2, rd, (self.reg(rs).u32.u64 * self.reg(rt).u32.u64).i64)
+            0x1a => self.ee_div(2, self.reg(rs).i32, self.reg(rt).i32)
+            0x1b => self.ee_divu(2, self.reg(rs).u32, self.reg(rt).u32)
+            0x20 => self.mmi_madd(rs, rt, rd, true, 2)
+            0x21 => self.mmi_madd(rs, rt, rd, false, 2)
+            0x28 => return self.mmi1(sa, rs, rt, rd)
+            0x29 => return self.mmi3(sa, rs, rt, rd)
+            0x30 => return self.mmi_pmfhl(sa, rd)
+            0x31 => {
+                if sa != 0 { return false }
+                let a = self.lanes(rs)
+                self.mmi_even(a.s(4, 0), a.s(4, 1), a.s(4, 2), a.s(4, 3))
+            }
+            0x34 => self.mmi_shift(rt, rd, 2, 0, sa & 15)
+            0x36 => self.mmi_shift(rt, rd, 2, 1, sa & 15)
+            0x37 => self.mmi_shift(rt, rd, 2, 2, sa & 15)
+            0x3c => self.mmi_shift(rt, rd, 4, 0, sa)
+            0x3e => self.mmi_shift(rt, rd, 4, 1, sa)
+            0x3f => self.mmi_shift(rt, rd, 4, 2, sa)
+            _ => return false
         }
         true
     }
@@ -208,15 +208,15 @@ impl Ps2 {
         let hi1 = self.mul(HI1)
         let lo1 = self.mul(LO1)
         if kind {
-        0 => self.set128(rd, (hi << 32) | lo.u32.i64, (hi1 << 32) | lo1.u32.i64)
-        1 => self.set128(rd, ((hi >> 32) << 32) | (lo >> 32).u32.i64, ((hi1 >> 32) << 32) | (lo1 >> 32).u32.i64)
-        2 => {
-            self.set128(rd, clamp(self.accumulator(0), -2147483648, 2147483647),
-                clamp(self.accumulator(2), -2147483648, 2147483647))
-        }
-        3 => self.set128(rd, halves(lo, hi, false), halves(lo1, hi1, false))
-        4 => self.set128(rd, halves(lo, hi, true), halves(lo1, hi1, true))
-        _ => return false
+            0 => self.set128(rd, (hi << 32) | lo.u32.i64, (hi1 << 32) | lo1.u32.i64)
+            1 => self.set128(rd, ((hi >> 32) << 32) | (lo >> 32).u32.i64, ((hi1 >> 32) << 32) | (lo1 >> 32).u32.i64)
+            2 => {
+                self.set128(rd, clamp(self.accumulator(0), -2147483648, 2147483647),
+                    clamp(self.accumulator(2), -2147483648, 2147483647))
+            }
+            3 => self.set128(rd, halves(lo, hi, false), halves(lo1, hi1, false))
+            4 => self.set128(rd, halves(lo, hi, true), halves(lo1, hi1, true))
+            _ => return false
         }
         true
     }
@@ -235,7 +235,7 @@ impl Ps2 {
         let b = self.lanes(rt)
         let old = [self.mul(LO), self.mul(HI), self.mul(LO1), self.mul(HI1)]
         var r [8]i64 = [0, 0, 0, 0, 0, 0, 0, 0]
-        for i in 0..<8.u32 {
+        for i in 0..<8 {
             let p = a.s(2, i) * b.s(2, i)
             let o = old[i >> 1] >> ((i & 1) * 32)
             r[i] = if sign == 0 { p } else { o + sign * p }
@@ -252,7 +252,7 @@ impl Ps2 {
         let a = self.lanes(rs)
         let b = self.lanes(rt)
         var r [4]i64 = [0, 0, 0, 0]
-        for i in 0..<4.u32 { r[i] = a.s(2, 2 * i + 1) * b.s(2, 2 * i + 1) + sign * a.s(2, 2 * i) * b.s(2, 2 * i) }
+        for i in 0..<4 { r[i] = a.s(2, 2 * i + 1) * b.s(2, 2 * i + 1) + sign * a.s(2, 2 * i) * b.s(2, 2 * i) }
         self.mmi_even(r[0], r[1], r[2], r[3])
         self.set128(rd, with_low(r[1] << 32, r[0]), with_low(r[3] << 32, r[2]))
     }
@@ -272,87 +272,87 @@ impl Ps2 {
 
     mut fn mmi0(sa u32, rs u32, rt u32, rd u32) bool {
         if sa {
-        0x00 => self.mmi_map(rs, rt, rd, 4, false, ADD, 0, 0)
-        0x01 => self.mmi_map(rs, rt, rd, 4, false, SUB, 0, 0)
-        0x02 => self.mmi_map(rs, rt, rd, 4, true, GREATER, 0, 0)
-        0x03 => self.mmi_map(rs, rt, rd, 4, true, MAX, 0, 0)
-        0x04 => self.mmi_map(rs, rt, rd, 2, false, ADD, 0, 0)
-        0x05 => self.mmi_map(rs, rt, rd, 2, false, SUB, 0, 0)
-        0x06 => self.mmi_map(rs, rt, rd, 2, true, GREATER, 0, 0)
-        0x07 => self.mmi_map(rs, rt, rd, 2, true, MAX, 0, 0)
-        0x08 => self.mmi_map(rs, rt, rd, 1, false, ADD, 0, 0)
-        0x09 => self.mmi_map(rs, rt, rd, 1, false, SUB, 0, 0)
-        0x0a => self.mmi_map(rs, rt, rd, 1, true, GREATER, 0, 0)
-        0x10 => self.mmi_map(rs, rt, rd, 4, true, ADD, -2147483648, 2147483647)
-        0x11 => self.mmi_map(rs, rt, rd, 4, true, SUB, -2147483648, 2147483647)
-        0x12 => self.mmi_interleave(rs, rt, rd, 4, 0)
-        0x13 => self.mmi_pack(rs, rt, rd, 4)
-        0x14 => self.mmi_map(rs, rt, rd, 2, true, ADD, -32768, 32767)
-        0x15 => self.mmi_map(rs, rt, rd, 2, true, SUB, -32768, 32767)
-        0x16 => self.mmi_interleave(rs, rt, rd, 2, 0)
-        0x17 => self.mmi_pack(rs, rt, rd, 2)
-        0x18 => self.mmi_map(rs, rt, rd, 1, true, ADD, -128, 127)
-        0x19 => self.mmi_map(rs, rt, rd, 1, true, SUB, -128, 127)
-        0x1a => self.mmi_interleave(rs, rt, rd, 1, 0)
-        0x1b => self.mmi_pack(rs, rt, rd, 1)
-        0x1e => {
-            let b = self.lanes(rt)
-            var r = no_lanes()
-            for i in 0..<4.u32 {
-                let v = b.u(4, i)
-                r.set(4, i, ((v & 31) << 3) | (((v >> 5) & 31) << 11) | (((v >> 10) & 31) << 19) | (((v >> 15) & 1) << 31))
+            0x00 => self.mmi_map(rs, rt, rd, 4, false, ADD, 0, 0)
+            0x01 => self.mmi_map(rs, rt, rd, 4, false, SUB, 0, 0)
+            0x02 => self.mmi_map(rs, rt, rd, 4, true, GREATER, 0, 0)
+            0x03 => self.mmi_map(rs, rt, rd, 4, true, MAX, 0, 0)
+            0x04 => self.mmi_map(rs, rt, rd, 2, false, ADD, 0, 0)
+            0x05 => self.mmi_map(rs, rt, rd, 2, false, SUB, 0, 0)
+            0x06 => self.mmi_map(rs, rt, rd, 2, true, GREATER, 0, 0)
+            0x07 => self.mmi_map(rs, rt, rd, 2, true, MAX, 0, 0)
+            0x08 => self.mmi_map(rs, rt, rd, 1, false, ADD, 0, 0)
+            0x09 => self.mmi_map(rs, rt, rd, 1, false, SUB, 0, 0)
+            0x0a => self.mmi_map(rs, rt, rd, 1, true, GREATER, 0, 0)
+            0x10 => self.mmi_map(rs, rt, rd, 4, true, ADD, -2147483648, 2147483647)
+            0x11 => self.mmi_map(rs, rt, rd, 4, true, SUB, -2147483648, 2147483647)
+            0x12 => self.mmi_interleave(rs, rt, rd, 4, 0)
+            0x13 => self.mmi_pack(rs, rt, rd, 4)
+            0x14 => self.mmi_map(rs, rt, rd, 2, true, ADD, -32768, 32767)
+            0x15 => self.mmi_map(rs, rt, rd, 2, true, SUB, -32768, 32767)
+            0x16 => self.mmi_interleave(rs, rt, rd, 2, 0)
+            0x17 => self.mmi_pack(rs, rt, rd, 2)
+            0x18 => self.mmi_map(rs, rt, rd, 1, true, ADD, -128, 127)
+            0x19 => self.mmi_map(rs, rt, rd, 1, true, SUB, -128, 127)
+            0x1a => self.mmi_interleave(rs, rt, rd, 1, 0)
+            0x1b => self.mmi_pack(rs, rt, rd, 1)
+            0x1e => {
+                let b = self.lanes(rt)
+                var r = no_lanes()
+                for i in 0..<4 {
+                    let v = b.u(4, i)
+                    r.set(4, i, ((v & 31) << 3) | (((v >> 5) & 31) << 11) | (((v >> 10) & 31) << 19) | (((v >> 15) & 1) << 31))
+                }
+                self.set_lanes(rd, r)
             }
-            self.set_lanes(rd, r)
-        }
-        0x1f => {
-            let b = self.lanes(rt)
-            var r = no_lanes()
-            for i in 0..<4.u32 {
-                let v = b.u(4, i)
-                r.set(4, i, ((v >> 3) & 31) | (((v >> 11) & 31) << 5) | (((v >> 19) & 31) << 10) | (((v >> 31) & 1) << 15))
+            0x1f => {
+                let b = self.lanes(rt)
+                var r = no_lanes()
+                for i in 0..<4 {
+                    let v = b.u(4, i)
+                    r.set(4, i, ((v >> 3) & 31) | (((v >> 11) & 31) << 5) | (((v >> 19) & 31) << 10) | (((v >> 31) & 1) << 15))
+                }
+                self.set_lanes(rd, r)
             }
-            self.set_lanes(rd, r)
-        }
-        _ => return false
+            _ => return false
         }
         true
     }
 
     mut fn mmi1(sa u32, rs u32, rt u32, rd u32) bool {
         if sa {
-        0x01 => self.mmi_abs(rt, rd, 4, 0x7fffffff)
-        0x02 => self.mmi_map(rs, rt, rd, 4, false, EQUAL, 0, 0)
-        0x03 => self.mmi_map(rs, rt, rd, 4, true, MIN, 0, 0)
-        0x04 => {
-            let a = self.lanes(rs)
-            let b = self.lanes(rt)
-            var r = no_lanes()
-            for i in 0..<8.u32 { r.set(2, i, if i < 4 { a.u(2, i) - b.u(2, i) } else { a.u(2, i) + b.u(2, i) }) }
-            self.set_lanes(rd, r)
-        }
-        0x05 => self.mmi_abs(rt, rd, 2, 0x7fff)
-        0x06 => self.mmi_map(rs, rt, rd, 2, false, EQUAL, 0, 0)
-        0x07 => self.mmi_map(rs, rt, rd, 2, true, MIN, 0, 0)
-        0x0a => self.mmi_map(rs, rt, rd, 1, false, EQUAL, 0, 0)
-        0x10 => self.mmi_map(rs, rt, rd, 4, false, ADD, 0, 0xffffffff)
-        0x11 => self.mmi_map(rs, rt, rd, 4, false, SUB, 0, 0xffffffff)
-        0x12 => self.mmi_interleave(rs, rt, rd, 4, 2)
-        0x14 => self.mmi_map(rs, rt, rd, 2, false, ADD, 0, 0xffff)
-        0x15 => self.mmi_map(rs, rt, rd, 2, false, SUB, 0, 0xffff)
-        0x16 => self.mmi_interleave(rs, rt, rd, 2, 4)
-        0x18 => self.mmi_map(rs, rt, rd, 1, false, ADD, 0, 0xff)
-        0x19 => self.mmi_map(rs, rt, rd, 1, false, SUB, 0, 0xff)
-        0x1a => self.mmi_interleave(rs, rt, rd, 1, 8)
-        0x1b => {
-            var v [32]u8 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-            common.st64(&mut v[0], 0, self.reg(rt).u64)
-            common.st64(&mut v[0], 8, self.reg_high(rt).u64)
-            common.st64(&mut v[0], 16, self.reg(rs).u64)
-            common.st64(&mut v[0], 24, self.reg_high(rs).u64)
-            let n = unsafe { self.ee.sa[0] } & 15
-            self.set128(rd, common.ld64(&v[0], n).i64, common.ld64(&v[0], n + 8).i64)
-        }
-        _ => return false
+            0x01 => self.mmi_abs(rt, rd, 4, 0x7fffffff)
+            0x02 => self.mmi_map(rs, rt, rd, 4, false, EQUAL, 0, 0)
+            0x03 => self.mmi_map(rs, rt, rd, 4, true, MIN, 0, 0)
+            0x04 => {
+                let a = self.lanes(rs)
+                let b = self.lanes(rt)
+                var r = no_lanes()
+                for i in 0..<8 { r.set(2, i, if i < 4 { a.u(2, i) - b.u(2, i) } else { a.u(2, i) + b.u(2, i) }) }
+                self.set_lanes(rd, r)
+            }
+            0x05 => self.mmi_abs(rt, rd, 2, 0x7fff)
+            0x06 => self.mmi_map(rs, rt, rd, 2, false, EQUAL, 0, 0)
+            0x07 => self.mmi_map(rs, rt, rd, 2, true, MIN, 0, 0)
+            0x0a => self.mmi_map(rs, rt, rd, 1, false, EQUAL, 0, 0)
+            0x10 => self.mmi_map(rs, rt, rd, 4, false, ADD, 0, 0xffffffff)
+            0x11 => self.mmi_map(rs, rt, rd, 4, false, SUB, 0, 0xffffffff)
+            0x12 => self.mmi_interleave(rs, rt, rd, 4, 2)
+            0x14 => self.mmi_map(rs, rt, rd, 2, false, ADD, 0, 0xffff)
+            0x15 => self.mmi_map(rs, rt, rd, 2, false, SUB, 0, 0xffff)
+            0x16 => self.mmi_interleave(rs, rt, rd, 2, 4)
+            0x18 => self.mmi_map(rs, rt, rd, 1, false, ADD, 0, 0xff)
+            0x19 => self.mmi_map(rs, rt, rd, 1, false, SUB, 0, 0xff)
+            0x1a => self.mmi_interleave(rs, rt, rd, 1, 8)
+            0x1b => {
+                var v [32]u8 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                common.st64(&mut v[0], 0, self.reg(rt).u64)
+                common.st64(&mut v[0], 8, self.reg_high(rt).u64)
+                common.st64(&mut v[0], 16, self.reg(rs).u64)
+                common.st64(&mut v[0], 24, self.reg_high(rs).u64)
+                let n = unsafe { self.ee.sa[0] } & 15
+                self.set128(rd, common.ld64(&v[0], n).i64, common.ld64(&v[0], n + 8).i64)
+            }
+            _ => return false
         }
         true
     }
@@ -363,41 +363,41 @@ impl Ps2 {
         let a1 = self.reg_high(rs)
         let b1 = self.reg_high(rt)
         if sa {
-        0x00 => self.mmi_pmadd(rs, rt, rd, true, 1)
-        0x02 => self.set128(rd, (b.u32 << (a.u32 & 31)).i32.i64, (b1.u32 << (a1.u32 & 31)).i32.i64)
-        0x03 => self.set128(rd, (b.u32 >> (a.u32 & 31)).i32.i64, (b1.u32 >> (a1.u32 & 31)).i32.i64)
-        0x04 => self.mmi_pmadd(rs, rt, rd, true, -1)
-        0x08 => self.set128(rd, self.mul(HI), self.mul(HI1))
-        0x09 => self.set128(rd, self.mul(LO), self.mul(LO1))
-        0x0a => {
-            let x = self.lanes(rs)
-            let y = self.lanes(rt)
-            var r = no_lanes()
-            for i in 0..<4.u32 {
-                r.set(2, 2 * i, y.u(2, i))
-                r.set(2, 2 * i + 1, x.u(2, 4 + i))
+            0x00 => self.mmi_pmadd(rs, rt, rd, true, 1)
+            0x02 => self.set128(rd, (b.u32 << (a.u32 & 31)).i32.i64, (b1.u32 << (a1.u32 & 31)).i32.i64)
+            0x03 => self.set128(rd, (b.u32 >> (a.u32 & 31)).i32.i64, (b1.u32 >> (a1.u32 & 31)).i32.i64)
+            0x04 => self.mmi_pmadd(rs, rt, rd, true, -1)
+            0x08 => self.set128(rd, self.mul(HI), self.mul(HI1))
+            0x09 => self.set128(rd, self.mul(LO), self.mul(LO1))
+            0x0a => {
+                let x = self.lanes(rs)
+                let y = self.lanes(rt)
+                var r = no_lanes()
+                for i in 0..<4 {
+                    r.set(2, 2 * i, y.u(2, i))
+                    r.set(2, 2 * i + 1, x.u(2, 4 + i))
+                }
+                self.set_lanes(rd, r)
             }
-            self.set_lanes(rd, r)
-        }
-        0x0c => self.mmi_pmult(rs, rt, rd, true)
-        0x0d => {
-            self.ee_div(0, a.i32, b.i32)
-            self.ee_div(2, a1.i32, b1.i32)
-        }
-        0x0e => self.set128(rd, b, a)
-        0x10 => self.mmi_half_multiply(rs, rt, rd, 1)
-        0x11 => self.mmi_half_pairs(rs, rt, rd, 1)
-        0x14 => self.mmi_half_multiply(rs, rt, rd, -1)
-        0x15 => self.mmi_half_pairs(rs, rt, rd, -1)
-        0x1c => self.mmi_half_multiply(rs, rt, rd, 0)
-        0x1d => self.mmi_pdivbw(rs, rt)
-        0x12 => self.set128(rd, a & b, a1 & b1)
-        0x13 => self.set128(rd, a ^ b, a1 ^ b1)
-        0x1a => self.mmi_reorder(rt, rd, 2, 0x74563012)
-        0x1b => self.mmi_reorder(rt, rd, 2, 0x45670123)
-        0x1e => self.mmi_reorder(rt, rd, 4, 0x3012)
-        0x1f => self.mmi_reorder(rt, rd, 4, 0x3021)
-        _ => return false
+            0x0c => self.mmi_pmult(rs, rt, rd, true)
+            0x0d => {
+                self.ee_div(0, a.i32, b.i32)
+                self.ee_div(2, a1.i32, b1.i32)
+            }
+            0x0e => self.set128(rd, b, a)
+            0x10 => self.mmi_half_multiply(rs, rt, rd, 1)
+            0x11 => self.mmi_half_pairs(rs, rt, rd, 1)
+            0x14 => self.mmi_half_multiply(rs, rt, rd, -1)
+            0x15 => self.mmi_half_pairs(rs, rt, rd, -1)
+            0x1c => self.mmi_half_multiply(rs, rt, rd, 0)
+            0x1d => self.mmi_pdivbw(rs, rt)
+            0x12 => self.set128(rd, a & b, a1 & b1)
+            0x13 => self.set128(rd, a ^ b, a1 ^ b1)
+            0x1a => self.mmi_reorder(rt, rd, 2, 0x74563012)
+            0x1b => self.mmi_reorder(rt, rd, 2, 0x45670123)
+            0x1e => self.mmi_reorder(rt, rd, 4, 0x3012)
+            0x1f => self.mmi_reorder(rt, rd, 4, 0x3021)
+            _ => return false
         }
         true
     }
@@ -408,38 +408,38 @@ impl Ps2 {
         let a1 = self.reg_high(rs)
         let b1 = self.reg_high(rt)
         if sa {
-        0x00 => self.mmi_pmadd(rs, rt, rd, false, 1)
-        0x03 => self.set128(rd, (b.i32 >> (a.u32 & 31)).i64, (b1.i32 >> (a1.u32 & 31)).i64)
-        0x08 => {
-            self.set_mul(HI, a)
-            self.set_mul(HI1, a1)
-        }
-        0x09 => {
-            self.set_mul(LO, a)
-            self.set_mul(LO1, a1)
-        }
-        0x0a => {
-            let x = self.lanes(rs)
-            let y = self.lanes(rt)
-            var r = no_lanes()
-            for i in 0..<4.u32 {
-                r.set(2, 2 * i, y.u(2, 2 * i))
-                r.set(2, 2 * i + 1, x.u(2, 2 * i))
+            0x00 => self.mmi_pmadd(rs, rt, rd, false, 1)
+            0x03 => self.set128(rd, (b.i32 >> (a.u32 & 31)).i64, (b1.i32 >> (a1.u32 & 31)).i64)
+            0x08 => {
+                self.set_mul(HI, a)
+                self.set_mul(HI1, a1)
             }
-            self.set_lanes(rd, r)
-        }
-        0x0c => self.mmi_pmult(rs, rt, rd, false)
-        0x0d => {
-            self.ee_divu(0, a.u32, b.u32)
-            self.ee_divu(2, a1.u32, b1.u32)
-        }
-        0x0e => self.set128(rd, a1, b1)
-        0x12 => self.set128(rd, a | b, a1 | b1)
-        0x13 => self.set128(rd, ~(a | b), ~(a1 | b1))
-        0x1a => self.mmi_reorder(rt, rd, 2, 0x75643120)
-        0x1b => self.mmi_reorder(rt, rd, 2, 0x44440000)
-        0x1e => self.mmi_reorder(rt, rd, 4, 0x3120)
-        _ => return false
+            0x09 => {
+                self.set_mul(LO, a)
+                self.set_mul(LO1, a1)
+            }
+            0x0a => {
+                let x = self.lanes(rs)
+                let y = self.lanes(rt)
+                var r = no_lanes()
+                for i in 0..<4 {
+                    r.set(2, 2 * i, y.u(2, 2 * i))
+                    r.set(2, 2 * i + 1, x.u(2, 2 * i))
+                }
+                self.set_lanes(rd, r)
+            }
+            0x0c => self.mmi_pmult(rs, rt, rd, false)
+            0x0d => {
+                self.ee_divu(0, a.u32, b.u32)
+                self.ee_divu(2, a1.u32, b1.u32)
+            }
+            0x0e => self.set128(rd, a1, b1)
+            0x12 => self.set128(rd, a | b, a1 | b1)
+            0x13 => self.set128(rd, ~(a | b), ~(a1 | b1))
+            0x1a => self.mmi_reorder(rt, rd, 2, 0x75643120)
+            0x1b => self.mmi_reorder(rt, rd, 2, 0x44440000)
+            0x1e => self.mmi_reorder(rt, rd, 4, 0x3120)
+            _ => return false
         }
         true
     }
@@ -473,7 +473,7 @@ fn with_low(v i64, low i64) i64 = (v & ~0xffffffff.i64) | low.u32.i64
 /// The halfwords 0 and 2 of LO and of HI, or their saturated words.
 fn halves(lo i64, hi i64, saturated bool) i64 {
     var r i64 = 0
-    for i in 0..<4.u32 {
+    for i in 0..<4 {
         var v = ((if i < 2 { lo } else { hi }) >> ((i & 1) * 32)).i32.i64
         if saturated { v = clamp(v, -32768, 32767) }
         r |= (v & 0xffff) << (16 * i)

@@ -57,8 +57,8 @@ struct IopIo {
 
 fn is_word_register(a u32) bool =
     if a {
-    0x1f801070 | 0x1f801074 | 0x1f8010f0 | 0x1f8010f4 | 0x1f801570 | 0x1f801574 | 0x1f801578 | 0x1f80157c => true
-    _ => idma_channel(a) >= 0
+        0x1f801070 | 0x1f801074 | 0x1f8010f0 | 0x1f8010f4 | 0x1f801570 | 0x1f801574 | 0x1f801578 | 0x1f80157c => true
+        _ => idma_channel(a) >= 0
     }
 
 fn idma_channel(a u32) i32 {
@@ -69,13 +69,13 @@ fn idma_channel(a u32) i32 {
 
 fn iop_timer(a u32) i32 =
     if a & ~15 {
-    0x1f801100 => 0
-    0x1f801110 => 1
-    0x1f801120 => 2
-    0x1f801480 => 3
-    0x1f801490 => 4
-    0x1f8014a0 => 5
-    _ => -1
+        0x1f801100 => 0
+        0x1f801110 => 1
+        0x1f801120 => 2
+        0x1f801480 => 3
+        0x1f801490 => 4
+        0x1f8014a0 => 5
+        _ => -1
     }
 
 /// the words of a transfer without a chain
@@ -118,7 +118,7 @@ impl Ps2 {
         s.vu32(mut self.iio.dmacinten)
         s.flag(mut self.iio.sif1_end)
         s.flag(mut self.iio.sif1_irq)
-        for i in 0..<14.u32 {
+        for i in 0..<14 {
             s.count(4)
             s.vu32(mut self.iio.ch[i].madr)
             s.vu32(mut self.iio.ch[i].bcr)
@@ -126,19 +126,19 @@ impl Ps2 {
             s.vu32(mut self.iio.ch[i].tadr)
         }
         s.count(6)
-        for i in 0..<6.u32 { s.vi(mut self.iio.t_count[i]) }
+        for i in 0..<6 { s.vi(mut self.iio.t_count[i]) }
         s.count(6)
-        for i in 0..<6.u32 { s.vu32(mut self.iio.t_mode[i]) }
+        for i in 0..<6 { s.vu32(mut self.iio.t_mode[i]) }
         s.count(6)
-        for i in 0..<6.u32 { s.vi(mut self.iio.t_target[i]) }
+        for i in 0..<6 { s.vi(mut self.iio.t_target[i]) }
         s.count(6)
-        for i in 0..<6.u32 { s.vi(mut self.iio.t_fraction[i]) }
+        for i in 0..<6 { s.vi(mut self.iio.t_fraction[i]) }
         self.iio.kept.state(mut s)
         self.cdvd_state(mut s)
         self.sio2_state(mut s)
         self.spu2_state(mut s)
         s.count(24)
-        for i in 0..<24.u32 { s.vu32(mut self.iio.ohci[i]) }
+        for i in 0..<24 { s.vu32(mut self.iio.ohci[i]) }
         if s.load { self.iio.dirty = true }
     }
 
@@ -165,32 +165,32 @@ impl Ps2 {
         if a >= 0x1f900000 && a < 0x1f900800 { return self.spu2_read(a, size) }
         if a >= 0x1f801600 && a < 0x1f801660 { return self.ohci_read(a) }
         if a {
-        0x1f801070 => return self.iio.stat
-        0x1f801074 => return self.iio.mask
-        0x1f801078 => {
-            // reading acknowledges the global enable
-            let v = self.iio.ctrl
-            self.iio.ctrl = 0
-            self.iio.dirty = true
-            return v
-        }
-        0x1f8010f0 => return self.iio.dpcr
-        0x1f8010f4 => return (self.iio.dicr & 0x7fffffff) | (if self.idma_master() { 0x80000000.u32 } else { 0 })
-        0x1f801570 => return self.iio.dpcr2
-        0x1f801574 => return self.iio.dicr2
-        0x1f801578 => return self.iio.dmacen
-        0x1f80157c => return self.iio.dmacinten
-        _ => {}
+            0x1f801070 => return self.iio.stat
+            0x1f801074 => return self.iio.mask
+            0x1f801078 => {
+                // reading acknowledges the global enable
+                let v = self.iio.ctrl
+                self.iio.ctrl = 0
+                self.iio.dirty = true
+                return v
+            }
+            0x1f8010f0 => return self.iio.dpcr
+            0x1f8010f4 => return (self.iio.dicr & 0x7fffffff) | (if self.idma_master() { 0x80000000.u32 } else { 0 })
+            0x1f801570 => return self.iio.dpcr2
+            0x1f801574 => return self.iio.dicr2
+            0x1f801578 => return self.iio.dmacen
+            0x1f80157c => return self.iio.dmacinten
+            _ => {}
         }
         let ch = idma_channel(a)
         if ch >= 0 {
             let c = self.iio.ch[ch.u32]
             return if a & 15 {
-            0 => c.madr
-            4 => c.bcr
-            8 => c.chcr
-            12 => c.tadr
-            _ => 0
+                0 => c.madr
+                4 => c.bcr
+                8 => c.chcr
+                12 => c.tadr
+                _ => 0
             }
         }
         let t = iop_timer(a)
@@ -208,10 +208,10 @@ impl Ps2 {
             // the bytes not written keep their value: ones for the acknowledge
             // of I_STAT and zeros for the flags of DICR
             let old = if word {
-            0x1f801070 => 0xffffffff.u32
-            0x1f8010f4 => self.iio.dicr & 0xffffff
-            0x1f801574 => self.iio.dicr2 & 0xffffff
-            _ => self.port_get(word, 4)
+                0x1f801070 => 0xffffffff.u32
+                0x1f8010f4 => self.iio.dicr & 0xffffff
+                0x1f801574 => self.iio.dicr2 & 0xffffff
+                _ => self.port_get(word, 4)
             }
             self.port_set(word, 4, (old & ~mask) | ((v << shift) & mask))
             return
@@ -242,67 +242,67 @@ impl Ps2 {
         }
         let was = self.idma_master()
         if a {
-        0x1f801070 => {
-            self.iio.stat &= v
-            self.iio.dirty = true
-            return
-        }
-        0x1f801074 => {
-            self.iio.mask = v
-            self.iio.dirty = true
-            return
-        }
-        0x1f801078 => {
-            self.iio.ctrl = v & 1
-            self.iio.dirty = true
-            return
-        }
-        0x1f8010f0 => {
-            self.iio.dpcr = v
-            self.idma_service()
-            return
-        }
-        0x1f8010f4 => {
-            self.iio.dicr = self.dicr_write(self.iio.dicr, v, 0x7f)
-            self.idma_rose(was)
-            return
-        }
-        0x1f801570 => {
-            self.iio.dpcr2 = v
-            self.idma_service()
-            return
-        }
-        0x1f801574 => {
-            self.iio.dicr2 = self.dicr_write(self.iio.dicr2, v, 0x3f)
-            self.idma_rose(was)
-            return
-        }
-        0x1f801578 => {
-            self.iio.dmacen = v & 1
-            self.idma_service()
-            return
-        }
-        0x1f80157c => {
-            self.iio.dmacinten = v & 3
-            self.idma_rose(was)
-            return
-        }
-        _ => {}
+            0x1f801070 => {
+                self.iio.stat &= v
+                self.iio.dirty = true
+                return
+            }
+            0x1f801074 => {
+                self.iio.mask = v
+                self.iio.dirty = true
+                return
+            }
+            0x1f801078 => {
+                self.iio.ctrl = v & 1
+                self.iio.dirty = true
+                return
+            }
+            0x1f8010f0 => {
+                self.iio.dpcr = v
+                self.idma_service()
+                return
+            }
+            0x1f8010f4 => {
+                self.iio.dicr = self.dicr_write(self.iio.dicr, v, 0x7f)
+                self.idma_rose(was)
+                return
+            }
+            0x1f801570 => {
+                self.iio.dpcr2 = v
+                self.idma_service()
+                return
+            }
+            0x1f801574 => {
+                self.iio.dicr2 = self.dicr_write(self.iio.dicr2, v, 0x3f)
+                self.idma_rose(was)
+                return
+            }
+            0x1f801578 => {
+                self.iio.dmacen = v & 1
+                self.idma_service()
+                return
+            }
+            0x1f80157c => {
+                self.iio.dmacinten = v & 3
+                self.idma_rose(was)
+                return
+            }
+            _ => {}
         }
         let chan = idma_channel(a)
         if chan >= 0 {
             let ch = chan.u32
             if a & 15 {
-            0 => self.iio.ch[ch].madr = v & 0xffffff
-            4 => self.iio.ch[ch].bcr = v
-            8 => {
-                self.iio.ch[ch].chcr = v
-                // a new CDVD transfer takes its size from the new BCR
-                if ch == 3 && v & IDMA_START != 0 { self.iio.cdvd_left = -1 }
-                if v & IDMA_START != 0 { self.idma_run(ch) }
-            }
-            12 => self.iio.ch[ch].tadr = v & 0xffffff
-            _ => {}
+                0 => self.iio.ch[ch].madr = v & 0xffffff
+                4 => self.iio.ch[ch].bcr = v
+                8 => {
+                    self.iio.ch[ch].chcr = v
+                    // a new CDVD transfer takes its size from the new BCR
+                    if ch == 3 && v & IDMA_START != 0 { self.iio.cdvd_left = -1 }
+                    if v & IDMA_START != 0 { self.idma_run(ch) }
+                }
+                12 => self.iio.ch[ch].tadr = v & 0xffffff
+                _ => {}
             }
             return
         }
@@ -318,7 +318,7 @@ impl Ps2 {
 
     fn idma_enabled(ch u32) bool =
         self.iio.dmacen & 1 != 0 &&
-            (if ch < 7 { common.on(self.iio.dpcr, ch * 4 + 3) } else { common.on(self.iio.dpcr2, (ch - 7) * 4 + 3) })
+        (if ch < 7 { common.on(self.iio.dpcr, ch * 4 + 3) } else { common.on(self.iio.dpcr2, (ch - 7) * 4 + 3) })
 
     /// DICR.31: the bus error flag, or the master enable with any channel
     /// flag. DMACINTEN bit 0 leaves only the bus error.
@@ -352,14 +352,14 @@ impl Ps2 {
     mut fn idma_run(ch u32) {
         if !self.idma_enabled(ch) { return }
         let done = if ch {
-        3 => self.idma_cdvd()
-        4 => self.idma_spu2(0, ch)
-        7 => self.idma_spu2(1, ch)
-        9 => self.idma_sif0()
-        10 => self.idma_sif1()
-        11 => self.idma_sio2_in()
-        12 => self.idma_sio2_out()
-        _ => true
+            3 => self.idma_cdvd()
+            4 => self.idma_spu2(0, ch)
+            7 => self.idma_spu2(1, ch)
+            9 => self.idma_sif0()
+            10 => self.idma_sif1()
+            11 => self.idma_sio2_in()
+            12 => self.idma_sio2_out()
+            _ => true
         }
         if !done { return }
         self.iio.ch[ch].chcr &= ~IDMA_START
@@ -370,7 +370,7 @@ impl Ps2 {
     /// Whether a channel can advance now, leaving out those that wait for an
     /// empty FIFO or a full AutoDMA buffer.
     fn idma_runnable() bool {
-        for ch in 0..<14.u32 {
+        for ch in 0..<14 {
             if self.iio.ch[ch].chcr & IDMA_START == 0 || !self.idma_enabled(ch) { continue }
             if ch == 10 && self.sif.f1.count == 0 { continue }
             if ch == 3 && self.iio.cdvd_left > 0 && self.cdvd.data_pos >= self.cdvd.data_len { continue }
@@ -391,7 +391,7 @@ impl Ps2 {
 
     /// Retries the channels that are waiting, in order.
     mut fn idma_service() {
-        for ch in 0..<14.u32 {
+        for ch in 0..<14 {
             if self.iio.ch[ch].chcr & IDMA_START != 0 { self.idma_run(ch) }
         }
     }
@@ -571,15 +571,15 @@ impl Ps2 {
     mut fn iop_timer_read(t u32, offset u32) u32 {
         self.iop_timers_flush()
         if offset {
-        0 => self.iio.t_count[t].u32
-        4 => {
-            // reading clears the reached flags
-            let v = self.iio.t_mode[t]
-            self.iio.t_mode[t] = v & ~0x1800
-            v
-        }
-        8 => self.iio.t_target[t].u32
-        _ => 0
+            0 => self.iio.t_count[t].u32
+            4 => {
+                // reading clears the reached flags
+                let v = self.iio.t_mode[t]
+                self.iio.t_mode[t] = v & ~0x1800
+                v
+            }
+            8 => self.iio.t_target[t].u32
+            _ => 0
         }
     }
 
@@ -587,18 +587,18 @@ impl Ps2 {
         self.iop_timers_flush()
         let wide u32 = if t >= 3 { 0xffffffff } else { 0xffff }
         if offset {
-        0 => self.iio.t_count[t] = (v & wide).i64
-        4 => {
-            // a write enables the interrupt (bit 10) and resets the count
-            self.iio.t_mode[t] = (v & (if t >= 4 { 0x63ff.u32 } else { 0x3ff })) | 0x400
-            self.iio.t_count[t] = 0
-            self.iio.t_fraction[t] = 0
-        }
-        8 => {
-            self.iio.t_target[t] = (v & wide).i64
-            if !common.on(self.iio.t_mode[t], 7) { self.iio.t_mode[t] |= 0x400 }
-        }
-        _ => {}
+            0 => self.iio.t_count[t] = (v & wide).i64
+            4 => {
+                // a write enables the interrupt (bit 10) and resets the count
+                self.iio.t_mode[t] = (v & (if t >= 4 { 0x63ff.u32 } else { 0x3ff })) | 0x400
+                self.iio.t_count[t] = 0
+                self.iio.t_fraction[t] = 0
+            }
+            8 => {
+                self.iio.t_target[t] = (v & wide).i64
+                if !common.on(self.iio.t_mode[t], 7) { self.iio.t_mode[t] |= 0x400 }
+            }
+            _ => {}
         }
         self.iio.quiet_clocks = self.iop_timers_quiet()
     }
@@ -629,7 +629,7 @@ impl Ps2 {
         let clocks = self.iio.pending_clocks
         self.iio.pending_clocks = 0
         if clocks != 0 {
-            for t in 0..<6.u32 {
+            for t in 0..<6 {
                 if self.counts_lines(t) { continue }
                 let (num, den) = self.timer_rate(t)
                 let sum = self.iio.t_fraction[t] + clocks * num
@@ -644,7 +644,7 @@ impl Ps2 {
     /// the clocks before the first timer reaches its target or overflows
     fn iop_timers_quiet() i64 {
         var quiet = 1.i64 << 40
-        for t in 0..<6.u32 {
+        for t in 0..<6 {
             if self.counts_lines(t) { continue }
             let (num, den) = self.timer_rate(t)
             let count = self.iio.t_count[t]
@@ -698,7 +698,7 @@ impl Ps2 {
     // ---- the USB host controller, with nothing connected ----
 
     mut fn ohci_reset() {
-        for i in 0..<24.u32 { self.iio.ohci[i] = 0 }
+        for i in 0..<24 { self.iio.ohci[i] = 0 }
         self.iio.ohci[0] = 0x10
         self.iio.ohci[0x34 >> 2] = 0x2edf
         self.iio.ohci[0x44 >> 2] = 0x628
@@ -708,24 +708,24 @@ impl Ps2 {
     fn ohci_read(a u32) u32 {
         let o = (a - 0x1f801600) & ~3
         if o {
-        0x14 => self.iio.ohci[4]
-        0x38 | 0x3c | 0x50 | 0x54 | 0x58 => 0
-        _ => self.iio.ohci[o >> 2]
+            0x14 => self.iio.ohci[4]
+            0x38 | 0x3c | 0x50 | 0x54 | 0x58 => 0
+            _ => self.iio.ohci[o >> 2]
         }
     }
 
     mut fn ohci_write(a u32, v u32) {
         let o = (a - 0x1f801600) & ~3
         if o {
-        0x00 | 0x38 | 0x3c | 0x48 | 0x50 | 0x54 | 0x58 => {}
-        0x08 => {
-            if v & 1 != 0 { self.ohci_reset() }
-            self.iio.ohci[2] |= v & ~1
-        }
-        0x0c => self.iio.ohci[3] &= ~v
-        0x10 => self.iio.ohci[4] |= v
-        0x14 => self.iio.ohci[4] &= ~v
-        _ => self.iio.ohci[o >> 2] = v
+            0x00 | 0x38 | 0x3c | 0x48 | 0x50 | 0x54 | 0x58 => {}
+            0x08 => {
+                if v & 1 != 0 { self.ohci_reset() }
+                self.iio.ohci[2] |= v & ~1
+            }
+            0x0c => self.iio.ohci[3] &= ~v
+            0x10 => self.iio.ohci[4] |= v
+            0x14 => self.iio.ohci[4] &= ~v
+            _ => self.iio.ohci[o >> 2] = v
         }
     }
 }

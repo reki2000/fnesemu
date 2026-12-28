@@ -194,10 +194,10 @@ fn top_left(dx i32, dy i32) bool = (dy == 0 && dx > 0) || dy < 0
 
 fn make_wrap(mode u32, size i32, lo i32, hi i32) Wrap =
     if mode {
-    0 => Wrap{and: size - 1, or: 0, lo: 0, hi: size - 1}
-    1 => Wrap{and: -1, or: 0, lo: 0, hi: size - 1}
-    2 => Wrap{and: -1, or: 0, lo: lo, hi: hi}
-    _ => Wrap{and: lo, or: hi, lo: 0, hi: 0x7fffffff}
+        0 => Wrap{and: size - 1, or: 0, lo: 0, hi: size - 1}
+        1 => Wrap{and: -1, or: 0, lo: 0, hi: size - 1}
+        2 => Wrap{and: -1, or: 0, lo: lo, hi: hi}
+        _ => Wrap{and: lo, or: hi, lo: 0, hi: 0x7fffffff}
     }
 
 fn wrap(w Wrap, c0 i32) u32 {
@@ -235,14 +235,14 @@ fn clamp_depth(c State, z i64) u32 = (if z > c.zmax { c.zmax } else if z < 0 { 0
 
 fn alpha_passes(c State, a i32) bool =
     if c.atst {
-    0 => false
-    1 => true
-    2 => a < c.aref
-    3 => a <= c.aref
-    4 => a == c.aref
-    5 => a >= c.aref
-    6 => a > c.aref
-    _ => a != c.aref
+        0 => false
+        1 => true
+        2 => a < c.aref
+        3 => a <= c.aref
+        4 => a == c.aref
+        5 => a >= c.aref
+        6 => a > c.aref
+        _ => a != c.aref
     }
 
 /// Reads the texels of a group of formats. A type stands for the format, so the
@@ -326,9 +326,9 @@ impl Gs {
         // a draw with ZTE=0, which the manual prohibits, writes no depth
         c.zmsk = zbuf.bit(32) || !test.bit(16)
         c.zmax = if c.zpsm {
-        0x31 => 0xffffff
-        0x32 | 0x3a => 0xffff
-        _ => 0xffffffff
+            0x31 => 0xffffff
+            0x32 | 0x3a => 0xffff
+            _ => 0xffffffff
         }
         c.flayout = self.layouts[c.fpsm]
         c.fpages = c.flayout.pages_in_row(fbw)
@@ -468,10 +468,10 @@ impl Gs {
             self.primitive(kind, c, NoTexture{})
         } else {
             if c.tpsm {
-            0x00 => self.primitive(kind, c, Texture32{})
-            0x13 => self.primitive(kind, c, Texture8{})
-            0x14 => self.primitive(kind, c, Texture4{})
-            _ => self.primitive(kind, c, AnyTexture{psm: c.tpsm, color: c.tcolor, indexed: is_indexed(c.tpsm)})
+                0x00 => self.primitive(kind, c, Texture32{})
+                0x13 => self.primitive(kind, c, Texture8{})
+                0x14 => self.primitive(kind, c, Texture4{})
+                _ => self.primitive(kind, c, AnyTexture{psm: c.tpsm, color: c.tcolor, indexed: is_indexed(c.tpsm)})
             }
         }
     }
@@ -481,10 +481,10 @@ impl Gs {
         let v1 = self.vert[self.order[1]]
         let v2 = self.vert[self.order[2]]
         if kind {
-        0 => self.point(c, v2, tex)
-        1 | 2 => self.line(c, v1, v2, tex)
-        6 => self.sprite(c, v1, v2, tex)
-        _ => self.triangle(c, v0, v1, v2, tex)
+            0 => self.point(c, v2, tex)
+            1 | 2 => self.line(c, v1, v2, tex)
+            6 => self.sprite(c, v1, v2, tex)
+            _ => self.triangle(c, v0, v1, v2, tex)
         }
     }
 
@@ -750,9 +750,9 @@ impl Gs {
                 b = clamp8(((tb * b) >> 7) + add)
                 if c.tcc {
                     a = if c.tfx {
-                    0 => clamp8((ta * a) >> 7)
-                    2 => clamp8(ta + a)
-                    _ => ta
+                        0 => clamp8((ta * a) >> 7)
+                        2 => clamp8(ta + a)
+                        _ => ta
                     }
                 }
             }
@@ -767,13 +767,13 @@ impl Gs {
         var keep_alpha = false
         if c.ate && !alpha_passes(c, a) {
             if c.afail {
-            0 => return
-            1 => write_z = false
-            2 => write_color = false
-            _ => {
-                write_z = false
-                keep_alpha = true
-            }
+                0 => return
+                1 => write_z = false
+                2 => write_color = false
+                _ => {
+                    write_z = false
+                    keep_alpha = true
+                }
             }
         }
         let fi = if c.fword { self.unit32(row.frame, x) } else { self.unit_in(c.flayout, row.frame, x) }

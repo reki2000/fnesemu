@@ -53,11 +53,10 @@ struct Bus {
     dirty [4096]u8
 }
 
-
 impl Bus {
     mut fn clear_pages() {
         if self.filled_count > 4096 {
-            for i in 0..<1048576.u32 {
+            for i in 0..<1048576 {
                 self.rpage[i] = bitcast(*mut u8, 0.usize)
                 self.wpage[i] = bitcast(*mut u8, 0.usize)
             }
@@ -72,7 +71,7 @@ impl Bus {
     }
 
     mut fn tlb_flush() {
-        for i in 0..<4096.u32 { self.tag[i] = 0xffffffffffffffff }
+        for i in 0..<4096 { self.tag[i] = 0xffffffffffffffff }
         self.clear_pages()
     }
 
@@ -127,7 +126,7 @@ impl Bus {
         for i in 0..<TLB_COUNT {
             let e = self.tlb[i]
             let size = (e.mask >> 1) + 0x1000
-            for half in 0..<2.u32 {
+            for half in 0..<2 {
                 let lo = if half == 0 { e.lo0 } else { e.lo1 }
                 if lo & 2 == 0 { continue }
                 let phys = (lo >> 6) << 12

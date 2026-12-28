@@ -26,7 +26,6 @@ const TAG_COP0 u32 = 8
 const CAUSES u32 = 0x3c000
 const FCR_CONDITION u32 = 0x800000
 
-
 /// Registers in the order in which they were added.
 struct RegSet {
     list [40]u32
@@ -151,11 +150,11 @@ fn mmi_supported(op u32) bool {
     if bit_of(MMI_FUNCTIONS, f) { return true }
     let sa = (op >> 6) & 31
     if f {
-    0x08 => bit_of(0x0ccc0000, sa)
-    0x28 => bit_of(0x0c440000, sa)
-    0x30 => sa == 0
-    0x09 | 0x29 => bit_of(0x080c4300, sa)
-    _ => false
+        0x08 => bit_of(0x0ccc0000, sa)
+        0x28 => bit_of(0x0c440000, sa)
+        0x30 => sa == 0
+        0x09 | 0x29 => bit_of(0x080c4300, sa)
+        _ => false
     }
 }
 
@@ -171,26 +170,26 @@ impl EeCode {
         let rd = (op >> 11) & 31
         let f = op & 63
         if code {
-        0 => bit_of(SPECIALS, f)
-        1 => (op >> 16) & 31 == 24 || (op >> 16) & 31 == 25
-        16 => {
-            // MFC0 but of the registers that depend on the clocks, MTC0 of Status and
-            // of plain registers, EI and DI
-            if !self.cop(TAG_COP0) { return false }
-            rs == 0 && rd != 1 && rd != 9 || rs == 4 && (rd == 12 || rd == 14 || rd == 28 || rd == 30) || rs == 16 && f >> 1 == 0x1c
-        }
-        17 => {
-            if !self.cop(TAG_COP1) { return false }
-            rs < 8 && rs & 1 == 0 || rs == 20 && f == 0x20 || rs == 16 && bit_of(COP1_FUNCTIONS, f)
-        }
-        18 => {
-            if !self.cop(TAG_COP2) { return false }
-            rs == 1 || rs == 5 || rs == 2 && rd != 27 || rs == 6 && rd != 27 && rd != 28 && rd != 31 || rs >= 16 && macro_supported(op)
-        }
-        28 => mmi_supported(op)
-        49 | 57 => self.cop(TAG_COP1)
-        54 | 62 => self.cop(TAG_COP2)
-        _ => bit_of(IMMEDIATES, code) || ee_loads(op) || ee_stores(op)
+            0 => bit_of(SPECIALS, f)
+            1 => (op >> 16) & 31 == 24 || (op >> 16) & 31 == 25
+            16 => {
+                // MFC0 but of the registers that depend on the clocks, MTC0 of Status and
+                // of plain registers, EI and DI
+                if !self.cop(TAG_COP0) { return false }
+                rs == 0 && rd != 1 && rd != 9 || rs == 4 && (rd == 12 || rd == 14 || rd == 28 || rd == 30) || rs == 16 && f >> 1 == 0x1c
+            }
+            17 => {
+                if !self.cop(TAG_COP1) { return false }
+                rs < 8 && rs & 1 == 0 || rs == 20 && f == 0x20 || rs == 16 && bit_of(COP1_FUNCTIONS, f)
+            }
+            18 => {
+                if !self.cop(TAG_COP2) { return false }
+                rs == 1 || rs == 5 || rs == 2 && rd != 27 || rs == 6 && rd != 27 && rd != 28 && rd != 31 || rs >= 16 && macro_supported(op)
+            }
+            28 => mmi_supported(op)
+            49 | 57 => self.cop(TAG_COP1)
+            54 | 62 => self.cop(TAG_COP2)
+            _ => bit_of(IMMEDIATES, code) || ee_loads(op) || ee_stores(op)
         }
     }
 
@@ -319,7 +318,7 @@ impl EeCode {
     mut fn begin(pc u32, tag u32) {
         self.b.begin(pc, tag)
         self.tag = tag
-        for r in 0..<32.u32 {
+        for r in 0..<32 {
             self.forget(r)
             self.fpr[r] = jit.NO
             self.fsplat[r] = jit.NO
@@ -329,9 +328,9 @@ impl EeCode {
         self.known[0] = true
         self.known_v[0] = 0
         self.vf[32] = jit.NO
-        for n in 0..<4.u32 { self.mul[n] = jit.NO }
-        for n in 0..<6.u32 { self.scalar[n] = jit.NO }
-        for n in 0..<8.u32 { self.vi_word[n] = jit.NO }
+        for n in 0..<4 { self.mul[n] = jit.NO }
+        for n in 0..<6 { self.scalar[n] = jit.NO }
+        for n in 0..<8 { self.vi_word[n] = jit.NO }
         self.dirty.clear()
         self.mul_dirty.clear()
         self.fdirty.clear()
@@ -630,107 +629,107 @@ impl EeCode {
         let imm = op.i16.i32
         let immu = op & 0xffff
         if code {
-        0 => self.special(op, s, t, d, n, leave)
-        1 => {
-            // MTSAB and MTSAH
-            let x = self.word(s)
-            let k = self.b.cu(immu)
-            let amount = self.b.xor(x, k)
-            var v u32 = 0
-            if t == 24 {
-                v = self.b.andc(amount, 15)
-            } else {
-                let halves = self.b.andc(amount, 7)
-                v = self.b.shlc(halves, 1)
+            0 => self.special(op, s, t, d, n, leave)
+            1 => {
+                // MTSAB and MTSAH
+                let x = self.word(s)
+                let k = self.b.cu(immu)
+                let amount = self.b.xor(x, k)
+                var v u32 = 0
+                if t == 24 {
+                    v = self.b.andc(amount, 15)
+                } else {
+                    let halves = self.b.andc(amount, 7)
+                    v = self.b.shlc(halves, 1)
+                }
+                self.b.put(EX_SA, v)
             }
-            self.b.put(EX_SA, v)
-        }
-        8 => {
-            let x = self.word(s)
-            let k = self.b.c(imm)
-            let v = self.checked(x, k, true, leave)
-            self.put_word(t, v)
-        }
-        9 => {
-            if self.known[s] {
-                self.put_known(t, self.known_v[s] + imm.u32)
-                return
+            8 => {
+                let x = self.word(s)
+                let k = self.b.c(imm)
+                let v = self.checked(x, k, true, leave)
+                self.put_word(t, v)
             }
-            let at = self.align_at[s]
-            let size = if s == t { self.align[s] } else { 0 }
-            let x = self.word(s)
-            let v = self.b.addc(x, imm)
-            self.put_word(t, v)
-            if size != 0 {
-                self.align[s] = size
-                self.align_at[s] = at - imm.u32
+            9 => {
+                if self.known[s] {
+                    self.put_known(t, self.known_v[s] + imm.u32)
+                    return
+                }
+                let at = self.align_at[s]
+                let size = if s == t { self.align[s] } else { 0 }
+                let x = self.word(s)
+                let v = self.b.addc(x, imm)
+                self.put_word(t, v)
+                if size != 0 {
+                    self.align[s] = size
+                    self.align_at[s] = at - imm.u32
+                }
             }
-        }
-        10 | 11 => {
-            let x = if self.is_word[s] { self.word(s) } else { self.get(s) }
-            let k = if self.is_word[s] { self.b.c(imm) } else { self.b.c64(imm.i64) }
-            let v = if code == 10 { self.b.lt_s(x, k) } else { self.b.lt_u(x, k) }
-            self.put_word(t, v)
-        }
-        12 | 14 => {
-            let x = self.get(s)
-            let k = self.b.c64(immu.i64)
-            let v = if code == 12 { self.b.and(x, k) } else { self.b.xor(x, k) }
-            self.put(t, v)
-        }
-        13 => {
-            let value = self.known_v[s] | immu
-            let valued = self.known[s]
-            let k = self.b.c64(immu.i64)
-            if s == 0 {
-                self.put(t, k)
-            } else {
+            10 | 11 => {
+                let x = if self.is_word[s] { self.word(s) } else { self.get(s) }
+                let k = if self.is_word[s] { self.b.c(imm) } else { self.b.c64(imm.i64) }
+                let v = if code == 10 { self.b.lt_s(x, k) } else { self.b.lt_u(x, k) }
+                self.put_word(t, v)
+            }
+            12 | 14 => {
                 let x = self.get(s)
-                let v = self.b.or(x, k)
+                let k = self.b.c64(immu.i64)
+                let v = if code == 12 { self.b.and(x, k) } else { self.b.xor(x, k) }
                 self.put(t, v)
             }
-            if valued && t != 0 {
-                self.low[t] = self.b.cu(value)
-                self.known[t] = true
-                self.known_v[t] = value
-                if s == 0 { self.is_word[t] = true }
+            13 => {
+                let value = self.known_v[s] | immu
+                let valued = self.known[s]
+                let k = self.b.c64(immu.i64)
+                if s == 0 {
+                    self.put(t, k)
+                } else {
+                    let x = self.get(s)
+                    let v = self.b.or(x, k)
+                    self.put(t, v)
+                }
+                if valued && t != 0 {
+                    self.low[t] = self.b.cu(value)
+                    self.known[t] = true
+                    self.known_v[t] = value
+                    if s == 0 { self.is_word[t] = true }
+                }
             }
-        }
-        15 => self.put_known(t, immu << 16)
-        16 => self.cop0(op, t, d, leave)
-        17 => self.cop1(op)
-        18 => self.cop2(op)
-        25 => {
-            let x = self.get(s)
-            let k = self.b.c64(imm.i64)
-            let v = self.b.add(x, k)
-            self.put(t, v)
-        }
-        26 | 27 | 34 | 38 | 42 | 44 | 45 | 46 => self.access_part(code, s, t, imm.u32, leave, on_store)
-        28 => self.mmi(op, s, t, d, n)
-        30 | 31 => self.quad(code == 31, s, t, imm.u32, leave, on_store)
-        47 | 51 => {} // CACHE and PREF have no effect
-        49 | 57 => {
-            let at = self.address(s, imm.u32, 4, false, leave)
-            if code == 57 {
-                let v = self.fget(t)
-                self.b.store(4, at, v, on_store)
-            } else {
-                let v = self.b.load(4, at, false, .I32, leave)
-                self.fput(t, v)
+            15 => self.put_known(t, immu << 16)
+            16 => self.cop0(op, t, d, leave)
+            17 => self.cop1(op)
+            18 => self.cop2(op)
+            25 => {
+                let x = self.get(s)
+                let k = self.b.c64(imm.i64)
+                let v = self.b.add(x, k)
+                self.put(t, v)
             }
-        }
-        54 | 62 => {
-            let at = self.address(s, imm.u32, 16, false, leave)
-            if code == 62 {
-                let v = self.vf_get(t)
-                self.b.store(16, at, v, on_store)
-            } else if t != 0 {
-                let v = self.b.load(16, at, false, .V128, leave)
-                self.vf_set(t, 15, v)
+            26 | 27 | 34 | 38 | 42 | 44 | 45 | 46 => self.access_part(code, s, t, imm.u32, leave, on_store)
+            28 => self.mmi(op, s, t, d, n)
+            30 | 31 => self.quad(code == 31, s, t, imm.u32, leave, on_store)
+            47 | 51 => {} // CACHE and PREF have no effect
+            49 | 57 => {
+                let at = self.address(s, imm.u32, 4, false, leave)
+                if code == 57 {
+                    let v = self.fget(t)
+                    self.b.store(4, at, v, on_store)
+                } else {
+                    let v = self.b.load(4, at, false, .I32, leave)
+                    self.fput(t, v)
+                }
             }
-        }
-        _ => self.access(code, s, t, imm.u32, leave, on_store)
+            54 | 62 => {
+                let at = self.address(s, imm.u32, 16, false, leave)
+                if code == 62 {
+                    let v = self.vf_get(t)
+                    self.b.store(16, at, v, on_store)
+                } else if t != 0 {
+                    let v = self.b.load(16, at, false, .V128, leave)
+                    self.vf_set(t, 15, v)
+                }
+            }
+            _ => self.access(code, s, t, imm.u32, leave, on_store)
         }
     }
 
@@ -739,91 +738,91 @@ impl EeCode {
         // SYNC and NOP
         if f == 15 || op == 0 { return }
         if f {
-        0 | 2 | 3 | 4 | 6 | 7 => {
-            let v = self.word(t)
-            var k u32 = 0
-            if f < 4 {
-                k = self.b.cu(n)
-            } else {
+            0 | 2 | 3 | 4 | 6 | 7 => {
+                let v = self.word(t)
+                var k u32 = 0
+                if f < 4 {
+                    k = self.b.cu(n)
+                } else {
+                    let x = self.word(s)
+                    k = self.b.andc(x, 31)
+                }
+                let r = if f & 3 == 0 { self.b.shl(v, k) } else if f & 3 == 2 { self.b.shr_u(v, k) } else { self.b.shr_s(v, k) }
+                self.put_word(d, r)
+            }
+            10 | 11 => {
+                // MOVZ and MOVN
+                let y = self.get(t)
+                let zero = self.b.c64(0)
+                let is0 = self.b.eq(y, zero)
+                let first = self.get(if f == 10 { s } else { d })
+                let second = self.get(if f == 10 { d } else { s })
+                let v = self.b.select(is0, first, second)
+                self.put(d, v)
+            }
+            16 | 18 => {
+                let v = self.mul_get(if f == 16 { 0 } else { 1 })
+                self.put(d, v)
+            }
+            17 | 19 => {
+                let v = self.get(s)
+                self.mul_set(if f == 17 { 0 } else { 1 }, v)
+            }
+            20 | 22 | 23 => {
                 let x = self.word(s)
-                k = self.b.andc(x, 31)
+                let k = self.b.andc(x, 63)
+                let v = self.get(t)
+                self.shift64(d, f & 3, v, k)
             }
-            let r = if f & 3 == 0 { self.b.shl(v, k) } else if f & 3 == 2 { self.b.shr_u(v, k) } else { self.b.shr_s(v, k) }
-            self.put_word(d, r)
-        }
-        10 | 11 => {
-            // MOVZ and MOVN
-            let y = self.get(t)
-            let zero = self.b.c64(0)
-            let is0 = self.b.eq(y, zero)
-            let first = self.get(if f == 10 { s } else { d })
-            let second = self.get(if f == 10 { d } else { s })
-            let v = self.b.select(is0, first, second)
-            self.put(d, v)
-        }
-        16 | 18 => {
-            let v = self.mul_get(if f == 16 { 0 } else { 1 })
-            self.put(d, v)
-        }
-        17 | 19 => {
-            let v = self.get(s)
-            self.mul_set(if f == 17 { 0 } else { 1 }, v)
-        }
-        20 | 22 | 23 => {
-            let x = self.word(s)
-            let k = self.b.andc(x, 63)
-            let v = self.get(t)
-            self.shift64(d, f & 3, v, k)
-        }
-        24 | 25 => self.multiply(s, t, d, f == 24, 0, false)
-        26 | 27 => self.divide(s, t, f == 26, 0)
-        32 | 34 => {
-            let x = self.word(s)
-            let y = self.word(t)
-            let v = self.checked(x, y, f == 32, leave)
-            self.put_word(d, v)
-        }
-        33 | 35 => {
-            let x = self.word(s)
-            let y = self.word(t)
-            let v = if f == 33 { self.b.add(x, y) } else { self.b.sub(x, y) }
-            self.put_word(d, v)
-        }
-        40 => {
-            let v = self.b.ctx(EX_SA)
-            self.put_word(d, v)
-        }
-        41 => {
-            let x = self.word(s)
-            let v = self.b.andc(x, 15)
-            self.b.put(EX_SA, v)
-        }
-        42 | 43 => {
-            let words = self.is_word[s] && self.is_word[t]
-            let x = if words { self.word(s) } else { self.get(s) }
-            let y = if words { self.word(t) } else { self.get(t) }
-            let v = if f == 42 { self.b.lt_s(x, y) } else { self.b.lt_u(x, y) }
-            self.put_word(d, v)
-        }
-        36 | 37 | 38 | 39 | 45 | 47 => {
-            let x = self.get(s)
-            let y = self.get(t)
-            var v = if f {
-            36 => self.b.and(x, y)
-            37 | 39 => self.b.or(x, y)
-            38 => self.b.xor(x, y)
-            45 => self.b.add(x, y)
-            _ => self.b.sub(x, y)
+            24 | 25 => self.multiply(s, t, d, f == 24, 0, false)
+            26 | 27 => self.divide(s, t, f == 26, 0)
+            32 | 34 => {
+                let x = self.word(s)
+                let y = self.word(t)
+                let v = self.checked(x, y, f == 32, leave)
+                self.put_word(d, v)
             }
-            if f == 39 { v = self.b.not(v) }
-            self.put(d, v)
-        }
-        _ => {
-            // from DSLL to DSRA32
-            let k = self.b.cu(n + (if f >= 60 { 32 } else { 0 }))
-            let v = self.get(t)
-            self.shift64(d, f & 3, v, k)
-        }
+            33 | 35 => {
+                let x = self.word(s)
+                let y = self.word(t)
+                let v = if f == 33 { self.b.add(x, y) } else { self.b.sub(x, y) }
+                self.put_word(d, v)
+            }
+            40 => {
+                let v = self.b.ctx(EX_SA)
+                self.put_word(d, v)
+            }
+            41 => {
+                let x = self.word(s)
+                let v = self.b.andc(x, 15)
+                self.b.put(EX_SA, v)
+            }
+            42 | 43 => {
+                let words = self.is_word[s] && self.is_word[t]
+                let x = if words { self.word(s) } else { self.get(s) }
+                let y = if words { self.word(t) } else { self.get(t) }
+                let v = if f == 42 { self.b.lt_s(x, y) } else { self.b.lt_u(x, y) }
+                self.put_word(d, v)
+            }
+            36 | 37 | 38 | 39 | 45 | 47 => {
+                let x = self.get(s)
+                let y = self.get(t)
+                var v = if f {
+                    36 => self.b.and(x, y)
+                    37 | 39 => self.b.or(x, y)
+                    38 => self.b.xor(x, y)
+                    45 => self.b.add(x, y)
+                    _ => self.b.sub(x, y)
+                }
+                if f == 39 { v = self.b.not(v) }
+                self.put(d, v)
+            }
+            _ => {
+                // from DSLL to DSRA32
+                let k = self.b.cu(n + (if f >= 60 { 32 } else { 0 }))
+                let v = self.get(t)
+                self.shift64(d, f & 3, v, k)
+            }
         }
     }
 

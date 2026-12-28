@@ -282,10 +282,10 @@ impl X64 {
             self.alu(if test { ALU_AND } else { ALU_CMP }, RAX, i.b, w)
         }
         if i.op {
-        .Eq => CC_E
-        .LtS => CC_L
-        .LtU => CC_B
-        _ => CC_NE
+            .Eq => CC_E
+            .LtS => CC_L
+            .LtU => CC_B
+            _ => CC_NE
         }
     }
 
@@ -510,26 +510,26 @@ impl X64 {
     mut fn emit_stub(s Stub) {
         self.a.bind(s.label)
         if s.kind {
-        .Leave => self.leave(s.why, s.pc, s.tag)
-        .Side => {
-            if s.fault { self.a.mov_mr(mem(RBX, 4 * CTX_FAULT.i32), RAX, false) }
-            if self.inst(s.i).op == .ExitIf {
-                var v = self.owned(s.i)
-                for v != NO {
-                    self.emit(v)
-                    v = self.r.next_owned[v]
+            .Leave => self.leave(s.why, s.pc, s.tag)
+            .Side => {
+                if s.fault { self.a.mov_mr(mem(RBX, 4 * CTX_FAULT.i32), RAX, false) }
+                if self.inst(s.i).op == .ExitIf {
+                    var v = self.owned(s.i)
+                    for v != NO {
+                        self.emit(v)
+                        v = self.r.next_owned[v]
+                    }
                 }
+                self.take_exit(unsafe { self.b->exits[s.exit] }, s.first)
             }
-            self.take_exit(unsafe { self.b->exits[s.exit] }, s.first)
-        }
-        .Slow => self.slow_access(s)
-        .Special => self.special(s)
-        .DynMiss => {
-            self.a.mov_mr(mem(RBX, 4 * CTX_PC.i32), RAX, false)
-            self.a.mov_mi(mem(RBX, 4 * CTX_TAG.i32), s.tag)
-            self.a.mov_ri(RAX, WHY_MISS)
-            self.a.jmp_to(unsafe { self.rt->exit_stub }, self.base)
-        }
+            .Slow => self.slow_access(s)
+            .Special => self.special(s)
+            .DynMiss => {
+                self.a.mov_mr(mem(RBX, 4 * CTX_PC.i32), RAX, false)
+                self.a.mov_mi(mem(RBX, 4 * CTX_TAG.i32), s.tag)
+                self.a.mov_ri(RAX, WHY_MISS)
+                self.a.jmp_to(unsafe { self.rt->exit_stub }, self.base)
+            }
         }
     }
 
@@ -541,17 +541,17 @@ impl X64 {
     /// The register of argument `n`.
     fn arg(n u32) u32 = if self.win64 {
         if n {
-        0 => RCX
-        1 => RDX
-        2 => R8
-        _ => R9
+            0 => RCX
+            1 => RDX
+            2 => R8
+            _ => R9
         }
     } else {
         if n {
-        0 => RDI
-        1 => RSI
-        2 => RDX
-        _ => RCX
+            0 => RDI
+            1 => RSI
+            2 => RDX
+            _ => RCX
         }
     }
 
@@ -707,10 +707,10 @@ impl X64 {
         self.load(RAX, i.a)
         let m = self.mapped(i.a, false, slow)
         if i.imm {
-        1 => self.a.op_m(0x0fb6, RAX, m, false)
-        2 => self.a.op_m(0x0fb7, RAX, m, false)
-        4 => self.a.mov_rm(to, m, false)
-        _ => self.a.mov_rm(to, m, true)
+            1 => self.a.op_m(0x0fb6, RAX, m, false)
+            2 => self.a.op_m(0x0fb7, RAX, m, false)
+            4 => self.a.mov_rm(to, m, false)
+            _ => self.a.mov_rm(to, m, true)
         }
         self.a.bind(done)
         if direct { return }
@@ -718,10 +718,10 @@ impl X64 {
         let signed = i.aux != 0
         if i.big { self.a.swap(RAX, i.imm.u32) }
         if i.imm {
-        1 => if signed { self.a.movsx8(RAX, RAX, w) } else { self.a.movzx8(RAX, RAX) }
-        2 => if signed { self.a.movsx16(RAX, RAX, w) } else { self.a.movzx16(RAX, RAX) }
-        4 => if w && signed { self.a.movsxd(RAX, RAX) }
-        _ => {}
+            1 => if signed { self.a.movsx8(RAX, RAX, w) } else { self.a.movzx8(RAX, RAX) }
+            2 => if signed { self.a.movsx16(RAX, RAX, w) } else { self.a.movzx16(RAX, RAX) }
+            4 => if w && signed { self.a.movsxd(RAX, RAX) }
+            _ => {}
         }
         self.save(n, RAX)
     }
@@ -765,9 +765,9 @@ impl X64 {
         self.load(RAX, i.b)
         if i.big { self.a.swap(RAX, i.imm.u32) }
         if i.imm {
-        1 => self.a.mov8_mr(m, RAX)
-        2 => self.a.mov16_mr(m, RAX)
-        _ => self.a.mov_mr(m, RAX, i.imm == 8)
+            1 => self.a.mov8_mr(m, RAX)
+            2 => self.a.mov16_mr(m, RAX)
+            _ => self.a.mov_mr(m, RAX, i.imm == 8)
         }
         self.a.bind(done)
     }
@@ -886,11 +886,11 @@ impl X64 {
         self.decode(1, s.y)
         if s.c != NO { self.decode(2, s.c) }
         if i.op {
-        .VAdd => self.a.vy(V_ADDPD, 0, 0, 1)
-        .VSub => self.a.vy(V_SUBPD, 0, 0, 1)
-        .VMul => self.a.vy(V_MULPD, 0, 0, 1)
-        .VMadd => self.a.vw(0x12b8, 2, 0, 1, true)
-        _ => self.a.vw(0x12bc, 2, 0, 1, true)
+            .VAdd => self.a.vy(V_ADDPD, 0, 0, 1)
+            .VSub => self.a.vy(V_SUBPD, 0, 0, 1)
+            .VMul => self.a.vy(V_MULPD, 0, 0, 1)
+            .VMadd => self.a.vw(0x12b8, 2, 0, 1, true)
+            _ => self.a.vw(0x12bc, 2, 0, 1, true)
         }
         if s.c != NO { self.a.vy(V_MOVE, 0, 0, 2) }
         self.gather(2, 0, 1, 0xdd)
@@ -903,7 +903,7 @@ impl X64 {
         self.vstore(self.vector_scratch(0), s.x)
         self.vstore(self.vector_scratch(1), s.y)
         if s.c != NO { self.vstore(self.vector_scratch(2), s.c) }
-        for half in 0..<2.u32 {
+        for half in 0..<2 {
             var x = self.vector_scratch(0)
             var y = self.vector_scratch(1)
             var c = self.vector_scratch(2)
@@ -914,13 +914,13 @@ impl X64 {
             self.decode_half(1, y)
             if s.c != NO { self.decode_half(2, c) }
             if i.op {
-            .VAdd => self.a.v(V_ADDPD, 0, 0, 1)
-            .VSub => self.a.v(V_SUBPD, 0, 0, 1)
-            .VMul => self.a.v(V_MULPD, 0, 0, 1)
-            _ => {
-                self.a.v(V_MULPD, 0, 0, 1)
-                self.a.v(if i.op == .VMadd { V_ADDPD } else { V_SUBPD }, 0, 2, 0)
-            }
+                .VAdd => self.a.v(V_ADDPD, 0, 0, 1)
+                .VSub => self.a.v(V_SUBPD, 0, 0, 1)
+                .VMul => self.a.v(V_MULPD, 0, 0, 1)
+                _ => {
+                    self.a.v(V_MULPD, 0, 0, 1)
+                    self.a.v(if i.op == .VMadd { V_ADDPD } else { V_SUBPD }, 0, 2, 0)
+                }
             }
             if half == 0 { self.vstore(self.vector_scratch(3), 0) }
         }
@@ -938,19 +938,19 @@ impl X64 {
     /// xmm4, is an exact zero: a product with a zero, or a sum of equal magnitudes.
     mut fn exact_zeros(i Inst, s Stub) {
         if i.op {
-        .VMul => {
-            self.a.v(V_XOR, 3, 3, 3)
-            self.equal(5, s.x, 3)
-            self.equal(3, s.y, 3)
-            self.a.v(V_OR, 5, 5, 3)
-        }
-        .VSub => self.equal(5, s.x, s.y)
-        .VAdd => {
-            let sign = self.all32(0x80000000)
-            self.a.vl(V_XOR, 3, s.y, sign)
-            self.equal(5, s.x, 3)
-        }
-        _ => return
+            .VMul => {
+                self.a.v(V_XOR, 3, 3, 3)
+                self.equal(5, s.x, 3)
+                self.equal(3, s.y, 3)
+                self.a.v(V_OR, 5, 5, 3)
+            }
+            .VSub => self.equal(5, s.x, s.y)
+            .VAdd => {
+                let sign = self.all32(0x80000000)
+                self.a.vl(V_XOR, 3, s.y, sign)
+                self.equal(5, s.x, 3)
+            }
+            _ => return
         }
         self.a.v(V_XOR, 3, 3, 3)
         self.equal(3, 0, 3)
@@ -1015,13 +1015,13 @@ impl X64 {
         let y = self.lanes_of(i.b, 2, i.imm.u32 >> 8)
         let c = if i.c == NO { NO } else { self.source(i.c, 3) }
         if i.op {
-        .VAdd => self.a.v(0x0158, 0, x, y)
-        .VSub => self.a.v(0x015c, 0, x, y)
-        .VMul => self.a.v(V_MULPS, 0, x, y)
-        _ => if !self.avx { self.fuse(i.op == .VMadd, x, y, c) } else {
-            self.vmove(0, c)
-            self.a.v(if i.op == .VMadd { 0x12b8 } else { 0x12bc }, 0, x, y)
-        }
+            .VAdd => self.a.v(0x0158, 0, x, y)
+            .VSub => self.a.v(0x015c, 0, x, y)
+            .VMul => self.a.v(V_MULPS, 0, x, y)
+            _ => if !self.avx { self.fuse(i.op == .VMadd, x, y, c) } else {
+                self.vmove(0, c)
+                self.a.v(if i.op == .VMadd { 0x12b8 } else { 0x12bc }, 0, x, y)
+            }
         }
         let magnitude = self.all32(0x7fffffff)
         self.a.vl(V_AND, 4, 0, magnitude)
@@ -1096,108 +1096,108 @@ impl X64 {
 
     mut fn emit_vector(n u32, i Inst) {
         if i.op {
-        .Splat => {
-            if self.is_k(i.a) {
-                if self.wanted(n) {
-                    let to = self.vtarget(n)
-                    let l = self.all32(self.k(i.a).u32)
-                    self.a.vl(V_LOAD, to, 0, l)
+            .Splat => {
+                if self.is_k(i.a) {
+                    if self.wanted(n) {
+                        let to = self.vtarget(n)
+                        let l = self.all32(self.k(i.a).u32)
+                        self.a.vl(V_LOAD, to, 0, l)
+                    }
+                    return
                 }
-                return
+                let to = self.vtarget(n)
+                let from = self.operand(i.a)
+                self.a.v(V_MOVD, to, 0, from)
+                self.shuffle(to, to, 0)
             }
-            let to = self.vtarget(n)
-            let from = self.operand(i.a)
-            self.a.v(V_MOVD, to, 0, from)
-            self.shuffle(to, to, 0)
-        }
-        .Extract => {
-            let to = self.target(n)
-            let from = self.home(i.a)
-            if from == NO {
-                var m = self.vector_slot(i.a)
-                m.disp += i.imm * 4
+            .Extract => {
+                let to = self.target(n)
+                let from = self.home(i.a)
+                if from == NO {
+                    var m = self.vector_slot(i.a)
+                    m.disp += i.imm * 4
+                    self.a.mov_rm(to, m, false)
+                } else {
+                    if i.imm != 0 { self.shuffle(0, from, i.imm.u32) }
+                    self.a.v(V_MOVD_OUT, if i.imm == 0 { from } else { 0 }, 0, to)
+                }
+                self.save(n, to)
+            }
+            .Insert => {
+                let to = self.vtarget(n)
+                self.fetch(to, i.a, false)
+                self.load(RAX, i.b)
+                self.a.v(0x1322, to, to, RAX)
+                self.a.u8(i.imm.u32)
+            }
+            .Shuffle => {
+                if !self.wanted(n) { return }
+                let to = self.vtarget(n)
+                let from = self.source(i.a, 0)
+                self.shuffle(to, from, i.imm.u32)
+            }
+            .Blend => {
+                if !self.wanted(n) { return }
+                let to = self.vtarget(n)
+                let left = self.source(i.a, 0)
+                let right = self.source(i.b, 1)
+                // VPBLENDD or BLENDPS
+                self.a.v(if self.avx { 0x1302 } else { 0x130c }, to, left, right)
+                self.a.u8(i.imm.u32)
+            }
+            .VMac => {
+                // the operation just before has written it
+                if self.last_flags[i.a] == i.a.i32 + 1 { return }
+                let to = self.target(n)
+                let m = self.flag_slot(i.a)
                 self.a.mov_rm(to, m, false)
-            } else {
-                if i.imm != 0 { self.shuffle(0, from, i.imm.u32) }
-                self.a.v(V_MOVD_OUT, if i.imm == 0 { from } else { 0 }, 0, to)
+                self.save(n, to)
             }
-            self.save(n, to)
-        }
-        .Insert => {
-            let to = self.vtarget(n)
-            self.fetch(to, i.a, false)
-            self.load(RAX, i.b)
-            self.a.v(0x1322, to, to, RAX)
-            self.a.u8(i.imm.u32)
-        }
-        .Shuffle => {
-            if !self.wanted(n) { return }
-            let to = self.vtarget(n)
-            let from = self.source(i.a, 0)
-            self.shuffle(to, from, i.imm.u32)
-        }
-        .Blend => {
-            if !self.wanted(n) { return }
-            let to = self.vtarget(n)
-            let left = self.source(i.a, 0)
-            let right = self.source(i.b, 1)
-            // VPBLENDD or BLENDPS
-            self.a.v(if self.avx { 0x1302 } else { 0x130c }, to, left, right)
-            self.a.u8(i.imm.u32)
-        }
-        .VMac => {
-            // the operation just before has written it
-            if self.last_flags[i.a] == i.a.i32 + 1 { return }
-            let to = self.target(n)
-            let m = self.flag_slot(i.a)
-            self.a.mov_rm(to, m, false)
-            self.save(n, to)
-        }
-        .VItof => {
-            let from = self.source(i.a, 0)
-            self.a.v(V_ITOPS, 0, 0, from)
-            if i.imm != 0 {
-                let scale = self.all32((127 - i.imm).u32 << 23)
-                self.a.vl(V_MULPS, 0, 0, scale)
+            .VItof => {
+                let from = self.source(i.a, 0)
+                self.a.v(V_ITOPS, 0, 0, from)
+                if i.imm != 0 {
+                    let scale = self.all32((127 - i.imm).u32 << 23)
+                    self.a.vl(V_MULPS, 0, 0, scale)
+                }
+                self.vsave(n, 0)
             }
-            self.vsave(n, 0)
-        }
-        .VFtoi => {
-            let from = self.source(i.a, 1)
-            var scaled = from
-            if i.imm != 0 {
-                scaled = 0
-                let scale = self.all32((127 + i.imm).u32 << 23)
-                self.a.vl(V_MULPS, 0, from, scale)
+            .VFtoi => {
+                let from = self.source(i.a, 1)
+                var scaled = from
+                if i.imm != 0 {
+                    scaled = 0
+                    let scale = self.all32((127 + i.imm).u32 << 23)
+                    self.a.vl(V_MULPS, 0, from, scale)
+                }
+                self.a.v(V_PSTOI, 0, 0, scaled)
+                // A value out of range gives 0x80000000, which the complement of the
+                // sign mask turns into 0x7fffffff for a positive one.
+                let least = self.all32(0x80000000)
+                self.a.vl(V_EQD, 2, 0, least)
+                self.a.v_shift(V_SHIFTD, 4, 3, from, 31, false)
+                self.a.v(V_ANDN, 2, 3, 2)
+                self.a.v(V_XOR, 0, 0, 2)
+                self.vsave(n, 0)
             }
-            self.a.v(V_PSTOI, 0, 0, scaled)
-            // A value out of range gives 0x80000000, which the complement of the
-            // sign mask turns into 0x7fffffff for a positive one.
-            let least = self.all32(0x80000000)
-            self.a.vl(V_EQD, 2, 0, least)
-            self.a.v_shift(V_SHIFTD, 4, 3, from, 31, false)
-            self.a.v(V_ANDN, 2, 3, 2)
-            self.a.v(V_XOR, 0, 0, 2)
-            self.vsave(n, 0)
-        }
-        .VMax | .VMin => {
-            let x = self.source(i.a, 0)
-            let y = self.source(i.b, 1)
-            self.sort_key(2, x)
-            self.sort_key(3, y)
-            if i.op == .VMax { self.a.v(V_GTD, 2, 3, 2) } else { self.a.v(V_GTD, 2, 2, 3) }
-            if self.avx {
-                self.a.v(0x134c, 0, x, y)
-                self.a.u8(2 << 4)
-            } else {
-                self.a.v(V_AND, 3, y, 2)
-                self.a.v(V_ANDN, 2, 2, x)
-                self.a.v(V_OR, 0, 3, 2)
+            .VMax | .VMin => {
+                let x = self.source(i.a, 0)
+                let y = self.source(i.b, 1)
+                self.sort_key(2, x)
+                self.sort_key(3, y)
+                if i.op == .VMax { self.a.v(V_GTD, 2, 3, 2) } else { self.a.v(V_GTD, 2, 2, 3) }
+                if self.avx {
+                    self.a.v(0x134c, 0, x, y)
+                    self.a.u8(2 << 4)
+                } else {
+                    self.a.v(V_AND, 3, y, 2)
+                    self.a.v(V_ANDN, 2, 2, x)
+                    self.a.v(V_OR, 0, 3, 2)
+                }
+                self.vsave(n, 0)
             }
-            self.vsave(n, 0)
-        }
-        .VClip => self.clip(n, i)
-        _ => self.arithmetic(n, i)
+            .VClip => self.clip(n, i)
+            _ => self.arithmetic(n, i)
         }
     }
 
@@ -1232,40 +1232,40 @@ impl X64 {
         let w = self.is_wide(i.a)
         self.load(RAX, i.a)
         if i.op {
-        .FSqrt => {
-            self.to_float(0, RAX, w)
-            self.float_op(0x51, 0, w)
-            self.from_float(w)
-        }
-        .FConv => {
-            if self.single {
-                self.a.vw_if(V_MOVD, 0, RAX, w)
-                self.a.v(if w { 0x315a } else { 0x215a }, 0, 0, 0)
-                self.a.vw_if(V_MOVD_OUT, 0, RAX, !w)
-            } else {
-                self.a.sse(0x66, 0x6e, 0, RAX, w)
-                self.a.sse(if w { 0xf2 } else { 0xf3 }, 0x5a, 0, 0, false)
-                self.a.sse(0x66, 0x7e, 0, RAX, !w)
+            .FSqrt => {
+                self.to_float(0, RAX, w)
+                self.float_op(0x51, 0, w)
+                self.from_float(w)
             }
-        }
-        .FToInt => {
-            let op = if i.imm == 1 { 0x2c.u32 } else { 0x2d }
-            self.to_float(0, RAX, w)
-            if self.single { self.a.v((if w { 0x3100.u32 } else { 0x2100 }) | op, RAX, 0, 0) } else { self.a.sse(0xf2, op, RAX, 0, false) }
-        }
-        _ => {
-            self.load(RCX, i.b)
-            self.to_float(0, RAX, w)
-            self.to_float(1, RCX, w)
-            let op = if i.op {
-            .FAdd => 0x58.u32
-            .FSub => 0x5c
-            .FMul => 0x59
-            _ => 0x5e
+            .FConv => {
+                if self.single {
+                    self.a.vw_if(V_MOVD, 0, RAX, w)
+                    self.a.v(if w { 0x315a } else { 0x215a }, 0, 0, 0)
+                    self.a.vw_if(V_MOVD_OUT, 0, RAX, !w)
+                } else {
+                    self.a.sse(0x66, 0x6e, 0, RAX, w)
+                    self.a.sse(if w { 0xf2 } else { 0xf3 }, 0x5a, 0, 0, false)
+                    self.a.sse(0x66, 0x7e, 0, RAX, !w)
+                }
             }
-            self.float_op(op, 1, w)
-            self.from_float(w)
-        }
+            .FToInt => {
+                let op = if i.imm == 1 { 0x2c.u32 } else { 0x2d }
+                self.to_float(0, RAX, w)
+                if self.single { self.a.v((if w { 0x3100.u32 } else { 0x2100 }) | op, RAX, 0, 0) } else { self.a.sse(0xf2, op, RAX, 0, false) }
+            }
+            _ => {
+                self.load(RCX, i.b)
+                self.to_float(0, RAX, w)
+                self.to_float(1, RCX, w)
+                let op = if i.op {
+                    .FAdd => 0x58.u32
+                    .FSub => 0x5c
+                    .FMul => 0x59
+                    _ => 0x5e
+                }
+                self.float_op(op, 1, w)
+                self.from_float(w)
+            }
         }
         self.save(n, RAX)
     }
@@ -1430,109 +1430,109 @@ impl X64 {
         self.i = n
         self.a.check()
         if i.op {
-        .Const => {}
-        .CtxLoad => {
-            let m = self.ctx(i.imm.u32)
-            if i.ty == .V128 {
-                let x = self.vtarget(n)
-                self.vload(x, m)
-            } else {
-                let to = self.target(n)
-                self.a.mov_rm(to, m, w)
-                self.save(n, to)
-            }
-        }
-        .CtxStore => self.emit_ctx_store(i)
-        .Add => self.emit_add(n, i)
-        .Sub => self.emit_alu(ALU_SUB, n, i)
-        .And => {
-            if self.r.fused[n] != NO { return }
-            if self.reg(n) != NO && self.reg(i.a) != NO && self.is_k(i.b) && self.k(i.b) == 0xffff {
-                self.a.movzx16(self.reg(n), self.reg(i.a))
-            } else {
-                self.emit_alu(ALU_AND, n, i)
-            }
-        }
-        .Or => self.emit_alu(ALU_OR, n, i)
-        .Xor => self.emit_alu(ALU_XOR, n, i)
-        .Mul => self.emit_mul(n, i)
-        .DivS | .DivU | .RemS | .RemU => self.emit_divide(n, i)
-        .MulHiS | .MulHiU => {
-            let digit = if i.op == .MulHiS { 5.u32 } else { 4 }
-            self.load(RAX, i.a)
-            if self.reg(i.b) != NO || self.is_k(i.b) {
-                self.load(RCX, i.b)
-                self.a.op_r(0xf7, digit, RCX, w)
-            } else {
-                let m = self.slot_of(i.b)
-                self.a.op_m(0xf7, digit, m, w)
-            }
-            self.save(n, RDX)
-        }
-        .Shl => self.emit_shift(SH_SHL, n, i)
-        .ShrU => self.emit_shift(SH_SHR, n, i)
-        .ShrS => self.emit_shift(SH_SAR, n, i)
-        .Eq => self.emit_compare(CC_E, n, i)
-        .Ne => self.emit_compare(CC_NE, n, i)
-        .LtS => self.emit_compare(CC_L, n, i)
-        .LtU => self.emit_compare(CC_B, n, i)
-        .Select => self.emit_select(n, i)
-        .SExt8 => self.emit_extend(0x0fbe, n, i, w)
-        .SExt16 => self.emit_extend(0x0fbf, n, i, w)
-        .ZExt8 => self.emit_extend(0x0fb6, n, i, false)
-        .ZExt16 => self.emit_extend(0x0fb7, n, i, false)
-        .SExt32 => {
-            self.load(RAX, i.a)
-            self.a.movsxd(RAX, RAX)
-            self.save(n, RAX)
-        }
-        .ZExt32 | .Trunc32 => {
-            // a 32-bit move clears the upper half
-            let to = self.target(n)
-            if self.is_k(i.a) {
-                self.a.mov_ri(to, self.k(i.a).u32)
-            } else if self.reg(i.a) != NO {
-                self.a.mov_rr(to, self.reg(i.a), false)
-            } else {
-                let m = self.slot_of(i.a)
-                self.a.mov_rm(to, m, false)
-            }
-            self.save(n, to)
-        }
-        .FAdd | .FSub | .FMul | .FDiv | .FSqrt | .FConv | .FToInt => self.emit_float(n, i)
-        .Load => self.emit_load(n, i)
-        .Store => self.emit_store(n, i)
-        .Call => {
-            self.spill_homes()
-            if i.a != NO { self.load(self.arg(0), i.a) }
-            if i.b != NO { self.load(self.arg(1), i.b) }
-            if i.c != NO { self.load(self.arg(2), i.c) }
-            self.call_host(unsafe { self.rt->functions[i.imm.u32] })
-            self.save(n, RAX)
-        }
-        .ExitIf => {
-            // exits without vectors can share a stub
-            var l = NO
-            if self.owned(n) != NO || self.exit_has_vectors(i.aux) {
-                l = self.side_exit(n, i.aux, false)
-            } else {
-                l = self.exit_stub[i.aux]
-                if l == NO {
-                    l = self.side_exit(n, i.aux, false)
-                    self.exit_stub[i.aux] = l
+            .Const => {}
+            .CtxLoad => {
+                let m = self.ctx(i.imm.u32)
+                if i.ty == .V128 {
+                    let x = self.vtarget(n)
+                    self.vload(x, m)
+                } else {
+                    let to = self.target(n)
+                    self.a.mov_rm(to, m, w)
+                    self.save(n, to)
                 }
             }
-            let cc = self.condition(i.a)
-            self.a.jcc(cc, l)
-        }
-        .GuardMapped => {
-            let l = self.side_exit(n, i.aux, true)
-            self.load(RAX, i.a)
-            self.lookup(unsafe { if i.imm != 0 { self.rt->write_at } else { self.rt->read_at } })
-            self.a.test_rr(RDX, RDX, true)
-            self.a.jcc(CC_E, l)
-        }
-        _ => self.emit_vector(n, i)
+            .CtxStore => self.emit_ctx_store(i)
+            .Add => self.emit_add(n, i)
+            .Sub => self.emit_alu(ALU_SUB, n, i)
+            .And => {
+                if self.r.fused[n] != NO { return }
+                if self.reg(n) != NO && self.reg(i.a) != NO && self.is_k(i.b) && self.k(i.b) == 0xffff {
+                    self.a.movzx16(self.reg(n), self.reg(i.a))
+                } else {
+                    self.emit_alu(ALU_AND, n, i)
+                }
+            }
+            .Or => self.emit_alu(ALU_OR, n, i)
+            .Xor => self.emit_alu(ALU_XOR, n, i)
+            .Mul => self.emit_mul(n, i)
+            .DivS | .DivU | .RemS | .RemU => self.emit_divide(n, i)
+            .MulHiS | .MulHiU => {
+                let digit = if i.op == .MulHiS { 5.u32 } else { 4 }
+                self.load(RAX, i.a)
+                if self.reg(i.b) != NO || self.is_k(i.b) {
+                    self.load(RCX, i.b)
+                    self.a.op_r(0xf7, digit, RCX, w)
+                } else {
+                    let m = self.slot_of(i.b)
+                    self.a.op_m(0xf7, digit, m, w)
+                }
+                self.save(n, RDX)
+            }
+            .Shl => self.emit_shift(SH_SHL, n, i)
+            .ShrU => self.emit_shift(SH_SHR, n, i)
+            .ShrS => self.emit_shift(SH_SAR, n, i)
+            .Eq => self.emit_compare(CC_E, n, i)
+            .Ne => self.emit_compare(CC_NE, n, i)
+            .LtS => self.emit_compare(CC_L, n, i)
+            .LtU => self.emit_compare(CC_B, n, i)
+            .Select => self.emit_select(n, i)
+            .SExt8 => self.emit_extend(0x0fbe, n, i, w)
+            .SExt16 => self.emit_extend(0x0fbf, n, i, w)
+            .ZExt8 => self.emit_extend(0x0fb6, n, i, false)
+            .ZExt16 => self.emit_extend(0x0fb7, n, i, false)
+            .SExt32 => {
+                self.load(RAX, i.a)
+                self.a.movsxd(RAX, RAX)
+                self.save(n, RAX)
+            }
+            .ZExt32 | .Trunc32 => {
+                // a 32-bit move clears the upper half
+                let to = self.target(n)
+                if self.is_k(i.a) {
+                    self.a.mov_ri(to, self.k(i.a).u32)
+                } else if self.reg(i.a) != NO {
+                    self.a.mov_rr(to, self.reg(i.a), false)
+                } else {
+                    let m = self.slot_of(i.a)
+                    self.a.mov_rm(to, m, false)
+                }
+                self.save(n, to)
+            }
+            .FAdd | .FSub | .FMul | .FDiv | .FSqrt | .FConv | .FToInt => self.emit_float(n, i)
+            .Load => self.emit_load(n, i)
+            .Store => self.emit_store(n, i)
+            .Call => {
+                self.spill_homes()
+                if i.a != NO { self.load(self.arg(0), i.a) }
+                if i.b != NO { self.load(self.arg(1), i.b) }
+                if i.c != NO { self.load(self.arg(2), i.c) }
+                self.call_host(unsafe { self.rt->functions[i.imm.u32] })
+                self.save(n, RAX)
+            }
+            .ExitIf => {
+                // exits without vectors can share a stub
+                var l = NO
+                if self.owned(n) != NO || self.exit_has_vectors(i.aux) {
+                    l = self.side_exit(n, i.aux, false)
+                } else {
+                    l = self.exit_stub[i.aux]
+                    if l == NO {
+                        l = self.side_exit(n, i.aux, false)
+                        self.exit_stub[i.aux] = l
+                    }
+                }
+                let cc = self.condition(i.a)
+                self.a.jcc(cc, l)
+            }
+            .GuardMapped => {
+                let l = self.side_exit(n, i.aux, true)
+                self.load(RAX, i.a)
+                self.lookup(unsafe { if i.imm != 0 { self.rt->write_at } else { self.rt->read_at } })
+                self.a.test_rr(RDX, RDX, true)
+                self.a.jcc(CC_E, l)
+            }
+            _ => self.emit_vector(n, i)
         }
     }
 
@@ -1586,23 +1586,23 @@ impl X64 {
                 let e = (*self.b).exit_of(i)
                 if e != NO { self.use_exit_lanes(self.b->exits[e], n) }
                 if i.op {
-                .CtxStore => if i.ty == .V128 { self.use_lanes(i.a, n) }
-                .Store => if i.ty == .V128 { self.use_lanes(i.b, n) }
-                .Extract | .Insert | .VItof | .VFtoi => self.use_lanes(i.a, n)
-                .Shuffle => if self.wanted(n) { self.use_lanes(i.a, n) }
-                .Blend => {
-                    if self.wanted(n) {
+                    .CtxStore => if i.ty == .V128 { self.use_lanes(i.a, n) }
+                    .Store => if i.ty == .V128 { self.use_lanes(i.b, n) }
+                    .Extract | .Insert | .VItof | .VFtoi => self.use_lanes(i.a, n)
+                    .Shuffle => if self.wanted(n) { self.use_lanes(i.a, n) }
+                    .Blend => {
+                        if self.wanted(n) {
+                            self.use_lanes(i.a, n)
+                            self.use_lanes(i.b, n)
+                        }
+                    }
+                    .VMax | .VMin | .VClip | .VAdd | .VSub | .VMul | .VMadd | .VMsub => {
                         self.use_lanes(i.a, n)
                         self.use_lanes(i.b, n)
+                        if i.c != NO { self.use_lanes(i.c, n) }
                     }
-                }
-                .VMax | .VMin | .VClip | .VAdd | .VSub | .VMul | .VMadd | .VMsub => {
-                    self.use_lanes(i.a, n)
-                    self.use_lanes(i.b, n)
-                    if i.c != NO { self.use_lanes(i.c, n) }
-                }
-                .VMac => if self.last_flags[i.a] < 0 { self.last_flags[i.a] = n.i32 }
-                _ => {}
+                    .VMac => if self.last_flags[i.a] < 0 { self.last_flags[i.a] = n.i32 }
+                    _ => {}
                 }
             }
         }
@@ -1683,32 +1683,32 @@ impl X64 {
         let b = self.b
         unsafe {
             if b->term {
-            .Jump => self.link_to(b->to, b->to_tag)
-            .Branch => {
-                let not_taken = self.a.label()
-                let cc = self.condition(b->v)
-                self.a.jcc(cc ^ 1, not_taken)
-                self.link_to(b->to, b->to_tag)
-                self.a.bind(not_taken)
-                self.link_to(b->to2, b->to2_tag)
-            }
-            .Dyn => {
-                let miss = self.stub(Stub{kind: .DynMiss, label: 0, why: 0, pc: 0, tag: b->to_tag, i: 0, exit: NO, fault: false, back: 0, first: 0, count: 0, x: 0, y: 0, c: 0})
-                let second = self.a.label()
-                self.load(RAX, b->v)
-                self.a.mov_rr(RCX, RAX, false)
-                self.a.shift_ri(SH_SHR, RCX, 2, false)
-                if b->to_tag != 0 { self.a.alu_ri(ALU_XOR, RCX, b->to_tag.i64, false) }
-                self.a.alu_ri(ALU_AND, RCX, (DYN_SETS - 1).i64, false)
-                self.a.shift_ri(SH_SHL, RCX, 5, false)
-                self.check_dyn(0, second, b->to_tag)
-                self.a.bind(second)
-                self.check_dyn(1, miss, b->to_tag)
-            }
-            .Exit => {
-                let homes = self.exit_homes(b->last)
-                self.take_exit(b->last, homes)
-            }
+                .Jump => self.link_to(b->to, b->to_tag)
+                .Branch => {
+                    let not_taken = self.a.label()
+                    let cc = self.condition(b->v)
+                    self.a.jcc(cc ^ 1, not_taken)
+                    self.link_to(b->to, b->to_tag)
+                    self.a.bind(not_taken)
+                    self.link_to(b->to2, b->to2_tag)
+                }
+                .Dyn => {
+                    let miss = self.stub(Stub{kind: .DynMiss, label: 0, why: 0, pc: 0, tag: b->to_tag, i: 0, exit: NO, fault: false, back: 0, first: 0, count: 0, x: 0, y: 0, c: 0})
+                    let second = self.a.label()
+                    self.load(RAX, b->v)
+                    self.a.mov_rr(RCX, RAX, false)
+                    self.a.shift_ri(SH_SHR, RCX, 2, false)
+                    if b->to_tag != 0 { self.a.alu_ri(ALU_XOR, RCX, b->to_tag.i64, false) }
+                    self.a.alu_ri(ALU_AND, RCX, (DYN_SETS - 1).i64, false)
+                    self.a.shift_ri(SH_SHL, RCX, 5, false)
+                    self.check_dyn(0, second, b->to_tag)
+                    self.a.bind(second)
+                    self.check_dyn(1, miss, b->to_tag)
+                }
+                .Exit => {
+                    let homes = self.exit_homes(b->last)
+                    self.take_exit(b->last, homes)
+                }
             }
         }
     }
@@ -1723,7 +1723,7 @@ impl X64 {
         self ..stub_count = 0 ..homes_count = 0 ..pool_count = 0 ..time = 0 ..i = 0
         self.first_home = if self.win64 { 8 } else { 6 }
         self.home_count = (if self.avx { 16 } else { X64_ASM_XMM }) - self.first_home
-        for h in 0..<10.u32 {
+        for h in 0..<10 {
             self.home_v[h] = NO
             self.home_time[h] = 0
             self.home_dirty[h] = false
@@ -1778,7 +1778,7 @@ impl X64 {
         }
         self.a.alu_ri(ALU_SUB, RSP, X64_FRAME.i64, true)
         if win64 && single {
-            for h in 0..<8.u32 { self.vstore(mem(RSP, (X64_HOME_SAVE + 16 * h).i32), 8 + h) }
+            for h in 0..<8 { self.vstore(mem(RSP, (X64_HOME_SAVE + 16 * h).i32), 8 + h) }
         }
         if single {
             self.a.mov_mi(self.scratch(0), MXCSR_SINGLE)
@@ -1793,10 +1793,10 @@ impl X64 {
             self.a.vm(V_LDMXCSR, 2, self.scratch(0))
         }
         if win64 && single {
-            for h in 0..<8.u32 { self.vload(8 + h, mem(RSP, (X64_HOME_SAVE + 16 * h).i32)) }
+            for h in 0..<8 { self.vload(8 + h, mem(RSP, (X64_HOME_SAVE + 16 * h).i32)) }
         }
         self.a.alu_ri(ALU_ADD, RSP, X64_FRAME.i64, true)
-        for n in 0..<8.u32 { self.a.pop(X64_SAVED[7 - n]) }
+        for n in 0..<8 { self.a.pop(X64_SAVED[7 - n]) }
         self.a.u8(0xc3)
         end
     }

@@ -30,44 +30,44 @@ fn fold(i Inst, a i32, b i32, c i32, known u32) i32 | None {
     if (i.op == .Mul || i.op == .And) && (has_a && a == 0 || has_b && b == 0) { return 0 }
     if i.a != NO && i.a == i.b {
         if i.op {
-        .Sub | .Xor | .LtS | .LtU | .Ne => return 0
-        .Eq => return 1
-        _ => {}
+            .Sub | .Xor | .LtS | .LtU | .Ne => return 0
+            .Eq => return 1
+            _ => {}
         }
     }
     if !has_a { return none }
     if i.op {
-    .SExt8 => return a.i8.i32
-    .SExt16 => return a.i16.i32
-    .ZExt8 => return a & 0xff
-    .ZExt16 => return a & 0xffff
-    .Select => {
-        if a != 0 { if has_b { return b } } else if known & 4 != 0 { return c }
-        return none
-    }
-    _ => {}
+        .SExt8 => return a.i8.i32
+        .SExt16 => return a.i16.i32
+        .ZExt8 => return a & 0xff
+        .ZExt16 => return a & 0xffff
+        .Select => {
+            if a != 0 { if has_b { return b } } else if known & 4 != 0 { return c }
+            return none
+        }
+        _ => {}
     }
     if !has_b { return none }
     let n = b.u32 & 31
     if i.op {
-    .Add => a + b
-    .Sub => a - b
-    .Mul => a * b
-    .DivS => if b == 0 { 0 } else if b == -1 { 0 - a } else { a / b }
-    .DivU => if b == 0 { 0 } else { (a.u32 / b.u32).i32 }
-    .RemS => if b == 0 || b == -1 { 0 } else { a % b }
-    .RemU => if b == 0 { 0 } else { (a.u32 % b.u32).i32 }
-    .And => a & b
-    .Or => a | b
-    .Xor => a ^ b
-    .Shl => a << n.i32
-    .ShrS => a >> n.i32
-    .ShrU => (a.u32 >> n).i32
-    .Eq => if a == b { 1 } else { 0 }
-    .Ne => if a != b { 1 } else { 0 }
-    .LtS => if a < b { 1 } else { 0 }
-    .LtU => if a.u32 < b.u32 { 1 } else { 0 }
-    _ => none
+        .Add => a + b
+        .Sub => a - b
+        .Mul => a * b
+        .DivS => if b == 0 { 0 } else if b == -1 { 0 - a } else { a / b }
+        .DivU => if b == 0 { 0 } else { (a.u32 / b.u32).i32 }
+        .RemS => if b == 0 || b == -1 { 0 } else { a % b }
+        .RemU => if b == 0 { 0 } else { (a.u32 % b.u32).i32 }
+        .And => a & b
+        .Or => a | b
+        .Xor => a ^ b
+        .Shl => a << n.i32
+        .ShrS => a >> n.i32
+        .ShrU => (a.u32 >> n).i32
+        .Eq => if a == b { 1 } else { 0 }
+        .Ne => if a != b { 1 } else { 0 }
+        .LtS => if a < b { 1 } else { 0 }
+        .LtU => if a.u32 < b.u32 { 1 } else { 0 }
+        _ => none
     }
 }
 
@@ -82,18 +82,18 @@ impl Optimizer {
         let known = i.b != NO && self.out.insts[i.b].op == .Const
         let y = if known { self.out.insts[i.b].imm.u32 & 31 } else { 0 }
         if i.op {
-        .Const => i.imm.u32
-        .And => ma & mb
-        .Or | .Xor => ma | mb
-        .Shl => if known { ma << y } else { full }
-        .ShrU => if known { ma >> y } else { full }
-        .ShrS => if !known || ma >> 31 != 0 { full } else { ma >> y }
-        .Eq | .Ne | .LtS | .LtU => 1
-        .Select => self.mask_at(i.b) | self.mask_at(i.c)
-        .ZExt8 => 0xff
-        .ZExt16 | .VMac => 0xffff
-        .Add => if ma & mb == 0 { ma | mb } else { full }
-        _ => full
+            .Const => i.imm.u32
+            .And => ma & mb
+            .Or | .Xor => ma | mb
+            .Shl => if known { ma << y } else { full }
+            .ShrU => if known { ma >> y } else { full }
+            .ShrS => if !known || ma >> 31 != 0 { full } else { ma >> y }
+            .Eq | .Ne | .LtS | .LtU => 1
+            .Select => self.mask_at(i.b) | self.mask_at(i.c)
+            .ZExt8 => 0xff
+            .ZExt16 | .VMac => 0xffff
+            .Add => if ma & mb == 0 { ma | mb } else { full }
+            _ => full
         }
     }
 
@@ -148,37 +148,37 @@ impl Optimizer {
 
     mut fn extract_new(v u32, i Inst, wanted u32) u32 {
         if i.op {
-        .Or => {
-            let p = self.extract(i.a, wanted)
-            let q = self.extract(i.b, wanted)
-            if self.known(p) && self.number(p) == 0 { return q }
-            if self.known(q) && self.number(q) == 0 { return p }
-            if p != i.a || q != i.b { return self.push(inst(.Or, .I32) ..a = p ..b = q) }
-        }
-        .And => {
-            if self.known(i.b) {
-                let m = self.number(i.b).u32
-                let inner = self.extract(i.a, wanted & m)
-                if inner != i.a {
-                    if self.mask_at(inner) & wanted & ~m == 0 { return inner }
-                    return self.push(inst(.And, .I32) ..a = inner ..b = i.b)
+            .Or => {
+                let p = self.extract(i.a, wanted)
+                let q = self.extract(i.b, wanted)
+                if self.known(p) && self.number(p) == 0 { return q }
+                if self.known(q) && self.number(q) == 0 { return p }
+                if p != i.a || q != i.b { return self.push(inst(.Or, .I32) ..a = p ..b = q) }
+            }
+            .And => {
+                if self.known(i.b) {
+                    let m = self.number(i.b).u32
+                    let inner = self.extract(i.a, wanted & m)
+                    if inner != i.a {
+                        if self.mask_at(inner) & wanted & ~m == 0 { return inner }
+                        return self.push(inst(.And, .I32) ..a = inner ..b = i.b)
+                    }
                 }
             }
-        }
-        .ShrU | .Shl => {
-            let k = self.number(i.b).u32 & 31
-            if k != 0 {
-                let inner = self.extract(i.a, if i.op == .ShrU { wanted << k } else { wanted >> k })
-                if inner != i.a { return self.shift(i.op, inner, k) }
+            .ShrU | .Shl => {
+                let k = self.number(i.b).u32 & 31
+                if k != 0 {
+                    let inner = self.extract(i.a, if i.op == .ShrU { wanted << k } else { wanted >> k })
+                    if inner != i.a { return self.shift(i.op, inner, k) }
+                }
             }
-        }
-        .Select => {
-            let p = self.extract(i.b, wanted)
-            let q = self.extract(i.c, wanted)
-            if p == q { return p }
-            if p != i.b || q != i.c { return self.push(inst(.Select, .I32) ..a = i.a ..b = p ..c = q) }
-        }
-        _ => {}
+            .Select => {
+                let p = self.extract(i.b, wanted)
+                let q = self.extract(i.c, wanted)
+                if p == q { return p }
+                if p != i.b || q != i.c { return self.push(inst(.Select, .I32) ..a = i.a ..b = p ..c = q) }
+            }
+            _ => {}
         }
         v
     }
@@ -236,38 +236,38 @@ impl Optimizer {
             if shifted != i.a || yv & 31 == 0 { return shifted }
         }
         if i.op {
-        .Add | .Or | .Xor => {
-            if x && xv == 0 { return i.b }
-            if y && yv == 0 { return i.a }
-            if i.op == .Or && i.a == i.b { return i.a }
-        }
-        .Sub => if y && yv == 0 { return i.a }
-        .Mul => {
-            if x && xv == 1 { return i.b }
-            if y && yv == 1 { return i.a }
-        }
-        .And => {
-            if i.a == i.b { return i.a }
-            if x && xv == -1 { return i.b }
-            if y && yv == -1 { return i.a }
-        }
-        .Shl | .ShrU | .ShrS => {
-            if y && yv & (if i.ty == .I64 { 63 } else { 31 }) == 0 { return i.a }
-        }
-        .Select => {
-            if i.b == i.c { return i.b }
-            if x { return if xv != 0 { i.b } else { i.c } }
-        }
-        _ => {}
+            .Add | .Or | .Xor => {
+                if x && xv == 0 { return i.b }
+                if y && yv == 0 { return i.a }
+                if i.op == .Or && i.a == i.b { return i.a }
+            }
+            .Sub => if y && yv == 0 { return i.a }
+            .Mul => {
+                if x && xv == 1 { return i.b }
+                if y && yv == 1 { return i.a }
+            }
+            .And => {
+                if i.a == i.b { return i.a }
+                if x && xv == -1 { return i.b }
+                if y && yv == -1 { return i.a }
+            }
+            .Shl | .ShrU | .ShrS => {
+                if y && yv & (if i.ty == .I64 { 63 } else { 31 }) == 0 { return i.a }
+            }
+            .Select => {
+                if i.b == i.c { return i.b }
+                if x { return if xv != 0 { i.b } else { i.c } }
+            }
+            _ => {}
         }
         if x && !y {
             if i.op {
-            .Add | .Mul | .And | .Or | .Xor | .Eq | .Ne => {
-                let a = i.a
-                i.a = i.b
-                i.b = a
-            }
-            _ => {}
+                .Add | .Mul | .And | .Or | .Xor | .Eq | .Ne => {
+                    let a = i.a
+                    i.a = i.b
+                    i.b = a
+                }
+                _ => {}
             }
         }
         self.push(i)

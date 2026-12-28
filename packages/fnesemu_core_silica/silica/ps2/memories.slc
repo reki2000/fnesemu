@@ -21,29 +21,29 @@ impl Ps2 {
         if which >= 10 && which < 24 {
             let n = (which - 10) / 7
             return if (which - 10) % 7 {
-            0 => bitcast(*mut u8, self.vu[n].code)
-            1 => bitcast(*mut u8, self.vu[n].data)
-            2 => bitcast(*mut u8, self.vu[n].vf)
-            3 => bitcast(*mut u8, self.vu[n].acc)
-            4 => bitcast(*mut u8, self.vu[n].vi)
-            5 => bitcast(*mut u8, self.vu[n].scalar)
-            _ => bitcast(*mut u8, self.vu[n].ready)
+                0 => bitcast(*mut u8, self.vu[n].code)
+                1 => bitcast(*mut u8, self.vu[n].data)
+                2 => bitcast(*mut u8, self.vu[n].vf)
+                3 => bitcast(*mut u8, self.vu[n].acc)
+                4 => bitcast(*mut u8, self.vu[n].vi)
+                5 => bitcast(*mut u8, self.vu[n].scalar)
+                _ => bitcast(*mut u8, self.vu[n].ready)
             }
         }
         if which {
-        0 => self.bus.ram
-        1 => self.bus.scratch
-        2 => self.iop.ram
-        3 => bitcast(*mut u8, self.iop.r)
-        4 => bitcast(*mut u8, self.ee.gpr)
-        5 => bitcast(*mut u8, self.ee.mul)
-        6 => bitcast(*mut u8, self.ee.cop0)
-        7 => bitcast(*mut u8, self.ee.fpr)
-        8 => bitcast(*mut u8, self.ee.fctl)
-        9 => bitcast(*mut u8, self.ee.sa)
-        24 => self.bios
-        25 => self.sio2.card_data
-        _ => bitcast(*mut u8, 0.usize)
+            0 => self.bus.ram
+            1 => self.bus.scratch
+            2 => self.iop.ram
+            3 => bitcast(*mut u8, self.iop.r)
+            4 => bitcast(*mut u8, self.ee.gpr)
+            5 => bitcast(*mut u8, self.ee.mul)
+            6 => bitcast(*mut u8, self.ee.cop0)
+            7 => bitcast(*mut u8, self.ee.fpr)
+            8 => bitcast(*mut u8, self.ee.fctl)
+            9 => bitcast(*mut u8, self.ee.sa)
+            24 => self.bios
+            25 => self.sio2.card_data
+            _ => bitcast(*mut u8, 0.usize)
         }
     }
 
@@ -51,30 +51,30 @@ impl Ps2 {
         if which >= 10 && which < 24 {
             let n = (which - 10) / 7
             if (which - 10) % 7 {
-            0 => self.vu[n].code = bitcast(*mut u32, p)
-            1 => self.vu[n].data = bitcast(*mut u32, p)
-            2 => self.vu[n].vf = bitcast(*mut u32, p)
-            3 => self.vu[n].acc = bitcast(*mut u32, p)
-            4 => self.vu[n].vi = bitcast(*mut u16, p)
-            5 => self.vu[n].scalar = bitcast(*mut u32, p)
-            _ => self.vu[n].ready = bitcast(*mut i64, p)
+                0 => self.vu[n].code = bitcast(*mut u32, p)
+                1 => self.vu[n].data = bitcast(*mut u32, p)
+                2 => self.vu[n].vf = bitcast(*mut u32, p)
+                3 => self.vu[n].acc = bitcast(*mut u32, p)
+                4 => self.vu[n].vi = bitcast(*mut u16, p)
+                5 => self.vu[n].scalar = bitcast(*mut u32, p)
+                _ => self.vu[n].ready = bitcast(*mut i64, p)
             }
             return
         }
         if which {
-        0 => self.bus.ram = p
-        1 => self.bus.scratch = p
-        2 => self.iop.ram = p
-        3 => self.iop.r = bitcast(*mut u32, p)
-        4 => self.ee.gpr = bitcast(*mut i64, p)
-        5 => self.ee.mul = bitcast(*mut i64, p)
-        6 => self.ee.cop0 = bitcast(*mut u32, p)
-        7 => self.ee.fpr = bitcast(*mut u32, p)
-        8 => self.ee.fctl = bitcast(*mut u32, p)
-        9 => self.ee.sa = bitcast(*mut u32, p)
-        24 => self.bios = p
-        25 => self.sio2.card_data = p
-        _ => {}
+            0 => self.bus.ram = p
+            1 => self.bus.scratch = p
+            2 => self.iop.ram = p
+            3 => self.iop.r = bitcast(*mut u32, p)
+            4 => self.ee.gpr = bitcast(*mut i64, p)
+            5 => self.ee.mul = bitcast(*mut i64, p)
+            6 => self.ee.cop0 = bitcast(*mut u32, p)
+            7 => self.ee.fpr = bitcast(*mut u32, p)
+            8 => self.ee.fctl = bitcast(*mut u32, p)
+            9 => self.ee.sa = bitcast(*mut u32, p)
+            24 => self.bios = p
+            25 => self.sio2.card_data = p
+            _ => {}
         }
     }
 
@@ -84,7 +84,7 @@ impl Ps2 {
         self.vu[0].quads = 256
         self.vu[1].words = 4096
         self.vu[1].quads = 1024
-        for n in 0..<2.u32 {
+        for n in 0..<2 {
             self.vu[n].reset()
             self.vu[n].changed = true
             self.vif[n].reset()

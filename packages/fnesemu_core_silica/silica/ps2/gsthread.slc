@@ -109,7 +109,7 @@ struct GsThread {
     event_count u32
 }
 
-@unsafe_send
+@unsafeSend
 struct Core {
     m *mut Ps2
 }
@@ -258,7 +258,7 @@ impl Ps2 {
             self.gs_deliver(t->line)
             t->clean = true
             t->picture_line = 0
-            for i in 0..<4.u32 {
+            for i in 0..<4 {
                 self.vif[1].row[i] = t->vif.row[i]
                 self.vif[1].col[i] = t->vif.col[i]
             }
@@ -277,7 +277,7 @@ impl Ps2 {
     mut fn gs_give() {
         unsafe {
             let t = self.gst
-            for i in 0..<4.u32 {
+            for i in 0..<4 {
                 t->vif.row[i] = self.vif[1].row[i]
                 t->vif.col[i] = self.vif[1].col[i]
             }
@@ -347,25 +347,25 @@ impl Ps2 {
         unsafe {
             let t = self.gst
             if msg {
-            .Unpack(code, cycle, mask, tops) => {
-                t->vif.set_code(code)
-                t->vif ..cl = cycle & 0xff ..wl = (cycle >> 8) & 0xff ..mode = cycle >> 16 ..mask = mask ..tops = tops
-                t->vif.bits = unpack_bits(t->vif.cmd)
-                (*t).vif.unpack(words, self.vu[1].data, self.vu[1].quads, true)
-            }
-            .Row => { for i in 0..<4.u32 { t->vif.row[i] = words[i] } }
-            .Col => { for i in 0..<4.u32 { t->vif.col[i] = words[i] } }
-            .Micro(base) => { for i in 0..<bytes >> 2 { self.vu[1].write_micro(base + i, words[i]) } }
-            .Start(at, top, itop) => {
-                self.vu_start(1, if at == VU_CONTINUE { self.vu[1].pc } else { at }, top, itop)
-            }
-            .Quads(i) => self.path_quads(i, words, bytes >> 4)
-            .Vblank(some) => {
-                let c = *bitcast(*const Scan, data)
-                self.gpu_vblank(c, some)
-            }
-            .Line(n) => self.gs_reach(n, false, mut to)
-            .Sync(n) => self.gs_reach(n, true, mut to)
+                .Unpack(code, cycle, mask, tops) => {
+                    t->vif.set_code(code)
+                    t->vif ..cl = cycle & 0xff ..wl = (cycle >> 8) & 0xff ..mode = cycle >> 16 ..mask = mask ..tops = tops
+                    t->vif.bits = unpack_bits(t->vif.cmd)
+                    (*t).vif.unpack(words, self.vu[1].data, self.vu[1].quads, true)
+                }
+                .Row => { for i in 0..<4 { t->vif.row[i] = words[i] } }
+                .Col => { for i in 0..<4 { t->vif.col[i] = words[i] } }
+                .Micro(base) => { for i in 0..<bytes >> 2 { self.vu[1].write_micro(base + i, words[i]) } }
+                .Start(at, top, itop) => {
+                    self.vu_start(1, if at == VU_CONTINUE { self.vu[1].pc } else { at }, top, itop)
+                }
+                .Quads(i) => self.path_quads(i, words, bytes >> 4)
+                .Vblank(some) => {
+                    let c = *bitcast(*const Scan, data)
+                    self.gpu_vblank(c, some)
+                }
+                .Line(n) => self.gs_reach(n, false, mut to)
+                .Sync(n) => self.gs_reach(n, true, mut to)
             }
         }
     }

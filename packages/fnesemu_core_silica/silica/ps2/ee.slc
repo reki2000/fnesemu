@@ -87,9 +87,9 @@ impl Ps2 {
     mut fn set_c0(n u32, v u32) { unsafe { self.ee.cop0[n] = v } }
 
     mut fn ee_reset() {
-        for i in 0..<64.u32 { unsafe { self.ee.gpr[i] = 0 } }
-        for i in 0..<4.u32 { self.set_mul(i, 0) }
-        for i in 0..<32.u32 {
+        for i in 0..<64 { unsafe { self.ee.gpr[i] = 0 } }
+        for i in 0..<4 { self.set_mul(i, 0) }
+        for i in 0..<32 {
             self.set_c0(i, 0)
             unsafe { self.ee.fpr[i] = 0 }
         }
@@ -255,11 +255,11 @@ impl Ps2 {
     /// BC0, BC1 and BC2 on the condition `c`.
     mut fn ee_branch_cop(kind u32, c bool, at u32, ins u32) bool {
         if kind {
-        0 => self.ee_branch(!c, at, ins)
-        1 => self.ee_branch(c, at, ins)
-        2 => self.ee_likely(!c, at, ins)
-        3 => self.ee_likely(c, at, ins)
-        _ => return false
+            0 => self.ee_branch(!c, at, ins)
+            1 => self.ee_branch(c, at, ins)
+            2 => self.ee_likely(!c, at, ins)
+            3 => self.ee_likely(c, at, ins)
+            _ => return false
         }
         true
     }
@@ -303,154 +303,154 @@ impl Ps2 {
         let b = self.reg(rt)
         let ea = (a + simm).u32
         if op {
-        0 => return self.ee_special(ins, at, rt, rd, a, b)
-        1 => return self.ee_regimm(ins, at, rt, a, simm)
-        2 => {
-            self.ee.branch_pending = true
-            self.ee.next_pc = (at & 0xf0000000) | ((ins & 0x3ffffff) << 2)
-        }
-        3 => {
-            self.set_reg(31, (at + 8).i32.i64)
-            self.ee.branch_pending = true
-            self.ee.next_pc = (at & 0xf0000000) | ((ins & 0x3ffffff) << 2)
-        }
-        4 => self.ee_branch(a == b, at, ins)
-        5 => self.ee_branch(a != b, at, ins)
-        6 => self.ee_branch(a <= 0, at, ins)
-        7 => self.ee_branch(a > 0, at, ins)
-        8 => {
-            let r = a.i32.i64 + simm
-            if r != r.i32.i64 { self.ee_exception(EXC_OVERFLOW, at, 0x180) } else { self.set_reg(rt, r) }
-        }
-        9 => self.set_reg(rt, (a + simm).i32.i64)
-        10 => self.set_reg(rt, if a < simm { 1 } else { 0 })
-        11 => self.set_reg(rt, if a.u64 < simm.u64 { 1 } else { 0 })
-        12 => self.set_reg(rt, a & imm)
-        13 => self.set_reg(rt, a | imm)
-        14 => self.set_reg(rt, a ^ imm)
-        15 => self.set_reg(rt, (ins << 16).i32.i64)
-        16 => return self.ee_unusable(0, at) || self.ee_cop0(ins, at, rs, rt, rd)
-        17 => {
-            if self.ee_unusable(1, at) { return true }
-            if rs == 8 { return self.ee_branch_cop(rt, unsafe { self.ee.fctl[1] } & FPU_C != 0, at, ins) }
-            return self.fpu_execute(ins)
-        }
-        18 => {
-            if self.ee_unusable(2, at) { return true }
-            if rs == 8 { return self.ee_branch_cop(rt, self.vu[0].running, at, ins) }
-            return self.ee_cop2(ins, rs, rt, rd)
-        }
-        20 => self.ee_likely(a == b, at, ins)
-        21 => self.ee_likely(a != b, at, ins)
-        22 => self.ee_likely(a <= 0, at, ins)
-        23 => self.ee_likely(a > 0, at, ins)
-        24 => {
-            let r = a + simm
-            if (a ^ r) & (simm ^ r) < 0 { self.ee_exception(EXC_OVERFLOW, at, 0x180) } else { self.set_reg(rt, r) }
-        }
-        25 => self.set_reg(rt, a + simm)
-        26 => {
-            let v = self.ee_load_part(ea, 8, true, b)
-            self.ee_loaded(rt, v)
-        }
-        27 => {
-            let v = self.ee_load_part(ea, 8, false, b)
-            self.ee_loaded(rt, v)
-        }
-        28 => return self.mmi_execute(ins, rs, rt, rd)
-        30 => {
-            let low = self.read64(ea & ~15).i64
-            let high = self.read64((ea & ~15) + 8).i64
-            if rt != 0 && self.bus.fault == 0 { self.set128(rt, low, high) }
-        }
-        31 => {
-            self.write64(ea & ~15, b.u64)
-            if self.bus.fault == 0 { self.write64((ea & ~15) + 8, self.reg_high(rt).u64) }
-        }
-        32 => {
-            let v = self.read8(ea).i8.i64
-            self.ee_loaded(rt, v)
-        }
-        33 => {
-            if self.ee_aligned(ea, 1, false) {
-                let v = self.read16(ea).i16.i64
+            0 => return self.ee_special(ins, at, rt, rd, a, b)
+            1 => return self.ee_regimm(ins, at, rt, a, simm)
+            2 => {
+                self.ee.branch_pending = true
+                self.ee.next_pc = (at & 0xf0000000) | ((ins & 0x3ffffff) << 2)
+            }
+            3 => {
+                self.set_reg(31, (at + 8).i32.i64)
+                self.ee.branch_pending = true
+                self.ee.next_pc = (at & 0xf0000000) | ((ins & 0x3ffffff) << 2)
+            }
+            4 => self.ee_branch(a == b, at, ins)
+            5 => self.ee_branch(a != b, at, ins)
+            6 => self.ee_branch(a <= 0, at, ins)
+            7 => self.ee_branch(a > 0, at, ins)
+            8 => {
+                let r = a.i32.i64 + simm
+                if r != r.i32.i64 { self.ee_exception(EXC_OVERFLOW, at, 0x180) } else { self.set_reg(rt, r) }
+            }
+            9 => self.set_reg(rt, (a + simm).i32.i64)
+            10 => self.set_reg(rt, if a < simm { 1 } else { 0 })
+            11 => self.set_reg(rt, if a.u64 < simm.u64 { 1 } else { 0 })
+            12 => self.set_reg(rt, a & imm)
+            13 => self.set_reg(rt, a | imm)
+            14 => self.set_reg(rt, a ^ imm)
+            15 => self.set_reg(rt, (ins << 16).i32.i64)
+            16 => return self.ee_unusable(0, at) || self.ee_cop0(ins, at, rs, rt, rd)
+            17 => {
+                if self.ee_unusable(1, at) { return true }
+                if rs == 8 { return self.ee_branch_cop(rt, unsafe { self.ee.fctl[1] } & FPU_C != 0, at, ins) }
+                return self.fpu_execute(ins)
+            }
+            18 => {
+                if self.ee_unusable(2, at) { return true }
+                if rs == 8 { return self.ee_branch_cop(rt, self.vu[0].running, at, ins) }
+                return self.ee_cop2(ins, rs, rt, rd)
+            }
+            20 => self.ee_likely(a == b, at, ins)
+            21 => self.ee_likely(a != b, at, ins)
+            22 => self.ee_likely(a <= 0, at, ins)
+            23 => self.ee_likely(a > 0, at, ins)
+            24 => {
+                let r = a + simm
+                if (a ^ r) & (simm ^ r) < 0 { self.ee_exception(EXC_OVERFLOW, at, 0x180) } else { self.set_reg(rt, r) }
+            }
+            25 => self.set_reg(rt, a + simm)
+            26 => {
+                let v = self.ee_load_part(ea, 8, true, b)
                 self.ee_loaded(rt, v)
             }
-        }
-        34 => {
-            let v = self.ee_load_part(ea, 4, true, b).i32.i64
-            self.ee_loaded(rt, v)
-        }
-        35 => {
-            if self.ee_aligned(ea, 3, false) {
-                let v = self.read32(ea).i32.i64
+            27 => {
+                let v = self.ee_load_part(ea, 8, false, b)
                 self.ee_loaded(rt, v)
             }
-        }
-        36 => {
-            let v = self.read8(ea).i64
-            self.ee_loaded(rt, v)
-        }
-        37 => {
-            if self.ee_aligned(ea, 1, false) {
-                let v = self.read16(ea).i64
+            28 => return self.mmi_execute(ins, rs, rt, rd)
+            30 => {
+                let low = self.read64(ea & ~15).i64
+                let high = self.read64((ea & ~15) + 8).i64
+                if rt != 0 && self.bus.fault == 0 { self.set128(rt, low, high) }
+            }
+            31 => {
+                self.write64(ea & ~15, b.u64)
+                if self.bus.fault == 0 { self.write64((ea & ~15) + 8, self.reg_high(rt).u64) }
+            }
+            32 => {
+                let v = self.read8(ea).i8.i64
                 self.ee_loaded(rt, v)
             }
-        }
-        38 => {
-            let v = self.ee_load_part(ea, 4, false, b)
-            self.ee_loaded(rt, if ea & 3 == 0 { v.i32.i64 } else { (b & ~0xffffffff.i64) | (v & 0xffffffff.i64) })
-        }
-        39 => {
-            if self.ee_aligned(ea, 3, false) {
-                let v = self.read32(ea).i64
-                self.ee_loaded(rt, v)
-            }
-        }
-        40 => self.write8(ea, b.u32)
-        41 => if self.ee_aligned(ea, 1, true) { self.write16(ea, b.u32) }
-        42 => self.ee_store_part(ea, 4, true, b)
-        43 => if self.ee_aligned(ea, 3, true) { self.write32(ea, b.u32) }
-        44 => self.ee_store_part(ea, 8, true, b)
-        45 => self.ee_store_part(ea, 8, false, b)
-        46 => self.ee_store_part(ea, 4, false, b)
-        47 | 51 => {}
-        49 => {
-            if self.ee_unusable(1, at) { return true }
-            if self.ee_aligned(ea, 3, false) {
-                let v = self.read32(ea)
-                if self.bus.fault == 0 { unsafe { self.ee.fpr[rt] = v } }
-            }
-        }
-        54 => {
-            if self.ee_unusable(2, at) { return true }
-            if self.ee_aligned(ea, 15, false) && rt != 0 {
-                for i in 0..<4.u32 {
-                    let v = self.read32(ea + i * 4)
-                    if self.bus.fault == 0 { self.vu[0].set_lane(rt, i, v) }
+            33 => {
+                if self.ee_aligned(ea, 1, false) {
+                    let v = self.read16(ea).i16.i64
+                    self.ee_loaded(rt, v)
                 }
             }
-        }
-        55 => {
-            if self.ee_aligned(ea, 7, false) {
-                let v = self.read64(ea).i64
+            34 => {
+                let v = self.ee_load_part(ea, 4, true, b).i32.i64
                 self.ee_loaded(rt, v)
             }
-        }
-        57 => {
-            if self.ee_unusable(1, at) { return true }
-            if self.ee_aligned(ea, 3, true) { self.write32(ea, unsafe { self.ee.fpr[rt] }) }
-        }
-        62 => {
-            if self.ee_unusable(2, at) { return true }
-            if self.ee_aligned(ea, 15, true) {
-                for i in 0..<4.u32 {
-                    if self.bus.fault == 0 { self.write32(ea + i * 4, self.vu[0].lane(rt, i)) }
+            35 => {
+                if self.ee_aligned(ea, 3, false) {
+                    let v = self.read32(ea).i32.i64
+                    self.ee_loaded(rt, v)
                 }
             }
-        }
-        63 => if self.ee_aligned(ea, 7, true) { self.write64(ea, b.u64) }
-        _ => return false
+            36 => {
+                let v = self.read8(ea).i64
+                self.ee_loaded(rt, v)
+            }
+            37 => {
+                if self.ee_aligned(ea, 1, false) {
+                    let v = self.read16(ea).i64
+                    self.ee_loaded(rt, v)
+                }
+            }
+            38 => {
+                let v = self.ee_load_part(ea, 4, false, b)
+                self.ee_loaded(rt, if ea & 3 == 0 { v.i32.i64 } else { (b & ~0xffffffff.i64) | (v & 0xffffffff.i64) })
+            }
+            39 => {
+                if self.ee_aligned(ea, 3, false) {
+                    let v = self.read32(ea).i64
+                    self.ee_loaded(rt, v)
+                }
+            }
+            40 => self.write8(ea, b.u32)
+            41 => if self.ee_aligned(ea, 1, true) { self.write16(ea, b.u32) }
+            42 => self.ee_store_part(ea, 4, true, b)
+            43 => if self.ee_aligned(ea, 3, true) { self.write32(ea, b.u32) }
+            44 => self.ee_store_part(ea, 8, true, b)
+            45 => self.ee_store_part(ea, 8, false, b)
+            46 => self.ee_store_part(ea, 4, false, b)
+            47 | 51 => {}
+            49 => {
+                if self.ee_unusable(1, at) { return true }
+                if self.ee_aligned(ea, 3, false) {
+                    let v = self.read32(ea)
+                    if self.bus.fault == 0 { unsafe { self.ee.fpr[rt] = v } }
+                }
+            }
+            54 => {
+                if self.ee_unusable(2, at) { return true }
+                if self.ee_aligned(ea, 15, false) && rt != 0 {
+                    for i in 0..<4 {
+                        let v = self.read32(ea + i * 4)
+                        if self.bus.fault == 0 { self.vu[0].set_lane(rt, i, v) }
+                    }
+                }
+            }
+            55 => {
+                if self.ee_aligned(ea, 7, false) {
+                    let v = self.read64(ea).i64
+                    self.ee_loaded(rt, v)
+                }
+            }
+            57 => {
+                if self.ee_unusable(1, at) { return true }
+                if self.ee_aligned(ea, 3, true) { self.write32(ea, unsafe { self.ee.fpr[rt] }) }
+            }
+            62 => {
+                if self.ee_unusable(2, at) { return true }
+                if self.ee_aligned(ea, 15, true) {
+                    for i in 0..<4 {
+                        if self.bus.fault == 0 { self.write32(ea + i * 4, self.vu[0].lane(rt, i)) }
+                    }
+                }
+            }
+            63 => if self.ee_aligned(ea, 7, true) { self.write64(ea, b.u64) }
+            _ => return false
         }
         true
     }
@@ -464,78 +464,78 @@ impl Ps2 {
         let n = a.u32 & 31
         let m = a.u32 & 63
         if ins & 0x3f {
-        0 => self.set_reg(rd, (b.u32 << sh).i32.i64)
-        2 => self.set_reg(rd, (b.u32 >> sh).i32.i64)
-        3 => self.set_reg(rd, (b.i32 >> sh).i64)
-        4 => self.set_reg(rd, (b.u32 << n).i32.i64)
-        6 => self.set_reg(rd, (b.u32 >> n).i32.i64)
-        7 => self.set_reg(rd, (b.i32 >> n).i64)
-        8 => {
-            self.ee.branch_pending = true
-            self.ee.next_pc = a.u32
-        }
-        9 => {
-            self.set_reg(rd, (at + 8).i32.i64)
-            self.ee.branch_pending = true
-            self.ee.next_pc = a.u32
-        }
-        10 => if b == 0 { self.set_reg(rd, a) }
-        11 => if b != 0 { self.set_reg(rd, a) }
-        12 => self.ee_exception(8, at, 0x180)
-        13 => self.ee_exception(9, at, 0x180)
-        15 => {}
-        16 => self.set_reg(rd, self.mul(0))
-        17 => self.set_mul(0, a)
-        18 => self.set_reg(rd, self.mul(1))
-        19 => self.set_mul(1, a)
-        20 => self.set_reg(rd, b << m)
-        22 => self.set_reg(rd, (b.u64 >> m).i64)
-        23 => self.set_reg(rd, b >> m)
-        24 => self.ee_mult(0, rd, a.i32.i64 * b.i32.i64)
-        25 => self.ee_mult(0, rd, (a.u32.u64 * b.u32.u64).i64)
-        26 => self.ee_div(0, a.i32, b.i32)
-        27 => self.ee_divu(0, a.u32, b.u32)
-        32 => {
-            let r = a.i32.i64 + b.i32.i64
-            self.ee_checked(rd, r, r != r.i32.i64, at)
-        }
-        33 => self.set_reg(rd, (a + b).i32.i64)
-        34 => {
-            let r = a.i32.i64 - b.i32.i64
-            self.ee_checked(rd, r, r != r.i32.i64, at)
-        }
-        35 => self.set_reg(rd, (a - b).i32.i64)
-        36 => self.set_reg(rd, a & b)
-        37 => self.set_reg(rd, a | b)
-        38 => self.set_reg(rd, a ^ b)
-        39 => self.set_reg(rd, ~(a | b))
-        40 => self.set_reg(rd, unsafe { self.ee.sa[0] }.i64)
-        41 => unsafe { self.ee.sa[0] = a.u32 & 15 }
-        42 => self.set_reg(rd, if a < b { 1 } else { 0 })
-        43 => self.set_reg(rd, if a.u64 < b.u64 { 1 } else { 0 })
-        44 => {
-            let r = a + b
-            self.ee_checked(rd, r, (a ^ r) & (b ^ r) < 0, at)
-        }
-        45 => self.set_reg(rd, a + b)
-        46 => {
-            let r = a - b
-            self.ee_checked(rd, r, (a ^ b) & (a ^ r) < 0, at)
-        }
-        47 => self.set_reg(rd, a - b)
-        48 => self.ee_trap(a >= b, at)
-        49 => self.ee_trap(a.u64 >= b.u64, at)
-        50 => self.ee_trap(a < b, at)
-        51 => self.ee_trap(a.u64 < b.u64, at)
-        52 => self.ee_trap(a == b, at)
-        54 => self.ee_trap(a != b, at)
-        56 => self.set_reg(rd, b << sh)
-        58 => self.set_reg(rd, (b.u64 >> sh).i64)
-        59 => self.set_reg(rd, b >> sh)
-        60 => self.set_reg(rd, b << (sh + 32))
-        62 => self.set_reg(rd, (b.u64 >> (sh + 32)).i64)
-        63 => self.set_reg(rd, b >> (sh + 32))
-        _ => return false
+            0 => self.set_reg(rd, (b.u32 << sh).i32.i64)
+            2 => self.set_reg(rd, (b.u32 >> sh).i32.i64)
+            3 => self.set_reg(rd, (b.i32 >> sh).i64)
+            4 => self.set_reg(rd, (b.u32 << n).i32.i64)
+            6 => self.set_reg(rd, (b.u32 >> n).i32.i64)
+            7 => self.set_reg(rd, (b.i32 >> n).i64)
+            8 => {
+                self.ee.branch_pending = true
+                self.ee.next_pc = a.u32
+            }
+            9 => {
+                self.set_reg(rd, (at + 8).i32.i64)
+                self.ee.branch_pending = true
+                self.ee.next_pc = a.u32
+            }
+            10 => if b == 0 { self.set_reg(rd, a) }
+            11 => if b != 0 { self.set_reg(rd, a) }
+            12 => self.ee_exception(8, at, 0x180)
+            13 => self.ee_exception(9, at, 0x180)
+            15 => {}
+            16 => self.set_reg(rd, self.mul(0))
+            17 => self.set_mul(0, a)
+            18 => self.set_reg(rd, self.mul(1))
+            19 => self.set_mul(1, a)
+            20 => self.set_reg(rd, b << m)
+            22 => self.set_reg(rd, (b.u64 >> m).i64)
+            23 => self.set_reg(rd, b >> m)
+            24 => self.ee_mult(0, rd, a.i32.i64 * b.i32.i64)
+            25 => self.ee_mult(0, rd, (a.u32.u64 * b.u32.u64).i64)
+            26 => self.ee_div(0, a.i32, b.i32)
+            27 => self.ee_divu(0, a.u32, b.u32)
+            32 => {
+                let r = a.i32.i64 + b.i32.i64
+                self.ee_checked(rd, r, r != r.i32.i64, at)
+            }
+            33 => self.set_reg(rd, (a + b).i32.i64)
+            34 => {
+                let r = a.i32.i64 - b.i32.i64
+                self.ee_checked(rd, r, r != r.i32.i64, at)
+            }
+            35 => self.set_reg(rd, (a - b).i32.i64)
+            36 => self.set_reg(rd, a & b)
+            37 => self.set_reg(rd, a | b)
+            38 => self.set_reg(rd, a ^ b)
+            39 => self.set_reg(rd, ~(a | b))
+            40 => self.set_reg(rd, unsafe { self.ee.sa[0] }.i64)
+            41 => unsafe { self.ee.sa[0] = a.u32 & 15 }
+            42 => self.set_reg(rd, if a < b { 1 } else { 0 })
+            43 => self.set_reg(rd, if a.u64 < b.u64 { 1 } else { 0 })
+            44 => {
+                let r = a + b
+                self.ee_checked(rd, r, (a ^ r) & (b ^ r) < 0, at)
+            }
+            45 => self.set_reg(rd, a + b)
+            46 => {
+                let r = a - b
+                self.ee_checked(rd, r, (a ^ b) & (a ^ r) < 0, at)
+            }
+            47 => self.set_reg(rd, a - b)
+            48 => self.ee_trap(a >= b, at)
+            49 => self.ee_trap(a.u64 >= b.u64, at)
+            50 => self.ee_trap(a < b, at)
+            51 => self.ee_trap(a.u64 < b.u64, at)
+            52 => self.ee_trap(a == b, at)
+            54 => self.ee_trap(a != b, at)
+            56 => self.set_reg(rd, b << sh)
+            58 => self.set_reg(rd, (b.u64 >> sh).i64)
+            59 => self.set_reg(rd, b >> sh)
+            60 => self.set_reg(rd, b << (sh + 32))
+            62 => self.set_reg(rd, (b.u64 >> (sh + 32)).i64)
+            63 => self.set_reg(rd, b >> (sh + 32))
+            _ => return false
         }
         true
     }
@@ -560,61 +560,61 @@ impl Ps2 {
 
     mut fn ee_regimm(ins u32, at u32, rt u32, a i64, simm i64) bool {
         if rt {
-        8 => self.ee_trap(a >= simm, at)
-        9 => self.ee_trap(a.u64 >= simm.u64, at)
-        10 => self.ee_trap(a < simm, at)
-        11 => self.ee_trap(a.u64 < simm.u64, at)
-        12 => self.ee_trap(a == simm, at)
-        14 => self.ee_trap(a != simm, at)
-        0 | 1 | 2 | 3 | 16 | 17 | 18 | 19 => {
-            if rt >= 16 { self.set_reg(31, (at + 8).i32.i64) }
-            let taken = if rt & 1 == 0 { a < 0 } else { a >= 0 }
-            if rt & 2 == 0 { self.ee_branch(taken, at, ins) } else { self.ee_likely(taken, at, ins) }
-        }
-        24 => unsafe { self.ee.sa[0] = (a.u32 ^ ins) & 15 }
-        25 => unsafe { self.ee.sa[0] = ((a.u32 ^ ins) & 7) * 2 }
-        _ => return false
+            8 => self.ee_trap(a >= simm, at)
+            9 => self.ee_trap(a.u64 >= simm.u64, at)
+            10 => self.ee_trap(a < simm, at)
+            11 => self.ee_trap(a.u64 < simm.u64, at)
+            12 => self.ee_trap(a == simm, at)
+            14 => self.ee_trap(a != simm, at)
+            0 | 1 | 2 | 3 | 16 | 17 | 18 | 19 => {
+                if rt >= 16 { self.set_reg(31, (at + 8).i32.i64) }
+                let taken = if rt & 1 == 0 { a < 0 } else { a >= 0 }
+                if rt & 2 == 0 { self.ee_branch(taken, at, ins) } else { self.ee_likely(taken, at, ins) }
+            }
+            24 => unsafe { self.ee.sa[0] = (a.u32 ^ ins) & 15 }
+            25 => unsafe { self.ee.sa[0] = ((a.u32 ^ ins) & 7) * 2 }
+            _ => return false
         }
         true
     }
 
     mut fn ee_cop0(ins u32, at u32, rs u32, rt u32, rd u32) bool {
         if rs {
-        0 => self.set_reg(rt, self.ee_read_c0(rd).i32.i64)
-        4 => self.ee_write_c0(rd, self.reg(rt).u32)
-        8 => return self.ee_branch_cop(rt, self.dma_condition(), at, ins)
-        16 => {
-            if ins & 0x3f {
-            0x18 => {
-                let status = self.c0(C0_STATUS)
-                if status & ST_ERL != 0 {
-                    self.set_c0(C0_STATUS, status & ~ST_ERL)
-                    self.ee_jump(self.c0(C0_ERROREPC))
-                } else {
-                    self.set_c0(C0_STATUS, status & ~ST_EXL)
-                    self.ee_jump(self.c0(C0_EPC))
+            0 => self.set_reg(rt, self.ee_read_c0(rd).i32.i64)
+            4 => self.ee_write_c0(rd, self.reg(rt).u32)
+            8 => return self.ee_branch_cop(rt, self.dma_condition(), at, ins)
+            16 => {
+                if ins & 0x3f {
+                    0x18 => {
+                        let status = self.c0(C0_STATUS)
+                        if status & ST_ERL != 0 {
+                            self.set_c0(C0_STATUS, status & ~ST_ERL)
+                            self.ee_jump(self.c0(C0_ERROREPC))
+                        } else {
+                            self.set_c0(C0_STATUS, status & ~ST_EXL)
+                            self.ee_jump(self.c0(C0_EPC))
+                        }
+                    }
+                    0x01 => {
+                        let e = self.bus.tlb[self.c0(C0_INDEX) % TLB_COUNT]
+                        let g u32 = if e.global { 1 } else { 0 }
+                        self.set_c0(C0_PAGEMASK, e.mask)
+                        self.set_c0(C0_ENTRYHI, e.vpn2 | e.asid)
+                        self.set_c0(C0_ENTRYLO0, (e.lo0 & ~1) | g)
+                        self.set_c0(C0_ENTRYLO1, (e.lo1 & ~1) | g)
+                    }
+                    0x02 => self.ee_write_tlb(self.c0(C0_INDEX) & 63)
+                    0x06 => self.ee_write_tlb(self.ee_read_c0(C0_RANDOM))
+                    0x08 => {
+                        let found = self.bus.tlb_probe(self.c0(C0_ENTRYHI))
+                        self.set_c0(C0_INDEX, if found < 0 { 0x80000000 } else { found.u32 })
+                    }
+                    0x38 => self.set_c0(C0_STATUS, self.c0(C0_STATUS) | ST_EIE)
+                    0x39 => self.set_c0(C0_STATUS, self.c0(C0_STATUS) & ~ST_EIE)
+                    _ => return false
                 }
             }
-            0x01 => {
-                let e = self.bus.tlb[self.c0(C0_INDEX) % TLB_COUNT]
-                let g u32 = if e.global { 1 } else { 0 }
-                self.set_c0(C0_PAGEMASK, e.mask)
-                self.set_c0(C0_ENTRYHI, e.vpn2 | e.asid)
-                self.set_c0(C0_ENTRYLO0, (e.lo0 & ~1) | g)
-                self.set_c0(C0_ENTRYLO1, (e.lo1 & ~1) | g)
-            }
-            0x02 => self.ee_write_tlb(self.c0(C0_INDEX) & 63)
-            0x06 => self.ee_write_tlb(self.ee_read_c0(C0_RANDOM))
-            0x08 => {
-                let found = self.bus.tlb_probe(self.c0(C0_ENTRYHI))
-                self.set_c0(C0_INDEX, if found < 0 { 0x80000000 } else { found.u32 })
-            }
-            0x38 => self.set_c0(C0_STATUS, self.c0(C0_STATUS) | ST_EIE)
-            0x39 => self.set_c0(C0_STATUS, self.c0(C0_STATUS) & ~ST_EIE)
             _ => return false
-            }
-        }
-        _ => return false
         }
         true
     }
@@ -635,20 +635,20 @@ impl Ps2 {
 
     mut fn ee_write_c0(n u32, v u32) {
         if n {
-        0 => self.set_c0(n, v & 0x8000003f)
-        6 => self.set_c0(n, v & 63)
-        5 => self.set_c0(n, v & 0x1ffe000)
-        10 => {
-            self.set_c0(n, v)
-            self.bus.set_asid(v)
-        }
-        1 | 8 | 15 => {}
-        11 => {
-            self.set_c0(n, v)
-            self.set_c0(C0_CAUSE, self.c0(C0_CAUSE) & ~IP_TIMER)
-        }
-        13 => self.set_c0(n, (self.c0(n) & ~0x300) | (v & 0x300))
-        _ => self.set_c0(n, v)
+            0 => self.set_c0(n, v & 0x8000003f)
+            6 => self.set_c0(n, v & 63)
+            5 => self.set_c0(n, v & 0x1ffe000)
+            10 => {
+                self.set_c0(n, v)
+                self.bus.set_asid(v)
+            }
+            1 | 8 | 15 => {}
+            11 => {
+                self.set_c0(n, v)
+                self.set_c0(C0_CAUSE, self.c0(C0_CAUSE) & ~IP_TIMER)
+            }
+            13 => self.set_c0(n, (self.c0(n) & ~0x300) | (v & 0x300))
+            _ => self.set_c0(n, v)
         }
     }
 
@@ -685,28 +685,28 @@ impl Ps2 {
 
     mut fn ee_cop2(ins u32, rs u32, rt u32, rd u32) bool {
         if rs {
-        1 => {
-            if rt != 0 {
-                self.set128(rt, (self.vu[0].lane(rd, 0).u64 | (self.vu[0].lane(rd, 1).u64 << 32)).i64,
-                    (self.vu[0].lane(rd, 2).u64 | (self.vu[0].lane(rd, 3).u64 << 32)).i64)
+            1 => {
+                if rt != 0 {
+                    self.set128(rt, (self.vu[0].lane(rd, 0).u64 | (self.vu[0].lane(rd, 1).u64 << 32)).i64,
+                        (self.vu[0].lane(rd, 2).u64 | (self.vu[0].lane(rd, 3).u64 << 32)).i64)
+                }
             }
-        }
-        2 => self.set_reg(rt, self.vu_read_control(0, rd).i32.i64)
-        5 => {
-            if rd != 0 {
-                let low = self.reg(rt).u64
-                let high = self.reg_high(rt).u64
-                self.vu[0].set_lane(rd, 0, low.u32)
-                self.vu[0].set_lane(rd, 1, (low >> 32).u32)
-                self.vu[0].set_lane(rd, 2, high.u32)
-                self.vu[0].set_lane(rd, 3, (high >> 32).u32)
+            2 => self.set_reg(rt, self.vu_read_control(0, rd).i32.i64)
+            5 => {
+                if rd != 0 {
+                    let low = self.reg(rt).u64
+                    let high = self.reg_high(rt).u64
+                    self.vu[0].set_lane(rd, 0, low.u32)
+                    self.vu[0].set_lane(rd, 1, (low >> 32).u32)
+                    self.vu[0].set_lane(rd, 2, high.u32)
+                    self.vu[0].set_lane(rd, 3, (high >> 32).u32)
+                }
             }
-        }
-        6 => self.vu_write_control(0, rd, self.reg(rt).u32)
-        _ => {
-            if rs < 16 { return false }
-            self.vu_macro(ins)
-        }
+            6 => self.vu_write_control(0, rd, self.reg(rt).u32)
+            _ => {
+                if rs < 16 { return false }
+                self.vu_macro(ins)
+            }
         }
         true
     }

@@ -197,7 +197,7 @@ impl Gpu {
             var got GpuEvent
             let call = WCallback{next: null(), mode: MODE_PROCESS_EVENTS, call: fsc_gpu_callback(1), user1: bitcast(*mut u8, &mut got), user2: null()}
             let _ = wgpuAdapterRequestDevice(self.adapter, &desc, call)
-            for i in 0..<1000.u32 {
+            for i in 0..<1000 {
                 if got.done != 0 { break }
                 wgpuInstanceProcessEvents(self.instance)
             }

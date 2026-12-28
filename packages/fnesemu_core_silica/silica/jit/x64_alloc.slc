@@ -58,9 +58,9 @@ fn may_call(i Inst) bool = i.op == .Call || (i.op == .Load || i.op == .Store) &&
 fn can_defer(i Inst) bool {
     if i.ty == .V128 { return false }
     if i.op {
-    .CtxLoad | .Add | .Sub | .And | .Or | .Xor | .Shl | .ShrU | .ShrS | .Eq | .Ne | .LtS | .LtU | .Select => true
-    .SExt8 | .SExt16 | .SExt32 | .ZExt8 | .ZExt16 | .ZExt32 | .Trunc32 => true
-    _ => false
+        .CtxLoad | .Add | .Sub | .And | .Or | .Xor | .Shl | .ShrU | .ShrS | .Eq | .Ne | .LtS | .LtU | .Select => true
+        .SExt8 | .SExt16 | .SExt32 | .ZExt8 | .ZExt16 | .ZExt32 | .Trunc32 => true
+        _ => false
     }
 }
 
@@ -231,7 +231,7 @@ impl Registers {
 
     /// Finds the registers that the stub of the exit at `k` reads.
     mut fn reserve(b *const Ir, k u32) {
-        for r in 0..<16.u32 { self.reserved[r] = -1 }
+        for r in 0..<16 { self.reserved[r] = -1 }
         unsafe {
             let e = b->exits[b->insts[k].aux]
             for n in 0..<e.count { self.reserve_value(b, b->stores[e.first + n].v, k) }
@@ -262,7 +262,7 @@ impl Registers {
     fn allowed(i u32, end u32, stub bool) u32 {
         if stub {
             var set u32 = 0
-            for r in 0..<16.u32 {
+            for r in 0..<16 {
                 if self.reserved[r] < i.i32 { set |= 1.u32 << r }
             }
             return set

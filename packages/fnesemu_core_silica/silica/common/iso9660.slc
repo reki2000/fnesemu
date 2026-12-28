@@ -20,7 +20,7 @@ pub fn disc_user(host *mut u8, first u32, lba u32, mut to [2048]u8) i32 {
     if n < 0 { return DISC_WAIT }
     if n < 2352 { return DISC_NONE }
     let at u32 = if raw[15] == 2 { 24 } else { 16 }
-    for i in 0..<2048.u32 { to[i] = raw[at + i] }
+    for i in 0..<2048 { to[i] = raw[at + i] }
     DISC_FOUND
 }
 

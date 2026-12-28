@@ -101,7 +101,7 @@ fn is_iop_ram(a u32) bool = a >= 0x1c000000 && a < 0x1c200000
 fn is_cdvd(a u32) bool = a >= 0x1f402000 && a < 0x1f402040
 fn is_sys(a u32) bool =
     a >= 0x1000f000 && a < 0x10010000 || a >= 0x1a000000 && a < 0x1a010000 || a >= 0x1f801400 && a < 0x1f801500 ||
-        a >= 0x1f803800 && a < 0x1f803900
+    a >= 0x1f803800 && a < 0x1f803900
 
 /// The 32-bit registers that byte and halfword accesses reach as a part of
 /// the aligned word.
@@ -131,15 +131,15 @@ impl Ps2 {
 
     mut fn timers_state(mut s common.St) {
         s.count(4)
-        for t in 0..<4.u32 { s.vu32(mut self.tm.count[t]) }
+        for t in 0..<4 { s.vu32(mut self.tm.count[t]) }
         s.count(4)
-        for t in 0..<4.u32 { s.vu32(mut self.tm.mode[t]) }
+        for t in 0..<4 { s.vu32(mut self.tm.mode[t]) }
         s.count(4)
-        for t in 0..<4.u32 { s.vu32(mut self.tm.compare[t]) }
+        for t in 0..<4 { s.vu32(mut self.tm.compare[t]) }
         s.count(4)
-        for t in 0..<4.u32 { s.vu32(mut self.tm.hold[t]) }
+        for t in 0..<4 { s.vu32(mut self.tm.hold[t]) }
         s.count(4)
-        for t in 0..<4.u32 { s.vi(mut self.tm.prescale[t]) }
+        for t in 0..<4 { s.vi(mut self.tm.prescale[t]) }
         s.count(3)
         s.vi(mut self.tm.waiting)
         s.vi(mut self.tm.quiet)
@@ -164,7 +164,7 @@ impl Ps2 {
         let clocks = self.tm.waiting
         self.tm.waiting = 0
         if clocks != 0 {
-            for t in 0..<4.u32 {
+            for t in 0..<4 {
                 let select = self.tm.mode[t] & 3
                 if !self.timer_counts(t) || select == 3 { continue }
                 self.tm.prescale[t] += clocks
@@ -179,7 +179,7 @@ impl Ps2 {
 
     mut fn timers_quiet() {
         var quiet i64 = 1.i64 << 40
-        for t in 0..<4.u32 {
+        for t in 0..<4 {
             let select = self.tm.mode[t] & 3
             if !self.timer_counts(t) || select == 3 { continue }
             let c = self.tm.count[t].i64
@@ -193,7 +193,7 @@ impl Ps2 {
 
     mut fn timers_hblank() {
         self.timers_flush()
-        for t in 0..<4.u32 {
+        for t in 0..<4 {
             let m = self.tm.mode[t]
             if m & TM_ENABLE == 0 { continue }
             if m & 3 == 3 { self.timer_tick(t, 1) }
@@ -206,7 +206,7 @@ impl Ps2 {
         self.timers_flush()
         self.tm.vblank = active
         let edge u32 = if active { 0x10 } else { 0x20 }
-        for t in 0..<4.u32 {
+        for t in 0..<4 {
             let m = self.tm.mode[t]
             if m & TM_ENABLE != 0 && m & 12 == 12 && m & edge != 0 { self.tm.count[t] = 0 }
         }
@@ -247,11 +247,11 @@ impl Ps2 {
         self.timers_flush()
         let t = (a >> 11) & 3
         if (a >> 4) & 15 {
-        0 => self.tm.count[t]
-        1 => self.tm.mode[t]
-        2 => self.tm.compare[t]
-        3 => if t < 2 { self.tm.hold[t] } else { 0 }
-        _ => 0
+            0 => self.tm.count[t]
+            1 => self.tm.mode[t]
+            2 => self.tm.compare[t]
+            3 => if t < 2 { self.tm.hold[t] } else { 0 }
+            _ => 0
         }
     }
 
@@ -259,10 +259,10 @@ impl Ps2 {
         self.timers_flush()
         let t = (a >> 11) & 3
         if (a >> 4) & 15 {
-        0 => self.tm.count[t] = v & 0xffff
-        1 => self.tm.mode[t] = (v & 0x3ff) | (self.tm.mode[t] & 0xc00 & ~v)
-        2 => self.tm.compare[t] = v & 0xffff
-        _ => {}
+            0 => self.tm.count[t] = v & 0xffff
+            1 => self.tm.mode[t] = (v & 0x3ff) | (self.tm.mode[t] & 0xc00 & ~v)
+            2 => self.tm.compare[t] = v & 0xffff
+            _ => {}
         }
         self.timers_quiet()
     }
@@ -283,40 +283,40 @@ impl Ps2 {
 
     fn sif_iop_read(offset u32) u32 =
         if offset {
-        0x00 => self.sif.mscom
-        0x10 => self.sif.smcom
-        0x20 => self.sif.msflg
-        0x30 => self.sif.smflg
-        0x40 => self.sif.control
-        0x60 => self.sif.bd6
-        _ => 0
+            0x00 => self.sif.mscom
+            0x10 => self.sif.smcom
+            0x20 => self.sif.msflg
+            0x30 => self.sif.smflg
+            0x40 => self.sif.control
+            0x60 => self.sif.bd6
+            _ => 0
         }
 
     mut fn sif_ee_write(offset u32, v u32) {
         if offset {
-        0x00 => self.sif.mscom = v
-        0x20 => self.sif.msflg |= v
-        0x30 => self.sif.smflg = self.sif.smflg & ~v
-        0x40 => self.sif.control = v
-        0x60 => self.sif.bd6 = v
-        _ => {}
+            0x00 => self.sif.mscom = v
+            0x20 => self.sif.msflg |= v
+            0x30 => self.sif.smflg = self.sif.smflg & ~v
+            0x40 => self.sif.control = v
+            0x60 => self.sif.bd6 = v
+            _ => {}
         }
     }
 
     mut fn sif_iop_write(offset u32, v u32) {
         if offset {
-        0x10 => {
-            self.sif.smcom = v
-            self.sif_interrupt()
-        }
-        0x20 => self.sif.msflg = self.sif.msflg & ~v
-        0x30 => {
-            self.sif.smflg |= v
-            self.sif_interrupt()
-        }
-        0x40 => self.sif.control = v
-        0x60 => self.sif.bd6 = v
-        _ => {}
+            0x10 => {
+                self.sif.smcom = v
+                self.sif_interrupt()
+            }
+            0x20 => self.sif.msflg = self.sif.msflg & ~v
+            0x30 => {
+                self.sif.smflg |= v
+                self.sif_interrupt()
+            }
+            0x40 => self.sif.control = v
+            0x60 => self.sif.bd6 = v
+            _ => {}
         }
     }
 
@@ -344,14 +344,14 @@ impl Ps2 {
         let reg = (v >> 16).u32 & 0xfff
         let target = v.u32 & 63
         var found u32 = 2
-        for i in 0..<2.u32 {
+        for i in 0..<2 {
             if found == 2 && self.sys.rdram[i].get(0x21).u32 & 63 == target { found = i }
         }
         if (v >> 28) == 0xb {
             self.sys.regs.put(0x1000f440, if found == 2 { 0 } else { self.sys.rdram[found].get(reg) })
         } else {
             let data = self.sys.regs.get(0x1000f440)
-            for i in 0..<2.u32 {
+            for i in 0..<2 {
                 if found == 2 || found == i { self.sys.rdram[i].put(reg, data) }
             }
         }

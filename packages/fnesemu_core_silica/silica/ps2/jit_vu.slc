@@ -185,16 +185,16 @@ fn vu_supported(low u32, high u32) bool {
     if high >> 31 != 0 { return true }
     let op = low >> 25
     if op {
-    0x00 | 0x01 | 0x04 | 0x05 | 0x08 | 0x09 => true
-    0x10 | 0x11 | 0x12 | 0x13 | 0x14 | 0x15 | 0x16 | 0x17 | 0x18 | 0x1a | 0x1b | 0x1c => true
-    0x20 | 0x21 | 0x24 | 0x25 | 0x28 | 0x29 | 0x2c | 0x2d | 0x2e | 0x2f => true
-    0x40 => {
-        if low & 63 < 0x3c { return true }
-        let code = ((low >> 6) & 31) << 2 | (low & 3)
-        code >= 0x30 && code < 0x44 || code == 0x64 || code == 0x7b || code >= 0x70 && code < 0x74 ||
-            code == 0x76 || code >= 0x78 && code < 0x7b || code == 0x68 || code == 0x69 || code == 0x6c
-    }
-    _ => false
+        0x00 | 0x01 | 0x04 | 0x05 | 0x08 | 0x09 => true
+        0x10 | 0x11 | 0x12 | 0x13 | 0x14 | 0x15 | 0x16 | 0x17 | 0x18 | 0x1a | 0x1b | 0x1c => true
+        0x20 | 0x21 | 0x24 | 0x25 | 0x28 | 0x29 | 0x2c | 0x2d | 0x2e | 0x2f => true
+        0x40 => {
+            if low & 63 < 0x3c { return true }
+            let code = ((low >> 6) & 31) << 2 | (low & 3)
+            code >= 0x30 && code < 0x44 || code == 0x64 || code == 0x7b || code >= 0x70 && code < 0x74 ||
+                code == 0x76 || code >= 0x78 && code < 0x7b || code == 0x68 || code == 0x69 || code == 0x6c
+        }
+        _ => false
     }
 }
 
@@ -364,18 +364,18 @@ impl VuCode {
         self ..trace = unit == 1 ..tag = tag ..p = 0
         self.round += 1
         self.b.begin(pc, tag)
-        for k in 0..<132.u32 {
+        for k in 0..<132 {
             self.lanes[k] = jit.NO
             self.lane_dirty[k] = false
             self.own[k] = false
         }
-        for n in 0..<33.u32 { self.vec[n] = jit.NO }
-        for n in 0..<16.u32 {
+        for n in 0..<33 { self.vec[n] = jit.NO }
+        for n in 0..<16 {
             self.vi[n] = jit.NO
             self.vi_dirty[n] = false
         }
-        for n in 0..<8.u32 { self.vi_word[n] = jit.NO }
-        for k in 0..<128.u32 {
+        for n in 0..<8 { self.vi_word[n] = jit.NO }
+        for k in 0..<128 {
             self.ready[k] = jit.NO
             self.ready_dirty[k] = false
             self.ready_pair[k] = -1
@@ -511,9 +511,9 @@ impl VuCode {
         let high = self.high(pc)
         let stall = decode_stall(high, low)
         var t = self.cycles
-        for g in 0..<4.u32 {
+        for g in 0..<4 {
             let group = (stall >> (9 * g)).u32 & 0x1ff
-            for c in 0..<4.u32 {
+            for c in 0..<4 {
                 if (group >> 5) & (8.u32 >> c) == 0 { continue }
                 let k = (group & 31) * 4 + c
                 if self.p - self.ready_pair[k] >= VU_AGE { continue }
@@ -544,7 +544,7 @@ impl VuCode {
             if self.up_vector != jit.NO {
                 self.set_vector(self.up_reg, self.up_mask, self.up_vector)
             } else {
-                for c in 0..<4.u32 {
+                for c in 0..<4 {
                     if self.up_mask & (8.u32 >> c) != 0 { self.set_lane(self.up_reg, c, self.up_lanes[c]) }
                 }
             }
@@ -583,12 +583,12 @@ impl VuCode {
         let base = reg * 4
         var v = self.vec[reg]
         var owned u32 = 0
-        for c in 0..<4.u32 {
+        for c in 0..<4 {
             if self.own[base + c] { owned += 1 }
         }
         if v != jit.NO && owned == 0 { return v }
         if v == jit.NO && owned < 4 { v = self.b.ctx128(VX_VF + base) }
-        for c in 0..<4.u32 {
+        for c in 0..<4 {
             if !self.own[base + c] { continue }
             self.own[base + c] = false
             v = if v == jit.NO { self.b.splat(self.lanes[base + c]) } else { self.b.insert(v, self.lanes[base + c], c) }
@@ -615,7 +615,7 @@ impl VuCode {
             let old = self.vector(reg)
             merged = self.b.blend(old, v, blend)
         }
-        for c in 0..<4.u32 {
+        for c in 0..<4 {
             let k = reg * 4 + c
             self.own[k] = false
             if (blend >> c) & 1 == 0 { continue }
@@ -649,7 +649,7 @@ impl VuCode {
     /// This pair writes the fields `mask` of a register.
     mut fn set_ready(reg u32, mask u32) {
         if reg == 0 { return }
-        for c in 0..<4.u32 {
+        for c in 0..<4 {
             if mask & (8.u32 >> c) == 0 { continue }
             let k = reg * 4 + c
             self.ready[k] = self.ready_new
@@ -799,7 +799,7 @@ impl VuCode {
             self.fmac(form >> 4, form & 15, mask, fs, ft, VREG_ACC)
         } else if sub == 7 && col == 1 {
             // ABS
-            for c in 0..<4.u32 {
+            for c in 0..<4 {
                 if mask & (8.u32 >> c) == 0 { continue }
                 let v = self.lane(fs, c)
                 self.up_lanes[c] = self.b.andc(v, 0x7fffffff)
@@ -833,7 +833,7 @@ impl VuCode {
                 return
             }
             let scalar_key = if scalar != jit.NO { self.key(scalar) } else { jit.NO }
-            for c in 0..<4.u32 {
+            for c in 0..<4 {
                 if mask & (8.u32 >> c) == 0 { continue }
                 let x = self.lane(fs, c)
                 let y = if scalar != jit.NO { scalar } else { self.lane(ft, c) }
@@ -892,24 +892,24 @@ impl VuCode {
             let signed = self.b.sext16(x)
             let zero = self.b.c(0)
             let cond = if op {
-            0x28 => {
-                let y = self.get_vi(it)
-                self.b.eq(y, x)
-            }
-            0x29 => {
-                let y = self.get_vi(it)
-                self.b.ne(y, x)
-            }
-            0x2c => self.b.lt_s(signed, zero)
-            0x2d => self.b.lt_s(zero, signed)
-            0x2e => {
-                let one = self.b.c(1)
-                self.b.lt_s(signed, one)
-            }
-            _ => {
-                let ones = self.b.c(-1)
-                self.b.lt_s(ones, signed)
-            }
+                0x28 => {
+                    let y = self.get_vi(it)
+                    self.b.eq(y, x)
+                }
+                0x29 => {
+                    let y = self.get_vi(it)
+                    self.b.ne(y, x)
+                }
+                0x2c => self.b.lt_s(signed, zero)
+                0x2d => self.b.lt_s(zero, signed)
+                0x2e => {
+                    let one = self.b.c(1)
+                    self.b.lt_s(signed, one)
+                }
+                _ => {
+                    let ones = self.b.c(-1)
+                    self.b.lt_s(ones, signed)
+                }
             }
             self.b.end_branch(cond, target, next, self.tag, 0)
         }
@@ -939,7 +939,7 @@ impl VuCode {
             self.b.local_store(at, v)
             return
         }
-        for c in 0..<4.u32 {
+        for c in 0..<4 {
             if mask & (8.u32 >> c) == 0 { continue }
             let at = self.lane_address(quad, c)
             let v = self.lane(reg, c)
@@ -956,7 +956,7 @@ impl VuCode {
 
     mut fn store_vi(reg u32, mask u32, quad u32) {
         let v = self.get_vi(reg)
-        for c in 0..<4.u32 {
+        for c in 0..<4 {
             if mask & (8.u32 >> c) == 0 { continue }
             let at = self.lane_address(quad, c)
             self.b.local_store(at, v)
@@ -978,10 +978,10 @@ impl VuCode {
             let base = self.get_vi(if op == 1 { vt } else { vs })
             let quad = self.b.addc(base, vu_rel11(ir))
             if op {
-            0 => self.load_quad(it, mask, quad)
-            1 => self.store_quad(fs, mask, quad)
-            4 => self.load_vi(vt, mask, quad)
-            _ => self.store_vi(vt, mask, quad)
+                0 => self.load_quad(it, mask, quad)
+                1 => self.store_quad(fs, mask, quad)
+                4 => self.load_vi(vt, mask, quad)
+                _ => self.store_vi(vt, mask, quad)
             }
             return
         }
@@ -996,59 +996,59 @@ impl VuCode {
         let imm24 = ir & 0xffffff
         let imm12 = (ir >> 10 & 0x800) | (ir & 0x7ff)
         if op {
-        0x10 | 0x12 | 0x13 => {
-            let clip = self.clip_value()
-            let k = self.b.cu(imm24)
-            var v u32 = 0
-            if op == 0x10 {
-                v = self.b.eq(clip, k)
-            } else if op == 0x12 {
-                let some = self.b.and(clip, k)
-                v = self.b.not0(some)
-            } else {
-                let all = self.b.or(clip, k)
-                let full = self.b.cu(0xffffff)
-                v = self.b.eq(all, full)
+            0x10 | 0x12 | 0x13 => {
+                let clip = self.clip_value()
+                let k = self.b.cu(imm24)
+                var v u32 = 0
+                if op == 0x10 {
+                    v = self.b.eq(clip, k)
+                } else if op == 0x12 {
+                    let some = self.b.and(clip, k)
+                    v = self.b.not0(some)
+                } else {
+                    let all = self.b.or(clip, k)
+                    let full = self.b.cu(0xffffff)
+                    v = self.b.eq(all, full)
+                }
+                self.set_vi(1, v)
             }
-            self.set_vi(1, v)
-        }
-        0x11 => {
-            self.f.clip = self.b.cu(imm24)
-            self.f.dirty = true
-        }
-        0x14 => {
-            let status = self.status_value()
-            let low = self.b.andc(status, 0xfff)
-            let k = self.b.cu(imm12)
-            let v = self.b.eq(low, k)
-            self.set_vi(vt, v)
-        }
-        0x15 => {
-            let status = self.status_value()
-            let kept = self.b.andc(status, 0x3f)
-            let k = self.b.cu(imm12 & 0xfc0)
-            self.f.status = self.b.or(kept, k)
-            self.f.mac_or = self.b.c(0)
-            self.f.status_dirty = self.b.c(0)
-            self.f.dirty = true
-        }
-        0x16 | 0x17 => {
-            let status = self.status_value()
-            let k = self.b.cu(imm12)
-            let v = if op == 0x16 { self.b.and(status, k) } else { self.b.or(status, k) }
-            self.set_vi(vt, v)
-        }
-        0x18 | 0x1a | 0x1b => {
-            let mac = self.mac_value()
-            let y = self.get_vi(vs)
-            let v = if op == 0x18 { self.b.eq(mac, y) } else if op == 0x1a { self.b.and(mac, y) } else { self.b.or(mac, y) }
-            self.set_vi(vt, v)
-        }
-        _ => {
-            let clip = self.clip_value()
-            let v = self.b.andc(clip, 0xfff)
-            self.set_vi(vt, v)
-        }
+            0x11 => {
+                self.f.clip = self.b.cu(imm24)
+                self.f.dirty = true
+            }
+            0x14 => {
+                let status = self.status_value()
+                let low = self.b.andc(status, 0xfff)
+                let k = self.b.cu(imm12)
+                let v = self.b.eq(low, k)
+                self.set_vi(vt, v)
+            }
+            0x15 => {
+                let status = self.status_value()
+                let kept = self.b.andc(status, 0x3f)
+                let k = self.b.cu(imm12 & 0xfc0)
+                self.f.status = self.b.or(kept, k)
+                self.f.mac_or = self.b.c(0)
+                self.f.status_dirty = self.b.c(0)
+                self.f.dirty = true
+            }
+            0x16 | 0x17 => {
+                let status = self.status_value()
+                let k = self.b.cu(imm12)
+                let v = if op == 0x16 { self.b.and(status, k) } else { self.b.or(status, k) }
+                self.set_vi(vt, v)
+            }
+            0x18 | 0x1a | 0x1b => {
+                let mac = self.mac_value()
+                let y = self.get_vi(vs)
+                let v = if op == 0x18 { self.b.eq(mac, y) } else if op == 0x1a { self.b.and(mac, y) } else { self.b.or(mac, y) }
+                self.set_vi(vt, v)
+            }
+            _ => {
+                let clip = self.clip_value()
+                let v = self.b.andc(clip, 0xfff)
+                self.set_vi(vt, v)
+            }
         }
     }
 
@@ -1073,140 +1073,140 @@ impl VuCode {
         let fsf = (ir >> 21) & 3
         let ftf = (ir >> 23) & 3
         if code {
-        0x30 | 0x31 => {
-            // MOVE and MR32
-            if it == 0 { return }
-            self.set_ready(it, mask)
-            if self.vec[fs] != jit.NO && lanes_of(mask) >= 2 {
-                var v = self.vector(fs)
-                if code == 0x31 { v = self.b.shuffle(v, 0x39) }
-                self.set_vector(it, mask, v)
-                return
+            0x30 | 0x31 => {
+                // MOVE and MR32
+                if it == 0 { return }
+                self.set_ready(it, mask)
+                if self.vec[fs] != jit.NO && lanes_of(mask) >= 2 {
+                    var v = self.vector(fs)
+                    if code == 0x31 { v = self.b.shuffle(v, 0x39) }
+                    self.set_vector(it, mask, v)
+                    return
+                }
+                var from = [jit.NO, jit.NO, jit.NO, jit.NO]
+                for c in 0..<4 {
+                    if code == 0x31 || mask & (8.u32 >> c) != 0 { from[c] = self.lane(fs, (c + (code & 1)) & 3) }
+                }
+                for c in 0..<4 {
+                    if mask & (8.u32 >> c) != 0 { self.set_lane(it, c, from[c]) }
+                }
             }
-            var from = [jit.NO, jit.NO, jit.NO, jit.NO]
-            for c in 0..<4.u32 {
-                if code == 0x31 || mask & (8.u32 >> c) != 0 { from[c] = self.lane(fs, (c + (code & 1)) & 3) }
+            0x34 => {
+                // LQI
+                let base = self.get_vi(vs)
+                self.load_quad(it, mask, base)
+                let next = self.b.addc(base, 1)
+                self.set_vi(vs, next)
             }
-            for c in 0..<4.u32 {
-                if mask & (8.u32 >> c) != 0 { self.set_lane(it, c, from[c]) }
+            0x35 => {
+                // SQI
+                let base = self.get_vi(vt)
+                self.store_quad(fs, mask, base)
+                let next = self.b.addc(base, 1)
+                self.set_vi(vt, next)
             }
-        }
-        0x34 => {
-            // LQI
-            let base = self.get_vi(vs)
-            self.load_quad(it, mask, base)
-            let next = self.b.addc(base, 1)
-            self.set_vi(vs, next)
-        }
-        0x35 => {
-            // SQI
-            let base = self.get_vi(vt)
-            self.store_quad(fs, mask, base)
-            let next = self.b.addc(base, 1)
-            self.set_vi(vt, next)
-        }
-        0x36 => {
-            // LQD
-            let old = self.get_vi(vs)
-            let one = self.b.c(1)
-            let base = self.b.sub(old, one)
-            self.set_vi(vs, base)
-            self.load_quad(it, mask, base)
-        }
-        0x37 => {
-            // SQD
-            let old = self.get_vi(vt)
-            let one = self.b.c(1)
-            let base = self.b.sub(old, one)
-            self.set_vi(vt, base)
-            self.store_quad(fs, mask, base)
-        }
-        0x38 => self.divide(fs, fsf, it, ftf, false)
-        0x39 => {
-            // SQRT
-            let bits = self.lane(it, ftf)
-            let e = self.b.andc(bits, 0x7f800000)
-            let some = self.b.not0(e)
-            let zero = self.b.c(0)
-            let negative = self.b.lt_s(bits, zero)
-            let bad = self.b.and(negative, some)
-            let invalid = self.b.c(0x10)
-            let status = self.b.select(bad, invalid, zero)
-            self.division_status(status)
-            let magnitude = self.b.andc(bits, 0x7fffffff)
-            let v = single_sqrt(mut self.b, magnitude)
-            self.start(UNIT_Q, v, 7)
-        }
-        0x3a => self.divide(fs, fsf, it, ftf, true)
-        0x3c => {
-            // MTIR
-            let v = self.lane(fs, fsf)
-            self.set_vi(vt, v)
-        }
-        0x3d => {
-            // MFIR, which leaves the ready cycles as they are
-            if it == 0 { return }
-            let x = self.get_vi(vs)
-            let v = self.b.sext16(x)
-            for c in 0..<4.u32 {
-                if mask & (8.u32 >> c) != 0 { self.set_lane(it, c, v) }
+            0x36 => {
+                // LQD
+                let old = self.get_vi(vs)
+                let one = self.b.c(1)
+                let base = self.b.sub(old, one)
+                self.set_vi(vs, base)
+                self.load_quad(it, mask, base)
             }
-        }
-        0x3e => {
-            let quad = self.get_vi(vs)
-            self.load_vi(vt, mask, quad)
-        }
-        0x3f => {
-            let quad = self.get_vi(vs)
-            self.store_vi(vt, mask, quad)
-        }
-        0x40 => {
-            // RNEXT
-            let r = self.r_value()
-            let x = self.b.shr_uc(r, 4)
-            let y = self.b.shr_uc(r, 22)
-            let differ = self.b.xor(x, y)
-            let bit = self.b.andc(differ, 1)
-            let up = self.b.shlc(r, 1)
-            let v = self.b.or(up, bit)
-            self.set_r(v)
-            self.write_scalar(it, mask, self.r)
-        }
-        0x41 => {
-            let r = self.r_value()
-            self.write_scalar(it, mask, r)
-        }
-        0x42 => {
-            let v = self.lane(fs, fsf)
-            self.set_r(v)
-        }
-        0x43 => {
-            let r = self.r_value()
-            let x = self.lane(fs, fsf)
-            let v = self.b.xor(r, x)
-            self.set_r(v)
-        }
-        0x64 => {
-            let v = self.unit_now(UNIT_P)
-            self.write_scalar(it, mask, v)
-        }
-        0x68 => {
-            let v = self.b.call(HELP_TOP, jit.NO, jit.NO, jit.NO)
-            self.set_vi(vt, v)
-        }
-        0x69 => {
-            let v = self.b.call(HELP_ITOP, jit.NO, jit.NO, jit.NO)
-            let low = self.b.andc(v, 0x3ff)
-            self.set_vi(vt, low)
-        }
-        0x6c => {
-            let v = self.get_vi(vs)
-            self.kick = self.b.andc(v, self.quads - 1)
-        }
-        _ => {
-            // WAITQ and WAITP only wait
-            if code >= 0x70 && code != 0x7b { self.efu(code, fs, fsf) }
-        }
+            0x37 => {
+                // SQD
+                let old = self.get_vi(vt)
+                let one = self.b.c(1)
+                let base = self.b.sub(old, one)
+                self.set_vi(vt, base)
+                self.store_quad(fs, mask, base)
+            }
+            0x38 => self.divide(fs, fsf, it, ftf, false)
+            0x39 => {
+                // SQRT
+                let bits = self.lane(it, ftf)
+                let e = self.b.andc(bits, 0x7f800000)
+                let some = self.b.not0(e)
+                let zero = self.b.c(0)
+                let negative = self.b.lt_s(bits, zero)
+                let bad = self.b.and(negative, some)
+                let invalid = self.b.c(0x10)
+                let status = self.b.select(bad, invalid, zero)
+                self.division_status(status)
+                let magnitude = self.b.andc(bits, 0x7fffffff)
+                let v = single_sqrt(mut self.b, magnitude)
+                self.start(UNIT_Q, v, 7)
+            }
+            0x3a => self.divide(fs, fsf, it, ftf, true)
+            0x3c => {
+                // MTIR
+                let v = self.lane(fs, fsf)
+                self.set_vi(vt, v)
+            }
+            0x3d => {
+                // MFIR, which leaves the ready cycles as they are
+                if it == 0 { return }
+                let x = self.get_vi(vs)
+                let v = self.b.sext16(x)
+                for c in 0..<4 {
+                    if mask & (8.u32 >> c) != 0 { self.set_lane(it, c, v) }
+                }
+            }
+            0x3e => {
+                let quad = self.get_vi(vs)
+                self.load_vi(vt, mask, quad)
+            }
+            0x3f => {
+                let quad = self.get_vi(vs)
+                self.store_vi(vt, mask, quad)
+            }
+            0x40 => {
+                // RNEXT
+                let r = self.r_value()
+                let x = self.b.shr_uc(r, 4)
+                let y = self.b.shr_uc(r, 22)
+                let differ = self.b.xor(x, y)
+                let bit = self.b.andc(differ, 1)
+                let up = self.b.shlc(r, 1)
+                let v = self.b.or(up, bit)
+                self.set_r(v)
+                self.write_scalar(it, mask, self.r)
+            }
+            0x41 => {
+                let r = self.r_value()
+                self.write_scalar(it, mask, r)
+            }
+            0x42 => {
+                let v = self.lane(fs, fsf)
+                self.set_r(v)
+            }
+            0x43 => {
+                let r = self.r_value()
+                let x = self.lane(fs, fsf)
+                let v = self.b.xor(r, x)
+                self.set_r(v)
+            }
+            0x64 => {
+                let v = self.unit_now(UNIT_P)
+                self.write_scalar(it, mask, v)
+            }
+            0x68 => {
+                let v = self.b.call(HELP_TOP, jit.NO, jit.NO, jit.NO)
+                self.set_vi(vt, v)
+            }
+            0x69 => {
+                let v = self.b.call(HELP_ITOP, jit.NO, jit.NO, jit.NO)
+                let low = self.b.andc(v, 0x3ff)
+                self.set_vi(vt, low)
+            }
+            0x6c => {
+                let v = self.get_vi(vs)
+                self.kick = self.b.andc(v, self.quads - 1)
+            }
+            _ => {
+                // WAITQ and WAITP only wait
+                if code >= 0x70 && code != 0x7b { self.efu(code, fs, fsf) }
+            }
         }
     }
 
@@ -1221,7 +1221,7 @@ impl VuCode {
     mut fn write_scalar(reg u32, mask u32, v u32) {
         if reg == 0 { return }
         self.set_ready(reg, mask)
-        for c in 0..<4.u32 {
+        for c in 0..<4 {
             if mask & (8.u32 >> c) != 0 { self.set_lane(reg, c, v) }
         }
     }
@@ -1313,7 +1313,7 @@ impl VuCode {
             latency = if code == 0x70 { 11 } else if code == 0x73 { 24 } else { 18 }
         } else if code == 0x76 {
             v = self.wide(fs, 0)
-            for c in 1..<4.u32 {
+            for c in 1..<4 {
                 let x = self.wide(fs, c)
                 v = self.b.fadd(v, x)
             }
@@ -1631,9 +1631,9 @@ impl VuCode {
 
     mut fn mark_pair(low u32, high u32, age i32) {
         let stall = decode_stall(high, low)
-        for g in 0..<4.u32 {
+        for g in 0..<4 {
             let group = (stall >> (9 * g)).u32 & 0x1ff
-            for c in 0..<4.u32 {
+            for c in 0..<4 {
                 let k = (group & 31) * 4 + c
                 if (group >> 5) & (8.u32 >> c) != 0 && self.waits[k] < age { self.waits[k] = age }
             }
@@ -1641,13 +1641,13 @@ impl VuCode {
     }
 
     mut fn mark_all(age i32) {
-        for k in 0..<128.u32 {
+        for k in 0..<128 {
             if self.waits[k] < age { self.waits[k] = age }
         }
     }
 
     mut fn no_waits() {
-        for k in 0..<128.u32 { self.waits[k] = 0 }
+        for k in 0..<128 { self.waits[k] = 0 }
     }
 
     /// Writes the state back for the pairs that the end of the block goes to.
@@ -1683,7 +1683,7 @@ impl VuCode {
     }
 
     mut fn flush(mac_needed bool) {
-        for reg in 1..<33.u32 {
+        for reg in 1..<33 {
             let base = reg * 4
             if self.vec[reg] != jit.NO {
                 if self.lane_dirty[base] || self.lane_dirty[base + 1] || self.lane_dirty[base + 2] || self.lane_dirty[base + 3] {
@@ -1696,14 +1696,14 @@ impl VuCode {
                 if self.lane_dirty[k] { self.write(VX_VF + k, self.lanes[k]) }
             }
         }
-        for k in 4..<128.u32 {
+        for k in 4..<128 {
             // A field is ready four pairs after its write. The older cycle that stays
             // in the context is then past as well.
             if !self.ready_dirty[k] { continue }
             let age = self.p - self.ready_pair[k]
             if age < VU_AGE && self.waits[k] >= age { self.write(VX_READY + 2 * k, self.ready[k]) }
         }
-        for w in 0..<8.u32 {
+        for w in 0..<8 {
             if !self.vi_dirty[2 * w] && !self.vi_dirty[2 * w + 1] { continue }
             let low = self.get_vi(2 * w)
             let high = self.get_vi(2 * w + 1)
@@ -1724,7 +1724,7 @@ impl VuCode {
 /// MAC flags that are not 0.
 fn mac_groups(mut b jit.Ir, mac u32, shift u32) u32 {
     var r = b.c(0)
-    for g in 0..<4.u32 {
+    for g in 0..<4 {
         let field = b.andc(mac, 0xf.u32 << (g * 4))
         let some = b.not0(field)
         let bit = b.shlc(some, g + shift)

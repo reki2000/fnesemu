@@ -84,17 +84,17 @@ impl Ps2 {
         let fs = (ins >> 11) & 31
         let fd = (ins >> 6) & 31
         if (ins >> 21) & 31 {
-        0 => self.set_reg(ft, self.fpr(fs).i32.i64)
-        2 => self.set_reg(ft, if fs == 31 { self.fcr().i64 } else if fs == 0 { 0x2e00 } else { 0 })
-        4 => self.set_fpr(fs, self.reg(ft).u32)
-        6 => if fs == 31 { self.set_fcr(self.reg(ft).u32 & 0x0183ffff) }
-        16 => return self.fpu_single(ins & 63, fs, ft, fd)
-        20 => {
-            if ins & 63 != 0x20 { return false }
-            let v = self.fpu_encode(f64(self.fpr(fs).i32))
-            self.set_fpr(fd, v)
-        }
-        _ => return false
+            0 => self.set_reg(ft, self.fpr(fs).i32.i64)
+            2 => self.set_reg(ft, if fs == 31 { self.fcr().i64 } else if fs == 0 { 0x2e00 } else { 0 })
+            4 => self.set_fpr(fs, self.reg(ft).u32)
+            6 => if fs == 31 { self.set_fcr(self.reg(ft).u32 & 0x0183ffff) }
+            16 => return self.fpu_single(ins & 63, fs, ft, fd)
+            20 => {
+                if ins & 63 != 0x20 { return false }
+                let v = self.fpu_encode(f64(self.fpr(fs).i32))
+                self.set_fpr(fd, v)
+            }
+            _ => return false
         }
         true
     }
@@ -107,71 +107,71 @@ impl Ps2 {
         // the arithmetic clears the cause bits
         if op < 0x20 && op != 6 { self.set_fcr(self.fcr() & ~(CAUSE_I | CAUSE_D | CAUSE_O | CAUSE_U)) }
         if op {
-        0x00 => {
-            let v = self.fpu_encode(a + b)
-            self.set_fpr(fd, v)
-        }
-        0x01 => {
-            let v = self.fpu_encode(a - b)
-            self.set_fpr(fd, v)
-        }
-        0x02 => {
-            let v = self.fpu_encode(a * b)
-            self.set_fpr(fd, v)
-        }
-        0x03 => {
-            let v = self.fpu_divide(a, b, (s ^ t) & 0x80000000)
-            self.set_fpr(fd, v)
-        }
-        0x04 => {
-            if b < 0.0 { self.fpu_raise(CAUSE_I) }
-            let v = self.fpu_encode(b.abs.sqrt)
-            self.set_fpr(fd, v)
-        }
-        0x05 => self.set_fpr(fd, s & 0x7fffffff)
-        0x06 => self.set_fpr(fd, s)
-        0x07 => self.set_fpr(fd, s ^ 0x80000000)
-        0x16 => {
-            if b < 0.0 { self.fpu_raise(CAUSE_I) }
-            let v = self.fpu_divide(a, b.abs.sqrt, s & 0x80000000)
-            self.set_fpr(fd, v)
-        }
-        0x18 => {
-            let v = self.fpu_encode(a + b)
-            self.set_acc(v)
-        }
-        0x19 => {
-            let v = self.fpu_encode(a - b)
-            self.set_acc(v)
-        }
-        0x1a => {
-            let v = self.fpu_encode(a * b)
-            self.set_acc(v)
-        }
-        0x1c => {
-            let v = self.fpu_encode(self.acc() + a * b)
-            self.set_fpr(fd, v)
-        }
-        0x1d => {
-            let v = self.fpu_encode(self.acc() - a * b)
-            self.set_fpr(fd, v)
-        }
-        0x1e => {
-            let v = self.fpu_encode(self.acc() + a * b)
-            self.set_acc(v)
-        }
-        0x1f => {
-            let v = self.fpu_encode(self.acc() - a * b)
-            self.set_acc(v)
-        }
-        0x24 => self.set_fpr(fd, saturate(a.trunc))
-        0x28 => self.set_fpr(fd, if a >= b { s } else { t })
-        0x29 => self.set_fpr(fd, if a <= b { s } else { t })
-        0x30 => self.fpu_condition(false)
-        0x32 => self.fpu_condition(a == b)
-        0x34 => self.fpu_condition(a < b)
-        0x36 => self.fpu_condition(a <= b)
-        _ => return false
+            0x00 => {
+                let v = self.fpu_encode(a + b)
+                self.set_fpr(fd, v)
+            }
+            0x01 => {
+                let v = self.fpu_encode(a - b)
+                self.set_fpr(fd, v)
+            }
+            0x02 => {
+                let v = self.fpu_encode(a * b)
+                self.set_fpr(fd, v)
+            }
+            0x03 => {
+                let v = self.fpu_divide(a, b, (s ^ t) & 0x80000000)
+                self.set_fpr(fd, v)
+            }
+            0x04 => {
+                if b < 0.0 { self.fpu_raise(CAUSE_I) }
+                let v = self.fpu_encode(b.abs.sqrt)
+                self.set_fpr(fd, v)
+            }
+            0x05 => self.set_fpr(fd, s & 0x7fffffff)
+            0x06 => self.set_fpr(fd, s)
+            0x07 => self.set_fpr(fd, s ^ 0x80000000)
+            0x16 => {
+                if b < 0.0 { self.fpu_raise(CAUSE_I) }
+                let v = self.fpu_divide(a, b.abs.sqrt, s & 0x80000000)
+                self.set_fpr(fd, v)
+            }
+            0x18 => {
+                let v = self.fpu_encode(a + b)
+                self.set_acc(v)
+            }
+            0x19 => {
+                let v = self.fpu_encode(a - b)
+                self.set_acc(v)
+            }
+            0x1a => {
+                let v = self.fpu_encode(a * b)
+                self.set_acc(v)
+            }
+            0x1c => {
+                let v = self.fpu_encode(self.acc() + a * b)
+                self.set_fpr(fd, v)
+            }
+            0x1d => {
+                let v = self.fpu_encode(self.acc() - a * b)
+                self.set_fpr(fd, v)
+            }
+            0x1e => {
+                let v = self.fpu_encode(self.acc() + a * b)
+                self.set_acc(v)
+            }
+            0x1f => {
+                let v = self.fpu_encode(self.acc() - a * b)
+                self.set_acc(v)
+            }
+            0x24 => self.set_fpr(fd, saturate(a.trunc))
+            0x28 => self.set_fpr(fd, if a >= b { s } else { t })
+            0x29 => self.set_fpr(fd, if a <= b { s } else { t })
+            0x30 => self.fpu_condition(false)
+            0x32 => self.fpu_condition(a == b)
+            0x34 => self.fpu_condition(a < b)
+            0x36 => self.fpu_condition(a <= b)
+            _ => return false
         }
         true
     }

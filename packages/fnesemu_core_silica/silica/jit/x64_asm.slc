@@ -64,11 +64,11 @@ struct Asm {
 
 /// Whether a vector instruction has only one source, or writes no vector.
 fn is_unary(op u32) bool = if op {
-V_LDMXCSR | V_MOVE | V_LOAD | V_STORE | V_LOADQ | V_MOVD | V_MOVD_OUT | V_SHUFD | V_WIDEN => true
-V_TEST | V_MASKB | V_MASKPS | V_ITOPS | V_PSTOI | V_PSTOPD | V_PDTOPS => true
-// CVTTSS2SI, CVTSS2SI, CVTTSD2SI and CVTSD2SI
-0x212c | 0x212d | 0x312c | 0x312d => true
-_ => false
+    V_LDMXCSR | V_MOVE | V_LOAD | V_STORE | V_LOADQ | V_MOVD | V_MOVD_OUT | V_SHUFD | V_WIDEN => true
+    V_TEST | V_MASKB | V_MASKPS | V_ITOPS | V_PSTOI | V_PSTOPD | V_PDTOPS => true
+    // CVTTSS2SI, CVTSS2SI, CVTTSD2SI and CVTSD2SI
+    0x212c | 0x212d | 0x312c | 0x312d => true
+    _ => false
 }
 
 impl Asm {
@@ -282,10 +282,10 @@ impl Asm {
     /// The prefixes and the opcode of a legacy form.
     mut fn legacy(op u32, reg u32, index u32, base u32, w bool) {
         if op >> 12 {
-        1 => self.u8(0x66)
-        2 => self.u8(0xf3)
-        3 => self.u8(0xf2)
-        _ => {}
+            1 => self.u8(0x66)
+            2 => self.u8(0xf3)
+            3 => self.u8(0xf2)
+            _ => {}
         }
         self.rex(w, reg, index, base, false)
         self.u8(0x0f)

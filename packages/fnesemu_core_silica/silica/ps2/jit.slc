@@ -96,7 +96,6 @@ fn st_ctx64(ctx *mut u32, w u32, v i64) {
     }
 }
 
-
 impl Vu {
     /// Writes the pipeline state that compiled code keeps in its context,
     /// before compiled code runs.
@@ -171,7 +170,7 @@ impl Vu {
         self.pending = -1
         self.ending = false
         // compiled code writes no field later than four cycles ahead
-        for i in 0..<32.u32 { self.reg_ready[i] = self.cycles + FMAC_LATENCY }
+        for i in 0..<32 { self.reg_ready[i] = self.cycles + FMAC_LATENCY }
     }
 }
 
@@ -182,9 +181,9 @@ fn jit_translate(core *mut u8, which u32, pc u32, tag u32) *mut jit.Ir = unsafe 
     let j = m->jits
     let nothing = bitcast(*mut jit.Ir, 0.usize)
     if which {
-    J_EE => if (*j->ee).translate(pc, tag) { &mut j->ee->b } else { nothing }
-    J_IOP => if (*j->iop).translate(pc, tag) { &mut j->iop->b } else { nothing }
-    _ => if (*j->vu[which - J_VU0]).translate(which - J_VU0, pc, tag) { &mut j->vu[which - J_VU0]->b } else { nothing }
+        J_EE => if (*j->ee).translate(pc, tag) { &mut j->ee->b } else { nothing }
+        J_IOP => if (*j->iop).translate(pc, tag) { &mut j->iop->b } else { nothing }
+        _ => if (*j->vu[which - J_VU0]).translate(which - J_VU0, pc, tag) { &mut j->vu[which - J_VU0]->b } else { nothing }
     }
 }
 
@@ -235,7 +234,7 @@ impl Ps2 {
             let code = jit.Host{translate: &jit_translate, word: &jit_word}
             j->ee = bitcast(*mut EeCode, calloc(1, sizeOf(EeCode)))
             j->iop = bitcast(*mut IopCode, calloc(1, sizeOf(IopCode)))
-            for n in 0..<2.u32 { j->vu[n] = bitcast(*mut VuCode, calloc(1, sizeOf(VuCode))) }
+            for n in 0..<2 { j->vu[n] = bitcast(*mut VuCode, calloc(1, sizeOf(VuCode))) }
 
             let e = jit.runtime_create(code, me, J_EE, EX_WORDS, 0xffffffff, CODE_SHIFT, true)
             j->rt[J_EE] = e
@@ -245,13 +244,13 @@ impl Ps2 {
                 // the user segment with its uncached and UCAB views, and the kernel
                 // segments
                 let views = [0.u32, 0x20000000, 0x30000000, 0x80000000, 0xa0000000]
-                for n in 0..<5.u32 { (*e).map_code(views[n], EE_RAM, self.bus.ram) }
+                for n in 0..<5 { (*e).map_code(views[n], EE_RAM, self.bus.ram) }
                 (*e).map(SCRATCH, 0x4000, self.bus.scratch, true)
                 j->ee->core = bitcast(*mut Ps2, me)
                 j->ee->rt = e
                 j->ee->vectors = e->vectors
                 let parts = [EX_GPR, EX_HI, EX_COP0, EX_FPR, EX_FACC, EX_SA]
-                for n in 0..<6.u32 { self.set_memory(4 + n, bitcast(*mut u8, &mut e->ctx[parts[n]])) }
+                for n in 0..<6 { self.set_memory(4 + n, bitcast(*mut u8, &mut e->ctx[parts[n]])) }
                 self.set_memory(12, bitcast(*mut u8, &mut e->ctx[EX_VF]))
                 self.set_memory(13, bitcast(*mut u8, &mut e->ctx[EX_VF + 128]))
                 self.set_memory(14, bitcast(*mut u8, &mut e->ctx[EX_VI]))
@@ -272,7 +271,7 @@ impl Ps2 {
 
             // the translator of the VUs needs the vectors
             if !jit.vectors_supported() { return }
-            for n in 0..<2.u32 {
+            for n in 0..<2 {
                 j->vu[n]->core = bitcast(*mut Ps2, me)
                 let v = jit.runtime_create(code, me, J_VU0 + n, VX_WORDS, 0xffff, 12, true)
                 j->rt[J_VU0 + n] = v
@@ -296,10 +295,10 @@ impl Ps2 {
     mut fn jit_free() {
         unsafe {
             let j = self.jits
-            for n in 0..<4.u32 { jit.runtime_free(j->rt[n]) }
+            for n in 0..<4 { jit.runtime_free(j->rt[n]) }
             free(bitcast(*mut u8, j->ee))
             free(bitcast(*mut u8, j->iop))
-            for n in 0..<2.u32 { free(bitcast(*mut u8, j->vu[n])) }
+            for n in 0..<2 { free(bitcast(*mut u8, j->vu[n])) }
             free(bitcast(*mut u8, j))
         }
     }
@@ -307,12 +306,12 @@ impl Ps2 {
     /// Drops the compiled code, for a machine with other memories.
     mut fn jit_clear() {
         unsafe {
-            for n in 0..<4.u32 {
+            for n in 0..<4 {
                 if self.jit_on(n) { (*self.jit(n)).clear() }
             }
         }
         self.unmapped_pc = 1
-        for n in 0..<2.u32 { self.vu[n].changed = true }
+        for n in 0..<2 { self.vu[n].changed = true }
     }
 
     @inline(always)
@@ -528,7 +527,7 @@ impl Ps2 {
             let parts = [bitcast(*mut u8, self.vu[0].vf), bitcast(*mut u8, self.vu[0].acc), bitcast(*mut u8, self.vu[0].vi)]
             let at = [VX_VF, VX_ACC, VX_VI]
             let size = [512.usize, 16.usize, 32.usize]
-            for i in 0..<3.u32 {
+            for i in 0..<3 {
                 let there = bitcast(*mut u8, &mut x[at[i]])
                 let _ = if out { memcpy(there, parts[i], size[i]) } else { memcpy(parts[i], there, size[i]) }
             }

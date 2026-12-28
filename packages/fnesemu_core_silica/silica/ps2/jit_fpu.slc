@@ -112,34 +112,34 @@ impl EeCode {
         let fs = (op >> 11) & 31
         let fd = (op >> 6) & 31
         if (op >> 21) & 31 {
-        0 => {
-            let v = self.fget(fs)
-            self.put_word(t, v)
-        }
-        2 => {
-            let v = if fs == 31 { self.fcr_get() } else { self.b.cu(if fs == 0 { 0x2e00 } else { 0 }) }
-            self.put_word(t, v)
-        }
-        4 => {
-            let v = self.word(t)
-            self.fput(fs, v)
-        }
-        6 => {
-            if fs != 31 { return }
-            self.fcr_drop()
-            let v = self.word(t)
-            self.fcr = self.b.andc(v, 0x0183ffff)
-            self.fcr_dirty = true
-        }
-        20 => {
-            // CVT.S.W truncates as ITOF0 does, and raises nothing
-            let v = self.fget(fs)
-            let x = self.b.splat(v)
-            let y = self.b.vitof(x, 0)
-            let r = self.b.extract(y, 0)
-            self.fput(fd, r)
-        }
-        _ => self.cop1_single(op & 63, fs, t, fd)
+            0 => {
+                let v = self.fget(fs)
+                self.put_word(t, v)
+            }
+            2 => {
+                let v = if fs == 31 { self.fcr_get() } else { self.b.cu(if fs == 0 { 0x2e00 } else { 0 }) }
+                self.put_word(t, v)
+            }
+            4 => {
+                let v = self.word(t)
+                self.fput(fs, v)
+            }
+            6 => {
+                if fs != 31 { return }
+                self.fcr_drop()
+                let v = self.word(t)
+                self.fcr = self.b.andc(v, 0x0183ffff)
+                self.fcr_dirty = true
+            }
+            20 => {
+                // CVT.S.W truncates as ITOF0 does, and raises nothing
+                let v = self.fget(fs)
+                let x = self.b.splat(v)
+                let y = self.b.vitof(x, 0)
+                let r = self.b.extract(y, 0)
+                self.fput(fd, r)
+            }
+            _ => self.cop1_single(op & 63, fs, t, fd)
         }
     }
 
@@ -220,76 +220,76 @@ impl EeCode {
             return
         }
         if f {
-        0x03 | 0x16 => {
-            self.fcr_begin()
-            self.fdivide(fs, ft, fd, f == 0x16)
-        }
-        0x04 => {
-            self.fcr_begin()
-            let y = self.fget(ft)
-            let cause = self.negative_cause(y)
-            self.fcr_raise(cause)
-            let magnitude = self.b.andc(y, 0x7fffffff)
-            let v = single_sqrt(mut self.b, magnitude)
-            self.fput(fd, v)
-        }
-        0x05 | 0x07 => {
-            self.fcr_begin()
-            let x = self.fget(fs)
-            let sign = self.b.cu(0x80000000)
-            let v = if f == 5 { self.b.andc(x, 0x7fffffff) } else { self.b.xor(x, sign) }
-            self.fput(fd, v)
-        }
-        0x06 => {
-            let v = self.fget(fs)
-            self.fput(fd, v)
-        }
-        0x24 => {
-            // CVT.W.S
-            let x = self.fget(fs)
-            let up = self.b.shr_uc(x, 23)
-            let e = self.b.andc(up, 0xff)
-            let sign = self.b.shr_uc(x, 31)
-            let least = self.b.cu(0x80000000)
-            let most = self.b.cu(0x7fffffff)
-            let clamped = self.b.select(sign, least, most)
-            let limit = self.b.c(158)
-            let small = self.b.lt_s(e, limit)
-            let wide = image_wide(mut self.b, x)
-            let v = self.b.ftoint(wide, true)
-            let r = self.b.select(small, v, clamped)
-            self.fput(fd, r)
-        }
-        0x28 | 0x29 => {
-            // MAX and MIN take fs when the values are equal
-            let x = self.fget(fs)
-            let y = self.fget(ft)
-            let kx = self.order_key(x)
-            let ky = self.order_key(y)
-            let other = if f == 0x28 { self.b.lt_u(kx, ky) } else { self.b.lt_u(ky, kx) }
-            let v = self.b.select(other, y, x)
-            self.fput(fd, v)
-        }
-        0x30 => {
-            let zero = self.b.c(0)
-            self.fcr_compare(zero)
-        }
-        _ => {
-            let x = self.fget(fs)
-            let y = self.fget(ft)
-            let kx = self.order_key(x)
-            let ky = self.order_key(y)
-            var cond u32 = 0
-            if f == 0x32 {
-                cond = self.b.eq(kx, ky)
-            } else if f == 0x34 {
-                cond = self.b.lt_u(kx, ky)
-            } else {
-                let above = self.b.lt_u(ky, kx)
-                cond = self.b.is0(above)
+            0x03 | 0x16 => {
+                self.fcr_begin()
+                self.fdivide(fs, ft, fd, f == 0x16)
             }
-            self.fcr_compare(cond)
-        }
+            0x04 => {
+                self.fcr_begin()
+                let y = self.fget(ft)
+                let cause = self.negative_cause(y)
+                self.fcr_raise(cause)
+                let magnitude = self.b.andc(y, 0x7fffffff)
+                let v = single_sqrt(mut self.b, magnitude)
+                self.fput(fd, v)
+            }
+            0x05 | 0x07 => {
+                self.fcr_begin()
+                let x = self.fget(fs)
+                let sign = self.b.cu(0x80000000)
+                let v = if f == 5 { self.b.andc(x, 0x7fffffff) } else { self.b.xor(x, sign) }
+                self.fput(fd, v)
+            }
+            0x06 => {
+                let v = self.fget(fs)
+                self.fput(fd, v)
+            }
+            0x24 => {
+                // CVT.W.S
+                let x = self.fget(fs)
+                let up = self.b.shr_uc(x, 23)
+                let e = self.b.andc(up, 0xff)
+                let sign = self.b.shr_uc(x, 31)
+                let least = self.b.cu(0x80000000)
+                let most = self.b.cu(0x7fffffff)
+                let clamped = self.b.select(sign, least, most)
+                let limit = self.b.c(158)
+                let small = self.b.lt_s(e, limit)
+                let wide = image_wide(mut self.b, x)
+                let v = self.b.ftoint(wide, true)
+                let r = self.b.select(small, v, clamped)
+                self.fput(fd, r)
+            }
+            0x28 | 0x29 => {
+                // MAX and MIN take fs when the values are equal
+                let x = self.fget(fs)
+                let y = self.fget(ft)
+                let kx = self.order_key(x)
+                let ky = self.order_key(y)
+                let other = if f == 0x28 { self.b.lt_u(kx, ky) } else { self.b.lt_u(ky, kx) }
+                let v = self.b.select(other, y, x)
+                self.fput(fd, v)
+            }
+            0x30 => {
+                let zero = self.b.c(0)
+                self.fcr_compare(zero)
+            }
+            _ => {
+                let x = self.fget(fs)
+                let y = self.fget(ft)
+                let kx = self.order_key(x)
+                let ky = self.order_key(y)
+                var cond u32 = 0
+                if f == 0x32 {
+                    cond = self.b.eq(kx, ky)
+                } else if f == 0x34 {
+                    cond = self.b.lt_u(kx, ky)
+                } else {
+                    let above = self.b.lt_u(ky, kx)
+                    cond = self.b.is0(above)
+                }
+                self.fcr_compare(cond)
+            }
         }
     }
 }

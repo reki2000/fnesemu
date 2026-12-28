@@ -81,7 +81,7 @@ impl Fields {
         self.shown = false
         self.made = false
         self.last_parity = NO_PARITY
-        for i in 0..<2.u32 {
+        for i in 0..<2 {
             self.side[i].has_latest = false
             self.side[i].prev_valid = false
         }
@@ -103,7 +103,7 @@ impl Fields {
     fn free_plane() u32 {
         for n in 0..<PLANES {
             var used = false
-            for i in 0..<2.u32 {
+            for i in 0..<2 {
                 if self.side[i].cur == n || self.side[i].raw == n || self.side[i].prev == n { used = true }
             }
             if !used { return n }
@@ -128,7 +128,7 @@ impl Fields {
             }
             self ..width = width ..rows = rows ..display_width = display_width ..display_height = display_height
             self.clear_filter()
-            for i in 0..<2.u32 {
+            for i in 0..<2 {
                 self.side[i] ..cur = i ..raw = i ..prev = NO_PLANE
                 // black until its field comes
                 let p = self.plane(i)
@@ -145,7 +145,7 @@ impl Fields {
         self.has_still = false
         if parity == self.last_parity {
             // twice the same parity is a gap
-            for i in 0..<2.u32 {
+            for i in 0..<2 {
                 self.side[i].has_latest = false
                 self.side[i].prev_valid = false
             }
@@ -200,7 +200,7 @@ impl Fields {
 
     mut fn weave() {
         let w = self.width.usize
-        for parity in 0..<2.u32 {
+        for parity in 0..<2 {
             let from = self.plane(self.side[parity].raw)
             for k in 0..<self.rows.usize {
                 unsafe { let _ = memcpy(bitcast(*mut u8, &mut self.out[(k * 2 + parity.usize) * w]), bitcast(*const u8, &from[k * w]), w * 4) }
@@ -272,7 +272,7 @@ impl Fields {
 
     mut fn split() {
         let w = self.width.usize
-        for parity in 0..<2.u32 {
+        for parity in 0..<2 {
             let to = self.plane(self.side[parity].raw)
             for k in 0..<self.rows.usize {
                 unsafe { let _ = memcpy(bitcast(*mut u8, &mut to[k * w]), bitcast(*const u8, &self.out[(k * 2 + parity.usize) * w]), w * 4) }

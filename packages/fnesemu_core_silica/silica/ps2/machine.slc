@@ -82,8 +82,8 @@ impl Ps2 {
 
     fn devices_busy() bool =
         self.dma_needs_service() || self.ipu.busy ||
-            self.bios_loaded && (self.iio.dirty || self.idma_runnable() || self.sif.f0.count > 0 ||
-                self.sif.f1.count > 0 || self.cdvd.busy > 0 || self.cdvd.reading)
+        self.bios_loaded && (self.iio.dirty || self.idma_runnable() || self.sif.f0.count > 0 ||
+            self.sif.f1.count > 0 || self.cdvd.busy > 0 || self.cdvd.reading)
 
     fn next_quantum() i64 {
         if self.devices_busy() { return QUANTUM }

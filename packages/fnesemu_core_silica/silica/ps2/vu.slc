@@ -116,23 +116,23 @@ fn decode_stall(upper u32, lower_word u32) u64 {
         let ftf = 8.u32 >> ((lower >> 23) & 3)
         let code = (((lower >> 6) & 31) << 2) | (lower & 3)
         if code {
-        0x30 | 0x35 | 0x37 => stall_group(mut d, mut n, fs, mask)
-        0x31 => stall_group(mut d, mut n, fs, ((mask >> 1) | (mask << 3)) & 15)
-        0x3c | 0x42 | 0x43 => stall_group(mut d, mut n, fs, fsf)
-        0x38 | 0x3a => {
-            stall_group(mut d, mut n, fs, fsf)
-            stall_group(mut d, mut n, ft, ftf)
-            d |= STALL_Q
-        }
-        0x39 => {
-            stall_group(mut d, mut n, ft, ftf)
-            d |= STALL_Q
-        }
-        0x3b => d |= STALL_Q
-        0x7b => d |= STALL_P
-        0x70 | 0x71 | 0x72 | 0x73 | 0x74 | 0x75 => stall_group(mut d, mut n, fs, 14)
-        0x76 => stall_group(mut d, mut n, fs, 15)
-        _ => if code >= 0x78 { stall_group(mut d, mut n, fs, fsf) }
+            0x30 | 0x35 | 0x37 => stall_group(mut d, mut n, fs, mask)
+            0x31 => stall_group(mut d, mut n, fs, ((mask >> 1) | (mask << 3)) & 15)
+            0x3c | 0x42 | 0x43 => stall_group(mut d, mut n, fs, fsf)
+            0x38 | 0x3a => {
+                stall_group(mut d, mut n, fs, fsf)
+                stall_group(mut d, mut n, ft, ftf)
+                d |= STALL_Q
+            }
+            0x39 => {
+                stall_group(mut d, mut n, ft, ftf)
+                d |= STALL_Q
+            }
+            0x3b => d |= STALL_Q
+            0x7b => d |= STALL_P
+            0x70 | 0x71 | 0x72 | 0x73 | 0x74 | 0x75 => stall_group(mut d, mut n, fs, 14)
+            0x76 => stall_group(mut d, mut n, fs, 15)
+            _ => if code >= 0x78 { stall_group(mut d, mut n, fs, fsf) }
         }
     }
     d
@@ -150,12 +150,12 @@ fn upper_read_fields(ins u32) u32 {
     if op < 0x3c { return 0 }
     let col = op & 3
     if (ins >> 6) & 31 {
-    0 | 1 | 2 | 3 | 6 => mask | ((8.u32 >> col) << 4)
-    4 | 5 | 8 | 9 => mask
-    7 => if col == 3 { 0x1e } else { mask }
-    10 => if col == 3 { mask } else { mask | (mask << 4) }
-    11 => if col == 2 { 0xee } else if col == 3 { 0 } else { mask | (mask << 4) }
-    _ => 0
+        0 | 1 | 2 | 3 | 6 => mask | ((8.u32 >> col) << 4)
+        4 | 5 | 8 | 9 => mask
+        7 => if col == 3 { 0x1e } else { mask }
+        10 => if col == 3 { mask } else { mask | (mask << 4) }
+        11 => if col == 2 { 0xee } else if col == 3 { 0 } else { mask | (mask << 4) }
+        _ => 0
     }
 }
 
@@ -182,7 +182,7 @@ fn sign11(v u32) i32 = (v << 21).i32 >> 21
 /// together have the bits `all`.
 fn status_of(status u32, mac u32, all u32) u32 {
     var st = status & 0xff0
-    for k in 0..<4.u32 {
+    for k in 0..<4 {
         if (mac >> (4 * k)) & 15 != 0 { st |= 1.u32 << k }
         if (all >> (4 * k)) & 15 != 0 { st |= 0x40.u32 << k }
     }
@@ -210,16 +210,16 @@ impl Vu {
 
     mut fn reset() {
         unsafe {
-            for k in 0..<128.u32 {
+            for k in 0..<128 {
                 self.vf[k] = 0
                 self.ready[k] = 0
             }
             self.vf[3] = 0x3f800000
-            for k in 0..<16.u32 { self.vi[k] = 0 }
-            for k in 0..<4.u32 { self.acc[k] = 0 }
-            for k in 0..<6.u32 { self.scalar[k] = 0 }
+            for k in 0..<16 { self.vi[k] = 0 }
+            for k in 0..<4 { self.acc[k] = 0 }
+            for k in 0..<6 { self.scalar[k] = 0 }
         }
-        for k in 0..<32.u32 { self.reg_ready[k] = 0 }
+        for k in 0..<32 { self.reg_ready[k] = 0 }
         self.set_s(S_Q, 0x3f800000)
         self.set_s(S_R, 0x3f800000)
         self.pc = 0
@@ -271,9 +271,9 @@ impl Vu {
         s.flag(mut self.p_busy)
         if s.load {
             self.changed = true
-            for reg in 0..<32.u32 {
+            for reg in 0..<32 {
                 var t i64 = 0
-                for c in 0..<4.u32 {
+                for c in 0..<4 {
                     let r = unsafe { self.ready[reg * 4 + c] }
                     if r > t { t = r }
                 }
@@ -373,7 +373,7 @@ impl Vu {
 
     mut fn set_ready(reg u32, fields u32, cycle i64) {
         if self.reg_ready[reg] < cycle { self.reg_ready[reg] = cycle }
-        for c in 0..<4.u32 {
+        for c in 0..<4 {
             if fields & (8.u32 >> c) != 0 { unsafe { self.ready[reg * 4 + c] = cycle } }
         }
     }
@@ -397,7 +397,7 @@ impl Vu {
             let reg = g.u32 & 31
             let fields = (g.u32 >> 5) & 15
             if self.reg_ready[reg] > t {
-                for c in 0..<4.u32 {
+                for c in 0..<4 {
                     if fields & (8.u32 >> c) != 0 {
                         let r = unsafe { self.ready[reg * 4 + c] }
                         if r > t { t = r }
@@ -447,7 +447,7 @@ impl Vu {
 
     @inline(always)
     mut fn write_result() {
-        for c in 0..<4.u32 {
+        for c in 0..<4 {
             if self.up_mask & (8.u32 >> c) != 0 { self.set_lane(self.up_reg, c, self.res[c]) }
         }
     }
@@ -470,27 +470,27 @@ impl Vu {
             return true
         }
         if op {
-        0x1c => self.fmac(K_MUL, B_Q, mask, fs, ft, false)
-        0x1d => self.fmac(K_MAX, B_I, mask, fs, ft, false)
-        0x1e => self.fmac(K_MUL, B_I, mask, fs, ft, false)
-        0x1f => self.fmac(K_MINI, B_I, mask, fs, ft, false)
-        0x20 => self.fmac(K_ADD, B_Q, mask, fs, ft, false)
-        0x21 => self.fmac(K_MADD, B_Q, mask, fs, ft, false)
-        0x22 => self.fmac(K_ADD, B_I, mask, fs, ft, false)
-        0x23 => self.fmac(K_MADD, B_I, mask, fs, ft, false)
-        0x24 => self.fmac(K_SUB, B_Q, mask, fs, ft, false)
-        0x25 => self.fmac(K_MSUB, B_Q, mask, fs, ft, false)
-        0x26 => self.fmac(K_SUB, B_I, mask, fs, ft, false)
-        0x27 => self.fmac(K_MSUB, B_I, mask, fs, ft, false)
-        0x28 => self.fmac(K_ADD, B_VECTOR, mask, fs, ft, false)
-        0x29 => self.fmac(K_MADD, B_VECTOR, mask, fs, ft, false)
-        0x2a => self.fmac(K_MUL, B_VECTOR, mask, fs, ft, false)
-        0x2b => self.fmac(K_MAX, B_VECTOR, mask, fs, ft, false)
-        0x2c => self.fmac(K_SUB, B_VECTOR, mask, fs, ft, false)
-        0x2d => self.fmac(K_MSUB, B_VECTOR, mask, fs, ft, false)
-        0x2e => self.outer(fs, ft, false)
-        0x2f => self.fmac(K_MINI, B_VECTOR, mask, fs, ft, false)
-        _ => return self.special(ins, mask, ft, fs)
+            0x1c => self.fmac(K_MUL, B_Q, mask, fs, ft, false)
+            0x1d => self.fmac(K_MAX, B_I, mask, fs, ft, false)
+            0x1e => self.fmac(K_MUL, B_I, mask, fs, ft, false)
+            0x1f => self.fmac(K_MINI, B_I, mask, fs, ft, false)
+            0x20 => self.fmac(K_ADD, B_Q, mask, fs, ft, false)
+            0x21 => self.fmac(K_MADD, B_Q, mask, fs, ft, false)
+            0x22 => self.fmac(K_ADD, B_I, mask, fs, ft, false)
+            0x23 => self.fmac(K_MADD, B_I, mask, fs, ft, false)
+            0x24 => self.fmac(K_SUB, B_Q, mask, fs, ft, false)
+            0x25 => self.fmac(K_MSUB, B_Q, mask, fs, ft, false)
+            0x26 => self.fmac(K_SUB, B_I, mask, fs, ft, false)
+            0x27 => self.fmac(K_MSUB, B_I, mask, fs, ft, false)
+            0x28 => self.fmac(K_ADD, B_VECTOR, mask, fs, ft, false)
+            0x29 => self.fmac(K_MADD, B_VECTOR, mask, fs, ft, false)
+            0x2a => self.fmac(K_MUL, B_VECTOR, mask, fs, ft, false)
+            0x2b => self.fmac(K_MAX, B_VECTOR, mask, fs, ft, false)
+            0x2c => self.fmac(K_SUB, B_VECTOR, mask, fs, ft, false)
+            0x2d => self.fmac(K_MSUB, B_VECTOR, mask, fs, ft, false)
+            0x2e => self.outer(fs, ft, false)
+            0x2f => self.fmac(K_MINI, B_VECTOR, mask, fs, ft, false)
+            _ => return self.special(ins, mask, ft, fs)
         }
         true
     }
@@ -507,7 +507,7 @@ impl Vu {
             self.lane(ft, bsel)
         }
         if kind == K_MAX || kind == K_MINI {
-            for c in 0..<4.u32 {
+            for c in 0..<4 {
                 if mask & (8.u32 >> c) == 0 { continue }
                 let a = self.lane(fs, c)
                 let b = if vector { self.lane(ft, c) } else { scalar }
@@ -519,17 +519,17 @@ impl Vu {
         }
         let value = decode(scalar)
         var mac u32 = 0
-        for c in 0..<4.u32 {
+        for c in 0..<4 {
             // a lane outside the mask is neither written nor flagged
             if mask & (8.u32 >> c) == 0 { continue }
             let x = decode(self.lane(fs, c))
             let y = if vector { decode(self.lane(ft, c)) } else { value }
             let v = if kind {
-            0 => x + y
-            1 => x - y
-            2 => decode(unsafe { self.acc[c] }) + x * y
-            3 => decode(unsafe { self.acc[c] }) - x * y
-            _ => x * y
+                0 => x + y
+                1 => x - y
+                2 => decode(unsafe { self.acc[c] }) + x * y
+                3 => decode(unsafe { self.acc[c] }) - x * y
+                _ => x * y
             }
             let r = encode(v)
             mac |= mac_bits(c, r)
@@ -542,7 +542,7 @@ impl Vu {
     /// fs and (c + 2) % 3 of ft.
     mut fn outer(fs u32, ft u32, to_acc bool) {
         var mac u32 = 0
-        for c in 0..<3.u32 {
+        for c in 0..<3 {
             let p = decode(self.lane(fs, (c + 1) % 3)) * decode(self.lane(ft, (c + 2) % 3))
             let r = encode(if to_acc { p } else { decode(unsafe { self.acc[c] }) - p })
             mac |= mac_bits(c, r)
@@ -563,7 +563,7 @@ impl Vu {
             self.up_reg = ft
             let n = if col == 0 { 0.u32 } else if col == 1 { 4 } else if col == 2 { 12 } else { 15 }
             let scale = f64(1.i32 << n)
-            for c in 0..<4.u32 {
+            for c in 0..<4 {
                 self.res[c] = if sub == 4 {
                     encode(f64(self.lane(fs, c).i32) / scale).u32
                 } else {
@@ -573,38 +573,38 @@ impl Vu {
             return true
         }
         if (sub << 2) | col {
-        0x1c => self.fmac(K_MUL, B_Q, mask, fs, ft, true)
-        0x1d => {
-            self.up_reg = ft
-            for c in 0..<4.u32 { self.res[c] = self.lane(fs, c) & 0x7fffffff }
-            return true
-        }
-        0x1e => self.fmac(K_MUL, B_I, mask, fs, ft, true)
-        0x1f => {
-            let w = decode(self.lane(ft, 3)).abs
-            var bits i32 = 0
-            for c in 0..<3.u32 {
-                let v = decode(self.lane(fs, c))
-                if v > w { bits |= 1.i32 << (c * 2) }
-                if v < 0.0 - w { bits |= 2.i32 << (c * 2) }
+            0x1c => self.fmac(K_MUL, B_Q, mask, fs, ft, true)
+            0x1d => {
+                self.up_reg = ft
+                for c in 0..<4 { self.res[c] = self.lane(fs, c) & 0x7fffffff }
+                return true
             }
-            self.up_clip = bits
-        }
-        0x20 => self.fmac(K_ADD, B_Q, mask, fs, ft, true)
-        0x21 => self.fmac(K_MADD, B_Q, mask, fs, ft, true)
-        0x22 => self.fmac(K_ADD, B_I, mask, fs, ft, true)
-        0x23 => self.fmac(K_MADD, B_I, mask, fs, ft, true)
-        0x24 => self.fmac(K_SUB, B_Q, mask, fs, ft, true)
-        0x25 => self.fmac(K_MSUB, B_Q, mask, fs, ft, true)
-        0x26 => self.fmac(K_SUB, B_I, mask, fs, ft, true)
-        0x27 => self.fmac(K_MSUB, B_I, mask, fs, ft, true)
-        0x28 => self.fmac(K_ADD, B_VECTOR, mask, fs, ft, true)
-        0x29 => self.fmac(K_MADD, B_VECTOR, mask, fs, ft, true)
-        0x2a => self.fmac(K_MUL, B_VECTOR, mask, fs, ft, true)
-        0x2c => self.fmac(K_SUB, B_VECTOR, mask, fs, ft, true)
-        0x2d => self.fmac(K_MSUB, B_VECTOR, mask, fs, ft, true)
-        0x2e => self.outer(fs, ft, true)
-        _ => {}
+            0x1e => self.fmac(K_MUL, B_I, mask, fs, ft, true)
+            0x1f => {
+                let w = decode(self.lane(ft, 3)).abs
+                var bits i32 = 0
+                for c in 0..<3 {
+                    let v = decode(self.lane(fs, c))
+                    if v > w { bits |= 1.i32 << (c * 2) }
+                    if v < 0.0 - w { bits |= 2.i32 << (c * 2) }
+                }
+                self.up_clip = bits
+            }
+            0x20 => self.fmac(K_ADD, B_Q, mask, fs, ft, true)
+            0x21 => self.fmac(K_MADD, B_Q, mask, fs, ft, true)
+            0x22 => self.fmac(K_ADD, B_I, mask, fs, ft, true)
+            0x23 => self.fmac(K_MADD, B_I, mask, fs, ft, true)
+            0x24 => self.fmac(K_SUB, B_Q, mask, fs, ft, true)
+            0x25 => self.fmac(K_MSUB, B_Q, mask, fs, ft, true)
+            0x26 => self.fmac(K_SUB, B_I, mask, fs, ft, true)
+            0x27 => self.fmac(K_MSUB, B_I, mask, fs, ft, true)
+            0x28 => self.fmac(K_ADD, B_VECTOR, mask, fs, ft, true)
+            0x29 => self.fmac(K_MADD, B_VECTOR, mask, fs, ft, true)
+            0x2a => self.fmac(K_MUL, B_VECTOR, mask, fs, ft, true)
+            0x2c => self.fmac(K_SUB, B_VECTOR, mask, fs, ft, true)
+            0x2d => self.fmac(K_MSUB, B_VECTOR, mask, fs, ft, true)
+            0x2e => self.outer(fs, ft, true)
+            _ => {}
         }
         false
     }
@@ -616,27 +616,27 @@ impl Vu {
     mut fn load_quad(reg u32, mask u32, at u32) {
         if reg == 0 { return }
         self.lowered(reg, mask)
-        for c in 0..<4.u32 {
+        for c in 0..<4 {
             if mask & (8.u32 >> c) != 0 { self.set_lane(reg, c, unsafe { self.data[at * 4 + c] }) }
         }
     }
 
     mut fn store_quad(reg u32, mask u32, at u32) {
-        for c in 0..<4.u32 {
+        for c in 0..<4 {
             if mask & (8.u32 >> c) != 0 { unsafe { self.data[at * 4 + c] = self.vf[reg * 4 + c] } }
         }
     }
 
     /// Fills the fields of a quadword of the data memory with VI `n`.
     mut fn store_int(n u32, mask u32, at u32) {
-        for c in 0..<4.u32 {
+        for c in 0..<4 {
             if mask & (8.u32 >> c) != 0 { unsafe { self.data[at * 4 + c] = self.i(n) } }
         }
     }
 
     mut fn splat(reg u32, mask u32, v u32) {
         if reg == 0 { return }
-        for c in 0..<4.u32 {
+        for c in 0..<4 {
             if mask & (8.u32 >> c) != 0 { self.set_lane(reg, c, v) }
         }
     }
@@ -654,42 +654,42 @@ impl Vu {
         let signed_ = isv.i16.i32
         let to = self.pc + 1 + imm.u32
         if ins >> 25 {
-        0x00 => self.load_quad(it, mask, self.address(isv, imm))
-        0x01 => self.store_quad(fs, mask, self.address(self.i(it), imm))
-        0x04 => self.set_i(it, unsafe { self.data[self.address(isv, imm) * 4 + mask_lane(mask)] })
-        0x05 => self.store_int(it, mask, self.address(isv, imm))
-        0x08 => self.set_i(it, isv + imm15)
-        0x09 => self.set_i(it, isv - imm15)
-        0x10 => self.set_i(1, if self.s(S_CLIP) & 0xffffff == ins & 0xffffff { 1 } else { 0 })
-        0x11 => self.set_s(S_CLIP, ins & 0xffffff)
-        0x12 => self.set_i(1, if self.s(S_CLIP) & ins & 0xffffff != 0 { 1 } else { 0 })
-        0x13 => self.set_i(1, if (self.s(S_CLIP) | ins) & 0xffffff == 0xffffff { 1 } else { 0 })
-        0x14 => self.set_i(it, if self.s(S_STATUS) & 0xfff == imm12 { 1 } else { 0 })
-        0x15 => self.set_s(S_STATUS, (self.s(S_STATUS) & 0x3f) | (imm12 & 0xfc0))
-        0x16 => self.set_i(it, self.s(S_STATUS) & imm12)
-        0x17 => self.set_i(it, self.s(S_STATUS) | imm12)
-        0x18 => self.set_i(it, if self.s(S_MAC) == isv { 1 } else { 0 })
-        0x1a => self.set_i(it, self.s(S_MAC) & isv)
-        0x1b => self.set_i(it, self.s(S_MAC) | isv)
-        0x1c => self.set_i(it, self.s(S_CLIP) & 0xfff)
-        0x20 => self.branch(to)
-        0x21 => {
-            self.set_i(it, self.pc + 2)
-            self.branch(to)
-        }
-        0x24 => self.branch(isv)
-        0x25 => {
-            self.set_i(it, self.pc + 2)
-            self.branch(isv)
-        }
-        0x28 => if self.i(it) == isv { self.branch(to) }
-        0x29 => if self.i(it) != isv { self.branch(to) }
-        0x2c => if signed_ < 0 { self.branch(to) }
-        0x2d => if signed_ > 0 { self.branch(to) }
-        0x2e => if signed_ <= 0 { self.branch(to) }
-        0x2f => if signed_ >= 0 { self.branch(to) }
-        0x40 => self.lower_special(ins, mask, it, fs)
-        _ => {}
+            0x00 => self.load_quad(it, mask, self.address(isv, imm))
+            0x01 => self.store_quad(fs, mask, self.address(self.i(it), imm))
+            0x04 => self.set_i(it, unsafe { self.data[self.address(isv, imm) * 4 + mask_lane(mask)] })
+            0x05 => self.store_int(it, mask, self.address(isv, imm))
+            0x08 => self.set_i(it, isv + imm15)
+            0x09 => self.set_i(it, isv - imm15)
+            0x10 => self.set_i(1, if self.s(S_CLIP) & 0xffffff == ins & 0xffffff { 1 } else { 0 })
+            0x11 => self.set_s(S_CLIP, ins & 0xffffff)
+            0x12 => self.set_i(1, if self.s(S_CLIP) & ins & 0xffffff != 0 { 1 } else { 0 })
+            0x13 => self.set_i(1, if (self.s(S_CLIP) | ins) & 0xffffff == 0xffffff { 1 } else { 0 })
+            0x14 => self.set_i(it, if self.s(S_STATUS) & 0xfff == imm12 { 1 } else { 0 })
+            0x15 => self.set_s(S_STATUS, (self.s(S_STATUS) & 0x3f) | (imm12 & 0xfc0))
+            0x16 => self.set_i(it, self.s(S_STATUS) & imm12)
+            0x17 => self.set_i(it, self.s(S_STATUS) | imm12)
+            0x18 => self.set_i(it, if self.s(S_MAC) == isv { 1 } else { 0 })
+            0x1a => self.set_i(it, self.s(S_MAC) & isv)
+            0x1b => self.set_i(it, self.s(S_MAC) | isv)
+            0x1c => self.set_i(it, self.s(S_CLIP) & 0xfff)
+            0x20 => self.branch(to)
+            0x21 => {
+                self.set_i(it, self.pc + 2)
+                self.branch(to)
+            }
+            0x24 => self.branch(isv)
+            0x25 => {
+                self.set_i(it, self.pc + 2)
+                self.branch(isv)
+            }
+            0x28 => if self.i(it) == isv { self.branch(to) }
+            0x29 => if self.i(it) != isv { self.branch(to) }
+            0x2c => if signed_ < 0 { self.branch(to) }
+            0x2d => if signed_ > 0 { self.branch(to) }
+            0x2e => if signed_ <= 0 { self.branch(to) }
+            0x2f => if signed_ >= 0 { self.branch(to) }
+            0x40 => self.lower_special(ins, mask, it, fs)
+            _ => {}
         }
     }
 
@@ -699,12 +699,12 @@ impl Vu {
         let a = self.i(fs)
         let b = self.i(it)
         if op {
-        0x30 => self.set_i(id, a + b)
-        0x31 => self.set_i(id, a - b)
-        0x32 => self.set_i(it, a + ((ins << 21).i32 >> 27).u32)
-        0x34 => self.set_i(id, a & b)
-        0x35 => self.set_i(id, a | b)
-        _ => {}
+            0x30 => self.set_i(id, a + b)
+            0x31 => self.set_i(id, a - b)
+            0x32 => self.set_i(it, a + ((ins << 21).i32 >> 27).u32)
+            0x34 => self.set_i(id, a & b)
+            0x35 => self.set_i(id, a | b)
+            _ => {}
         }
         if op < 0x3c { return }
         let code = (((ins >> 6) & 31) << 2) | (op & 3)
@@ -712,63 +712,63 @@ impl Vu {
         let ftf = (ins >> 23) & 3
         let top = self.quads - 1
         if code {
-        0x30 => {
-            self.lowered(it, mask)
-            if it != 0 {
-                for c in 0..<4.u32 {
-                    if mask & (8.u32 >> c) != 0 { self.set_lane(it, c, self.lane(fs, c)) }
+            0x30 => {
+                self.lowered(it, mask)
+                if it != 0 {
+                    for c in 0..<4 {
+                        if mask & (8.u32 >> c) != 0 { self.set_lane(it, c, self.lane(fs, c)) }
+                    }
                 }
             }
-        }
-        0x31 => {
-            self.lowered(it, mask)
-            let x = self.lane(fs, 0)
-            if it != 0 {
-                for c in 0..<4.u32 {
-                    if mask & (8.u32 >> c) != 0 { self.set_lane(it, c, if c == 3 { x } else { self.lane(fs, c + 1) }) }
+            0x31 => {
+                self.lowered(it, mask)
+                let x = self.lane(fs, 0)
+                if it != 0 {
+                    for c in 0..<4 {
+                        if mask & (8.u32 >> c) != 0 { self.set_lane(it, c, if c == 3 { x } else { self.lane(fs, c + 1) }) }
+                    }
                 }
             }
-        }
-        0x34 => {
-            self.load_quad(it, mask, a & top)
-            self.set_i(fs, a + 1)
-        }
-        0x35 => {
-            self.store_quad(fs, mask, b & top)
-            self.set_i(it, b + 1)
-        }
-        0x36 => {
-            self.set_i(fs, a - 1)
-            self.load_quad(it, mask, self.i(fs) & top)
-        }
-        0x37 => {
-            self.set_i(it, b - 1)
-            self.store_quad(fs, mask, self.i(it) & top)
-        }
-        0x38 => self.div(decode(self.lane(fs, fsf)), decode(self.lane(it, ftf)))
-        0x39 => {
-            let v = decode(self.lane(it, ftf))
-            self.set_s(S_STATUS, (self.s(S_STATUS) & ~0x30) | (if v < 0.0 { 0x10.u32 } else { 0 }))
-            self.set_q(encode(v.abs.sqrt).u32, 7)
-        }
-        0x3a => self.rsqrt(decode(self.lane(fs, fsf)), decode(self.lane(it, ftf)))
-        0x3c => self.set_i(it, self.lane(fs, fsf))
-        0x3d => self.splat(it, mask, a.i16.i32.u32)
-        0x3e => self.set_i(it, unsafe { self.data[(a & top) * 4 + mask_lane(mask)] })
-        0x3f => self.store_int(it, mask, a & top)
-        0x40 => {
-            let r = self.s(S_R)
-            self.set_s(S_R, 0x3f800000 | (((r << 1) | (((r >> 4) ^ (r >> 22)) & 1)) & 0x7fffff))
-            self.scalar_to(it, mask, self.s(S_R))
-        }
-        0x41 => self.scalar_to(it, mask, self.s(S_R))
-        0x42 => self.set_s(S_R, 0x3f800000 | (self.lane(fs, fsf) & 0x7fffff))
-        0x43 => self.set_s(S_R, 0x3f800000 | ((self.s(S_R) ^ self.lane(fs, fsf)) & 0x7fffff))
-        0x64 => self.scalar_to(it, mask, self.p)
-        0x68 => self.set_i(it, self.top)
-        0x69 => self.set_i(it, self.itop & 0x3ff)
-        0x6c => self.kick = (a & top).i32
-        _ => if code >= 0x70 { self.efu(code, fs, fsf) }
+            0x34 => {
+                self.load_quad(it, mask, a & top)
+                self.set_i(fs, a + 1)
+            }
+            0x35 => {
+                self.store_quad(fs, mask, b & top)
+                self.set_i(it, b + 1)
+            }
+            0x36 => {
+                self.set_i(fs, a - 1)
+                self.load_quad(it, mask, self.i(fs) & top)
+            }
+            0x37 => {
+                self.set_i(it, b - 1)
+                self.store_quad(fs, mask, self.i(it) & top)
+            }
+            0x38 => self.div(decode(self.lane(fs, fsf)), decode(self.lane(it, ftf)))
+            0x39 => {
+                let v = decode(self.lane(it, ftf))
+                self.set_s(S_STATUS, (self.s(S_STATUS) & ~0x30) | (if v < 0.0 { 0x10.u32 } else { 0 }))
+                self.set_q(encode(v.abs.sqrt).u32, 7)
+            }
+            0x3a => self.rsqrt(decode(self.lane(fs, fsf)), decode(self.lane(it, ftf)))
+            0x3c => self.set_i(it, self.lane(fs, fsf))
+            0x3d => self.splat(it, mask, a.i16.i32.u32)
+            0x3e => self.set_i(it, unsafe { self.data[(a & top) * 4 + mask_lane(mask)] })
+            0x3f => self.store_int(it, mask, a & top)
+            0x40 => {
+                let r = self.s(S_R)
+                self.set_s(S_R, 0x3f800000 | (((r << 1) | (((r >> 4) ^ (r >> 22)) & 1)) & 0x7fffff))
+                self.scalar_to(it, mask, self.s(S_R))
+            }
+            0x41 => self.scalar_to(it, mask, self.s(S_R))
+            0x42 => self.set_s(S_R, 0x3f800000 | (self.lane(fs, fsf) & 0x7fffff))
+            0x43 => self.set_s(S_R, 0x3f800000 | ((self.s(S_R) ^ self.lane(fs, fsf)) & 0x7fffff))
+            0x64 => self.scalar_to(it, mask, self.p)
+            0x68 => self.set_i(it, self.top)
+            0x69 => self.set_i(it, self.itop & 0x3ff)
+            0x6c => self.kick = (a & top).i32
+            _ => if code >= 0x70 { self.efu(code, fs, fsf) }
         }
     }
 
@@ -809,20 +809,20 @@ impl Vu {
         let squares = x * x + y * y + z * z
         unsafe {
             if code {
-            0x70 => self.set_p(squares, 11)
-            0x71 => self.set_p(1.0 / squares, 18)
-            0x72 => self.set_p(squares.sqrt, 18)
-            0x73 => self.set_p(1.0 / squares.sqrt, 24)
-            0x74 => self.set_p(atan(y / x), 54)
-            0x75 => self.set_p(atan(z / x), 54)
-            0x76 => self.set_p(x + y + z + decode(self.lane(fs, 3)), 12)
-            0x78 => self.set_p(s.abs.sqrt, 12)
-            0x79 => self.set_p(1.0 / s.abs.sqrt, 18)
-            0x7a => self.set_p(1.0 / s, 12)
-            0x7c => self.set_p(sin(s), 29)
-            0x7d => self.set_p(atan(s), 54)
-            0x7e => self.set_p(exp(0.0 - s), 44)
-            _ => {}
+                0x70 => self.set_p(squares, 11)
+                0x71 => self.set_p(1.0 / squares, 18)
+                0x72 => self.set_p(squares.sqrt, 18)
+                0x73 => self.set_p(1.0 / squares.sqrt, 24)
+                0x74 => self.set_p(atan(y / x), 54)
+                0x75 => self.set_p(atan(z / x), 54)
+                0x76 => self.set_p(x + y + z + decode(self.lane(fs, 3)), 12)
+                0x78 => self.set_p(s.abs.sqrt, 12)
+                0x79 => self.set_p(1.0 / s.abs.sqrt, 18)
+                0x7a => self.set_p(1.0 / s, 12)
+                0x7c => self.set_p(sin(s), 29)
+                0x7d => self.set_p(atan(s), 54)
+                0x7e => self.set_p(exp(0.0 - s), 44)
+                _ => {}
             }
         }
     }
@@ -882,14 +882,14 @@ impl Ps2 {
     fn vu_read_control(n u32, r u32) u32 {
         if r < 16 { return self.vu[n].i(r) }
         if r {
-        16 => self.vu[n].s(S_STATUS)
-        17 => self.vu[n].s(S_MAC)
-        18 => self.vu[n].s(S_CLIP)
-        20 => self.vu[n].s(S_R)
-        21 => self.vu[n].s(S_I)
-        22 => self.vu[n].s(S_Q)
-        27 => self.vu[n].cmsar0
-        _ => 0
+            16 => self.vu[n].s(S_STATUS)
+            17 => self.vu[n].s(S_MAC)
+            18 => self.vu[n].s(S_CLIP)
+            20 => self.vu[n].s(S_R)
+            21 => self.vu[n].s(S_I)
+            22 => self.vu[n].s(S_Q)
+            27 => self.vu[n].cmsar0
+            _ => 0
         }
     }
 
@@ -899,19 +899,19 @@ impl Ps2 {
             return
         }
         if r {
-        16 => self.vu[n].set_s(S_STATUS, v & 0xfff)
-        17 => self.vu[n].set_s(S_MAC, v & 0xffff)
-        18 => self.vu[n].set_s(S_CLIP, v & 0xffffff)
-        20 => self.vu[n].set_s(S_R, v)
-        21 => self.vu[n].set_s(S_I, v)
-        22 => {
-            self.vu[n].set_s(S_Q, v)
-            self.vu[n].q_busy = false
-        }
-        27 => self.vu[n].cmsar0 = v & 0xffff
-        28 => if v & 2 != 0 { self.vu[n].reset() }
-        31 => self.vu1_start(v & 0xffff)
-        _ => {}
+            16 => self.vu[n].set_s(S_STATUS, v & 0xfff)
+            17 => self.vu[n].set_s(S_MAC, v & 0xffff)
+            18 => self.vu[n].set_s(S_CLIP, v & 0xffffff)
+            20 => self.vu[n].set_s(S_R, v)
+            21 => self.vu[n].set_s(S_I, v)
+            22 => {
+                self.vu[n].set_s(S_Q, v)
+                self.vu[n].q_busy = false
+            }
+            27 => self.vu[n].cmsar0 = v & 0xffff
+            28 => if v & 2 != 0 { self.vu[n].reset() }
+            31 => self.vu1_start(v & 0xffff)
+            _ => {}
         }
     }
 }

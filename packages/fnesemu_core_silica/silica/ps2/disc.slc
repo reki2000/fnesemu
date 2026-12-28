@@ -22,7 +22,7 @@ struct DiscInfo {
 fn disc_is_dvd(host *mut u8, first u32, sectors u32) i32 {
     if sectors > CD_SECTORS { return common.DISC_FOUND }
     var s [2048]u8
-    for lba in 16..<32.u32 {
+    for lba in 16..<32 {
         let got = common.disc_user(host, first, lba, mut s)
         if got != common.DISC_FOUND { return got }
         if common.disc_text(s, 1, "BEA01") || common.disc_text(s, 1, "NSR02") || common.disc_text(s, 1, "NSR03") { return common.DISC_FOUND }
@@ -68,12 +68,12 @@ fn disc_boot_id(s [2048]u8, size u32, mut d DiscInfo) {
                 }
                 if name + 11 > at || s[name + 4] != '_'.u8 || s[name + 8] != '.'.u8 { return }
                 var number u32 = 0
-                for i in 0..<4.u32 {
+                for i in 0..<4 {
                     let c = s[name + i]
                     if c < 'A'.u8 || c > 'Z'.u8 { return }
                     d.letters[i] = c
                 }
-                for i in 5..<11.u32 {
+                for i in 5..<11 {
                     if i == 8 { continue }
                     let c = s[name + i]
                     if c < '0'.u8 || c > '9'.u8 { return }

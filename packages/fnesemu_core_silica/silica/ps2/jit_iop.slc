@@ -67,12 +67,12 @@ fn iop_kind(ins u32) Kind {
     let fn_code = ins & 63
     if op == 0 {
         return if fn_code {
-        0x00 | 0x02 | 0x03 | 0x04 | 0x06 | 0x07 => .Plain
-        0x08 | 0x09 => .Branch
-        0x10 | 0x11 | 0x12 | 0x13 | 0x18 | 0x19 | 0x1a | 0x1b => .Plain
-        0x20 | 0x22 => .Overflow
-        0x21 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x2a | 0x2b => .Plain
-        _ => .Interpret
+            0x00 | 0x02 | 0x03 | 0x04 | 0x06 | 0x07 => .Plain
+            0x08 | 0x09 => .Branch
+            0x10 | 0x11 | 0x12 | 0x13 | 0x18 | 0x19 | 0x1a | 0x1b => .Plain
+            0x20 | 0x22 => .Overflow
+            0x21 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x2a | 0x2b => .Plain
+            _ => .Interpret
         }
     }
     if op < 8 { return .Branch }
@@ -110,7 +110,7 @@ impl IopCode {
 
     /// Writes the registers and the load in its delay to the context.
     mut fn flush() {
-        for r in 1..<34.u32 {
+        for r in 1..<34 {
             if self.dirty[r] {
                 self.b.put(iop_ctx(r), self.r[r])
                 self.dirty[r] = false
@@ -157,7 +157,7 @@ impl IopCode {
     mut fn translate(pc u32, tag u32) bool {
         self.b.begin(pc, tag)
         self ..pc = pc ..tag = tag ..count = 0 ..pending_reg = tag ..pending = jit.NO
-        for r in 0..<34.u32 {
+        for r in 0..<34 {
             self.r[r] = jit.NO
             self.dirty[r] = false
         }
@@ -206,7 +206,7 @@ impl IopCode {
     mut fn begin_access(addr u32) {
         self ..at_pc = addr ..at_tag = self.pending_reg ..at_spent = self.count
         var n u32 = 0
-        for r in 1..<34.u32 {
+        for r in 1..<34 {
             if self.dirty[r] {
                 self.at_word[n] = iop_ctx(r)
                 self.at_v[n] = self.r[r]
@@ -277,33 +277,33 @@ impl IopCode {
         var cond u32 = 0
         var links = false
         if op {
-        1 => {
-            let v = self.get(rs)
-            if rt & 1 != 0 {
-                let k = self.b.c(-1)
-                cond = self.b.lt_s(k, v)
-            } else {
-                let k = self.b.c(0)
-                cond = self.b.lt_s(v, k)
+            1 => {
+                let v = self.get(rs)
+                if rt & 1 != 0 {
+                    let k = self.b.c(-1)
+                    cond = self.b.lt_s(k, v)
+                } else {
+                    let k = self.b.c(0)
+                    cond = self.b.lt_s(v, k)
+                }
+                // they link even when they are not taken
+                links = rt & 0x1e == 0x10
             }
-            // they link even when they are not taken
-            links = rt & 0x1e == 0x10
-        }
-        4 | 5 => {
-            let x = self.get(rs)
-            let y = self.get(rt)
-            cond = if op == 4 { self.b.eq(x, y) } else { self.b.ne(x, y) }
-        }
-        6 => {
-            let x = self.get(rs)
-            let k = self.b.c(1)
-            cond = self.b.lt_s(x, k)
-        }
-        _ => {
-            let k = self.b.c(0)
-            let x = self.get(rs)
-            cond = self.b.lt_s(k, x)
-        }
+            4 | 5 => {
+                let x = self.get(rs)
+                let y = self.get(rt)
+                cond = if op == 4 { self.b.eq(x, y) } else { self.b.ne(x, y) }
+            }
+            6 => {
+                let x = self.get(rs)
+                let k = self.b.c(1)
+                cond = self.b.lt_s(x, k)
+            }
+            _ => {
+                let k = self.b.c(0)
+                let x = self.get(rs)
+                cond = self.b.lt_s(k, x)
+            }
         }
         let link = if links { self.b.cu(next) } else { jit.NO }
         self.result(if links { 31 } else { 0 }, link)
@@ -340,12 +340,12 @@ impl IopCode {
                 return
             }
             let v = if op {
-            0x9 => self.b.add(x, k)
-            0xa => self.b.lt_s(x, k)
-            0xb => self.b.lt_u(x, k)
-            0xc => self.b.and(x, k)
-            0xd => self.b.or(x, k)
-            _ => self.b.xor(x, k)
+                0x9 => self.b.add(x, k)
+                0xa => self.b.lt_s(x, k)
+                0xb => self.b.lt_u(x, k)
+                0xc => self.b.and(x, k)
+                0xd => self.b.or(x, k)
+                _ => self.b.xor(x, k)
             }
             self.result(rt, v)
             return
@@ -360,108 +360,108 @@ impl IopCode {
         let offset = self.b.c(ins.i16.i32)
         let ea = self.b.add(base, offset)
         if op {
-        0x20 => {
-            let v = self.load(1, ea, true)
-            self.loaded(rt, v)
-        }
-        0x21 => {
-            let v = self.load(2, ea, true)
-            self.loaded(rt, v)
-        }
-        0x23 => {
-            let v = self.load(4, ea, false)
-            self.loaded(rt, v)
-        }
-        0x24 => {
-            let v = self.load(1, ea, false)
-            self.loaded(rt, v)
-        }
-        0x25 => {
-            let v = self.load(2, ea, false)
-            self.loaded(rt, v)
-        }
-        0x22 | 0x26 => {
-            // they merge with a load in its delay to the same register
-            let old = if self.pending_reg == rt && rt != 0 { self.pending } else { self.get(rt) }
-            let v = self.load_part(ea, old, op == 0x22)
-            self.loaded(rt, v)
-        }
-        0x28 | 0x29 | 0x2b => {
-            let v = self.get(rt)
-            self.store(if op == 0x2b { 4 } else { op - 0x27 }, ea, v)
-            self.commit()
-        }
-        _ => {
-            let v = self.get(rt)
-            self.store_part(ea, v, op == 0x2a)
-            self.commit()
-        }
+            0x20 => {
+                let v = self.load(1, ea, true)
+                self.loaded(rt, v)
+            }
+            0x21 => {
+                let v = self.load(2, ea, true)
+                self.loaded(rt, v)
+            }
+            0x23 => {
+                let v = self.load(4, ea, false)
+                self.loaded(rt, v)
+            }
+            0x24 => {
+                let v = self.load(1, ea, false)
+                self.loaded(rt, v)
+            }
+            0x25 => {
+                let v = self.load(2, ea, false)
+                self.loaded(rt, v)
+            }
+            0x22 | 0x26 => {
+                // they merge with a load in its delay to the same register
+                let old = if self.pending_reg == rt && rt != 0 { self.pending } else { self.get(rt) }
+                let v = self.load_part(ea, old, op == 0x22)
+                self.loaded(rt, v)
+            }
+            0x28 | 0x29 | 0x2b => {
+                let v = self.get(rt)
+                self.store(if op == 0x2b { 4 } else { op - 0x27 }, ea, v)
+                self.commit()
+            }
+            _ => {
+                let v = self.get(rt)
+                self.store_part(ea, v, op == 0x2a)
+                self.commit()
+            }
         }
     }
 
     mut fn special(ins u32, f u32, rs u32, rt u32, rd u32) {
         let sa = self.b.cu((ins >> 6) & 31)
         if f {
-        0x00 | 0x02 | 0x03 => {
-            let y = self.get(rt)
-            self.shift(rd, f, y, sa)
-        }
-        0x04 | 0x06 | 0x07 => {
-            let y = self.get(rt)
-            let x = self.get(rs)
-            let n = self.b.andc(x, 31)
-            self.shift(rd, f & 3, y, n)
-        }
-        0x10 | 0x12 => {
-            let v = self.get(if f == 0x10 { R_HI } else { R_LO })
-            self.result(rd, v)
-        }
-        0x11 | 0x13 => {
-            let v = self.get(rs)
-            self.set(if f == 0x11 { R_HI } else { R_LO }, v)
-            self.commit()
-        }
-        0x18 | 0x19 => {
-            let x = self.get(rs)
-            let y = self.get(rt)
-            let lo = self.b.mul(x, y)
-            self.set(R_LO, lo)
-            let hi = if f == 0x18 { self.b.mul_hi_s(x, y) } else { self.b.mul_hi_u(x, y) }
-            self.set(R_HI, hi)
-            self.commit()
-        }
-        0x1a | 0x1b => {
-            let x = self.get(rs)
-            let y = self.get(rt)
-            let signed = self.b.c(if f == 0x1a { 1 } else { 0 })
-            // the result is in the context
-            let _ = self.b.call(HELP_DIV, x, y, signed)
-            for r in 32..<34.u32 {
-                self.r[r] = jit.NO
-                self.dirty[r] = false
+            0x00 | 0x02 | 0x03 => {
+                let y = self.get(rt)
+                self.shift(rd, f, y, sa)
             }
-            self.commit()
-        }
-        0x20 | 0x22 => {
-            let x = self.get(rs)
-            let y = self.get(rt)
-            self.overflowing(rd, x, y, f == 0x20)
-        }
-        _ => {
-            let x = self.get(rs)
-            let y = self.get(rt)
-            var v = if f {
-            0x21 => self.b.add(x, y)
-            0x23 => self.b.sub(x, y)
-            0x24 => self.b.and(x, y)
-            0x25 | 0x27 => self.b.or(x, y)
-            0x26 => self.b.xor(x, y)
-            0x2a => self.b.lt_s(x, y)
-            _ => self.b.lt_u(x, y)
+            0x04 | 0x06 | 0x07 => {
+                let y = self.get(rt)
+                let x = self.get(rs)
+                let n = self.b.andc(x, 31)
+                self.shift(rd, f & 3, y, n)
             }
-            if f == 0x27 { v = self.b.not(v) }
-            self.result(rd, v)
-        }
+            0x10 | 0x12 => {
+                let v = self.get(if f == 0x10 { R_HI } else { R_LO })
+                self.result(rd, v)
+            }
+            0x11 | 0x13 => {
+                let v = self.get(rs)
+                self.set(if f == 0x11 { R_HI } else { R_LO }, v)
+                self.commit()
+            }
+            0x18 | 0x19 => {
+                let x = self.get(rs)
+                let y = self.get(rt)
+                let lo = self.b.mul(x, y)
+                self.set(R_LO, lo)
+                let hi = if f == 0x18 { self.b.mul_hi_s(x, y) } else { self.b.mul_hi_u(x, y) }
+                self.set(R_HI, hi)
+                self.commit()
+            }
+            0x1a | 0x1b => {
+                let x = self.get(rs)
+                let y = self.get(rt)
+                let signed = self.b.c(if f == 0x1a { 1 } else { 0 })
+                // the result is in the context
+                let _ = self.b.call(HELP_DIV, x, y, signed)
+                for r in 32..<34 {
+                    self.r[r] = jit.NO
+                    self.dirty[r] = false
+                }
+                self.commit()
+            }
+            0x20 | 0x22 => {
+                let x = self.get(rs)
+                let y = self.get(rt)
+                self.overflowing(rd, x, y, f == 0x20)
+            }
+            _ => {
+                let x = self.get(rs)
+                let y = self.get(rt)
+                var v = if f {
+                    0x21 => self.b.add(x, y)
+                    0x23 => self.b.sub(x, y)
+                    0x24 => self.b.and(x, y)
+                    0x25 | 0x27 => self.b.or(x, y)
+                    0x26 => self.b.xor(x, y)
+                    0x2a => self.b.lt_s(x, y)
+                    _ => self.b.lt_u(x, y)
+                }
+                if f == 0x27 { v = self.b.not(v) }
+                self.result(rd, v)
+            }
         }
     }
 
