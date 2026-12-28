@@ -60,7 +60,7 @@ struct Sio2 {
 const PRESSURE_BIT [12]u32 = [5, 7, 4, 6, 12, 13, 14, 15, 10, 11, 8, 9]
 
 impl Ps2 {
-    fn sio2_init(mut self) {
+    mut fn sio2_init() {
         self.sio2.response_mask = 0x3f
         self.sio2.buttons = 0xffff
         for i in 0..<6.u32 { self.sio2.rumble[i] = 0xff }
@@ -68,7 +68,7 @@ impl Ps2 {
         self.sio2.terminator = 0x55
     }
 
-    fn sio2_state(mut self, mut s common.St) {
+    mut fn sio2_state(mut s common.St) {
         s.section("sio2")
         s.count(16)
         for i in 0..<16.u32 { s.vu32(mut self.sio2.send3[i]) }
@@ -136,21 +136,21 @@ impl Ps2 {
         if s.load { self.sio2.card_dirty = true }
     }
 
-    fn sio2_block_byte(mut self, v u8) {
+    mut fn sio2_block_byte(v u8) {
         if self.sio2.block_bytes < 262144 {
             self.sio2.block_data[self.sio2.block_bytes] = v
             self.sio2.block_bytes += 1
         }
     }
 
-    fn sio2_block_end(mut self, size u32) {
+    mut fn sio2_block_end(size u32) {
         if self.sio2.blocks < 256 {
             self.sio2.block_len[self.sio2.blocks] = size
             self.sio2.blocks += 1
         }
     }
 
-    fn sio2_receive(mut self) u32 {
+    mut fn sio2_receive() u32 {
         if self.sio2.in_at == self.sio2.in_count { return 0xff }
         let v = self.sio2.input[self.sio2.in_at].u32
         self.sio2.in_at += 1
@@ -158,22 +158,22 @@ impl Ps2 {
         v
     }
 
-    fn sio2_read(mut self, a u32) u32 {
+    mut fn sio2_read(a u32) u32 {
         let o = a - 0x1f808200
         if o < 0x40 { return self.sio2.send3[o >> 2] }
         if o < 0x50 { return self.sio2.send1[(o - 0x40) >> 2] }
         if o < 0x60 { return self.sio2.send2[(o - 0x50) >> 2] }
         if o {
-        case 0x64: self.sio2_receive()
-        case 0x68: self.sio2.control
-        case 0x6c: self.sio2.stat6c
-        case 0x70: 0xf
-        case 0x74: 0
-        else: self.sio2.kept.get(a).u32
+        0x64 => self.sio2_receive()
+        0x68 => self.sio2.control
+        0x6c => self.sio2.stat6c
+        0x70 => 0xf
+        0x74 => 0
+        _ => self.sio2.kept.get(a).u32
         }
     }
 
-    fn sio2_write(mut self, a u32, v u32) {
+    mut fn sio2_write(a u32, v u32) {
         let o = a - 0x1f808200
         if o < 0x40 {
             self.sio2.send3[o >> 2] = v
@@ -191,14 +191,14 @@ impl Ps2 {
         }
     }
 
-    fn sio2_queue(mut self, v u8) {
+    mut fn sio2_queue(v u8) {
         if self.sio2.out_count < 8192 {
             self.sio2.out[self.sio2.out_count] = v
             self.sio2.out_count += 1
         }
     }
 
-    fn sio2_transfer(mut self) {
+    mut fn sio2_transfer() {
         self.sio2.in_at = 0
         self.sio2.in_count = 0
         self.sio2.replies = 0
@@ -253,15 +253,15 @@ impl Ps2 {
         self.iop_raise(IRQ_SIO2)
     }
 
-    fn sent_at(self, i u32) u32 = if i < self.sio2.sent_len { self.sio2.sent[i].u32 } else { 0 }
+    fn sent_at(i u32) u32 = if i < self.sio2.sent_len { self.sio2.sent[i].u32 } else { 0 }
 
     // ---- the controller ----
 
-    fn pad_pressure(self) bool = self.sio2.analog && self.sio2.response_mask & 0x3ffc0 != 0
+    fn pad_pressure() bool = self.sio2.analog && self.sio2.response_mask & 0x3ffc0 != 0
 
     /// Puts the reply to a command into `reply` from `base`. Bytes past the
     /// data read as 0, and a command that is not accepted reads as 0xff.
-    fn pad_transfer(mut self, base u32, length u32) {
+    mut fn pad_transfer(base u32, length u32) {
         let command = self.sent_at(1)
         let arg = self.sent_at(3)
         let mode u32 = if self.sio2.config {
@@ -290,50 +290,57 @@ impl Ps2 {
         } else if self.sio2.config && command != 0x42 {
             let mask = self.sio2.response_mask
             if command {
-            case 0x40:
+            0x40 => {
                 data[2] = 2
                 data[5] = 0x5a
-            case 0x41:
+            }
+            0x41 => {
                 if self.sio2.analog {
                     data[0] = mask & 0xff
                     data[1] = (mask >> 8) & 0xff
                     data[2] = (mask >> 16) & 0xff
                     data[5] = 0x5a
                 }
-            case 0x44: self.sio2.analog = arg == 1
-            case 0x45:
+            }
+            0x44 => self.sio2.analog = arg == 1
+            0x45 => {
                 data[0] = 3
                 data[1] = 2
                 data[2] = if self.sio2.analog { 1 } else { 0 }
                 data[3] = 2
                 data[4] = 1
-            case 0x46:
+            }
+            0x46 => {
                 data[2] = 1
                 data[3] = if arg == 0 { 2 } else { 1 }
                 data[4] = if arg == 0 { 0 } else { 1 }
                 data[5] = if arg == 0 { 0x0a } else { 0x14 }
-            case 0x47:
+            }
+            0x47 => {
                 data[2] = 2
                 data[4] = 1
-            case 0x4c: data[3] = if arg == 0 { 4 } else { 7 }
-            case 0x4d:
+            }
+            0x4c => data[3] = if arg == 0 { 4 } else { 7 }
+            0x4d => {
                 for i in 0..<6.u32 {
                     data[i] = self.sio2.rumble[i]
                     self.sio2.rumble[i] = self.sent_at(3 + i)
                 }
-            case 0x4f:
+            }
+            0x4f => {
                 self.sio2.response_mask = arg | (self.sent_at(4) << 8) | ((self.sent_at(5) & 3) << 16)
                 data[5] = 0x5a
-            else: known = false
+            }
+            _ => known = false
             }
         }
         if !known { return }
         for i in 0..<length {
             let v = if i {
-            case 0: 0xff.u32
-            case 1: mode
-            case 2: 0x5a
-            else: if i < 21 { data[i - 3] } else { 0 }
+            0 => 0xff.u32
+            1 => mode
+            2 => 0x5a
+            _ => if i < 21 { data[i - 3] } else { 0 }
             }
             self.sio2.reply[base + i] = v.u8
         }
@@ -341,18 +348,18 @@ impl Ps2 {
 
     // ---- the memory card ----
 
-    fn card_put(mut self, at u32, length u32, v u32) {
+    mut fn card_put(at u32, length u32, v u32) {
         if at < length { self.sio2.reply[self.sio2.replies * 512 + at] = v.u8 }
     }
 
-    fn card_ack(mut self, index u32, length u32) {
+    mut fn card_ack(index u32, length u32) {
         if index + 1 < length {
             self.card_put(index, length, 0x2b)
             self.card_put(index + 1, length, self.sio2.terminator)
         }
     }
 
-    fn card_advance(mut self) {
+    mut fn card_advance() {
         self.sio2.offset += 1
         if self.sio2.offset == CARD_PAGE {
             self.sio2.offset = 0
@@ -362,16 +369,17 @@ impl Ps2 {
 
     /// Puts the reply into `reply`. Returns false when the card does not take
     /// the command.
-    fn card_transfer(mut self, base u32, length u32) bool {
+    mut fn card_transfer(base u32, length u32) bool {
         let last = length - 2
         if self.sent_at(1) {
-        case 0x11, 0x12, 0x81, 0xbf, 0xf3, 0xf7: self.card_ack(last, length)
-        case 0x21, 0x22, 0x23:
+        0x11 | 0x12 | 0x81 | 0xbf | 0xf3 | 0xf7 => self.card_ack(last, length)
+        0x21 | 0x22 | 0x23 => {
             let page = self.sent_at(2) | (self.sent_at(3) << 8) | (self.sent_at(4) << 16) | (self.sent_at(5) << 24)
             self.sio2.page = page % CARD_PAGES
             self.sio2.offset = 0
             self.card_ack(last, length)
-        case 0x26:
+        }
+        0x26 => {
             // page size, block size, page count and a checksum
             self.card_put(2, length, 0x2b)
             let spec [8]u32 = [0, 2, 16, 0, 0, 0x40, 0, 0]
@@ -380,16 +388,19 @@ impl Ps2 {
                 self.card_put(11, length, 0x52)
                 self.card_put(12, length, self.sio2.terminator)
             }
-        case 0x27:
+        }
+        0x27 => {
             self.sio2.terminator = self.sent_at(2)
             self.card_ack(last, length)
-        case 0x28:
+        }
+        0x28 => {
             if length >= 5 {
                 self.card_put(2, length, 0x2b)
                 self.card_put(3, length, self.sio2.terminator)
                 self.card_put(4, length, 0x55)
             }
-        case 0x42:
+        }
+        0x42 => {
             for i in 0..<self.sent_at(2) {
                 if 3 + i >= length { break }
                 common.st8(self.sio2.card_data, self.sio2.page * CARD_PAGE + self.sio2.offset, self.sent_at(3 + i))
@@ -398,7 +409,8 @@ impl Ps2 {
             self.sio2.card_dirty = true
             self.card_ack(2, length)
             self.card_put(length - 1, length, self.sio2.terminator)
-        case 0x43:
+        }
+        0x43 => {
             let n = self.sent_at(2)
             var sum u32 = 0
             for i in 0..<n {
@@ -411,12 +423,14 @@ impl Ps2 {
             self.card_ack(2, length)
             self.card_put(4 + n, length, sum)
             self.card_put(length - 1, length, self.sio2.terminator)
-        case 0x82:
+        }
+        0x82 => {
             let first = (self.sio2.page & ~15) * CARD_PAGE
             for i in 0..<(16 * CARD_PAGE) { common.st8(self.sio2.card_data, first + i, 0xff) }
             self.sio2.card_dirty = true
             self.card_ack(last, length)
-        case 0xf0:
+        }
+        0xf0 => {
             if length < 14 {
                 self.card_ack(last, length)
             } else if self.sent_at(2) == 6 || self.sent_at(2) == 7 || self.sent_at(2) == 11 {
@@ -426,7 +440,8 @@ impl Ps2 {
                 for i in 4..<13.u32 { self.card_put(i, length, 0) }
                 self.card_put(13, length, self.sio2.terminator)
             }
-        else: return false
+        }
+        _ => return false
         }
         true
     }

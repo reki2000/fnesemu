@@ -55,7 +55,7 @@ struct Bus {
 
 
 impl Bus {
-    fn clear_pages(mut self) {
+    mut fn clear_pages() {
         if self.filled_count > 4096 {
             for i in 0..<1048576.u32 {
                 self.rpage[i] = bitcast(*mut u8, 0.usize)
@@ -71,12 +71,12 @@ impl Bus {
         self.filled_count = 0
     }
 
-    fn tlb_flush(mut self) {
+    mut fn tlb_flush() {
         for i in 0..<4096.u32 { self.tag[i] = 0xffffffffffffffff }
         self.clear_pages()
     }
 
-    fn tlb_clear(mut self) {
+    mut fn tlb_clear() {
         for i in 0..<TLB_COUNT { self.tlb[i] = TlbEntry{mask: 0, vpn2: 0, asid: 0, lo0: 0, lo1: 0, global: false} }
         self.active = false
         self.asid = 0
@@ -85,7 +85,7 @@ impl Bus {
         self.tlb_flush()
     }
 
-    fn tlb_state(mut self, mut s common.St) {
+    mut fn tlb_state(mut s common.St) {
         for i in 0..<TLB_COUNT {
             s.count(5)
             s.vu32(mut self.tlb[i].mask)
@@ -103,13 +103,13 @@ impl Bus {
         }
     }
 
-    fn set_asid(mut self, v u32) {
+    mut fn set_asid(v u32) {
         if v & 0xff == self.asid { return }
         self.asid = v & 0xff
         self.clear_pages()
     }
 
-    fn tlb_write(mut self, i u32, mask u32, hi u32, lo0 u32, lo1 u32) {
+    mut fn tlb_write(i u32, mask u32, hi u32, lo0 u32, lo1 u32) {
         let m = mask & 0x1ffe000
         self.tlb[i] = TlbEntry{mask: m, vpn2: hi & ~(m | 0x1fff), asid: hi & 0xff, lo0: lo0, lo1: lo1, global: lo0 & lo1 & 1 != 0}
         self.active = true
@@ -120,7 +120,7 @@ impl Bus {
     /// Finds whether the entries map the user addresses as compiled code does:
     /// those below 0x30000000 to the address without its top three bits, and
     /// those from there to 0x40000000 to the main memory.
-    fn update_identity(mut self) {
+    mut fn update_identity() {
         var user = true
         var ucab = false
         var ucab_all = true
@@ -143,7 +143,7 @@ impl Bus {
         self.ucab_identity = ucab && ucab_all
     }
 
-    fn tlb_probe(self, hi u32) i32 {
+    fn tlb_probe(hi u32) i32 {
         let at = hi & 0xffffe000
         for i in 0..<TLB_COUNT {
             let e = self.tlb[i]
@@ -152,13 +152,13 @@ impl Bus {
         -1
     }
 
-    fn raise(mut self, code u32, address u32, refill bool) {
+    mut fn raise(code u32, address u32, refill bool) {
         self.fault = code
         self.fault_address = address
         self.fault_refill = refill
     }
 
-    fn translate(mut self, a u32, write bool) u32 {
+    mut fn translate(a u32, write bool) u32 {
         let vpn = a >> 12
         let slot = vpn & 0xfff
         let tag = (vpn.u64 << 8) | self.asid.u64
@@ -198,7 +198,7 @@ impl Ps2 {
     /// The memory at a virtual address, remembering its page, or null after a
     /// fault and for a device, whose address goes to `io_address`.
     @inline(never)
-    fn ee_place(mut self, a u32, write bool) *mut u8 {
+    mut fn ee_place(a u32, write bool) *mut u8 {
         self.bus.io_address = 0xffffffff
         var p = bitcast(*mut u8, 0.usize)
         unsafe {
@@ -231,7 +231,7 @@ impl Ps2 {
     }
 
     /// The register that a read of a virtual address reaches, or 0xffffffff.
-    fn device_address(mut self, a u32) u32 {
+    mut fn device_address(a u32) u32 {
         if a >= SCRATCH && a < SCRATCH + 0x4000 { return 0xffffffff }
         var phys = a
         if a >= 0x80000000 && a < 0xc0000000 {
@@ -244,7 +244,7 @@ impl Ps2 {
     }
 
     @inline(always)
-    fn ee_rptr(mut self, a u32) *mut u8 {
+    mut fn ee_rptr(a u32) *mut u8 {
         let p = self.bus.rpage[a >> 12]
         if !common.is_null(p) { return unsafe { &mut p[a & 0xfff] } }
         self.ee_place(a, false)
@@ -253,7 +253,7 @@ impl Ps2 {
     /// The memory of a write of `size` bytes, after telling the compiled code
     /// of the page.
     @inline(always)
-    fn ee_wptr(mut self, a u32, size u32) *mut u8 {
+    mut fn ee_wptr(a u32, size u32) *mut u8 {
         let page = self.bus.wpage[a >> 12]
         let p = if !common.is_null(page) { unsafe { &mut page[a & 0xfff] } } else { self.ee_place(a, true) }
         if !common.is_null(p) {
@@ -268,66 +268,66 @@ impl Ps2 {
 
     /// Tells the compiled code of a write to the main memory.
     @inline(always)
-    fn note_ee(mut self, o u32) {
+    mut fn note_ee(o u32) {
         if self.bus.code[o >> CODE_SHIFT] != 0 { self.ee_code_write(o) }
     }
 
-    fn ee_io_read(mut self, size u32) u64 {
+    mut fn ee_io_read(size u32) u64 {
         let a = self.bus.io_address
         if self.bus.fault != 0 || a == 0xffffffff { return 0 }
         self.dev_read(a, size)
     }
 
-    fn ee_io_write(mut self, size u32, v u64) {
+    mut fn ee_io_write(size u32, v u64) {
         let a = self.bus.io_address
         if self.bus.fault != 0 || a == 0xffffffff { return }
         self.dev_write(a, size, v)
     }
 
     @inline
-    fn read8(mut self, a u32) u32 {
+    mut fn read8(a u32) u32 {
         let p = self.ee_rptr(a)
         if common.is_null(p) { self.ee_io_read(1).u32 & 0xff } else { common.ld8(p, 0) }
     }
 
     @inline
-    fn read16(mut self, a u32) u32 {
+    mut fn read16(a u32) u32 {
         let p = self.ee_rptr(a)
         if common.is_null(p) { self.ee_io_read(2).u32 & 0xffff } else { common.ld16(p, 0) }
     }
 
     @inline
-    fn read32(mut self, a u32) u32 {
+    mut fn read32(a u32) u32 {
         let p = self.ee_rptr(a)
         if common.is_null(p) { self.ee_io_read(4).u32 } else { common.ld32(p, 0) }
     }
 
     @inline
-    fn read64(mut self, a u32) u64 {
+    mut fn read64(a u32) u64 {
         let p = self.ee_rptr(a)
         if common.is_null(p) { self.ee_io_read(8) } else { common.ld64(p, 0) }
     }
 
     @inline
-    fn write8(mut self, a u32, v u32) {
+    mut fn write8(a u32, v u32) {
         let p = self.ee_wptr(a, 1)
         if common.is_null(p) { self.ee_io_write(1, (v & 0xff).u64) } else { common.st8(p, 0, v) }
     }
 
     @inline
-    fn write16(mut self, a u32, v u32) {
+    mut fn write16(a u32, v u32) {
         let p = self.ee_wptr(a, 2)
         if common.is_null(p) { self.ee_io_write(2, (v & 0xffff).u64) } else { common.st16(p, 0, v) }
     }
 
     @inline
-    fn write32(mut self, a u32, v u32) {
+    mut fn write32(a u32, v u32) {
         let p = self.ee_wptr(a, 4)
         if common.is_null(p) { self.ee_io_write(4, v.u64) } else { common.st32(p, 0, v) }
     }
 
     @inline
-    fn write64(mut self, a u32, v u64) {
+    mut fn write64(a u32, v u64) {
         let p = self.ee_wptr(a, 8)
         if common.is_null(p) { self.ee_io_write(8, v) } else { common.st64(p, 0, v) }
     }
@@ -335,7 +335,7 @@ impl Ps2 {
     // ---- the DMA, at physical addresses ----
 
     @inline
-    fn phys_read64(mut self, a u32) u64 {
+    mut fn phys_read64(a u32) u64 {
         if a <= EE_RAM - 8 { return common.ld64(self.bus.ram, a) }
         if a >= SCRATCH && a < SCRATCH + 0x4000 { return common.ld64(self.bus.scratch, a - SCRATCH) }
         if a >= 0x1fc00000 && a < 0x20000000 { return common.ld64(self.bios, a - 0x1fc00000) }
@@ -344,7 +344,7 @@ impl Ps2 {
     }
 
     @inline
-    fn phys_write64(mut self, a u32, v u64) {
+    mut fn phys_write64(a u32, v u64) {
         if a <= EE_RAM - 8 {
             self.note_ee(a)
             common.st64(self.bus.ram, a, v)

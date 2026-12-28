@@ -17,69 +17,69 @@ const MEMORIES [26]u32 = [
 ]
 
 impl Ps2 {
-    fn memory(self, which u32) *mut u8 {
+    fn memory(which u32) *mut u8 {
         if which >= 10 && which < 24 {
             let n = (which - 10) / 7
             return if (which - 10) % 7 {
-            case 0: bitcast(*mut u8, self.vu[n].code)
-            case 1: bitcast(*mut u8, self.vu[n].data)
-            case 2: bitcast(*mut u8, self.vu[n].vf)
-            case 3: bitcast(*mut u8, self.vu[n].acc)
-            case 4: bitcast(*mut u8, self.vu[n].vi)
-            case 5: bitcast(*mut u8, self.vu[n].scalar)
-            else: bitcast(*mut u8, self.vu[n].ready)
+            0 => bitcast(*mut u8, self.vu[n].code)
+            1 => bitcast(*mut u8, self.vu[n].data)
+            2 => bitcast(*mut u8, self.vu[n].vf)
+            3 => bitcast(*mut u8, self.vu[n].acc)
+            4 => bitcast(*mut u8, self.vu[n].vi)
+            5 => bitcast(*mut u8, self.vu[n].scalar)
+            _ => bitcast(*mut u8, self.vu[n].ready)
             }
         }
         if which {
-        case 0: self.bus.ram
-        case 1: self.bus.scratch
-        case 2: self.iop.ram
-        case 3: bitcast(*mut u8, self.iop.r)
-        case 4: bitcast(*mut u8, self.ee.gpr)
-        case 5: bitcast(*mut u8, self.ee.mul)
-        case 6: bitcast(*mut u8, self.ee.cop0)
-        case 7: bitcast(*mut u8, self.ee.fpr)
-        case 8: bitcast(*mut u8, self.ee.fctl)
-        case 9: bitcast(*mut u8, self.ee.sa)
-        case 24: self.bios
-        case 25: self.sio2.card_data
-        else: bitcast(*mut u8, 0.usize)
+        0 => self.bus.ram
+        1 => self.bus.scratch
+        2 => self.iop.ram
+        3 => bitcast(*mut u8, self.iop.r)
+        4 => bitcast(*mut u8, self.ee.gpr)
+        5 => bitcast(*mut u8, self.ee.mul)
+        6 => bitcast(*mut u8, self.ee.cop0)
+        7 => bitcast(*mut u8, self.ee.fpr)
+        8 => bitcast(*mut u8, self.ee.fctl)
+        9 => bitcast(*mut u8, self.ee.sa)
+        24 => self.bios
+        25 => self.sio2.card_data
+        _ => bitcast(*mut u8, 0.usize)
         }
     }
 
-    fn set_memory(mut self, which u32, p *mut u8) {
+    mut fn set_memory(which u32, p *mut u8) {
         if which >= 10 && which < 24 {
             let n = (which - 10) / 7
             if (which - 10) % 7 {
-            case 0: self.vu[n].code = bitcast(*mut u32, p)
-            case 1: self.vu[n].data = bitcast(*mut u32, p)
-            case 2: self.vu[n].vf = bitcast(*mut u32, p)
-            case 3: self.vu[n].acc = bitcast(*mut u32, p)
-            case 4: self.vu[n].vi = bitcast(*mut u16, p)
-            case 5: self.vu[n].scalar = bitcast(*mut u32, p)
-            else: self.vu[n].ready = bitcast(*mut i64, p)
+            0 => self.vu[n].code = bitcast(*mut u32, p)
+            1 => self.vu[n].data = bitcast(*mut u32, p)
+            2 => self.vu[n].vf = bitcast(*mut u32, p)
+            3 => self.vu[n].acc = bitcast(*mut u32, p)
+            4 => self.vu[n].vi = bitcast(*mut u16, p)
+            5 => self.vu[n].scalar = bitcast(*mut u32, p)
+            _ => self.vu[n].ready = bitcast(*mut i64, p)
             }
             return
         }
         if which {
-        case 0: self.bus.ram = p
-        case 1: self.bus.scratch = p
-        case 2: self.iop.ram = p
-        case 3: self.iop.r = bitcast(*mut u32, p)
-        case 4: self.ee.gpr = bitcast(*mut i64, p)
-        case 5: self.ee.mul = bitcast(*mut i64, p)
-        case 6: self.ee.cop0 = bitcast(*mut u32, p)
-        case 7: self.ee.fpr = bitcast(*mut u32, p)
-        case 8: self.ee.fctl = bitcast(*mut u32, p)
-        case 9: self.ee.sa = bitcast(*mut u32, p)
-        case 24: self.bios = p
-        case 25: self.sio2.card_data = p
-        else: {}
+        0 => self.bus.ram = p
+        1 => self.bus.scratch = p
+        2 => self.iop.ram = p
+        3 => self.iop.r = bitcast(*mut u32, p)
+        4 => self.ee.gpr = bitcast(*mut i64, p)
+        5 => self.ee.mul = bitcast(*mut i64, p)
+        6 => self.ee.cop0 = bitcast(*mut u32, p)
+        7 => self.ee.fpr = bitcast(*mut u32, p)
+        8 => self.ee.fctl = bitcast(*mut u32, p)
+        9 => self.ee.sa = bitcast(*mut u32, p)
+        24 => self.bios = p
+        25 => self.sio2.card_data = p
+        _ => {}
         }
     }
 
     /// What a power on sets in the cleared machine.
-    fn init(mut self) {
+    mut fn init() {
         self.vu[0].words = 1024
         self.vu[0].quads = 256
         self.vu[1].words = 4096

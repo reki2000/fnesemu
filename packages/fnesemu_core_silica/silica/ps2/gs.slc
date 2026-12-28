@@ -133,43 +133,50 @@ struct Gs {
 fn field(v u64, shift u32, mask u32) u32 = (v >> shift).u32 & mask
 
 impl Gs {
-    fn write_register(mut self, r u32, data u64) {
+    mut fn write_register(r u32, data u64) {
         // the registers of the vertices and of the transfers do not count
         if r >= 0x06 && (r < 0x0a || r > 0x0f) && r < 0x50 { self.generation += 1 }
         if r {
-        case 0x00:
+        0x00 => {
             self.reg[R_PRIM] = data & 0x7ff
             self.count = 0
-        case 0x01:
+        }
+        0x01 => {
             self.cur ..r = (data & 0xff).i32 ..g = ((data >> 8) & 0xff).i32 ..b = ((data >> 16) & 0xff).i32 ..a = ((data >> 24) & 0xff).i32 ..q = (data >> 32).u32
-        case 0x02:
+        }
+        0x02 => {
             self.cur ..s = data.u32 ..t = (data >> 32).u32
-        case 0x03:
+        }
+        0x03 => {
             self.cur ..u = (data & 0x3fff).i32 ..v = ((data >> 16) & 0x3fff).i32
-        case 0x04: self.vertex(data, true, true)
-        case 0x05: self.vertex(data, false, true)
-        case 0x06, 0x07:
+        }
+        0x04 => self.vertex(data, true, true)
+        0x05 => self.vertex(data, false, true)
+        0x06 | 0x07 => {
             self.reg[r] = data
             self.load_clut(data)
-        case 0x0a: self.cur.f = (data >> 56).i32
-        case 0x0c: self.vertex(data, true, false)
-        case 0x0d: self.vertex(data, false, false)
-        case 0x16, 0x17:
+        }
+        0x0a => self.cur.f = (data >> 56).i32
+        0x0c => self.vertex(data, true, false)
+        0x0d => self.vertex(data, false, false)
+        0x16 | 0x17 => {
             let v = (self.reg[r - 0x10] & ~TEX2_MASK) | (data & TEX2_MASK)
             self.reg[r - 0x10] = v
             self.load_clut(v)
-        case 0x1a, 0x45, 0x46, 0x49, 0x4a, 0x4b: self.reg[r] = data & 1
-        case 0x1b: self.reg[r] = data & 0x7ff
-        case 0x53: self.start_transfer((data & 3).u32)
-        case 0x54:
+        }
+        0x1a | 0x45 | 0x46 | 0x49 | 0x4a | 0x4b => self.reg[r] = data & 1
+        0x1b => self.reg[r] = data & 0x7ff
+        0x53 => self.start_transfer((data & 3).u32)
+        0x54 => {
             self.host_word(data.u32)
             self.host_word((data >> 32).u32)
-        else: self.reg[r & 0x7f] = data
+        }
+        _ => self.reg[r & 0x7f] = data
         }
     }
 
     /// Takes a vertex with the current attributes.
-    fn vertex(mut self, data u64, with_fog bool, drawing bool) {
+    mut fn vertex(data u64, with_fog bool, drawing bool) {
         let slot = self.order[3]
         var n = self.cur
         n.x = (data & 0xffff).i32
@@ -184,7 +191,7 @@ impl Gs {
         self.push_vertex(drawing)
     }
 
-    fn push_vertex(mut self, drawing bool) {
+    mut fn push_vertex(drawing bool) {
         let kind = self.reg[R_PRIM].u32 & 7
         let o0 = self.order[0]
         let o1 = self.order[1]
@@ -203,10 +210,10 @@ impl Gs {
         }
         // the vertices that a primitive takes; a list starts again after it
         let need u32 = if kind {
-        case 0: 1
-        case 1, 2, 6: 2
-        case 3, 4, 5: 3
-        else: 4
+        0 => 1
+        1 | 2 | 6 => 2
+        3 | 4 | 5 => 3
+        _ => 4
         }
         if self.count < need { return }
         if !drawing {
@@ -224,15 +231,15 @@ impl Gs {
             self.draw(kind, attrs)
         }
         if kind {
-        case 0, 1, 3, 6: self.count = 0
-        case 4: self.count = 2
-        else: {}
+        0 | 1 | 3 | 6 => self.count = 0
+        4 => self.count = 2
+        _ => {}
         }
     }
 
     // ---- transfers ----
 
-    fn start_transfer(mut self, direction u32) {
+    mut fn start_transfer(direction u32) {
         self.reg[R_TRXDIR] = direction.u64
         self.trx_x = 0
         self.trx_y = 0
@@ -250,7 +257,7 @@ impl Gs {
 
     /// Copies the rectangle in the order of DIR of TRXPOS, which matters when
     /// the source and the destination overlap.
-    fn local_to_local(mut self) {
+    mut fn local_to_local() {
         let blt = bitcast(BitBltBuf, self.reg[R_BITBLTBUF])
         let pos = self.reg[R_TRXPOS]
         let sx = field(pos, 0, 0x7ff)
@@ -277,7 +284,7 @@ impl Gs {
     }
 
     /// Receives 32 bits of image data for a host to local transfer.
-    fn host_word(mut self, word u32) {
+    mut fn host_word(word u32) {
         if self.reg[R_TRXDIR] != 0 || self.trx_left == 0 { return }
         if has(self.rec) {
             let words [1]u32 = [word]
@@ -319,7 +326,7 @@ impl Gs {
     }
 
     /// Supplies 32 bits of a local to host transfer.
-    fn read_word(mut self) u32 {
+    mut fn read_word() u32 {
         if self.reg[R_TRXDIR] != 1 { return 0 }
         let blt = bitcast(BitBltBuf, self.reg[R_BITBLTBUF])
         let psm = blt.spsm.u32
@@ -351,22 +358,24 @@ impl Gs {
 
     /// Loads the CLUT buffer from local memory when CLD of a TEX0 or TEX2
     /// write asks for it. The load is done for the indexed formats only.
-    fn load_clut(mut self, data u64) {
+    mut fn load_clut(data u64) {
         let t = bitcast(Tex0, data)
         let psm = t.psm.u32
         if !is_indexed(psm) { return }
         let cbp = t.cbp.u32
         if t.cld {
-        case 1: {}
-        case 2: self.cbp0 = cbp
-        case 3: self.cbp1 = cbp
-        case 4:
+        1 => {}
+        2 => self.cbp0 = cbp
+        3 => self.cbp1 = cbp
+        4 => {
             if cbp == self.cbp0 { return }
             self.cbp0 = cbp
-        case 5:
+        }
+        5 => {
             if cbp == self.cbp1 { return }
             self.cbp1 = cbp
-        else: return
+        }
+        _ => return
         }
         let cpsm = clut_format(t)
         let start = clut_start(t, cpsm)
@@ -393,7 +402,7 @@ impl Gs {
 
     /// Takes the quadwords of a PACKED tag. `regs` holds the `nreg`
     /// descriptors of the tag and `index` is that of the first quadword.
-    unsafe fn packed_run(mut self, src *const u32, quads u32, regs u64, nreg u32, first u32) {
+    unsafe mut fn packed_run(src *const u32, quads u32, regs u64, nreg u32, first u32) {
         var index = first
         for k in 0..<quads {
             let w = k * 4
@@ -405,21 +414,26 @@ impl Gs {
             index += 1
             if index == nreg { index = 0 }
             if desc {
-            case 1:
+            1 => {
                 self.cur ..r = (d0 & 0xff).i32 ..g = (d1 & 0xff).i32 ..b = (d2 & 0xff).i32 ..a = (d3 & 0xff).i32
-            case 2:
+            }
+            2 => {
                 self.cur ..s = d0 ..t = d1 ..q = d2
-            case 3:
+            }
+            3 => {
                 self.cur ..u = (d0 & 0x3fff).i32 ..v = (d1 & 0x3fff).i32
-            case 15: {}
-            case 4, 12:
+            }
+            15 => {}
+            4 | 12 => {
                 let z = ((d2 >> 4) & 0xffffff).u64 << 32
                 let f = ((d3 >> 4) & 0xff).u64 << 56
                 let xy = ((d0 & 0xffff) | (d1 << 16)).u64
                 self.vertex(xy | z | f, true, desc < 6 && !d3.bit(15))
-            else:
+            }
+            _ => {
                 let xy = ((d0 & 0xffff) | (d1 << 16)).u64
                 self.vertex(xy | (d2.u64 << 32), false, desc < 6 && !d3.bit(15))
+            }
             }
         }
     }
@@ -427,10 +441,10 @@ impl Gs {
 
 fn clut_format(t Tex0) u32 =
     if t.cpsm {
-    case 0: CT32
-    case 1: CT24
-    case 10: CT16S
-    else: CT16
+    0 => CT32
+    1 => CT24
+    10 => CT16S
+    _ => CT16
     }
 
 /// The first buffer entry of the texture: CSA selects a group of 16 entries
@@ -445,7 +459,7 @@ fn clut_start(t Tex0, cpsm u32) u32 =
     }
 
 fn gs_create() *mut Gs = unsafe {
-    let g = bitcast(*mut Gs, calloc(1, size_of(Gs)))
+    let g = bitcast(*mut Gs, calloc(1, sizeOf(Gs)))
     (*g).init_layouts()
     g->clut_changes = 1
     g->reg[R_PRMODECONT] = 1
@@ -464,7 +478,7 @@ const CONTEXT_REGS [12]u32 = [0x06, 0x14, 0x08, 0x18, 0x40, 0x42, 0x47, 0x4a, 0x
 const STATE_REGS [15]u32 = [0x00, 0x1b, 0x1a, 0x1c, 0x22, 0x3b, 0x3d, 0x44, 0x45, 0x46, 0x49, 0x50, 0x51, 0x52, 0x53]
 
 impl Vertex {
-    fn state(mut self, mut s common.St) {
+    mut fn state(mut s common.St) {
         s.count(10)
         s.vi32(mut self.x)
         s.vi32(mut self.y)
@@ -484,7 +498,7 @@ impl Vertex {
 }
 
 impl Gs {
-    fn words_in(mut self, src *const u32, count u32) {
+    mut fn words_in(src *const u32, count u32) {
         if has(self.rec) {
             if self.reg[R_TRXDIR] == 0 && self.trx_left != 0 {
                 let done = unsafe { (*self.rec).upload(src, count) }
@@ -496,7 +510,7 @@ impl Gs {
     }
 
     /// The registers and the attributes of the next vertex.
-    fn state_registers(mut self, mut s common.St) {
+    mut fn state_registers(mut s common.St) {
         for i in 0..<15.u32 { s.vu(mut self.reg[STATE_REGS[i]]) }
         s.vi32(mut self.cur.r)
         s.vi32(mut self.cur.g)
@@ -518,7 +532,7 @@ impl Gs {
     }
 
     /// The contexts, the vertices, the local memory and the CLUT.
-    fn state_memory(mut self, mut s common.St) {
+    mut fn state_memory(mut s common.St) {
         for n in 0..<2.u32 {
             s.count(12)
             for i in 0..<12.u32 { s.vu(mut self.reg[CONTEXT_REGS[i] + n]) }

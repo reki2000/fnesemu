@@ -70,7 +70,7 @@ impl Ps2 {
 
     /// The vertical blank interrupt that the next scanline raises when it
     /// comes within a read of a register.
-    fn upcoming_vblank(self) u32 {
+    fn upcoming_vblank() u32 {
         if self.next_line - self.ee.clocks > READ_CLOCKS { return 0 }
         let next = self.line + 1
         if next == VBLANK_LINE { return 1.u32 << INT_VBLANK_START }
@@ -80,12 +80,12 @@ impl Ps2 {
 
     // ---- the clocks ----
 
-    fn devices_busy(self) bool =
+    fn devices_busy() bool =
         self.dma_needs_service() || self.ipu.busy ||
             self.bios_loaded && (self.iio.dirty || self.idma_runnable() || self.sif.f0.count > 0 ||
                 self.sif.f1.count > 0 || self.cdvd.busy > 0 || self.cdvd.reading)
 
-    fn next_quantum(self) i64 {
+    fn next_quantum() i64 {
         if self.devices_busy() { return QUANTUM }
         var q = if self.bios_loaded && !self.iop_quiet { IOP_QUANTUM } else { MOST_QUANTUM }
         let timer = self.timers_next() * 2
@@ -98,18 +98,18 @@ impl Ps2 {
         if q < QUANTUM { QUANTUM } else { q }
     }
 
-    fn sync_devices(mut self) {
+    mut fn sync_devices() {
         if self.ee.clocks > self.last_device && self.next_device - self.last_device > QUANTUM { self.advance_devices() }
     }
 
-    fn shorten_quantum(mut self) {
+    mut fn shorten_quantum() {
         if self.next_device > self.ee.clocks + QUANTUM {
             let wanted = self.ee.clocks + self.next_quantum()
             if wanted < self.next_device { self.next_device = wanted }
         }
     }
 
-    fn advance_devices(mut self) {
+    mut fn advance_devices() {
         let clocks = self.ee.clocks - self.last_device
         // first, as the end of a transfer can lead to a write that asks for
         // the devices again
@@ -125,7 +125,7 @@ impl Ps2 {
     }
 
     /// The IOP runs at 1/8 of the clock of the EE.
-    fn advance_iop(mut self, clocks i64) {
+    mut fn advance_iop(clocks i64) {
         self.iop_rest += clocks
         var steps = self.iop_rest >> 3
         self.iop_rest = self.iop_rest & 7
@@ -145,7 +145,7 @@ impl Ps2 {
         }
     }
 
-    fn iop_devices(mut self, clocks i64) {
+    mut fn iop_devices(clocks i64) {
         self.iop_advance(clocks)
         self.idma_service()
         if self.iio.dirty {
@@ -154,7 +154,7 @@ impl Ps2 {
         }
     }
 
-    fn end_of_line(mut self) {
+    mut fn end_of_line() {
         if self.ee.clocks > self.last_device { self.advance_devices() }
         self.timers_hblank()
         if self.bios_loaded { self.iop_hblank() }
@@ -175,7 +175,7 @@ impl Ps2 {
         self.shorten_quantum()
     }
 
-    fn update_lines(mut self) {
+    mut fn update_lines() {
         self.intc.dirty = false
         self.dma.dirty = false
         self.ee_line(IP_INTC, self.intc.stat & self.intc.mask != 0)
@@ -184,7 +184,7 @@ impl Ps2 {
 
     /// Runs until `lines` scanlines are finished, or an instruction is
     /// not implemented.
-    fn run(mut self, lines u32) i32 {
+    mut fn run(lines u32) i32 {
         for self.rendered < lines {
             let limit = if self.next_line < self.next_device { self.next_line } else { self.next_device }
             for self.ee.clocks < limit {
@@ -213,7 +213,7 @@ impl Ps2 {
     // ---- the saved states ----
 
     /// The part of a state before that of the GS.
-    fn state_head(mut self, mut s common.St) {
+    mut fn state_head(mut s common.St) {
         s.typed(&mut self.iop.scratch[0], 1024)
         self.ee_state(mut s)
         s.section("ee io")
@@ -225,7 +225,7 @@ impl Ps2 {
     }
 
     /// The part after it.
-    fn state_tail(mut self, mut s common.St) {
+    mut fn state_tail(mut s common.St) {
         self.ipu.state(mut s)
         self.gif_state(mut s)
         self.sif_state(mut s)
@@ -241,7 +241,7 @@ impl Ps2 {
         self.iio_state(mut s)
     }
 
-    fn state_loaded(mut self) {
+    mut fn state_loaded() {
         self.idle_reset()
         self.iop_quiet = false
         self.rendered = 0

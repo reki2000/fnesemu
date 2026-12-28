@@ -140,7 +140,7 @@ fn clip16(v i64) i32 = if v < -0x8000 { -0x8000 } else if v > 0x7fff { 0x7fff } 
 fn env_cycles_of(shift u32) i32 = if shift > 11 { 1.i32 << (shift - 11) } else { 1 }
 
 impl Volume {
-    fn write(mut self, v u32) {
+    mut fn write(v u32) {
         self.reg = v
         self.cycles = 0
         if !common.on(v, 15) {
@@ -151,12 +151,12 @@ impl Volume {
         }
     }
 
-    fn stop(mut self) {
+    mut fn stop() {
         self.sweeping = false
         self.cycles = 0
     }
 
-    fn state(mut self, mut s common.St) {
+    mut fn state(mut s common.St) {
         s.count(4)
         s.vu32(mut self.reg)
         s.vi32(mut self.level)
@@ -165,7 +165,7 @@ impl Volume {
     }
 
     /// One sweep step for a sample.
-    fn clock(mut self) {
+    mut fn clock() {
         let v = self.reg
         let rate = v & 0x7f
         let exponential = common.on(v, 14)
@@ -204,16 +204,16 @@ impl Volume {
 }
 
 impl Fir {
-    fn push(mut self, v i32) {
+    mut fn push(v i32) {
         self.buf[self.at] = v
         self.buf[self.at + 39] = v
         self.at = if self.at == 38 { 0 } else { self.at + 1 }
     }
 
     /// The filter when every value at an even distance from the last one is 0.
-    fn center(self) i32 = (0x4000 * self.buf[self.at + 19].i64 / 0x8000).i32
+    fn center() i32 = (0x4000 * self.buf[self.at + 19].i64 / 0x8000).i32
 
-    fn apply(self) i32 {
+    fn apply() i32 {
         let first = self.at
         let last = first + 38
         var sum = 0x4000 * self.buf[first + 19].i64
@@ -221,7 +221,7 @@ impl Fir {
         (sum / 0x8000).i32
     }
 
-    fn state(mut self, mut s common.St) {
+    mut fn state(mut s common.St) {
         s.count(39)
         for i in 0..<39.u32 {
             s.vi32(mut self.buf[i])
@@ -232,33 +232,33 @@ impl Fir {
 }
 
 impl Voice {
-    fn write(mut self, r u32, v u32) {
+    mut fn write(r u32, v u32) {
         self.env_full = false
         if r {
-        case 0: self.left.write(v)
-        case 1: self.right.write(v)
-        case 2: self.pitch = v
-        case 3: self.adsr1 = v
-        case 4: self.adsr2 = v
-        case 5: self.env = (v & 0x7fff).i32
-        case 6: self.left.level = v.i16.i32
-        else: self.right.level = v.i16.i32
+        0 => self.left.write(v)
+        1 => self.right.write(v)
+        2 => self.pitch = v
+        3 => self.adsr1 = v
+        4 => self.adsr2 = v
+        5 => self.env = (v & 0x7fff).i32
+        6 => self.left.level = v.i16.i32
+        _ => self.right.level = v.i16.i32
         }
     }
 
-    fn read(self, r u32) u32 =
+    fn read(r u32) u32 =
         if r {
-        case 0: self.left.reg
-        case 1: self.right.reg
-        case 2: self.pitch
-        case 3: self.adsr1
-        case 4: self.adsr2
-        case 5: self.env.u32
-        case 6: self.left.level.u32 & 0xffff
-        else: self.right.level.u32 & 0xffff
+        0 => self.left.reg
+        1 => self.right.reg
+        2 => self.pitch
+        3 => self.adsr1
+        4 => self.adsr2
+        5 => self.env.u32
+        6 => self.left.level.u32 & 0xffff
+        _ => self.right.level.u32 & 0xffff
         }
 
-    fn key_on(mut self) {
+    mut fn key_on() {
         self.nax = self.ssa
         self.lsa_set = false
         self.counter = 0
@@ -274,7 +274,7 @@ impl Voice {
         self.pending_decode = true
     }
 
-    fn state(mut self, mut s common.St) {
+    mut fn state(mut s common.St) {
         s.count(18)
         s.vu32(mut self.left.reg)
         s.vu32(mut self.right.reg)
@@ -303,7 +303,7 @@ impl Voice {
 
     /// The end flag of a block takes effect after its samples: the voice goes
     /// on at the loop address, and without the repeat flag it goes silent.
-    fn end_block(mut self) {
+    mut fn end_block() {
         if self.flags & 1 == 0 { return }
         self.end_reached = true
         self.nax = self.lsa
@@ -314,30 +314,34 @@ impl Voice {
         }
     }
 
-    fn envelope(mut self) {
+    mut fn envelope() {
         if self.phase {
-        case 1:
+        1 => {
             self.env_step((self.adsr1 >> 8) & 0x7f, false, common.on(self.adsr1, 15))
             if self.env >= 0x7fff {
                 self.env = 0x7fff
                 self.phase = V_DECAY
             }
-        case 2:
+        }
+        2 => {
             self.env_step(((self.adsr1 >> 4) & 15) << 2, true, true)
             if self.env <= (((self.adsr1 & 15) + 1) << 11).i32 { self.phase = V_SUSTAIN }
-        case 3:
+        }
+        3 => {
             let rate = (self.adsr2 >> 6) & 0x7f
             self.env_step(rate, common.on(self.adsr2, 14), common.on(self.adsr2, 15))
             // a linear increase with a step on every sample
             self.env_full = self.env == 0x7fff && self.adsr2 & 0xc000 == 0 && rate < 48
-        case 4:
+        }
+        4 => {
             self.env_step((self.adsr2 & 31) << 2, true, common.on(self.adsr2, 5))
             if self.env == 0 { self.phase = V_OFF }
-        else: {}
+        }
+        _ => {}
         }
     }
 
-    fn env_step(mut self, rate u32, decrease bool, exponential bool) {
+    mut fn env_step(rate u32, decrease bool, exponential bool) {
         let shift = rate >> 2
         var cycles = env_cycles_of(shift)
         if exponential && !decrease && self.env > 0x6000 { cycles = cycles << 2 }
@@ -355,7 +359,7 @@ impl Voice {
 }
 
 impl Reverb {
-    fn wrap(self, offset u32) u32 {
+    fn wrap(offset u32) u32 {
         let size = self.eea.i32 - self.esa.i32 + 1
         var at = self.work.i32 + offset.i32 - self.esa.i32
         if at >= size { at -= size }
@@ -368,21 +372,21 @@ impl Reverb {
 
     /// Whether `render` would give 0 for an input of 0 and change nothing but
     /// the buffer address. The other reverb may write to a common area.
-    fn asleep(self, esa u32, eea u32, silent i64) bool =
+    fn asleep(esa u32, eea u32, silent i64) bool =
         self.eea >= self.esa && self.silent > (self.eea.i64 - self.esa.i64 + 1) * 2 + 39 &&
             (esa > self.eea || eea < self.esa || silent > (eea.i64 - esa.i64 + 1) * 2)
 
-    fn skip(mut self) {
+    mut fn skip() {
         if !self.render_l && self.eea >= self.esa { self.work = self.wrap(1) }
         self.render_l = !self.render_l
     }
 
     /// Notes a write to the halfwords from `from` to `to` of the sound memory.
-    fn wake_for(mut self, from u32, to u32) {
+    mut fn wake_for(from u32, to u32) {
         if from <= self.eea && to > self.esa { self.silent = 0 }
     }
 
-    fn clear_history(mut self) {
+    mut fn clear_history() {
         self.render_l = false
         self.out_l = 0
         self.out_r = 0
@@ -393,14 +397,14 @@ impl Reverb {
         }
     }
 
-    fn get(self, ram *mut u16, offset u32) i32 = unsafe { ram[self.wrap(offset)].i16.i32 }
+    fn get(ram *mut u16, offset u32) i32 = unsafe { ram[self.wrap(offset)].i16.i32 }
 
-    fn put(mut self, ram *mut u16, offset u32, v i32) {
+    mut fn put(ram *mut u16, offset u32, v i32) {
         if v != 0 { self.silent = 0 }
         unsafe { ram[self.wrap(offset)] = clip16(v.i64).u16 }
     }
 
-    fn render(mut self, ram *mut u16, in_l i32, in_r i32) {
+    mut fn render(ram *mut u16, in_l i32, in_r i32) {
         self.silent = if in_l | in_r == 0 { self.silent + 1 } else { 0 }
         let left = self.render_l
         self.fir[0].push(in_l)
@@ -424,7 +428,7 @@ impl Reverb {
     }
 
     /// The reverb of side `ch` for the filtered input.
-    fn side(mut self, ram *mut u16, ch u32, value i32) i32 {
+    mut fn side(ram *mut u16, ch u32, value i32) i32 {
         let input = value * self.coef[8 + ch] >> 15
         let iir = self.coef[0]
         let wall = self.coef[5]
@@ -458,7 +462,7 @@ impl Reverb {
     }
 
     /// Takes the core register at `r` (0x2e0..0x33e).
-    fn write_register(mut self, r u32, regs [512]u16) {
+    mut fn write_register(r u32, regs [512]u16) {
         let pair = ((regs[(r >> 1) & ~1] & 15).u32 << 16) | regs[(r >> 1) | 1].u32
         self.silent = 0
         if r < 0x2e4 {
@@ -472,7 +476,7 @@ impl Reverb {
         }
     }
 
-    fn state(mut self, mut s common.St) {
+    mut fn state(mut s common.St) {
         s.count(2)
         s.vu32(mut self.work)
         s.vb(mut self.render_l)
@@ -482,7 +486,7 @@ impl Reverb {
 }
 
 impl SpuCore {
-    fn set_adma(mut self, v u32) {
+    mut fn set_adma(v u32) {
         let active = common.on(v, self.index)
         if active && !self.adma_active {
             self.adma_pos = 0
@@ -494,7 +498,7 @@ impl SpuCore {
         self.adma_active = active
     }
 
-    fn key_off(mut self, bits u32) {
+    mut fn key_off(bits u32) {
         for i in 0..<24.u32 {
             if common.on(bits, i) {
                 if self.voice[i].phase != V_OFF { self.voice[i].phase = V_RELEASE }
@@ -503,7 +507,7 @@ impl SpuCore {
         }
     }
 
-    fn key_on(mut self, bits u32) {
+    mut fn key_on(bits u32) {
         for i in 0..<24.u32 {
             if common.on(bits, i) {
                 self.voice[i].key_on()
@@ -513,7 +517,7 @@ impl SpuCore {
         }
     }
 
-    fn state(mut self, mut s common.St) {
+    mut fn state(mut s common.St) {
         unsafe { s.typed(bitcast(*mut u8, &mut self.regs[0]), 1024) }
         s.count(14)
         s.vu32(mut self.attr)
@@ -569,7 +573,7 @@ impl SpuCore {
         self.rev.state(mut s)
     }
 
-    fn noise_clock(mut self) {
+    mut fn noise_clock() {
         let shift = (self.attr >> 10) & 15
         self.noise_timer -= ((self.attr >> 8) & 3).i32 + 4
         if self.noise_timer < 0 {
@@ -583,7 +587,7 @@ impl SpuCore {
 }
 
 impl Ps2 {
-    fn spu2_init(mut self) {
+    mut fn spu2_init() {
         for i in 0..<2.u32 {
             self.spu2.core[i].index = i
             self.spu2.core[i].noise_level = 1
@@ -591,7 +595,7 @@ impl Ps2 {
         }
     }
 
-    fn spu2_state(mut self, mut s common.St) {
+    mut fn spu2_state(mut s common.St) {
         s.section("spu2")
         unsafe {
             s.typed(bitcast(*mut u8, &mut self.spu2.ram[0]), 0x200000)
@@ -611,21 +615,21 @@ impl Ps2 {
     }
 
     /// A write to the common area of a core at offset `r` other than MVOL.
-    fn spu2_common(mut self, i u32, r u32, value u32) {
+    mut fn spu2_common(i u32, r u32, value u32) {
         let v = value.i16.i32
         if r {
-        case 0, 2: {}
-        case 4: self.spu2.core[i].evol_l = v
-        case 6: self.spu2.core[i].evol_r = v
-        case 8: self.spu2.core[i].avol_l = v
-        case 10: self.spu2.core[i].avol_r = v
-        else: if r >= 0x14 { self.spu2.core[i].rev.coef[(r - 0x14) >> 1] = v }
+        0 | 2 => {}
+        4 => self.spu2.core[i].evol_l = v
+        6 => self.spu2.core[i].evol_r = v
+        8 => self.spu2.core[i].avol_l = v
+        10 => self.spu2.core[i].avol_r = v
+        _ => if r >= 0x14 { self.spu2.core[i].rev.coef[(r - 0x14) >> 1] = v }
         }
     }
 
     // ---- registers ----
 
-    fn spu2_read(mut self, a u32, size u32) u32 {
+    mut fn spu2_read(a u32, size u32) u32 {
         if size == 4 {
             let low = self.spu2_read16(a)
             return low | (self.spu2_read16(a + 2) << 16)
@@ -633,7 +637,7 @@ impl Ps2 {
         self.spu2_read16(a & ~1)
     }
 
-    fn spu2_write(mut self, a u32, size u32, v u32) {
+    mut fn spu2_write(a u32, size u32, v u32) {
         if size == 4 {
             self.spu2_write16(a, v & 0xffff)
             self.spu2_write16(a + 2, v >> 16)
@@ -642,7 +646,7 @@ impl Ps2 {
         }
     }
 
-    fn spu2_read16(mut self, a u32) u32 {
+    mut fn spu2_read16(a u32) u32 {
         let o = (a - 0x1f900000) & 0x7ff
         if o >= 0x760 {
             if o == 0x7c2 { return self.spu2.irq_info }
@@ -659,29 +663,29 @@ impl Ps2 {
         if r >= 0x1c0 && r < 0x2e0 {
             let v = (r - 0x1c0) / 12
             let addr = if ((r - 0x1c0) % 12) >> 2 {
-            case 0: self.spu2.core[c].voice[v].ssa
-            case 1: self.spu2.core[c].voice[v].lsa
-            else: self.spu2.core[c].voice[v].nax
+            0 => self.spu2.core[c].voice[v].ssa
+            1 => self.spu2.core[c].voice[v].lsa
+            _ => self.spu2.core[c].voice[v].nax
             }
             return if r & 2 == 0 { addr >> 16 } else { addr & 0xffff }
         }
         if r {
-        case 0x19a: self.spu2.core[c].attr
-        case 0x19c: self.spu2.core[c].irqa >> 16
-        case 0x19e: self.spu2.core[c].irqa & 0xffff
-        case 0x1a8: self.spu2.core[c].tsa >> 16
-        case 0x1aa: self.spu2.core[c].tsa & 0xffff
-        case 0x1ac: self.spu2_read_transfer(c)
-        case 0x1b0: self.spu2.core[c].adma_ctrl
-        case 0x340: self.spu2.core[c].endx & 0xffff
-        case 0x342: self.spu2.core[c].endx >> 16
+        0x19a => self.spu2.core[c].attr
+        0x19c => self.spu2.core[c].irqa >> 16
+        0x19e => self.spu2.core[c].irqa & 0xffff
+        0x1a8 => self.spu2.core[c].tsa >> 16
+        0x1aa => self.spu2.core[c].tsa & 0xffff
+        0x1ac => self.spu2_read_transfer(c)
+        0x1b0 => self.spu2.core[c].adma_ctrl
+        0x340 => self.spu2.core[c].endx & 0xffff
+        0x342 => self.spu2.core[c].endx >> 16
         // STATX: bit 7 reports that the core takes data
-        case 0x344: 0x80
-        else: self.spu2.core[c].regs[r >> 1].u32
+        0x344 => 0x80
+        _ => self.spu2.core[c].regs[r >> 1].u32
         }
     }
 
-    fn spu2_write16(mut self, a u32, v u32) {
+    mut fn spu2_write16(a u32, v u32) {
         let o = (a - 0x1f900000) & 0x7ff
         if o >= 0x760 {
             self.spu2.common[(o - 0x760) >> 1] = v.u16
@@ -705,43 +709,46 @@ impl Ps2 {
             let i = (r - 0x1c0) / 12
             let high = r & 2 == 0
             if ((r - 0x1c0) % 12) >> 2 {
-            case 0: self.spu2.core[c].voice[i].ssa = set_half(self.spu2.core[c].voice[i].ssa, v, high, 15)
-            case 1:
+            0 => self.spu2.core[c].voice[i].ssa = set_half(self.spu2.core[c].voice[i].ssa, v, high, 15)
+            1 => {
                 self.spu2.core[c].voice[i].lsa = set_half(self.spu2.core[c].voice[i].lsa, v, high, 15)
                 self.spu2.core[c].voice[i].lsa_set = true
-            else: self.spu2.core[c].voice[i].nax = set_half(self.spu2.core[c].voice[i].nax, v, high, 15)
+            }
+            _ => self.spu2.core[c].voice[i].nax = set_half(self.spu2.core[c].voice[i].nax, v, high, 15)
             }
             return
         }
         let high = r & 2 != 0
         if r {
-        case 0x180, 0x182: self.spu2.core[c].pmon = set_half(self.spu2.core[c].pmon, v, high, 0xff)
-        case 0x184, 0x186: self.spu2.core[c].non = set_half(self.spu2.core[c].non, v, high, 0xff)
-        case 0x188, 0x18a: self.spu2.core[c].vmixl = set_half(self.spu2.core[c].vmixl, v, high, 0xff)
-        case 0x18c, 0x18e: self.spu2.core[c].vmixel = set_half(self.spu2.core[c].vmixel, v, high, 0xff)
-        case 0x190, 0x192: self.spu2.core[c].vmixr = set_half(self.spu2.core[c].vmixr, v, high, 0xff)
-        case 0x194, 0x196: self.spu2.core[c].vmixer = set_half(self.spu2.core[c].vmixer, v, high, 0xff)
-        case 0x198: self.spu2.core[c].mmix = v
-        case 0x19a:
+        0x180 | 0x182 => self.spu2.core[c].pmon = set_half(self.spu2.core[c].pmon, v, high, 0xff)
+        0x184 | 0x186 => self.spu2.core[c].non = set_half(self.spu2.core[c].non, v, high, 0xff)
+        0x188 | 0x18a => self.spu2.core[c].vmixl = set_half(self.spu2.core[c].vmixl, v, high, 0xff)
+        0x18c | 0x18e => self.spu2.core[c].vmixel = set_half(self.spu2.core[c].vmixel, v, high, 0xff)
+        0x190 | 0x192 => self.spu2.core[c].vmixr = set_half(self.spu2.core[c].vmixr, v, high, 0xff)
+        0x194 | 0x196 => self.spu2.core[c].vmixer = set_half(self.spu2.core[c].vmixer, v, high, 0xff)
+        0x198 => self.spu2.core[c].mmix = v
+        0x19a => {
             self.spu2.core[c].attr = v
             // clearing the interrupt enable acknowledges the interrupt
             if !common.on(v, 6) { self.spu2.irq_info &= ~(4.u32 << c) }
-        case 0x19c: self.spu2.core[c].irqa = set_half(self.spu2.core[c].irqa, v, true, 15)
-        case 0x19e: self.spu2.core[c].irqa = set_half(self.spu2.core[c].irqa, v, false, 15)
-        case 0x1a0: self.spu2.core[c].key_on(v)
-        case 0x1a2: self.spu2.core[c].key_on((v & 0xff) << 16)
-        case 0x1a4: self.spu2.core[c].key_off(v)
-        case 0x1a6: self.spu2.core[c].key_off((v & 0xff) << 16)
-        case 0x1a8: self.spu2.core[c].tsa = set_half(self.spu2.core[c].tsa, v, true, 15)
-        case 0x1aa: self.spu2.core[c].tsa = set_half(self.spu2.core[c].tsa, v, false, 15)
-        case 0x1ac: self.spu2_write_transfer(c, v)
-        case 0x1b0: self.spu2.core[c].set_adma(v)
-        case 0x340, 0x342: self.spu2.core[c].endx = 0
-        else:
+        }
+        0x19c => self.spu2.core[c].irqa = set_half(self.spu2.core[c].irqa, v, true, 15)
+        0x19e => self.spu2.core[c].irqa = set_half(self.spu2.core[c].irqa, v, false, 15)
+        0x1a0 => self.spu2.core[c].key_on(v)
+        0x1a2 => self.spu2.core[c].key_on((v & 0xff) << 16)
+        0x1a4 => self.spu2.core[c].key_off(v)
+        0x1a6 => self.spu2.core[c].key_off((v & 0xff) << 16)
+        0x1a8 => self.spu2.core[c].tsa = set_half(self.spu2.core[c].tsa, v, true, 15)
+        0x1aa => self.spu2.core[c].tsa = set_half(self.spu2.core[c].tsa, v, false, 15)
+        0x1ac => self.spu2_write_transfer(c, v)
+        0x1b0 => self.spu2.core[c].set_adma(v)
+        0x340 | 0x342 => self.spu2.core[c].endx = 0
+        _ => {
             if r >= 0x2e0 && r < 0x340 {
                 self.spu2.core[c].rev.write_register(r, self.spu2.core[c].regs)
                 self.spu2.core[c ^ 1].rev.silent = 0
             }
+        }
         }
     }
 
@@ -749,7 +756,7 @@ impl Ps2 {
 
     /// The IOP clocks before the next AutoDMA request, or before the next
     /// sample when an SPU2 interrupt is enabled.
-    fn spu2_next_event(self) i64 {
+    fn spu2_next_event() i64 {
         let irq = common.on(self.spu2.core[0].attr | self.spu2.core[1].attr, 6)
         let active = self.spu2.core[0].active | self.spu2.core[1].active != 0 ||
             self.spu2.core[0].adma_active || self.spu2.core[1].adma_active
@@ -766,7 +773,7 @@ impl Ps2 {
     }
 
     /// Stores an AutoDMA block of 256 left and 256 right samples.
-    fn spu2_adma_block(mut self, i u32, from u32) {
+    mut fn spu2_adma_block(i u32, from u32) {
         let at = 0x2000 + i * 0x400 + self.spu2.core[i].adma_write * 0x100
         for k in 0..<256.u32 {
             self.spu2.ram[at + k] = self.iop_read16(from + k * 2).u16
@@ -778,7 +785,7 @@ impl Ps2 {
         self.spu2.core[i].adma_free -= 1
     }
 
-    fn spu2_write_transfer(mut self, i u32, v u32) {
+    mut fn spu2_write_transfer(i u32, v u32) {
         let at = self.spu2.core[i].tsa
         self.spu2_check_irq(at, 1)
         self.spu2.ram[at] = v.u16
@@ -789,7 +796,7 @@ impl Ps2 {
         self.spu2.core[i].tsa = (at + 1) & SOUND_MASK
     }
 
-    fn spu2_read_transfer(mut self, i u32) u32 {
+    mut fn spu2_read_transfer(i u32) u32 {
         let at = self.spu2.core[i].tsa
         self.spu2_check_irq(at, 1)
         self.spu2.core[i].tsa = (at + 1) & SOUND_MASK
@@ -798,7 +805,7 @@ impl Ps2 {
 
     /// Raises the interrupt of a core whose address is in the range.
     @inline
-    fn spu2_check_irq(mut self, at u32, length u32) {
+    mut fn spu2_check_irq(at u32, length u32) {
         if !common.on(self.spu2.core[0].attr | self.spu2.core[1].attr, 6) { return }
         for i in 0..<2.u32 {
             let a = self.spu2.core[i].irqa
@@ -811,7 +818,7 @@ impl Ps2 {
 
     // ---- output ----
 
-    fn spu2_advance(mut self, clocks i64) {
+    mut fn spu2_advance(clocks i64) {
         self.spu2.clocks += clocks
         for self.spu2.clocks >= SAMPLE_CLOCKS {
             self.spu2.clocks -= SAMPLE_CLOCKS
@@ -819,7 +826,7 @@ impl Ps2 {
         }
     }
 
-    fn voice_decode(mut self, c u32, n u32) {
+    mut fn voice_decode(c u32, n u32) {
         let nax = self.spu2.core[c].voice[n].nax
         self.spu2_check_irq(nax, 8)
         let v = self.voice_at(c, n)
@@ -862,7 +869,7 @@ impl Ps2 {
     /// The next sample of a voice before the volume. With `noise` it plays the
     /// noise in place of its samples, which still advance. A `silent` voice
     /// advances and gives 0.
-    fn voice_clock(mut self, c u32, n u32, modulated bool, previous i32, noise bool, noise_level i32, silent bool) i32 {
+    mut fn voice_clock(c u32, n u32, modulated bool, previous i32, noise bool, noise_level i32, silent bool) i32 {
         if self.spu2.core[c].voice[n].pending_decode {
             self.spu2.core[c].voice[n].pending_decode = false
             self.voice_decode(c, n)
@@ -892,10 +899,10 @@ impl Ps2 {
     }
 
     // Pointers that do not count as borrows of the machine.
-    fn core_at(mut self, c u32) *mut SpuCore = &mut self.spu2.core[c]
-    fn voice_at(mut self, c u32, n u32) *mut Voice = &mut self.spu2.core[c].voice[n]
+    mut fn core_at(c u32) *mut SpuCore = &mut self.spu2.core[c]
+    mut fn voice_at(c u32, n u32) *mut Voice = &mut self.spu2.core[c].voice[n]
 
-    fn spu2_sample(mut self) {
+    mut fn spu2_sample() {
         var left i64 = 0
         var right i64 = 0
         for ci in 0..<2.u32 {

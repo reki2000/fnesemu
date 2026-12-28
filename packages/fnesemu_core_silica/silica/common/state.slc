@@ -16,7 +16,7 @@ pub struct St {
 }
 
 impl St {
-    fn raw(mut self, p *mut u8, n u64) {
+    mut fn raw(p *mut u8, n u64) {
         if self.fail { return }
         if self.at + n > self.cap {
             self.fail = true
@@ -32,19 +32,19 @@ impl St {
         self.at += n
     }
 
-    fn i32(mut self, v i32) i32 {
+    mut fn i32(v i32) i32 {
         var x = v
         unsafe { self.raw(bitcast(*mut u8, &mut x), 4) }
         x
     }
 
     /// The number of values or bytes that follow; a loaded one must agree.
-    fn count(mut self, n u32) {
+    mut fn count(n u32) {
         if self.i32(n.i32) != n.i32 { self.fail = true }
     }
 
     /// The number of values or bytes that follow, of at most `most`.
-    fn length(mut self, n u32, most u32) u32 {
+    mut fn length(n u32, most u32) u32 {
         let v = self.i32(n.i32).u32
         if v > most {
             self.fail = true
@@ -53,39 +53,39 @@ impl St {
         v
     }
 
-    fn long(mut self, v i64) i64 {
+    mut fn long(v i64) i64 {
         var x = v
         unsafe { self.raw(bitcast(*mut u8, &mut x), 8) }
         x
     }
 
-    fn vi(mut self, mut v i64) { v = self.long(v) }
-    fn vu(mut self, mut v u64) { v = self.long(v.i64).u64 }
-    fn vu32(mut self, mut v u32) { v = self.long(v.i64).u32 }
-    fn vi32(mut self, mut v i32) { v = self.long(v.i64).i32 }
-    fn vb(mut self, mut v bool) { v = self.long(if v { 1 } else { 0 }) != 0 }
+    mut fn vi(mut v i64) { v = self.long(v) }
+    mut fn vu(mut v u64) { v = self.long(v.i64).u64 }
+    mut fn vu32(mut v u32) { v = self.long(v.i64).u32 }
+    mut fn vi32(mut v i32) { v = self.long(v.i64).i32 }
+    mut fn vb(mut v bool) { v = self.long(if v { 1 } else { 0 }) != 0 }
 
     /// a boolean, which takes 32 bits
-    fn flag(mut self, mut v bool) { v = self.i32(if v { 1 } else { 0 }) != 0 }
+    mut fn flag(mut v bool) { v = self.i32(if v { 1 } else { 0 }) != 0 }
 
     /// an array of numbers in their memory layout
-    fn typed(mut self, p *mut u8, n u32) {
+    mut fn typed(p *mut u8, n u32) {
         self.count(n)
         self.raw(p, n.u64)
     }
 
-    fn float(mut self, mut bits u32) {
+    mut fn float(mut bits u32) {
         var d = f64(bitcast(f32, bits))
         unsafe { self.raw(bitcast(*mut u8, &mut d), 8) }
         if self.load { bits = bitcast(u32, f32(d)) }
     }
 
     /// The tag of a part.
-    fn section(mut self, name Str) {
+    mut fn section(name Str) {
         let n = name.len.u32
         self.count(n)
         for i in 0..<n {
-            let want = name.byte_at(i).u8
+            let want = name.byteAt(i).u8
             var c = want
             unsafe { self.raw(&mut c, 1) }
             if c != want { self.fail = true }
@@ -102,14 +102,14 @@ pub struct Kept {
 }
 
 impl Kept {
-    fn get(self, k u32) u64 {
+    fn get(k u32) u64 {
         for i in 0..<self.count {
             if self.key[i] == k { return self.val[i] }
         }
         0
     }
 
-    fn put(mut self, k u32, v u64) {
+    mut fn put(k u32, v u64) {
         for i in 0..<self.count {
             if self.key[i] == k {
                 self.val[i] = v
@@ -122,7 +122,7 @@ impl Kept {
         self.count += 1
     }
 
-    fn state(mut self, mut s St) {
+    mut fn state(mut s St) {
         self.count = s.length(self.count * 2, 2048) / 2
         for i in 0..<self.count {
             s.vu32(mut self.key[i])

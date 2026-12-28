@@ -62,7 +62,7 @@ fn luma(c u32) i32 = (((c >> 16) & 0xff) + ((c >> 7) & 0x1fe) + (c & 0xff)).i32 
 fn average(p u32, q u32) u32 = (p | q) - (((p ^ q) & 0xfefefefe) >> 1)
 
 impl Fields {
-    fn free_all(mut self) {
+    mut fn free_all() {
         unsafe {
             free(bitcast(*mut u8, self.px))
             free(bitcast(*mut u8, self.out))
@@ -71,13 +71,13 @@ impl Fields {
         }
     }
 
-    fn set_mode(mut self, mode u32) {
+    mut fn set_mode(mode u32) {
         if mode == self.mode { return }
         self.mode = mode
         self.clear_filter()
     }
 
-    fn clear_filter(mut self) {
+    mut fn clear_filter() {
         self.shown = false
         self.made = false
         self.last_parity = NO_PARITY
@@ -88,19 +88,19 @@ impl Fields {
     }
 
     /// Forgets the fields and keeps the progressive picture.
-    fn drop_fields(mut self) {
+    mut fn drop_fields() {
         self.has_planes = false
         self.clear_filter()
     }
 
-    fn reset(mut self) {
+    mut fn reset() {
         self.has_still = false
         self.drop_fields()
     }
 
-    fn plane(self, n u32) *mut u32 = unsafe { &mut self.px[n * self.width * self.rows] }
+    fn plane(n u32) *mut u32 = unsafe { &mut self.px[n * self.width * self.rows] }
 
-    fn free_plane(self) u32 {
+    fn free_plane() u32 {
         for n in 0..<PLANES {
             var used = false
             for i in 0..<2.u32 {
@@ -113,7 +113,7 @@ impl Fields {
 
     /// Gives the plane of the next field, which the caller fills before it
     /// commits or publishes it.
-    fn begin_field(mut self, width u32, rows u32, display_width u32, display_height u32) *mut u32 {
+    mut fn begin_field(width u32, rows u32, display_width u32, display_height u32) *mut u32 {
         if !self.has_planes || width != self.width || rows != self.rows || display_width != self.display_width || display_height != self.display_height {
             if width != self.width || rows != self.rows {
                 let size = width.usize * rows.usize
@@ -141,7 +141,7 @@ impl Fields {
     }
 
     /// The plane is the field of `parity` that the scanout has finished.
-    fn commit_field(mut self, parity u32) {
+    mut fn commit_field(parity u32) {
         self.has_still = false
         if parity == self.last_parity {
             // twice the same parity is a gap
@@ -161,14 +161,14 @@ impl Fields {
     }
 
     /// The plane answers a read before a field has completed.
-    fn publish_field(mut self, parity u32) {
+    mut fn publish_field(parity u32) {
         self.has_still = false
         self.side[parity].raw = self.stage
         self.made = false
     }
 
     /// Gives the surface of a progressive picture, which is shown from now on.
-    fn picture(mut self, width u32, height u32, display_width u32, display_height u32) *mut u32 {
+    mut fn picture(width u32, height u32, display_width u32, display_height u32) *mut u32 {
         self.drop_fields()
         let size = width * height
         if size > self.still_room {
@@ -183,12 +183,12 @@ impl Fields {
         self.still
     }
 
-    fn image_width(self) u32 = if self.has_still { self.still_width } else if self.has_planes { self.width } else { 0 }
-    fn image_height(self) u32 = if self.has_still { self.still_height } else if self.has_planes { self.rows * 2 } else { 0 }
-    fn shown_width(self) u32 = if self.has_still { self.still_display_width } else { self.display_width }
-    fn shown_height(self) u32 = if self.has_still { self.still_display_height } else { self.display_height }
+    fn image_width() u32 = if self.has_still { self.still_width } else if self.has_planes { self.width } else { 0 }
+    fn image_height() u32 = if self.has_still { self.still_height } else if self.has_planes { self.rows * 2 } else { 0 }
+    fn shown_width() u32 = if self.has_still { self.still_display_width } else { self.display_width }
+    fn shown_height() u32 = if self.has_still { self.still_display_height } else { self.display_height }
 
-    fn image(mut self) *mut u32 {
+    mut fn image() *mut u32 {
         if self.has_still { return self.still }
         if !self.has_planes { return self.out }
         if !self.made {
@@ -198,7 +198,7 @@ impl Fields {
         self.out
     }
 
-    fn weave(mut self) {
+    mut fn weave() {
         let w = self.width.usize
         for parity in 0..<2.u32 {
             let from = self.plane(self.side[parity].raw)
@@ -208,7 +208,7 @@ impl Fields {
         }
     }
 
-    fn find_motion(mut self, parity u32) {
+    mut fn find_motion(parity u32) {
         let size = self.width * self.rows
         let now = self.plane(self.side[parity].cur)
         let before = self.plane(self.side[parity].prev)
@@ -223,7 +223,7 @@ impl Fields {
 
     /// Keeps the rows of the last field, and puts the average of the rows
     /// around it into a missing one, or where nothing moves the other field.
-    fn filter(mut self) {
+    mut fn filter() {
         let parity = self.last_parity
         let other = 1 - parity
         let w = self.width
@@ -263,14 +263,14 @@ impl Fields {
 
     /// Takes a woven picture as the rows of both parities, with no history.
     /// The caller fills the picture that this returns, then calls `split`.
-    fn begin_woven(mut self, width u32, rows u32, display_width u32, display_height u32) *mut u32 {
+    mut fn begin_woven(width u32, rows u32, display_width u32, display_height u32) *mut u32 {
         self.has_still = false
         self.has_planes = false
         let _ = self.begin_field(width, rows, display_width, display_height)
         self.out
     }
 
-    fn split(mut self) {
+    mut fn split() {
         let w = self.width.usize
         for parity in 0..<2.u32 {
             let to = self.plane(self.side[parity].raw)

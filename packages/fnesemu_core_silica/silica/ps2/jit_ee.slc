@@ -35,18 +35,18 @@ struct RegSet {
 }
 
 impl RegSet {
-    fn clear(mut self) {
+    mut fn clear() {
         self.count = 0
         self.has = 0
     }
-    fn holds(self, r u32) bool = (self.has >> r) & 1 != 0
-    fn add(mut self, r u32) {
+    fn holds(r u32) bool = (self.has >> r) & 1 != 0
+    mut fn add(r u32) {
         if self.holds(r) { return }
         self.list[self.count] = r
         self.count += 1
         self.has = self.has | 1.u64 << r
     }
-    fn remove(mut self, r u32) {
+    mut fn remove(r u32) {
         if !self.holds(r) { return }
         self.has = self.has & ~(1.u64 << r)
         var n u32 = 0
@@ -151,55 +151,58 @@ fn mmi_supported(op u32) bool {
     if bit_of(MMI_FUNCTIONS, f) { return true }
     let sa = (op >> 6) & 31
     if f {
-    case 0x08: bit_of(0x0ccc0000, sa)
-    case 0x28: bit_of(0x0c440000, sa)
-    case 0x30: sa == 0
-    case 0x09, 0x29: bit_of(0x080c4300, sa)
-    else: false
+    0x08 => bit_of(0x0ccc0000, sa)
+    0x28 => bit_of(0x0c440000, sa)
+    0x30 => sa == 0
+    0x09 | 0x29 => bit_of(0x080c4300, sa)
+    _ => false
     }
 }
 
 impl EeCode {
-    fn cop(self, bit u32) bool = self.tag & bit != 0 && (bit & (TAG_COP1 | TAG_COP2) == 0 || self.vectors)
+    fn cop(bit u32) bool = self.tag & bit != 0 && (bit & (TAG_COP1 | TAG_COP2) == 0 || self.vectors)
 
-    fn is_bc1(self, op u32) bool = self.cop(TAG_COP1) && op >> 26 == 17 && (op >> 21) & 31 == 8
-    fn is_eret(self, op u32) bool = self.cop(TAG_COP0) && op >> 26 == 16 && (op >> 21) & 31 == 16 && op & 63 == 0x18
+    fn is_bc1(op u32) bool = self.cop(TAG_COP1) && op >> 26 == 17 && (op >> 21) & 31 == 8
+    fn is_eret(op u32) bool = self.cop(TAG_COP0) && op >> 26 == 16 && (op >> 21) & 31 == 16 && op & 63 == 0x18
 
-    fn supported(self, op u32) bool {
+    fn supported(op u32) bool {
         let code = op >> 26
         let rs = (op >> 21) & 31
         let rd = (op >> 11) & 31
         let f = op & 63
         if code {
-        case 0: bit_of(SPECIALS, f)
-        case 1: (op >> 16) & 31 == 24 || (op >> 16) & 31 == 25
-        case 16:
+        0 => bit_of(SPECIALS, f)
+        1 => (op >> 16) & 31 == 24 || (op >> 16) & 31 == 25
+        16 => {
             // MFC0 but of the registers that depend on the clocks, MTC0 of Status and
             // of plain registers, EI and DI
             if !self.cop(TAG_COP0) { return false }
             rs == 0 && rd != 1 && rd != 9 || rs == 4 && (rd == 12 || rd == 14 || rd == 28 || rd == 30) || rs == 16 && f >> 1 == 0x1c
-        case 17:
+        }
+        17 => {
             if !self.cop(TAG_COP1) { return false }
             rs < 8 && rs & 1 == 0 || rs == 20 && f == 0x20 || rs == 16 && bit_of(COP1_FUNCTIONS, f)
-        case 18:
+        }
+        18 => {
             if !self.cop(TAG_COP2) { return false }
             rs == 1 || rs == 5 || rs == 2 && rd != 27 || rs == 6 && rd != 27 && rd != 28 && rd != 31 || rs >= 16 && macro_supported(op)
-        case 28: mmi_supported(op)
-        case 49, 57: self.cop(TAG_COP1)
-        case 54, 62: self.cop(TAG_COP2)
-        else: bit_of(IMMEDIATES, code) || ee_loads(op) || ee_stores(op)
+        }
+        28 => mmi_supported(op)
+        49 | 57 => self.cop(TAG_COP1)
+        54 | 62 => self.cop(TAG_COP2)
+        _ => bit_of(IMMEDIATES, code) || ee_loads(op) || ee_stores(op)
         }
     }
 
     // ---- registers ----
 
-    fn get(mut self, r u32) u32 {
+    mut fn get(r u32) u32 {
         if r == 0 { return self.b.c64(0) }
         if self.wide[r] == jit.NO { self.wide[r] = self.b.ctx64(EX_GPR + 4 * r) }
         self.wide[r]
     }
 
-    fn word(mut self, r u32) u32 {
+    mut fn word(r u32) u32 {
         if r == 0 { return self.b.c(0) }
         if self.low[r] == jit.NO {
             let v = self.get(r)
@@ -209,7 +212,7 @@ impl EeCode {
     }
 
     /// Forgets what is known of a register.
-    fn forget(mut self, r u32) {
+    mut fn forget(r u32) {
         self.wide[r] = jit.NO
         self.low[r] = jit.NO
         self.is_word[r] = false
@@ -217,7 +220,7 @@ impl EeCode {
         self.align[r] = 0
     }
 
-    fn put(mut self, r u32, v u32) {
+    mut fn put(r u32, v u32) {
         if r == 0 { return }
         self.forget(r)
         self.wide[r] = v
@@ -225,7 +228,7 @@ impl EeCode {
     }
 
     /// Writes a word with its sign extended.
-    fn put_word(mut self, r u32, v u32) {
+    mut fn put_word(r u32, v u32) {
         if r == 0 { return }
         let v64 = self.b.sext32(v)
         self.put(r, v64)
@@ -233,7 +236,7 @@ impl EeCode {
         self.is_word[r] = true
     }
 
-    fn put_known(mut self, r u32, v u32) {
+    mut fn put_known(r u32, v u32) {
         let k = self.b.cu(v)
         self.put_word(r, k)
         if r != 0 {
@@ -242,16 +245,16 @@ impl EeCode {
         }
     }
 
-    fn high(mut self, r u32) u32 = if r == 0 { self.b.c64(0) } else { self.b.ctx64(EX_GPR + 4 * r + 2) }
+    mut fn high(r u32) u32 = if r == 0 { self.b.c64(0) } else { self.b.ctx64(EX_GPR + 4 * r + 2) }
 
-    fn put_both(mut self, r u32, low u32, high u32) {
+    mut fn put_both(r u32, low u32, high u32) {
         if r == 0 { return }
         self.put(r, low)
         self.b.put(EX_GPR + 4 * r + 2, high)
     }
 
     /// Writes all 128 bits to the context.
-    fn put_vector(mut self, r u32, v u32) {
+    mut fn put_vector(r u32, v u32) {
         if r == 0 { return }
         self.b.put(EX_GPR + 4 * r, v)
         self.forget(r)
@@ -259,19 +262,19 @@ impl EeCode {
     }
 
     /// HI, LO, HI1 or LO1 for `n` from 0 to 3.
-    fn mul_get(mut self, n u32) u32 {
+    mut fn mul_get(n u32) u32 {
         if self.mul[n] == jit.NO { self.mul[n] = self.b.ctx64(EX_HI + 2 * n) }
         self.mul[n]
     }
 
-    fn mul_set(mut self, n u32, v u32) {
+    mut fn mul_set(n u32, v u32) {
         self.mul[n] = v
         self.mul_dirty.add(n)
     }
 
     // ---- exits ----
 
-    fn snapshot(mut self, pc u32, spent u32, why u32) jit.Exit {
+    mut fn snapshot(pc u32, spent u32, why u32) jit.Exit {
         self.fcr_settle()
         self.vu_settle()
         var e = self.b.exit(why, pc, self.tag, spent)
@@ -305,7 +308,7 @@ impl EeCode {
     }
 
     /// Writes the state back at the end of the block.
-    fn flush(mut self) {
+    mut fn flush() {
         let e = self.snapshot(0, 0, 0)
         // the stores of the exit, which nothing uses, are done here
         for k in e.first..<e.first + e.count { self.b.put(self.b.stores[k].word, self.b.stores[k].v) }
@@ -313,7 +316,7 @@ impl EeCode {
 
     // ---- the block ----
 
-    fn begin(mut self, pc u32, tag u32) {
+    mut fn begin(pc u32, tag u32) {
         self.b.begin(pc, tag)
         self.tag = tag
         for r in 0..<32.u32 {
@@ -339,23 +342,23 @@ impl EeCode {
         self.fcr_drop()
     }
 
-    fn released(self, at u32) bool = unsafe { (*self.rt).is_released(at) }
+    fn released(at u32) bool = unsafe { (*self.rt).is_released(at) }
 
     /// Guards a code word. While its page is protected the bus tells of each write
     /// to it, so the entry of the block does not compare it.
-    fn guard(mut self, at u32, op u32) {
+    mut fn guard(at u32, op u32) {
         let held = unsafe { (*self.rt).protect(at, self.b.pc, self.tag) }
         self.b.guard(at, op, !held)
     }
 
-    fn jump_to(mut self, at u32, spent u32) bool {
+    mut fn jump_to(at u32, spent u32) bool {
         self.flush()
         self.b.end_jump(at, self.tag, spent)
         true
     }
 
     /// Leaves the instruction at `at` to the interpreter.
-    fn stop_at(mut self, at u32, spent u32) bool {
+    mut fn stop_at(at u32, spent u32) bool {
         if spent == 0 { return false }
         let e = self.snapshot(at, spent, jit.WHY_USER)
         self.b.end_exit(e, spent)
@@ -364,7 +367,7 @@ impl EeCode {
 
     /// Makes a block, or returns false when its first instruction is left to the
     /// interpreter.
-    fn translate(mut self, pc u32, tag u32) bool {
+    mut fn translate(pc u32, tag u32) bool {
         self.begin(pc, tag)
         var spent u32 = 0
         var at = pc
@@ -429,7 +432,7 @@ impl EeCode {
     }
 
     /// Makes a branch the end of the block, and writes its link.
-    fn branch(mut self, op u32, at u32) {
+    mut fn branch(op u32, at u32) {
         var code = op >> 26
         let s = (op >> 21) & 31
         let t = (op >> 16) & 31
@@ -475,7 +478,7 @@ impl EeCode {
         self.b.end_branch(cond, target, next, self.tag, 0)
     }
 
-    fn put_link(mut self, r u32, next u32) {
+    mut fn put_link(r u32, next u32) {
         let v = self.b.cu(next)
         self.put_word(r, v)
     }
@@ -485,7 +488,7 @@ impl EeCode {
     /// Leaves before an instruction that sets Status to `status` when an interrupt
     /// would be taken after it, or COP0 would not be usable. The code can then go on
     /// with the same tag.
-    fn check_status(mut self, status u32, leave jit.Exit) {
+    mut fn check_status(status u32, leave jit.Exit) {
         let zero = self.b.c(0)
         let cause = self.b.ctx(EX_COP0 + 13)
         let both = self.b.and(cause, status)
@@ -505,7 +508,7 @@ impl EeCode {
         self.b.exit_if(lost, leave)
     }
 
-    fn cop0(mut self, op u32, t u32, d u32, leave jit.Exit) {
+    mut fn cop0(op u32, t u32, d u32, leave jit.Exit) {
         let status = EX_COP0 + 12
         let rs = (op >> 21) & 31
         if rs == 0 {
@@ -539,7 +542,7 @@ impl EeCode {
     }
 
     /// ERET from an exception. That from an error level is left to the interpreter.
-    fn eret(mut self, leave jit.Exit) {
+    mut fn eret(leave jit.Exit) {
         let old = self.b.ctx(EX_COP0 + 12)
         let level = self.b.andc(old, ST_ERL)
         let cond = self.b.not0(level)
@@ -553,7 +556,7 @@ impl EeCode {
 
     // ---- integers ----
 
-    fn checked(mut self, x u32, y u32, plus bool, leave jit.Exit) u32 {
+    mut fn checked(x u32, y u32, plus bool, leave jit.Exit) u32 {
         let r = if plus { self.b.add(x, y) } else { self.b.sub(x, y) }
         let turned = self.b.xor(x, r)
         let differ = self.b.xor(if plus { r } else { x }, y)
@@ -564,7 +567,7 @@ impl EeCode {
         r
     }
 
-    fn divide(mut self, s u32, t u32, signed bool, pipe u32) {
+    mut fn divide(s u32, t u32, signed bool, pipe u32) {
         let x = self.word(s)
         let y = self.word(t)
         let zero = self.b.c(0)
@@ -588,7 +591,7 @@ impl EeCode {
 
     /// The product, added to HI and LO with `add`, goes to them as sign-extended
     /// words, and its low word to `d`.
-    fn multiply(mut self, s u32, t u32, d u32, signed bool, pipe u32, add bool) {
+    mut fn multiply(s u32, t u32, d u32, signed bool, pipe u32, add bool) {
         let xw = self.word(s)
         let x = if signed { self.b.sext32(xw) } else { self.b.zext32(xw) }
         let yw = self.word(t)
@@ -609,7 +612,7 @@ impl EeCode {
     }
 
     /// The low words of HI and LO as one value.
-    fn pair_of(mut self, pipe u32) u32 {
+    mut fn pair_of(pipe u32) u32 {
         let hi = self.mul_get(pipe)
         let up = self.b.shlc(hi, 32)
         let lo = self.mul_get(pipe + 1)
@@ -618,7 +621,7 @@ impl EeCode {
         self.b.or(up, low)
     }
 
-    fn execute(mut self, op u32, leave jit.Exit, on_store jit.Exit) {
+    mut fn execute(op u32, leave jit.Exit, on_store jit.Exit) {
         let code = op >> 26
         let s = (op >> 21) & 31
         let t = (op >> 16) & 31
@@ -627,8 +630,8 @@ impl EeCode {
         let imm = op.i16.i32
         let immu = op & 0xffff
         if code {
-        case 0: self.special(op, s, t, d, n, leave)
-        case 1:
+        0 => self.special(op, s, t, d, n, leave)
+        1 => {
             // MTSAB and MTSAH
             let x = self.word(s)
             let k = self.b.cu(immu)
@@ -641,12 +644,14 @@ impl EeCode {
                 v = self.b.shlc(halves, 1)
             }
             self.b.put(EX_SA, v)
-        case 8:
+        }
+        8 => {
             let x = self.word(s)
             let k = self.b.c(imm)
             let v = self.checked(x, k, true, leave)
             self.put_word(t, v)
-        case 9:
+        }
+        9 => {
             if self.known[s] {
                 self.put_known(t, self.known_v[s] + imm.u32)
                 return
@@ -660,17 +665,20 @@ impl EeCode {
                 self.align[s] = size
                 self.align_at[s] = at - imm.u32
             }
-        case 10, 11:
+        }
+        10 | 11 => {
             let x = if self.is_word[s] { self.word(s) } else { self.get(s) }
             let k = if self.is_word[s] { self.b.c(imm) } else { self.b.c64(imm.i64) }
             let v = if code == 10 { self.b.lt_s(x, k) } else { self.b.lt_u(x, k) }
             self.put_word(t, v)
-        case 12, 14:
+        }
+        12 | 14 => {
             let x = self.get(s)
             let k = self.b.c64(immu.i64)
             let v = if code == 12 { self.b.and(x, k) } else { self.b.xor(x, k) }
             self.put(t, v)
-        case 13:
+        }
+        13 => {
             let value = self.known_v[s] | immu
             let valued = self.known[s]
             let k = self.b.c64(immu.i64)
@@ -687,20 +695,22 @@ impl EeCode {
                 self.known_v[t] = value
                 if s == 0 { self.is_word[t] = true }
             }
-        case 15: self.put_known(t, immu << 16)
-        case 16: self.cop0(op, t, d, leave)
-        case 17: self.cop1(op)
-        case 18: self.cop2(op)
-        case 25:
+        }
+        15 => self.put_known(t, immu << 16)
+        16 => self.cop0(op, t, d, leave)
+        17 => self.cop1(op)
+        18 => self.cop2(op)
+        25 => {
             let x = self.get(s)
             let k = self.b.c64(imm.i64)
             let v = self.b.add(x, k)
             self.put(t, v)
-        case 26, 27, 34, 38, 42, 44, 45, 46: self.access_part(code, s, t, imm.u32, leave, on_store)
-        case 28: self.mmi(op, s, t, d, n)
-        case 30, 31: self.quad(code == 31, s, t, imm.u32, leave, on_store)
-        case 47, 51: {} // CACHE and PREF have no effect
-        case 49, 57:
+        }
+        26 | 27 | 34 | 38 | 42 | 44 | 45 | 46 => self.access_part(code, s, t, imm.u32, leave, on_store)
+        28 => self.mmi(op, s, t, d, n)
+        30 | 31 => self.quad(code == 31, s, t, imm.u32, leave, on_store)
+        47 | 51 => {} // CACHE and PREF have no effect
+        49 | 57 => {
             let at = self.address(s, imm.u32, 4, false, leave)
             if code == 57 {
                 let v = self.fget(t)
@@ -709,7 +719,8 @@ impl EeCode {
                 let v = self.b.load(4, at, false, .I32, leave)
                 self.fput(t, v)
             }
-        case 54, 62:
+        }
+        54 | 62 => {
             let at = self.address(s, imm.u32, 16, false, leave)
             if code == 62 {
                 let v = self.vf_get(t)
@@ -718,16 +729,17 @@ impl EeCode {
                 let v = self.b.load(16, at, false, .V128, leave)
                 self.vf_set(t, 15, v)
             }
-        else: self.access(code, s, t, imm.u32, leave, on_store)
+        }
+        _ => self.access(code, s, t, imm.u32, leave, on_store)
         }
     }
 
-    fn special(mut self, op u32, s u32, t u32, d u32, n u32, leave jit.Exit) {
+    mut fn special(op u32, s u32, t u32, d u32, n u32, leave jit.Exit) {
         let f = op & 63
         // SYNC and NOP
         if f == 15 || op == 0 { return }
         if f {
-        case 0, 2, 3, 4, 6, 7:
+        0 | 2 | 3 | 4 | 6 | 7 => {
             let v = self.word(t)
             var k u32 = 0
             if f < 4 {
@@ -738,7 +750,8 @@ impl EeCode {
             }
             let r = if f & 3 == 0 { self.b.shl(v, k) } else if f & 3 == 2 { self.b.shr_u(v, k) } else { self.b.shr_s(v, k) }
             self.put_word(d, r)
-        case 10, 11:
+        }
+        10 | 11 => {
             // MOVZ and MOVN
             let y = self.get(t)
             let zero = self.b.c64(0)
@@ -747,63 +760,74 @@ impl EeCode {
             let second = self.get(if f == 10 { d } else { s })
             let v = self.b.select(is0, first, second)
             self.put(d, v)
-        case 16, 18:
+        }
+        16 | 18 => {
             let v = self.mul_get(if f == 16 { 0 } else { 1 })
             self.put(d, v)
-        case 17, 19:
+        }
+        17 | 19 => {
             let v = self.get(s)
             self.mul_set(if f == 17 { 0 } else { 1 }, v)
-        case 20, 22, 23:
+        }
+        20 | 22 | 23 => {
             let x = self.word(s)
             let k = self.b.andc(x, 63)
             let v = self.get(t)
             self.shift64(d, f & 3, v, k)
-        case 24, 25: self.multiply(s, t, d, f == 24, 0, false)
-        case 26, 27: self.divide(s, t, f == 26, 0)
-        case 32, 34:
+        }
+        24 | 25 => self.multiply(s, t, d, f == 24, 0, false)
+        26 | 27 => self.divide(s, t, f == 26, 0)
+        32 | 34 => {
             let x = self.word(s)
             let y = self.word(t)
             let v = self.checked(x, y, f == 32, leave)
             self.put_word(d, v)
-        case 33, 35:
+        }
+        33 | 35 => {
             let x = self.word(s)
             let y = self.word(t)
             let v = if f == 33 { self.b.add(x, y) } else { self.b.sub(x, y) }
             self.put_word(d, v)
-        case 40:
+        }
+        40 => {
             let v = self.b.ctx(EX_SA)
             self.put_word(d, v)
-        case 41:
+        }
+        41 => {
             let x = self.word(s)
             let v = self.b.andc(x, 15)
             self.b.put(EX_SA, v)
-        case 42, 43:
+        }
+        42 | 43 => {
             let words = self.is_word[s] && self.is_word[t]
             let x = if words { self.word(s) } else { self.get(s) }
             let y = if words { self.word(t) } else { self.get(t) }
             let v = if f == 42 { self.b.lt_s(x, y) } else { self.b.lt_u(x, y) }
             self.put_word(d, v)
-        case 36, 37, 38, 39, 45, 47:
+        }
+        36 | 37 | 38 | 39 | 45 | 47 => {
             let x = self.get(s)
             let y = self.get(t)
             var v = if f {
-            case 36: self.b.and(x, y)
-            case 37, 39: self.b.or(x, y)
-            case 38: self.b.xor(x, y)
-            case 45: self.b.add(x, y)
-            else: self.b.sub(x, y)
+            36 => self.b.and(x, y)
+            37 | 39 => self.b.or(x, y)
+            38 => self.b.xor(x, y)
+            45 => self.b.add(x, y)
+            _ => self.b.sub(x, y)
             }
             if f == 39 { v = self.b.not(v) }
             self.put(d, v)
-        else:
+        }
+        _ => {
             // from DSLL to DSRA32
             let k = self.b.cu(n + (if f >= 60 { 32 } else { 0 }))
             let v = self.get(t)
             self.shift64(d, f & 3, v, k)
         }
+        }
     }
 
-    fn shift64(mut self, d u32, f u32, v u32, k u32) {
+    mut fn shift64(d u32, f u32, v u32, k u32) {
         let r = if f == 0 { self.b.shl(v, k) } else if f == 2 { self.b.shr_u(v, k) } else { self.b.shr_s(v, k) }
         self.put(d, r)
     }
@@ -813,7 +837,7 @@ impl EeCode {
     /// Leaves for an address in the UCAB segment unless the tag maps it. The page
     /// tables have the main memory in every segment, so that an access to anything
     /// else leaves by itself.
-    fn check_segment(mut self, at u32, leave jit.Exit) {
+    mut fn check_segment(at u32, leave jit.Exit) {
         if self.tag & TAG_UCAB != 0 { return }
         let segment = self.b.shr_uc(at, 28)
         let k = self.b.c(3)
@@ -824,7 +848,7 @@ impl EeCode {
     /// The address `imm` after register `s`, or the one of its quadword. Leaves
     /// unless it is aligned to `size`. A test of the same register covers the
     /// offsets that keep its alignment.
-    fn address(mut self, s u32, imm u32, size u32, quad bool, leave jit.Exit) u32 {
+    mut fn address(s u32, imm u32, size u32, quad bool, leave jit.Exit) u32 {
         if self.known[s] {
             var at = self.known_v[s] + imm
             if quad { at = at & ~15 }
@@ -849,8 +873,8 @@ impl EeCode {
         at
     }
 
-    fn access(mut self, code u32, s u32, t u32, imm u32, leave jit.Exit, on_store jit.Exit) {
-        let size u32 = if code { case 32, 36, 40: 1  case 33, 37, 41: 2  case 55, 63: 8  else: 4 }
+    mut fn access(code u32, s u32, t u32, imm u32, leave jit.Exit, on_store jit.Exit) {
+        let size u32 = if code { 32 | 36 | 40 => 1, 33 | 37 | 41 => 2, 55 | 63 => 8, _ => 4 }
         let at = self.address(s, imm, size, false, leave)
         if bit_of(STORES, code) {
             let v = if size == 8 { self.get(t) } else { self.word(t) }
@@ -864,7 +888,7 @@ impl EeCode {
     }
 
     /// LQ and SQ, which ignore the low four bits of the address.
-    fn quad(mut self, store bool, s u32, t u32, imm u32, leave jit.Exit, on_store jit.Exit) {
+    mut fn quad(store bool, s u32, t u32, imm u32, leave jit.Exit, on_store jit.Exit) {
         let at = self.address(s, imm, 1, true, leave)
         if self.vectors {
             if !store {
@@ -892,16 +916,16 @@ impl EeCode {
     }
 
     /// The 128 bits of a register that the context has.
-    fn vector_of(mut self, r u32) u32 {
+    mut fn vector_of(r u32) u32 {
         if r != 0 { return self.b.ctx128(EX_GPR + 4 * r) }
         let zero = self.b.c(0)
         self.b.splat(zero)
     }
 
-    fn k_of(mut self, wide bool, v i32) u32 = if wide { self.b.c64(v.i64) } else { self.b.c(v) }
+    mut fn k_of(wide bool, v i32) u32 = if wide { self.b.c64(v.i64) } else { self.b.c(v) }
 
     /// The bits below `n`, or those that a shift to the right by `n` clears.
-    fn part_mask(mut self, wide bool, n u32, low bool) u32 {
+    mut fn part_mask(wide bool, n u32, low bool) u32 {
         if low {
             let one = self.k_of(wide, 1)
             let top = self.b.shl(one, n)
@@ -914,7 +938,7 @@ impl EeCode {
 
     /// LDL, LDR, LWL, LWR and their stores: the aligned unit that holds the address
     /// is merged with the register.
-    fn access_part(mut self, code u32, s u32, t u32, imm u32, leave jit.Exit, on_store jit.Exit) {
+    mut fn access_part(code u32, s u32, t u32, imm u32, leave jit.Exit, on_store jit.Exit) {
         let wide = code == 26 || code == 27 || code == 44 || code == 45
         let left = code == 26 || code == 34 || code == 42 || code == 44
         let size u32 = if wide { 8 } else { 4 }

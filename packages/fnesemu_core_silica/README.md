@@ -18,6 +18,7 @@ Debug functions are not there yet, so the debugger views of the app are empty.
 
 The generated C is in Git, so that a build does not need the Silica compiler.
 After a change under `silica/`, run `SLC=<path of slc> sh tool/generate.sh`.
+The sources are in Silica v0.7. The compiler must be commit `b47f072` of Silica or later, because older ones give a thread wrong arguments.
 
 A core is one compilation unit with the shared directories that it imports.
 The shared parts must not export functions, because each core has its own copy of them.

@@ -54,7 +54,7 @@ fn card_format(card *mut u8) {
     let p = unsafe { calloc(1, 1024) }
     unsafe { let _ = memset(card, 0xff, CARD_SIZE.usize) }
     let name = "Sony PS2 Memory Card Format 1.2.0.0"
-    for i in 0..<name.len.u32 { common.st8(p, i, name.byte_at(i).u32) }
+    for i in 0..<name.len.u32 { common.st8(p, i, name.byteAt(i).u32) }
     common.st16(p, 0x28, 512)
     common.st16(p, 0x2a, 2)
     common.st16(p, 0x2c, 16)

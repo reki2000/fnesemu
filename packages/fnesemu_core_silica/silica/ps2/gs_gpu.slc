@@ -46,7 +46,7 @@ struct GsGpu {
 
 impl Gs {
     /// Brings the local memory and the CLUT up to date.
-    fn read_back(mut self) {
+    mut fn read_back() {
         if !has(self.rec) { return }
         unsafe {
             let r = self.rec
@@ -76,17 +76,17 @@ impl Gs {
 }
 
 impl Ps2 {
-    fn gpu_on(self) bool = bitcast(usize, self.gpu) != 0
+    fn gpu_on() bool = bitcast(usize, self.gpu) != 0
 
     /// Draws on the adapter whose description contains the `size` bytes of `name`.
     /// Returns false when that fails; `gpu_error` then has the reason.
-    fn gpu_attach(mut self, name *const u8, size u64) bool {
+    mut fn gpu_attach(name *const u8, size u64) bool {
         self.gs_sync()
         self.gpu_detach()
         var wanted [512]u8
         if size < 512 { unsafe { let _ = memcpy(&mut wanted[0], name, size.usize) } }
         unsafe {
-            let g = bitcast(*mut GsGpu, calloc(1, size_of(GsGpu)))
+            let g = bitcast(*mut GsGpu, calloc(1, sizeOf(GsGpu)))
             g->gpu = gpu.open(&wanted[0])
             self.gpu = g
             (*g->gpu).program(GS_SHADER, GS_ENTRIES, &GS_KINDS[0], &GS_SIZES[0], GS_BUFFERS, PARAM_WORDS * 4, MAX_STEPS)
@@ -101,7 +101,7 @@ impl Ps2 {
         true
     }
 
-    fn gpu_detach(mut self) {
+    mut fn gpu_detach() {
         if !self.gpu_on() { return }
         self.gs_sync()
         unsafe {
@@ -119,9 +119,9 @@ impl Ps2 {
         }
     }
 
-    fn gpu_failed(self) bool = self.gpu_on() && unsafe { (*self.gpu->gpu).failed() || has(self.gpu->rec) && self.gpu->rec->failed != 0 }
+    fn gpu_failed() bool = self.gpu_on() && unsafe { (*self.gpu->gpu).failed() || has(self.gpu->rec) && self.gpu->rec->failed != 0 }
 
-    fn gpu_error(mut self) *mut u8 {
+    mut fn gpu_error() *mut u8 {
         if !self.gpu_on() { return bitcast(*mut u8, 0.usize) }
         unsafe {
             if has(self.gpu->rec) && self.gpu->rec->failed != 0 { (*self.gpu->gpu).fail("a run of the GS is too long") }
@@ -130,7 +130,7 @@ impl Ps2 {
     }
 
     /// Gives the memory of a new or loaded GS to the GPU, and its work from now on.
-    fn gpu_take_memory(mut self) {
+    mut fn gpu_take_memory() {
         if !self.gpu_on() { return }
         self.gpu_forget_picture()
         unsafe {
@@ -149,7 +149,7 @@ impl Ps2 {
 
     // ---- the picture ----
 
-    fn gpu_forget_picture(mut self) {
+    mut fn gpu_forget_picture() {
         if !self.gpu_on() { return }
         unsafe {
             (*self.gpu->gpu).drop_read(READ_PICTURE)
@@ -158,12 +158,12 @@ impl Ps2 {
         }
     }
 
-    fn take_display(mut self, to *mut u32) {
+    mut fn take_display(to *mut u32) {
         unsafe { let _ = (*self.gpu->gpu).read(READ_PICTURE, bitcast(*mut u8, to)) }
     }
 
     /// Makes the picture of the last vertical blank.
-    fn gpu_picture(mut self) {
+    mut fn gpu_picture() {
         unsafe {
             let g = self.gpu
             if !g->waiting { return }
@@ -178,7 +178,7 @@ impl Ps2 {
     }
 
     /// Starts to make the picture of this vertical blank, and shows the last one.
-    fn gpu_vblank(mut self, c Scan, some bool) {
+    mut fn gpu_vblank(c Scan, some bool) {
         self.gpu_picture()
         unsafe {
             let g = self.gpu

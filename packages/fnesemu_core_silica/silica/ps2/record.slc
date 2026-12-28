@@ -357,33 +357,33 @@ fn min_u32(a u32, b u32) u32 = if a < b { a } else { b }
 fn max_u32(a u32, b u32) u32 = if a > b { a } else { b }
 
 impl Pages {
-    fn clear(mut self) {
+    mut fn clear() {
         if !self.any { return }
         for i in 0..<16.u32 { self.bits[i] = 0 }
         self.any = false
     }
 
-    fn add(mut self, page u32) {
+    mut fn add(page u32) {
         self.bits[(page >> 5) & 15] |= 1.u32 << (page & 31)
         self.any = true
     }
 
-    fn add_all(mut self, o Pages) {
+    mut fn add_all(o Pages) {
         if !o.any { return }
         for i in 0..<16.u32 { self.bits[i] |= o.bits[i] }
         self.any = true
     }
 
-    fn has(self, page u32) bool = (self.bits[(page >> 5) & 15] >> (page & 31)) & 1 != 0
+    fn has(page u32) bool = (self.bits[(page >> 5) & 15] >> (page & 31)) & 1 != 0
 
-    fn meets(self, o Pages) bool {
+    fn meets(o Pages) bool {
         if !self.any || !o.any { return false }
         var both u32 = 0
         for i in 0..<16.u32 { both |= self.bits[i] & o.bits[i] }
         both != 0
     }
 
-    fn count(self) u32 {
+    fn count() u32 {
         var n u32 = 0
         for i in 0..<16.u32 { n += self.bits[i].popcnt.u32 }
         n
@@ -391,29 +391,29 @@ impl Pages {
 }
 
 impl Blocks {
-    fn clear(mut self) {
+    mut fn clear() {
         if !self.any { return }
         for i in 0..<512.u32 { self.bits[i] = 0 }
         self.any = false
     }
 
-    fn add(mut self, block u32) {
+    mut fn add(block u32) {
         self.bits[(block >> 5) & 511] |= 1.u32 << (block & 31)
         self.any = true
     }
 
-    fn add_all(mut self, o Blocks) {
+    mut fn add_all(o Blocks) {
         if !o.any { return }
         for i in 0..<512.u32 { self.bits[i] |= o.bits[i] }
         self.any = true
     }
 
-    fn fill(mut self) {
+    mut fn fill() {
         for i in 0..<512.u32 { self.bits[i] = 0xffffffff }
         self.any = true
     }
 
-    fn meets(self, o Blocks) bool {
+    fn meets(o Blocks) bool {
         if !self.any || !o.any { return false }
         for i in 0..<512.u32 {
             if self.bits[i] & o.bits[i] != 0 { return true }
@@ -453,7 +453,7 @@ fn cover(l Layout, r Rect) Cover =
     Cover{xb: l.x_bits, yb: l.y_bits, x0: r.x0 >> l.x_bits, y0: r.y0 >> l.y_bits, x1: r.x1 >> l.x_bits, y1: r.y1 >> l.y_bits}
 
 impl Cover {
-    fn holds(self, r Rect) bool =
+    fn holds(r Rect) bool =
         r.x0 >> self.xb >= self.x0 && r.y0 >> self.yb >= self.y0 && r.x1 >> self.xb <= self.x1 && r.y1 >> self.yb <= self.y1
 }
 
@@ -581,16 +581,18 @@ fn clamp_i32(v i32, lo i32, hi i32) i32 = if v < lo { lo } else if v > hi { hi }
 fn wrap_range(lo i32, hi i32, mode u32, bits u32, mn i32, mx i32) (u32, u32) {
     let size = 1.i32 << bits
     if mode {
-    case 0:
+    0 => {
         if lo < 0 || hi >= size { return (0, (size - 1).u32) }
         (lo.u32, hi.u32)
-    case 1: (clamp_i32(lo, 0, size - 1).u32, clamp_i32(hi, 0, size - 1).u32)
-    case 2:
+    }
+    1 => (clamp_i32(lo, 0, size - 1).u32, clamp_i32(hi, 0, size - 1).u32)
+    2 => {
         // with the bounds inverted the results are the two bounds
         let a = if lo < mn { mn } else if lo > mx { mx } else { lo }
         let b = if hi < mn { mn } else if hi > mx { mx } else { hi }
         if a <= b { (a.u32, b.u32) } else { (b.u32, a.u32) }
-    else:
+    }
+    _ => {
         if lo >= 0 && hi - lo < 256 {
             var a i32 = 1048576
             var b i32 = -1
@@ -602,6 +604,7 @@ fn wrap_range(lo i32, hi i32, mode u32, bits u32, mn i32, mx i32) (u32, u32) {
             return (a.u32, b.u32)
         }
         (mx.u32, (mn | mx).u32)
+    }
     }
 }
 
@@ -690,7 +693,7 @@ struct Taps {
 }
 
 impl Taps {
-    fn add(mut self, lo i32, hi i32) {
+    mut fn add(lo i32, hi i32) {
         if self.n >= 140 {
             self.over = true
             return
@@ -762,7 +765,7 @@ fn axis_runs(a i64, b i64, start i64, size i64, p0 i64, n u32, linear bool, mode
         let lo = t.lo[i]
         let hi = t.hi[i]
         if mode {
-        case 0:
+        0 => {
             if hi - lo + 1 >= size2 {
                 w.add(0, size2 - 1)
             } else {
@@ -775,8 +778,9 @@ fn axis_runs(a i64, b i64, start i64, size i64, p0 i64, n u32, linear bool, mode
                     w.add(0, y)
                 }
             }
-        case 1: w.add(clamp_i32(lo, 0, size2 - 1), clamp_i32(hi, 0, size2 - 1))
-        case 2:
+        }
+        1 => w.add(clamp_i32(lo, 0, size2 - 1), clamp_i32(hi, 0, size2 - 1))
+        2 => {
             // as the shader: the coordinate against the minimum first, so
             // inverted bounds give the minimum below it and the maximum above
             let x = clamp_i32(lo, mn, mx)
@@ -787,12 +791,14 @@ fn axis_runs(a i64, b i64, start i64, size i64, p0 i64, n u32, linear bool, mode
                 w.add(y, y)
                 w.add(x, x)
             }
-        else:
+        }
+        _ => {
             if hi - lo > 120 { return out }
             for c in lo..=hi {
                 let x = (c & mn) | mx
                 w.add(x, x)
             }
+        }
         }
     }
     if w.over { return out }
@@ -844,7 +850,7 @@ struct Shape {
 impl Rec {
     // ---- runs ----
 
-    fn begin(mut self) {
+    mut fn begin() {
         self.state_at = NONE
         for i in 0..<64.u32 { self.slot_at[i] = NONE }
         self.prim_count = 0
@@ -858,7 +864,7 @@ impl Rec {
         self.clear_pre()
     }
 
-    fn reset(mut self) {
+    mut fn reset() {
         self.prim_at = 0
         self.data_at = 0
         self.step_at = 0
@@ -887,21 +893,21 @@ impl Rec {
         self.begin()
     }
 
-    fn set_data(mut self, at u32, v u32) {
+    mut fn set_data(at u32, v u32) {
         unsafe { self.data[self.data_at + at] = v }
     }
 
-    fn set_param(mut self, step u32, at u32, v u32) {
+    mut fn set_param(step u32, at u32, v u32) {
         unsafe { self.params[(self.step_at + step) * PARAM_WORDS + at] = v }
     }
 
-    fn set_step(mut self, step u32, at u32, v u32) {
+    mut fn set_step(step u32, at u32, v u32) {
         unsafe { self.steps[(self.step_at + step) * 4 + at] = v }
     }
 
     /// Takes room in the data of the run. Without room it returns the start
     /// of the data and sets `failed`.
-    fn alloc_data(mut self, words u32) u32 {
+    mut fn alloc_data(words u32) u32 {
         let at = self.data_length
         // the open group of bins still needs room for its table, and so do
         // the operations of the step, with the next one
@@ -914,7 +920,7 @@ impl Rec {
         at
     }
 
-    fn raw_step(mut self, kind u32, x u32, y u32) u32 {
+    mut fn raw_step(kind u32, x u32, y u32) u32 {
         let k = self.step_count
         if k >= MAX_STEPS {
             self.failed |= FAIL_STEPS
@@ -930,21 +936,21 @@ impl Rec {
 
     /// Adds a step after the pending operations and returns its number. A
     /// step is kept free for the operations that are pending at a submit.
-    fn step(mut self, kind u32, x u32, y u32) u32 {
+    mut fn step(kind u32, x u32, y u32) u32 {
         if self.step_count + (if self.pre_count > 0 { 3.u32 } else { 2.u32 }) > MAX_STEPS { self.submit() }
         self.flush_pre()
         self.raw_step(kind, x, y)
     }
 
     /// A step over `n` threads of 256.
-    fn linear_step(mut self, kind u32, n u32) u32 {
+    mut fn linear_step(kind u32, n u32) u32 {
         let groups = (n + 255) >> 8
         let x = min_u32(groups, 65535)
         self.step(kind, x, (groups + x - 1) / x)
     }
 
     /// Ends the run and queues it.
-    fn submit(mut self) {
+    mut fn submit() {
         if self.step_count <= 1 && self.prim_count == 0 && self.pre_count == 0 { return }
         self.flush_pre()
         self.close_bin_group()
@@ -957,7 +963,7 @@ impl Rec {
         self.set_param(0, 1, prims)
         var job gpu.Job
         job ..kind = gpu.JOB_RUN ..write_count = 2 ..count = self.step_count
-        job.write[0] ..binding = BUFFER_PRIMS ..bytes = self.prim_count.u64 * size_of(GpuPrim).u64
+        job.write[0] ..binding = BUFFER_PRIMS ..bytes = self.prim_count.u64 * sizeOf(GpuPrim).u64
         job.write[1] ..binding = BUFFER_DATA ..bytes = self.data_length.u64 * 4
         unsafe {
             job.write[0].data = bitcast(*const u8, &self.prims[self.prim_at])
@@ -982,7 +988,7 @@ impl Rec {
 
     // ---- the operations before a batch ----
 
-    fn clear_pre(mut self) {
+    mut fn clear_pre() {
         self.pre_count = 0
         self.pre_groups = 0
         self.pre_clut = false
@@ -996,7 +1002,7 @@ impl Rec {
     /// reads or writes, or that reads pages another writes, ends the step
     /// first. A CLUT group can read the entries that an earlier group wrote,
     /// so it does too.
-    fn part_pre(mut self, kind u32, meets bool) {
+    mut fn part_pre(kind u32, meets bool) {
         if self.pre_count == 0 { return }
         if self.pre_count < MAX_OPS && !(kind == OP_CLUT && self.pre_clut) && !meets { return }
         // the flush takes a step, and one stays free for a submit
@@ -1005,7 +1011,7 @@ impl Rec {
 
     /// Adds an operation of `kind` on `groups` workgroups to the step that
     /// runs before the next step of another kind.
-    fn add_op(mut self, kind u32, groups u32, p [8]u32) {
+    mut fn add_op(kind u32, groups u32, p [8]u32) {
         let at = self.pre_count * OP_WORDS
         self.pre_count += 1
         self.pre_table[at] = self.pre_groups
@@ -1015,7 +1021,7 @@ impl Rec {
         if kind == OP_CLUT { self.pre_clut = true }
     }
 
-    fn snapshot(mut self, pages Pages) {
+    mut fn snapshot(pages Pages) {
         let n = pages.count
         if n == 0 { return }
         let at = self.alloc_data(n)
@@ -1035,7 +1041,7 @@ impl Rec {
     }
 
     /// Ends the step of the operations. There is always a step left for it.
-    fn flush_pre(mut self) {
+    mut fn flush_pre() {
         let count = self.pre_count
         if count == 0 { return }
         let groups = self.pre_groups
@@ -1053,7 +1059,7 @@ impl Rec {
     }
 
     /// Fills the step that bins the batches of the group and ends the group.
-    fn close_bin_group(mut self) {
+    mut fn close_bin_group() {
         let slot = self.bin_slot
         if slot == NONE { return }
         let batches = self.group_batches
@@ -1083,7 +1089,7 @@ impl Rec {
     // load of the group replaced.
 
     /// Counts a write. Before the stamps wrap, the counts start again.
-    fn next_write(mut self) {
+    mut fn next_write() {
         if self.memory_writes == 0x7fffffff {
             for i in 0..<512.u32 { self.page_write[i] = 0 }
             self.memory_writes = 0
@@ -1096,7 +1102,7 @@ impl Rec {
     }
 
     /// Marks the pages of `pages` as written now.
-    fn stamp(mut self, pages Pages) {
+    mut fn stamp(pages Pages) {
         for i in 0..<16.u32 {
             var w = pages.bits[i]
             self.dirty[i] |= w
@@ -1107,7 +1113,7 @@ impl Rec {
         }
     }
 
-    fn set_runs(mut self, start u32, t u32) {
+    mut fn set_runs(start u32, t u32) {
         for k in 0..<(self.tables[t].count >> 3) {
             self.group_runs[((start >> 3) + k) & (RUN_WORDS - 1)] = self.tables[t].runs[k]
         }
@@ -1121,7 +1127,7 @@ impl Rec {
     }
 
     /// Whether no page of the table was written after the write `since`.
-    fn pages_unwritten(self, t u32, since u32) bool {
+    fn pages_unwritten(t u32, since u32) bool {
         for k in 0..<self.tables[t].page_count {
             if self.page_write[self.tables[t].pages[k]] > since { return false }
         }
@@ -1129,7 +1135,7 @@ impl Rec {
     }
 
     /// The slot of the table for a CLUT, which it builds when it is new.
-    fn clut_table(mut self, g Gs, cbp u32, cpsm u32, count u32, csm2 bool, pages u32, cou u32, cov u32) u32 {
+    mut fn clut_table(g Gs, cbp u32, cpsm u32, count u32, csm2 bool, pages u32, cou u32, cov u32) u32 {
         var key = cbp.u64 | (cpsm.u64 << 14) | (pages.u64 << 22)
         if count == 256 { key |= 1.u64 << 20 }
         if csm2 { key |= (1.u64 << 21) | ((cou >> 4).u64 << 29) | (cov.u64 << 35) }
@@ -1162,7 +1168,7 @@ impl Rec {
         slot
     }
 
-    fn load_clut(mut self, start u32, count u32, t u32) {
+    mut fn load_clut(start u32, count u32, t u32) {
         self.flush_upload()
         if t == self.skip_table && self.tables[t].key == self.skip_key && start == self.skip_start && count == self.skip_count && self.clut_serial == self.skip_serial && self.pages_unwritten(t, self.skip_writes) {
             return
@@ -1208,7 +1214,7 @@ impl Rec {
         self.skip_serial = self.clut_serial
     }
 
-    fn materialize(mut self) {
+    mut fn materialize() {
         if self.pending_runs == 0 { return }
         // the versions of a group must not reach its base
         var version = (self.last_version + 1) & (VERSIONS - 1)
@@ -1233,7 +1239,7 @@ impl Rec {
         self.pending_reads.clear()
     }
 
-    fn emit_group(mut self) {
+    mut fn emit_group() {
         let n = self.group_count
         if n == 0 { return }
         let words = n * RUN_WORDS
@@ -1262,7 +1268,7 @@ impl Rec {
 
     // ---- raster batch ----
 
-    fn emit_batch(mut self) {
+    mut fn emit_batch() {
         if self.batch_count == 0 { return }
         self.batch_epoch += 1
         if self.batch_snap.any {
@@ -1324,7 +1330,7 @@ impl Rec {
         self.batch_uses_z = false
     }
 
-    fn clear_batch_sets(mut self) {
+    mut fn clear_batch_sets() {
         self.batch_writes.clear()
         self.batch_reads.clear()
         self.batch_live.clear()
@@ -1337,7 +1343,7 @@ impl Rec {
 
     /// Emits the open group and batch. `all` first turns the loads since the
     /// last version into one, for an access that must follow them.
-    fn close(mut self, all bool) {
+    mut fn close(all bool) {
         if all { self.materialize() }
         self.emit_group()
         self.emit_decodes()
@@ -1347,7 +1353,7 @@ impl Rec {
     // ---- states ----
 
     /// The place in the data of the registers that a primitive draws with.
-    fn state(mut self, g Gs, attrs u32) u32 {
+    mut fn state(g Gs, attrs u32) u32 {
         let ci = (attrs >> 9) & 1
         let mode = (attrs & 0x3f8).u64
         if self.state_at != NONE && g.generation == self.last_generation && ci == self.last_context && mode == self.last_regs[18] {
@@ -1395,7 +1401,7 @@ impl Rec {
             z.bp, row_pages(z.psm, c.bw), z.psm,
             // a draw with ZTE=0 writes no depth, as in the software raster
             field(r[1], 32, 1) | (field(test, 16, 1) ^ 1),
-            if z.psm { case Z24: 0xffffff case Z16, Z16S: 0xffff else: 0xffffffff },
+            if z.psm { Z24 => 0xffffff, Z16 | Z16S => 0xffff, _ => 0xffffffff },
             field(r[5], 0, 0xffff), field(r[5], 32, 0xffff),
             field(r[6], 0, 0x7ff), field(r[6], 16, 0x7ff), field(r[6], 32, 0x7ff), field(r[6], 48, 0x7ff),
             test.u32, field(r[3], 0, 0xff), field(r[3], 32, 0xff),
@@ -1409,7 +1415,7 @@ impl Rec {
         at
     }
 
-    fn texture_state(mut self, g Gs, at u32, ci u32) {
+    mut fn texture_state(g Gs, at u32, ci u32) {
         let t = tex_info(g, ci)
         let tex = bitcast(Tex0, t.t0)
         let cpsm = clut_format(tex)
@@ -1450,7 +1456,7 @@ impl Rec {
     // texel first, by an operation before the batch. The words hold until a write
     // to its pages.
 
-    fn forget_textures(mut self) {
+    mut fn forget_textures() {
         for i in 0..<TEXTURES { self.textures[i].valid = false }
         self.decode_count = 0
         self.ring = 0
@@ -1462,7 +1468,7 @@ impl Rec {
 
     /// The place of the decoded texture for a primitive on the pixels `r`, in
     /// units from 1, or 0 when the shader has to read the memory.
-    fn texture_place(mut self, g Gs, attrs u32, shape Shape, r Rect) u32 {
+    mut fn texture_place(g Gs, attrs u32, shape Shape, r Rect) u32 {
         if self.tex_epoch != self.batch_epoch || self.tex_generation != g.generation || self.tex_version != self.version || self.tex_attrs != attrs & 0x200 {
             self.tex_epoch = self.batch_epoch
             self.tex_generation = g.generation
@@ -1479,7 +1485,7 @@ impl Rec {
         self.tex_place
     }
 
-    fn find_texture(mut self, g Gs, t TexInfo) u32 {
+    mut fn find_texture(g Gs, t TexInfo) u32 {
         if t.mipmap { return 0 }
         // the shader finds a texel by its place in the size of the texture
         let (u0, u1) = wrap_range(-1, 1048576, t.wms, t.tw, t.minu, t.maxu)
@@ -1551,7 +1557,7 @@ impl Rec {
     }
 
     /// Whether no page of the texture was written since the last look.
-    fn unwritten(self, slot u32) bool {
+    fn unwritten(slot u32) bool {
         for i in 0..<16.u32 {
             var w = self.textures[slot].pages.bits[i]
             for w != 0 {
@@ -1563,7 +1569,7 @@ impl Rec {
     }
 
     /// Queues the decoding of the textures that the open batch takes.
-    fn emit_decodes(mut self) {
+    mut fn emit_decodes() {
         let n = self.decode_count
         self.decode_count = 0
         self.batch_ring = NO_KEY
@@ -1579,7 +1585,7 @@ impl Rec {
     }
 
     /// Adds the primitive to the open batch.
-    fn record(mut self, g Gs, shape Shape, attrs u32, snap bool, r Rect) {
+    mut fn record(g Gs, shape Shape, attrs u32, snap bool, r Rect) {
         let state = self.state(g, attrs)
         let place = if attrs.bit(4) && !snap { self.texture_place(g, attrs, shape, r) } else { 0.u32 }
         if shape.kind == 4 || attrs.bit(4) && place == 0 { self.batch_plain = false }
@@ -1609,7 +1615,7 @@ impl Rec {
         }
     }
 
-    fn grow_box(mut self, r Rect) {
+    mut fn grow_box(r Rect) {
         self.box.x0 = min_u32(self.box.x0, r.x0)
         self.box.y0 = min_u32(self.box.y0, r.y0)
         self.box.x1 = max_u32(self.box.x1, r.x1)
@@ -1617,7 +1623,7 @@ impl Rec {
     }
 
     /// Takes a primitive of the vertex queue of `g`. `kind` is that of PRIM.
-    fn primitive(mut self, g Gs, kind u32, attrs u32) {
+    mut fn primitive(g Gs, kind u32, attrs u32) {
         self.flush_upload()
         self.draws += 1
         self.materialize()
@@ -1839,7 +1845,7 @@ impl Rec {
         self.record(g, shape, attrs, snap, r)
     }
 
-    fn same_key(self, n u32) bool {
+    fn same_key(n u32) bool {
         for k in 0..<n {
             if self.key[k] != self.last_key[k] { return false }
         }
@@ -1847,7 +1853,7 @@ impl Rec {
     }
 
     /// Sets the words of the key that tell the footprint apart.
-    fn footprint_key(mut self) {
+    mut fn footprint_key() {
         self.key[9] = rect_key(self.texels.all)
         for k in 0..<4.u32 {
             self.key[10 + k] = if k < self.texels.n { rect_key(self.texels.r[k]) } else { 0 }
@@ -1856,7 +1862,7 @@ impl Rec {
 
     /// Whether the texture is that of the last footprint which the batch
     /// covers.
-    fn tex_covered(self) bool {
+    fn tex_covered() bool {
         if self.cov_epoch != self.batch_epoch { return false }
         for k in 0..<11.u32 {
             if self.cov_key[k] != self.key[3 + k] { return false }
@@ -1864,12 +1870,12 @@ impl Rec {
         true
     }
 
-    fn note_tex_covered(mut self) {
+    mut fn note_tex_covered() {
         self.cov_epoch = self.batch_epoch
         for k in 0..<11.u32 { self.cov_key[k] = self.key[3 + k] }
     }
 
-    fn note_fast_cov(mut self, g Gs, attrs u32, color Surface, depth Surface, uses_z bool, r Rect) {
+    mut fn note_fast_cov(g Gs, attrs u32, color Surface, depth Surface, uses_z bool, r Rect) {
         self.cov_fast_epoch = self.batch_epoch
         self.cov_fast_gen = g.generation
         self.cov_fast_attrs = attrs & 0x310
@@ -1879,7 +1885,7 @@ impl Rec {
     }
 
     /// The entry of the whole texture of the state.
-    fn whole_entry(mut self, g Gs, t TexInfo) u32 {
+    mut fn whole_entry(g Gs, t TexInfo) u32 {
         let key [5]u64 = [t.t0 & 0x3ffffffff, t.t1 & 0x3fc, t.cl & 0xfffffffffff, t.mip1, t.mip2]
         var h = key[0] ^ (key[1] * 7) ^ (key[2] * 31) ^ (key[3] * 17) ^ (key[4] * 13)
         h = h ^ (h >> 15) ^ (h >> 31)
@@ -1910,7 +1916,7 @@ impl Rec {
     /// those of the vertices (the ratio S / Q of a linear S and a positive
     /// linear Q does too), and two texels more cover the taps of the bilinear
     /// filter and the rounding of the GPU.
-    fn texture_ranges(mut self, g Gs, t TexInfo, attrs u32, shape Shape, r Rect, ofx i32, ofy i32, exact bool) {
+    mut fn texture_ranges(g Gs, t TexInfo, attrs u32, shape Shape, r Rect, ofx i32, ofy i32, exact bool) {
         self.texels.n = 0
         if !exact {
             // A small texture that the open batch has not written is taken
@@ -1968,7 +1974,7 @@ impl Rec {
                     let v = float_bits(g.vert[w].t) / q * sv
                     // a NaN, which the renderers take as 0, would pass a clamp
                     // as its upper bound: such a primitive takes the whole range
-                    if u.is_nan || u.is_inf || v.is_nan || v.is_inf {
+                    if u.isNaN || u.isInf || v.isNaN || v.isInf {
                         ok = false
                         break
                     }
@@ -1996,7 +2002,7 @@ impl Rec {
     /// Sets the texel rectangles of a sprite with UV coordinates from the taps
     /// of its pixels. Returns false when the sprite is large or its
     /// coordinates are out of the range that this takes.
-    fn sprite_ranges(mut self, g Gs, t TexInfo, shape Shape, r Rect, ofx i32, ofy i32) bool {
+    mut fn sprite_ranges(g Gs, t TexInfo, shape Shape, r Rect, ofx i32, ofy i32) bool {
         let a = g.vert[shape.slot[0]]
         let b = g.vert[shape.slot[1]]
         let ax = (a.x - ofx).i64
@@ -2033,7 +2039,7 @@ impl Rec {
 
     /// Whether the texture of the primitive, whose pages meet the writes of
     /// the batch, reads none of the columns that the batch wrote.
-    fn columns_free(mut self, g Gs, t TexInfo, tme bool) bool {
+    mut fn columns_free(g Gs, t TexInfo, tme bool) bool {
         if !self.col_valid || !tme || t.mipmap { return false }
         var free = true
         if self.texels.n == 0 {
@@ -2062,7 +2068,7 @@ impl Rec {
 
     // ---- transfers ----
 
-    fn begin_upload(mut self, s Surface, x u32, y u32, w u32, h u32) {
+    mut fn begin_upload(s Surface, x u32, y u32, w u32, h u32) {
         if self.uploading { self.end_upload() }
         self.up = s
         self.up_x = x
@@ -2083,7 +2089,7 @@ impl Rec {
     }
 
     /// Takes image data. Returns true when the transfer is complete.
-    unsafe fn upload(mut self, src *const u32, words u32) bool {
+    unsafe mut fn upload(src *const u32, words u32) bool {
         if !self.uploading { return true }
         let n = min_u32(words, self.up_words - self.up_received)
         let at = self.data_at + self.up_at + self.up_received
@@ -2099,18 +2105,18 @@ impl Rec {
     /// has come, so a transfer that stops short shows its pixels to the next
     /// draw. The transfer stays open: the words that follow queue the
     /// rectangle again.
-    fn flush_upload(mut self) {
+    mut fn flush_upload() {
         if !self.uploading || self.up_received == self.up_flushed { return }
         self.queue_upload()
         self.up_flushed = self.up_received
     }
 
-    fn end_upload(mut self) {
+    mut fn end_upload() {
         self.uploading = false
         if self.up_flushed != self.up_received { self.queue_upload() }
     }
 
-    fn queue_upload(mut self) {
+    mut fn queue_upload() {
         let total = self.up_w * self.up_h
         let n = min_u32((self.up_received.u64 * 32 / self.up_bits.u64).u32, total)
         if n == 0 { return }
@@ -2136,7 +2142,7 @@ impl Rec {
 
     /// Orders a write to `writes` and a read of `reads` after the open work
     /// that touches those pages.
-    fn before_write(mut self, writes Pages, reads Pages) {
+    mut fn before_write(writes Pages, reads Pages) {
         self.next_write()
         self.stamp(writes)
         if writes.meets(self.batch_reads) || writes.meets(self.batch_writes) || writes.meets(self.group_reads) || writes.meets(self.pending_reads) || reads.meets(self.batch_writes) {
@@ -2144,7 +2150,7 @@ impl Rec {
         }
     }
 
-    fn copy_local(mut self, blt BitBltBuf, pos u64, w u32, h u32) {
+    mut fn copy_local(blt BitBltBuf, pos u64, w u32, h u32) {
         self.flush_upload()
         if w == 0 || h == 0 { return }
         let src = Surface{psm: blt.spsm.u32, bp: blt.sbp.u32, bw: blt.sbw.u32}
@@ -2172,7 +2178,7 @@ fn has(r *mut Rec) bool = bitcast(usize, r) != 0
 impl Gs {
     /// Begins the transfer that TRXDIR asks for. Returns whether the recorder
     /// took it.
-    fn record_transfer(mut self, direction u32) {
+    mut fn record_transfer(direction u32) {
         let blt = bitcast(BitBltBuf, self.reg[R_BITBLTBUF])
         let pos = self.reg[R_TRXPOS]
         let w = field(self.reg[R_TRXREG], 0, 0xfff)
@@ -2189,7 +2195,7 @@ impl Gs {
         }
     }
 
-    fn record_clut(mut self, cbp u32, cpsm u32, start u32, count u32, csm2 bool, pages u32, cou u32, cov u32) {
+    mut fn record_clut(cbp u32, cpsm u32, start u32, count u32, csm2 bool, pages u32, cou u32, cov u32) {
         unsafe {
             let t = (*self.rec).clut_table(self, cbp, cpsm, count, csm2, pages, cou, cov)
             (*self.rec).load_clut(start, count, t)
@@ -2200,10 +2206,10 @@ impl Gs {
 /// Makes the recorder of `g` for `gpu`; null without memory. The buffers have
 /// the room of two full runs, so that one is filled while others are in use.
 fn rec_create(g *mut Gs, gpu *mut gpu.Gpu) *mut Rec = unsafe {
-    let r = bitcast(*mut Rec, calloc(1, size_of(Rec)))
+    let r = bitcast(*mut Rec, calloc(1, sizeOf(Rec)))
     if !has(r) { return r }
     r->gpu = gpu
-    r->prims = bitcast(*mut GpuPrim, calloc((MAX_PRIMS * 2).usize, size_of(GpuPrim)))
+    r->prims = bitcast(*mut GpuPrim, calloc((MAX_PRIMS * 2).usize, sizeOf(GpuPrim)))
     r->data = bitcast(*mut u32, calloc((DATA_WORDS * 2).usize, 4))
     r->steps = bitcast(*mut u32, calloc((MAX_STEPS * 2).usize, 16))
     r->params = bitcast(*mut u32, calloc((MAX_STEPS * 2).usize, (PARAM_WORDS * 4).usize))

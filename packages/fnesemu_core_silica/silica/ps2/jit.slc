@@ -100,7 +100,7 @@ fn st_ctx64(ctx *mut u32, w u32, v i64) {
 impl Vu {
     /// Writes the pipeline state that compiled code keeps in its context,
     /// before compiled code runs.
-    fn give(mut self, x *mut u32) {
+    mut fn give(x *mut u32) {
         st_ctx64(x, VX_CYCLES, self.cycles)
         st_ctx64(x, VX_Q_READY, self.q_ready)
         st_ctx64(x, VX_P_READY, self.p_ready)
@@ -136,7 +136,7 @@ impl Vu {
     }
 
     /// Reads it back after compiled code ran up to pair `pc`.
-    fn take(mut self, x *mut u32, pc u32) {
+    mut fn take(x *mut u32, pc u32) {
         self.pc = pc
         self.cycles = ld_ctx64(x, VX_CYCLES)
         self.q_ready = ld_ctx64(x, VX_Q_READY)
@@ -182,9 +182,9 @@ fn jit_translate(core *mut u8, which u32, pc u32, tag u32) *mut jit.Ir = unsafe 
     let j = m->jits
     let nothing = bitcast(*mut jit.Ir, 0.usize)
     if which {
-    case J_EE: if (*j->ee).translate(pc, tag) { &mut j->ee->b } else { nothing }
-    case J_IOP: if (*j->iop).translate(pc, tag) { &mut j->iop->b } else { nothing }
-    else: if (*j->vu[which - J_VU0]).translate(which - J_VU0, pc, tag) { &mut j->vu[which - J_VU0]->b } else { nothing }
+    J_EE => if (*j->ee).translate(pc, tag) { &mut j->ee->b } else { nothing }
+    J_IOP => if (*j->iop).translate(pc, tag) { &mut j->iop->b } else { nothing }
+    _ => if (*j->vu[which - J_VU0]).translate(which - J_VU0, pc, tag) { &mut j->vu[which - J_VU0]->b } else { nothing }
     }
 }
 
@@ -227,15 +227,15 @@ fn ee_can_fetch(pc u32) bool = (0x33.u32 >> (pc >> 29)) & 1 != 0 && pc & 3 == 0 
 
 impl Ps2 {
     /// Makes the runtimes, and moves the registers into their contexts.
-    fn jit_create(mut self) {
+    mut fn jit_create() {
         if !jit.supported() { return }
         unsafe {
             let j = self.jits
             let me = bitcast(*mut u8, &mut self.host)
             let code = jit.Host{translate: &jit_translate, word: &jit_word}
-            j->ee = bitcast(*mut EeCode, calloc(1, size_of(EeCode)))
-            j->iop = bitcast(*mut IopCode, calloc(1, size_of(IopCode)))
-            for n in 0..<2.u32 { j->vu[n] = bitcast(*mut VuCode, calloc(1, size_of(VuCode))) }
+            j->ee = bitcast(*mut EeCode, calloc(1, sizeOf(EeCode)))
+            j->iop = bitcast(*mut IopCode, calloc(1, sizeOf(IopCode)))
+            for n in 0..<2.u32 { j->vu[n] = bitcast(*mut VuCode, calloc(1, sizeOf(VuCode))) }
 
             let e = jit.runtime_create(code, me, J_EE, EX_WORDS, 0xffffffff, CODE_SHIFT, true)
             j->rt[J_EE] = e
@@ -293,7 +293,7 @@ impl Ps2 {
         }
     }
 
-    fn jit_free(mut self) {
+    mut fn jit_free() {
         unsafe {
             let j = self.jits
             for n in 0..<4.u32 { jit.runtime_free(j->rt[n]) }
@@ -305,7 +305,7 @@ impl Ps2 {
     }
 
     /// Drops the compiled code, for a machine with other memories.
-    fn jit_clear(mut self) {
+    mut fn jit_clear() {
         unsafe {
             for n in 0..<4.u32 {
                 if self.jit_on(n) { (*self.jit(n)).clear() }
@@ -316,16 +316,16 @@ impl Ps2 {
     }
 
     @inline(always)
-    fn jit(self, which u32) *mut jit.Runtime = unsafe { self.jits->rt[which] }
+    fn jit(which u32) *mut jit.Runtime = unsafe { self.jits->rt[which] }
 
     @inline(always)
-    fn jit_on(self, which u32) bool = !common.is_null(bitcast(*mut u8, self.jit(which)))
+    fn jit_on(which u32) bool = !common.is_null(bitcast(*mut u8, self.jit(which)))
 
     @inline(always)
-    fn jit_ctx(self, which u32) *mut u32 = unsafe { self.jit(which)->ctx }
+    fn jit_ctx(which u32) *mut u32 = unsafe { self.jit(which)->ctx }
 
     /// The code word at `pc`, or NO_WORD.
-    fn jit_code_word(self, which u32, pc u32) u64 {
+    fn jit_code_word(which u32, pc u32) u64 {
         if which >= J_VU0 { return common.ld64(bitcast(*const u8, self.vu[which - J_VU0].code), pc * 8) }
         let phys = pc & 0x1fffffff
         if which == J_EE { return if ee_can_fetch(pc) { common.ld32(self.bus.ram, phys).u64 } else { jit.NO_WORD } }
@@ -338,12 +338,12 @@ impl Ps2 {
 
     /// Compiled code of the page of the main memory at `o` is out of date.
     @inline(never)
-    fn ee_code_write(mut self, o u32) {
+    mut fn ee_code_write(o u32) {
         unsafe { (*self.jit(J_EE)).note_write(o) }
     }
 
     /// Whether a load at an address leaves compiled code.
-    fn ee_outside(self, base u32, offset u32) bool {
+    fn ee_outside(base u32, offset u32) bool {
         var a = self.reg(base).u32 + offset
         if a >> 28 == 3 && self.bus.ucab_identity { a = a & 0x0fffffff }
         a & ~0x3fff != SCRATCH && ((0x33.u32 >> (a >> 29)) & 1 == 0 || a & 0x1fffffff >= EE_RAM)
@@ -351,7 +351,7 @@ impl Ps2 {
 
     /// Runs compiled code for about `budget` clocks. Returns false when the
     /// next instruction is left to the interpreter.
-    fn ee_jit(mut self, budget i64) bool {
+    mut fn ee_jit(budget i64) bool {
         if !self.jit_on(J_EE) { return false }
         let pc = self.ee.pc
         if !ee_can_fetch(pc) { return false }
@@ -397,7 +397,7 @@ impl Ps2 {
     /// Runs up to `steps` steps and returns how many ran. It returns before and
     /// after an instruction for the interpreter, which can touch a device, so
     /// that the devices are at the clock of the access.
-    fn iop_run(mut self, steps u32) u32 {
+    mut fn iop_run(steps u32) u32 {
         var left = steps
         for left > 0 {
             let ran = if self.jit_on(J_IOP) { self.iop_jit(left) } else { 0 }
@@ -413,7 +413,7 @@ impl Ps2 {
 
     /// Runs compiled code for up to `budget` instructions and returns how many
     /// ran; zero leaves the next one to the interpreter.
-    fn iop_jit(mut self, budget u32) u32 {
+    mut fn iop_jit(budget u32) u32 {
         let tag = self.iop.next_delay_reg
         if !self.iop_prepare() { return 0 }
         let j = self.jit(J_IOP)
@@ -447,7 +447,7 @@ impl Ps2 {
     /// The tag of the contents of the micro memory. It tells whether they read
     /// the status flag; the EE can read the one of VU0 between programs. Contents
     /// that come back after they left the table take a new tag.
-    fn vu_tag(mut self, n u32) u32 {
+    mut fn vu_tag(n u32) u32 {
         unsafe {
             let j = &mut self.jits->tags[n]
             if !self.vu[n].changed { return j->current }
@@ -484,7 +484,7 @@ impl Ps2 {
         }
     }
 
-    fn vu_run(mut self, n u32, most u32) {
+    mut fn vu_run(n u32, most u32) {
         var left = most.i32
         let which = J_VU0 + n
         if !self.jit_on(which) {
@@ -523,7 +523,7 @@ impl Ps2 {
         }
     }
 
-    fn vu0_copy(mut self, x *mut u32, out bool) {
+    mut fn vu0_copy(x *mut u32, out bool) {
         unsafe {
             let parts = [bitcast(*mut u8, self.vu[0].vf), bitcast(*mut u8, self.vu[0].acc), bitcast(*mut u8, self.vu[0].vi)]
             let at = [VX_VF, VX_ACC, VX_VI]

@@ -50,7 +50,7 @@ impl Ps2 {
 
     /// The memory outside the RAM at a physical address, or null for a device.
     @inline
-    fn iop_place(mut self, phys u32, write bool) *mut u8 {
+    mut fn iop_place(phys u32, write bool) *mut u8 {
         if phys >= 0x1fc00000 {
             if write { return bitcast(*mut u8, 0.usize) }
             return unsafe { &mut self.bios[(phys - 0x1fc00000) & self.bios_mask] }
@@ -59,7 +59,7 @@ impl Ps2 {
         bitcast(*mut u8, 0.usize)
     }
 
-    fn iop_read8(mut self, a u32) u32 {
+    mut fn iop_read8(a u32) u32 {
         let phys = a & 0x1fffffff
         if phys < 0x00800000 { return common.ld8(self.iop.ram, phys & 0x1fffff) }
         let p = self.iop_place(phys, false)
@@ -67,7 +67,7 @@ impl Ps2 {
         self.port_read(phys, 1) & 0xff
     }
 
-    fn iop_read16(mut self, a u32) u32 {
+    mut fn iop_read16(a u32) u32 {
         let phys = a & 0x1fffffff
         if phys < 0x00800000 { return common.ld16(self.iop.ram, phys & 0x1fffff) }
         let p = self.iop_place(phys, false)
@@ -75,7 +75,7 @@ impl Ps2 {
         self.port_read(phys, 2) & 0xffff
     }
 
-    fn iop_read32(mut self, a u32) u32 {
+    mut fn iop_read32(a u32) u32 {
         let phys = a & 0x1fffffff
         if phys < 0x00800000 { return common.ld32(self.iop.ram, phys & 0x1fffff) }
         let p = self.iop_place(phys, false)
@@ -83,7 +83,7 @@ impl Ps2 {
         self.port_read(phys, 4)
     }
 
-    fn iop_write8(mut self, a u32, v u32) {
+    mut fn iop_write8(a u32, v u32) {
         let phys = a & 0x1fffffff
         if phys < 0x00800000 {
             common.st8(self.iop.ram, phys & 0x1fffff, v)
@@ -93,7 +93,7 @@ impl Ps2 {
         if bitcast(usize, p) != 0 { common.st8(p, 0, v) } else { self.port_write(phys, 1, v & 0xff) }
     }
 
-    fn iop_write16(mut self, a u32, v u32) {
+    mut fn iop_write16(a u32, v u32) {
         let phys = a & 0x1fffffff
         if phys < 0x00800000 {
             common.st16(self.iop.ram, phys & 0x1fffff, v)
@@ -103,7 +103,7 @@ impl Ps2 {
         if bitcast(usize, p) != 0 { common.st16(p, 0, v) } else { self.port_write(phys, 2, v & 0xffff) }
     }
 
-    fn iop_write32(mut self, a u32, v u32) {
+    mut fn iop_write32(a u32, v u32) {
         let phys = a & 0x1fffffff
         if phys < 0x00800000 {
             common.st32(self.iop.ram, phys & 0x1fffff, v)
@@ -116,14 +116,14 @@ impl Ps2 {
     // ---- the CPU ----
 
     @inline(always)
-    fn ir(self, n u32) u32 = unsafe { self.iop.r[n] }
+    fn ir(n u32) u32 = unsafe { self.iop.r[n] }
 
     @inline(always)
-    fn iw(mut self, n u32, v u32) { unsafe { self.iop.r[n] = v } }
+    mut fn iw(n u32, v u32) { unsafe { self.iop.r[n] = v } }
 
-    fn iop_isolated(self) bool = common.on(self.iop.cop0[IOP_STATUS], 16)
+    fn iop_isolated() bool = common.on(self.iop.cop0[IOP_STATUS], 16)
 
-    fn iop_reset(mut self) {
+    mut fn iop_reset() {
         for i in 0..<32.u32 {
             self.iw(i, 0)
             self.iop.cop0[i] = 0
@@ -141,7 +141,7 @@ impl Ps2 {
         self.iop.line = false
     }
 
-    fn iop_state(mut self, mut s common.St) {
+    mut fn iop_state(mut s common.St) {
         s.section("iop")
         unsafe {
             s.typed(bitcast(*mut u8, self.iop.r), 128)
@@ -163,7 +163,7 @@ impl Ps2 {
         s.flag(mut self.iop.line)
     }
 
-    fn iop_pending(self) bool {
+    fn iop_pending() bool {
         let sr = self.iop.cop0[IOP_STATUS]
         if sr & 1 == 0 { return false }
         let line u32 = if self.iop.line { 0x400 } else { 0 }
@@ -172,13 +172,13 @@ impl Ps2 {
 
     /// Whether compiled code may run from the pc: no delay slot and no
     /// interrupt is pending, and the cache is not isolated.
-    fn iop_prepare(self) bool =
+    fn iop_prepare() bool =
         !self.iop.in_branch_delay && self.iop.next_pc == self.iop.pc + 4 && !self.iop_isolated() && !self.iop_pending()
 
     /// Runs `steps` steps at once while the IOP waits for an interrupt in a
     /// jump to itself with a NOP in its delay slot. Returns false, without a
     /// step, when it does not wait so.
-    fn iop_idle(mut self, steps u32) bool {
+    mut fn iop_idle(steps u32) bool {
         if self.iop.next_delay_reg != 0 || self.iop_isolated() || self.iop_pending() { return false }
         var loop_at u32 = 0
         let pc = self.iop.pc
@@ -217,13 +217,13 @@ impl Ps2 {
 
     /// Cause.IP2 mirrors the interrupt line.
     @inline(always)
-    fn iop_mirror(mut self) {
+    mut fn iop_mirror() {
         let line u32 = if self.iop.line { 0x400 } else { 0 }
         let cause = self.iop.cop0[IOP_CAUSE]
         if cause & 0x400 != line { self.iop.cop0[IOP_CAUSE] = (cause & ~0x400) | line }
     }
 
-    fn iop_exception(mut self, code u32, cop u32) {
+    mut fn iop_exception(code u32, cop u32) {
         let sr = self.iop.cop0[IOP_STATUS]
         var cause = self.iop.cop0[IOP_CAUSE] & ~0x8000007c & ~0x30000000
         cause |= (code << 2) | (cop << 28)
@@ -243,7 +243,7 @@ impl Ps2 {
         self.iop.next_delay_reg = 0
     }
 
-    fn iop_step(mut self) {
+    mut fn iop_step() {
         self.iop.clocks += 1
         let line u32 = if self.iop.line { 0x400 } else { 0 }
         let ip = (self.iop.cop0[IOP_CAUSE] & 0x300) | line
@@ -278,12 +278,12 @@ impl Ps2 {
     }
 
     @inline(always)
-    fn iop_set(mut self, n u32, v u32) {
+    mut fn iop_set(n u32, v u32) {
         self.iop.imm_reg = n
         self.iop.imm_val = v
     }
 
-    fn iop_delay(mut self, n u32, v i64) {
+    mut fn iop_delay(n u32, v i64) {
         if n == self.iop.delay_reg {
             self.iop.delay_reg = 0
             self.iop.delay_val = 0
@@ -292,29 +292,29 @@ impl Ps2 {
         self.iop.next_delay_val = v
     }
 
-    fn iop_jump(mut self, to u32) {
+    mut fn iop_jump(to u32) {
         self.iop.in_branch_delay = true
         self.iop.next_pc = to
     }
 
     @inline(always)
-    fn iop_branch(mut self, taken bool, rel i32) {
+    mut fn iop_branch(taken bool, rel i32) {
         self.iop.in_branch_delay = true
         if taken { self.iop.next_pc = self.iop.pc + (rel << 2).u32 }
     }
 
-    fn iop_link(mut self, taken bool, rd u32, to u32) {
+    mut fn iop_link(taken bool, rd u32, to u32) {
         self.iop_set(rd, self.iop.pc + 4)
         self.iop.in_branch_delay = true
         if taken { self.iop.next_pc = to }
     }
 
-    fn iop_misaligned(mut self, addr u32, code u32) {
+    mut fn iop_misaligned(addr u32, code u32) {
         self.iop.cop0[IOP_BADVADDR] = addr
         self.iop_exception(code, 0)
     }
 
-    fn iop_div(mut self, a u32, b u32) {
+    mut fn iop_div(a u32, b u32) {
         if b == 0 {
             self.iop.lo = if common.on(a, 31) { 1 } else { 0xffffffff }
             self.iop.hi = a
@@ -327,7 +327,7 @@ impl Ps2 {
         }
     }
 
-    fn iop_divu(mut self, a u32, b u32) {
+    mut fn iop_divu(a u32, b u32) {
         if b == 0 {
             self.iop.lo = 0xffffffff
             self.iop.hi = a
@@ -337,7 +337,7 @@ impl Ps2 {
         }
     }
 
-    fn iop_exec(mut self, ins u32) {
+    mut fn iop_exec(ins u32) {
         let rs = (ins >> 21) & 31
         let rt = (ins >> 16) & 31
         let rd = (ins >> 11) & 31
@@ -347,8 +347,8 @@ impl Ps2 {
         let b = self.ir(rt)
         let ea = a + rel.u32
         if ins >> 26 {
-        case 0x00: self.iop_special(ins, a, b, rd)
-        case 0x01:
+        0x00 => self.iop_special(ins, a, b, rd)
+        0x01 => {
             let neg = a.i32 < 0
             let taken = if rt & 1 != 0 { !neg } else { neg }
             if rt & 0x1e == 0x10 {
@@ -356,29 +356,31 @@ impl Ps2 {
             } else {
                 self.iop_branch(taken, rel)
             }
-        case 0x02: self.iop_jump((self.iop.pc & 0xf0000000) | ((ins & 0x3ffffff) << 2))
-        case 0x03: self.iop_link(true, 31, (self.iop.pc & 0xf0000000) | ((ins & 0x3ffffff) << 2))
-        case 0x04: self.iop_branch(a == b, rel)
-        case 0x05: self.iop_branch(a != b, rel)
-        case 0x06: self.iop_branch(a.i32 <= 0, rel)
-        case 0x07: self.iop_branch(a.i32 > 0, rel)
-        case 0x08:
+        }
+        0x02 => self.iop_jump((self.iop.pc & 0xf0000000) | ((ins & 0x3ffffff) << 2))
+        0x03 => self.iop_link(true, 31, (self.iop.pc & 0xf0000000) | ((ins & 0x3ffffff) << 2))
+        0x04 => self.iop_branch(a == b, rel)
+        0x05 => self.iop_branch(a != b, rel)
+        0x06 => self.iop_branch(a.i32 <= 0, rel)
+        0x07 => self.iop_branch(a.i32 > 0, rel)
+        0x08 => {
             if common.on(~(a ^ rel.u32) & (ea ^ a), 31) { self.iop_exception(EXC_OV, 0) } else { self.iop_set(rt, ea) }
-        case 0x09: self.iop_set(rt, ea)
-        case 0x0a: self.iop_set(rt, if a.i32 < rel { 1 } else { 0 })
-        case 0x0b: self.iop_set(rt, if a < rel.u32 { 1 } else { 0 })
-        case 0x0c: self.iop_set(rt, a & imm)
-        case 0x0d: self.iop_set(rt, a | imm)
-        case 0x0e: self.iop_set(rt, a ^ imm)
-        case 0x0f: self.iop_set(rt, imm << 16)
-        case 0x10:
+        }
+        0x09 => self.iop_set(rt, ea)
+        0x0a => self.iop_set(rt, if a.i32 < rel { 1 } else { 0 })
+        0x0b => self.iop_set(rt, if a < rel.u32 { 1 } else { 0 })
+        0x0c => self.iop_set(rt, a & imm)
+        0x0d => self.iop_set(rt, a | imm)
+        0x0e => self.iop_set(rt, a ^ imm)
+        0x0f => self.iop_set(rt, imm << 16)
+        0x10 => {
             if rs == 0 {
                 self.iop_delay(rt, self.iop.cop0[rd].i64)
             } else if rs == 4 {
                 if rd {
-                case 13: self.iop.cop0[13] = (self.iop.cop0[13] & ~0x300) | (b & 0x300)
-                case 12, 3, 5, 6, 7, 9, 11: self.iop.cop0[rd] = b
-                else: {}
+                13 => self.iop.cop0[13] = (self.iop.cop0[13] & ~0x300) | (b & 0x300)
+                12 | 3 | 5 | 6 | 7 | 9 | 11 => self.iop.cop0[rd] = b
+                _ => {}
                 }
             } else if ins & 0x3f == 0x10 {
                 let sr = self.iop.cop0[IOP_STATUS]
@@ -386,86 +388,100 @@ impl Ps2 {
             } else {
                 self.iop_exception(EXC_RI, 0)
             }
-        case 0x11, 0x12, 0x13, 0x32, 0x3a: self.iop_exception(EXC_CPU, (ins >> 26) & 3)
-        case 0x20: self.iop_delay(rt, self.iop_read8(ea).i8.i64)
-        case 0x21:
+        }
+        0x11 | 0x12 | 0x13 | 0x32 | 0x3a => self.iop_exception(EXC_CPU, (ins >> 26) & 3)
+        0x20 => self.iop_delay(rt, self.iop_read8(ea).i8.i64)
+        0x21 => {
             if ea & 1 != 0 { self.iop_misaligned(ea, EXC_ADEL) } else { self.iop_delay(rt, self.iop_read16(ea).i16.i64) }
-        case 0x22:
+        }
+        0x22 => {
             let old = if rt == self.iop.delay_reg { self.iop.delay_val.u32 } else { b }
             let v = self.iop_read32(ea & ~3)
             let sh = (ea & 3) * 8
             self.iop_delay(rt, (if sh == 24 { v } else { (v << (24 - sh)) | (old & (0xffffff.u32 >> sh)) }).i64)
-        case 0x23:
+        }
+        0x23 => {
             if ea & 3 != 0 { self.iop_misaligned(ea, EXC_ADEL) } else { self.iop_delay(rt, self.iop_read32(ea).i64) }
-        case 0x24: self.iop_delay(rt, self.iop_read8(ea).i64)
-        case 0x25:
+        }
+        0x24 => self.iop_delay(rt, self.iop_read8(ea).i64)
+        0x25 => {
             if ea & 1 != 0 { self.iop_misaligned(ea, EXC_ADEL) } else { self.iop_delay(rt, self.iop_read16(ea).i64) }
-        case 0x26:
+        }
+        0x26 => {
             let old = if rt == self.iop.delay_reg { self.iop.delay_val.u32 } else { b }
             let v = self.iop_read32(ea & ~3)
             let sh = (ea & 3) * 8
             self.iop_delay(rt, (if sh == 0 { v } else { (v >> sh) | (old & ~(0xffffffff.u32 >> sh)) }).i64)
-        case 0x28: if !self.iop_isolated() { self.iop_write8(ea, b) }
-        case 0x29:
+        }
+        0x28 => if !self.iop_isolated() { self.iop_write8(ea, b) }
+        0x29 => {
             if ea & 1 != 0 { self.iop_misaligned(ea, EXC_ADES) } else if !self.iop_isolated() { self.iop_write16(ea, b) }
-        case 0x2a:
+        }
+        0x2a => {
             let sh = (ea & 3) * 8
             var v = b
             if sh != 24 { v = (b >> (24 - sh)) | (self.iop_read32(ea & ~3) & (0xffffff00.u32 << sh)) }
             if !self.iop_isolated() { self.iop_write32(ea & ~3, v) }
-        case 0x2b:
+        }
+        0x2b => {
             if ea & 3 != 0 { self.iop_misaligned(ea, EXC_ADES) } else if !self.iop_isolated() { self.iop_write32(ea, b) }
-        case 0x2e:
+        }
+        0x2e => {
             let sh = (ea & 3) * 8
             var v = b
             if sh != 0 { v = (b << sh) | (self.iop_read32(ea & ~3) & ((1.u32 << sh) - 1)) }
             if !self.iop_isolated() { self.iop_write32(ea & ~3, v) }
-        else: self.iop_exception(EXC_RI, 0)
+        }
+        _ => self.iop_exception(EXC_RI, 0)
         }
     }
 
-    fn iop_special(mut self, ins u32, a u32, b u32, rd u32) {
+    mut fn iop_special(ins u32, a u32, b u32, rd u32) {
         let sh = (ins >> 6) & 31
         if ins & 0x3f {
-        case 0x00: self.iop_set(rd, b << sh)
-        case 0x02: self.iop_set(rd, b >> sh)
-        case 0x03: self.iop_set(rd, (b.i32 >> sh).u32)
-        case 0x04: self.iop_set(rd, b << (a & 31))
-        case 0x06: self.iop_set(rd, b >> (a & 31))
-        case 0x07: self.iop_set(rd, (b.i32 >> (a & 31)).u32)
-        case 0x08: self.iop_jump(a)
-        case 0x09: self.iop_link(true, rd, a)
-        case 0x0c: self.iop_exception(EXC_SYS, 0)
-        case 0x0d: self.iop_exception(EXC_BREAK, 0)
-        case 0x10: self.iop_set(rd, self.iop.hi)
-        case 0x11: self.iop.hi = a
-        case 0x12: self.iop_set(rd, self.iop.lo)
-        case 0x13: self.iop.lo = a
-        case 0x18:
+        0x00 => self.iop_set(rd, b << sh)
+        0x02 => self.iop_set(rd, b >> sh)
+        0x03 => self.iop_set(rd, (b.i32 >> sh).u32)
+        0x04 => self.iop_set(rd, b << (a & 31))
+        0x06 => self.iop_set(rd, b >> (a & 31))
+        0x07 => self.iop_set(rd, (b.i32 >> (a & 31)).u32)
+        0x08 => self.iop_jump(a)
+        0x09 => self.iop_link(true, rd, a)
+        0x0c => self.iop_exception(EXC_SYS, 0)
+        0x0d => self.iop_exception(EXC_BREAK, 0)
+        0x10 => self.iop_set(rd, self.iop.hi)
+        0x11 => self.iop.hi = a
+        0x12 => self.iop_set(rd, self.iop.lo)
+        0x13 => self.iop.lo = a
+        0x18 => {
             let p = a.i32.i64 * b.i32.i64
             self.iop.lo = p.u32
             self.iop.hi = (p >> 32).u32
-        case 0x19:
+        }
+        0x19 => {
             let p = a.u64 * b.u64
             self.iop.lo = p.u32
             self.iop.hi = (p >> 32).u32
-        case 0x1a: self.iop_div(a, b)
-        case 0x1b: self.iop_divu(a, b)
-        case 0x20:
+        }
+        0x1a => self.iop_div(a, b)
+        0x1b => self.iop_divu(a, b)
+        0x20 => {
             let r = a + b
             if common.on(~(a ^ b) & (r ^ a), 31) { self.iop_exception(EXC_OV, 0) } else { self.iop_set(rd, r) }
-        case 0x21: self.iop_set(rd, a + b)
-        case 0x22:
+        }
+        0x21 => self.iop_set(rd, a + b)
+        0x22 => {
             let r = a - b
             if common.on((a ^ b) & (r ^ a), 31) { self.iop_exception(EXC_OV, 0) } else { self.iop_set(rd, r) }
-        case 0x23: self.iop_set(rd, a - b)
-        case 0x24: self.iop_set(rd, a & b)
-        case 0x25: self.iop_set(rd, a | b)
-        case 0x26: self.iop_set(rd, a ^ b)
-        case 0x27: self.iop_set(rd, ~(a | b))
-        case 0x2a: self.iop_set(rd, if a.i32 < b.i32 { 1 } else { 0 })
-        case 0x2b: self.iop_set(rd, if a < b { 1 } else { 0 })
-        else: self.iop_exception(EXC_RI, 0)
+        }
+        0x23 => self.iop_set(rd, a - b)
+        0x24 => self.iop_set(rd, a & b)
+        0x25 => self.iop_set(rd, a | b)
+        0x26 => self.iop_set(rd, a ^ b)
+        0x27 => self.iop_set(rd, ~(a | b))
+        0x2a => self.iop_set(rd, if a.i32 < b.i32 { 1 } else { 0 })
+        0x2b => self.iop_set(rd, if a < b { 1 } else { 0 })
+        _ => self.iop_exception(EXC_RI, 0)
         }
     }
 }

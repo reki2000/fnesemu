@@ -30,50 +30,51 @@ fn fold(i Inst, a i32, b i32, c i32, known u32) i32 | None {
     if (i.op == .Mul || i.op == .And) && (has_a && a == 0 || has_b && b == 0) { return 0 }
     if i.a != NO && i.a == i.b {
         if i.op {
-        case .Sub, .Xor, .LtS, .LtU, .Ne: return 0
-        case .Eq: return 1
-        else: {}
+        .Sub | .Xor | .LtS | .LtU | .Ne => return 0
+        .Eq => return 1
+        _ => {}
         }
     }
     if !has_a { return none }
     if i.op {
-    case .SExt8: return a.i8.i32
-    case .SExt16: return a.i16.i32
-    case .ZExt8: return a & 0xff
-    case .ZExt16: return a & 0xffff
-    case .Select:
+    .SExt8 => return a.i8.i32
+    .SExt16 => return a.i16.i32
+    .ZExt8 => return a & 0xff
+    .ZExt16 => return a & 0xffff
+    .Select => {
         if a != 0 { if has_b { return b } } else if known & 4 != 0 { return c }
         return none
-    else: {}
+    }
+    _ => {}
     }
     if !has_b { return none }
     let n = b.u32 & 31
     if i.op {
-    case .Add: a + b
-    case .Sub: a - b
-    case .Mul: a * b
-    case .DivS: if b == 0 { 0 } else if b == -1 { 0 - a } else { a / b }
-    case .DivU: if b == 0 { 0 } else { (a.u32 / b.u32).i32 }
-    case .RemS: if b == 0 || b == -1 { 0 } else { a % b }
-    case .RemU: if b == 0 { 0 } else { (a.u32 % b.u32).i32 }
-    case .And: a & b
-    case .Or: a | b
-    case .Xor: a ^ b
-    case .Shl: a << n.i32
-    case .ShrS: a >> n.i32
-    case .ShrU: (a.u32 >> n).i32
-    case .Eq: if a == b { 1 } else { 0 }
-    case .Ne: if a != b { 1 } else { 0 }
-    case .LtS: if a < b { 1 } else { 0 }
-    case .LtU: if a.u32 < b.u32 { 1 } else { 0 }
-    else: none
+    .Add => a + b
+    .Sub => a - b
+    .Mul => a * b
+    .DivS => if b == 0 { 0 } else if b == -1 { 0 - a } else { a / b }
+    .DivU => if b == 0 { 0 } else { (a.u32 / b.u32).i32 }
+    .RemS => if b == 0 || b == -1 { 0 } else { a % b }
+    .RemU => if b == 0 { 0 } else { (a.u32 % b.u32).i32 }
+    .And => a & b
+    .Or => a | b
+    .Xor => a ^ b
+    .Shl => a << n.i32
+    .ShrS => a >> n.i32
+    .ShrU => (a.u32 >> n).i32
+    .Eq => if a == b { 1 } else { 0 }
+    .Ne => if a != b { 1 } else { 0 }
+    .LtS => if a < b { 1 } else { 0 }
+    .LtU => if a.u32 < b.u32 { 1 } else { 0 }
+    _ => none
     }
 }
 
 impl Optimizer {
-    fn mask_at(self, v u32) u32 = if v != NO && self.out.insts[v].ty == .I32 { self.mask[v] } else { 0xffffffff }
+    fn mask_at(v u32) u32 = if v != NO && self.out.insts[v].ty == .I32 { self.mask[v] } else { 0xffffffff }
 
-    fn mask_of(self, i Inst) u32 {
+    fn mask_of(i Inst) u32 {
         let full u32 = 0xffffffff
         if i.ty != .I32 { return full }
         let ma = self.mask_at(i.a)
@@ -81,43 +82,43 @@ impl Optimizer {
         let known = i.b != NO && self.out.insts[i.b].op == .Const
         let y = if known { self.out.insts[i.b].imm.u32 & 31 } else { 0 }
         if i.op {
-        case .Const: i.imm.u32
-        case .And: ma & mb
-        case .Or, .Xor: ma | mb
-        case .Shl: if known { ma << y } else { full }
-        case .ShrU: if known { ma >> y } else { full }
-        case .ShrS: if !known || ma >> 31 != 0 { full } else { ma >> y }
-        case .Eq, .Ne, .LtS, .LtU: 1
-        case .Select: self.mask_at(i.b) | self.mask_at(i.c)
-        case .ZExt8: 0xff
-        case .ZExt16, .VMac: 0xffff
-        case .Add: if ma & mb == 0 { ma | mb } else { full }
-        else: full
+        .Const => i.imm.u32
+        .And => ma & mb
+        .Or | .Xor => ma | mb
+        .Shl => if known { ma << y } else { full }
+        .ShrU => if known { ma >> y } else { full }
+        .ShrS => if !known || ma >> 31 != 0 { full } else { ma >> y }
+        .Eq | .Ne | .LtS | .LtU => 1
+        .Select => self.mask_at(i.b) | self.mask_at(i.c)
+        .ZExt8 => 0xff
+        .ZExt16 | .VMac => 0xffff
+        .Add => if ma & mb == 0 { ma | mb } else { full }
+        _ => full
         }
     }
 
-    fn push(mut self, i Inst) u32 {
+    mut fn push(i Inst) u32 {
         let m = self.mask_of(i)
         let v = self.out.push(i)
         self.mask[v] = m
         v
     }
 
-    fn c(mut self, k i32) u32 {
+    mut fn c(k i32) u32 {
         let v = self.out.c(k)
         self.mask[v] = k.u32
         v
     }
 
-    fn known(self, v u32) bool = v != NO && self.out.insts[v].op == .Const && self.out.insts[v].ty == .I32
+    fn known(v u32) bool = v != NO && self.out.insts[v].op == .Const && self.out.insts[v].ty == .I32
 
     /// The constant `v`, or 0.
-    fn number(self, v u32) i32 = if self.known(v) { self.out.insts[v].imm } else { 0 }
+    fn number(v u32) i32 = if self.known(v) { self.out.insts[v].imm } else { 0 }
 
-    fn narrow(self, v u32) bool = v == NO || self.out.insts[v].ty == .I32
+    fn narrow(v u32) bool = v == NO || self.out.insts[v].ty == .I32
 
     /// A shift by a constant, simplified when it only undoes a shift left.
-    fn shift(mut self, op Op, x u32, amount u32) u32 {
+    mut fn shift(op Op, x u32, amount u32) u32 {
         let k = amount & 31
         if k == 0 { return x }
         let i = self.out.insts[x]
@@ -131,7 +132,7 @@ impl Optimizer {
     }
 
     /// A value equal to `v` on the bits of `wanted`; the other bits are arbitrary.
-    fn extract(mut self, v u32, wanted u32) u32 {
+    mut fn extract(v u32, wanted u32) u32 {
         if self.mask_at(v) & wanted == 0 { return self.c(0) }
         let i = self.out.insts[v]
         if i.ty != .I32 { return v }
@@ -145,15 +146,16 @@ impl Optimizer {
         r
     }
 
-    fn extract_new(mut self, v u32, i Inst, wanted u32) u32 {
+    mut fn extract_new(v u32, i Inst, wanted u32) u32 {
         if i.op {
-        case .Or:
+        .Or => {
             let p = self.extract(i.a, wanted)
             let q = self.extract(i.b, wanted)
             if self.known(p) && self.number(p) == 0 { return q }
             if self.known(q) && self.number(q) == 0 { return p }
             if p != i.a || q != i.b { return self.push(inst(.Or, .I32) ..a = p ..b = q) }
-        case .And:
+        }
+        .And => {
             if self.known(i.b) {
                 let m = self.number(i.b).u32
                 let inner = self.extract(i.a, wanted & m)
@@ -162,24 +164,27 @@ impl Optimizer {
                     return self.push(inst(.And, .I32) ..a = inner ..b = i.b)
                 }
             }
-        case .ShrU, .Shl:
+        }
+        .ShrU | .Shl => {
             let k = self.number(i.b).u32 & 31
             if k != 0 {
                 let inner = self.extract(i.a, if i.op == .ShrU { wanted << k } else { wanted >> k })
                 if inner != i.a { return self.shift(i.op, inner, k) }
             }
-        case .Select:
+        }
+        .Select => {
             let p = self.extract(i.b, wanted)
             let q = self.extract(i.c, wanted)
             if p == q { return p }
             if p != i.b || q != i.c { return self.push(inst(.Select, .I32) ..a = i.a ..b = p ..c = q) }
-        else: {}
+        }
+        _ => {}
         }
         v
     }
 
     /// An exit on an `or` of conditions as one for each condition.
-    fn split_exit(mut self, i Inst, v u32) {
+    mut fn split_exit(i Inst, v u32) {
         let x = self.out.insts[v]
         if x.op == .Or && x.ty == .I32 {
             self.split_exit(i, x.a)
@@ -193,7 +198,7 @@ impl Optimizer {
 
     /// The new value of the instruction `old`, whose operands are the new ones.
     /// `same` is whether the first two were one value.
-    fn rewrite(mut self, old Inst, original Inst) u32 {
+    mut fn rewrite(old Inst, original Inst) u32 {
         var i = old
         let x = self.known(i.a)
         let y = self.known(i.b)
@@ -231,45 +236,51 @@ impl Optimizer {
             if shifted != i.a || yv & 31 == 0 { return shifted }
         }
         if i.op {
-        case .Add, .Or, .Xor:
+        .Add | .Or | .Xor => {
             if x && xv == 0 { return i.b }
             if y && yv == 0 { return i.a }
             if i.op == .Or && i.a == i.b { return i.a }
-        case .Sub: if y && yv == 0 { return i.a }
-        case .Mul:
+        }
+        .Sub => if y && yv == 0 { return i.a }
+        .Mul => {
             if x && xv == 1 { return i.b }
             if y && yv == 1 { return i.a }
-        case .And:
+        }
+        .And => {
             if i.a == i.b { return i.a }
             if x && xv == -1 { return i.b }
             if y && yv == -1 { return i.a }
-        case .Shl, .ShrU, .ShrS:
+        }
+        .Shl | .ShrU | .ShrS => {
             if y && yv & (if i.ty == .I64 { 63 } else { 31 }) == 0 { return i.a }
-        case .Select:
+        }
+        .Select => {
             if i.b == i.c { return i.b }
             if x { return if xv != 0 { i.b } else { i.c } }
-        else: {}
+        }
+        _ => {}
         }
         if x && !y {
             if i.op {
-            case .Add, .Mul, .And, .Or, .Xor, .Eq, .Ne:
+            .Add | .Mul | .And | .Or | .Xor | .Eq | .Ne => {
                 let a = i.a
                 i.a = i.b
                 i.b = a
-            else: {}
+            }
+            _ => {}
             }
         }
         self.push(i)
     }
 
-    fn at(self, v u32) u32 = if v == NO { NO } else { self.alias[v] }
+    fn at(v u32) u32 = if v == NO { NO } else { self.alias[v] }
 
-    fn mark_exit(mut self, b *const Ir, e Exit) {
+    mut fn mark_exit(b *const Ir, e Exit) {
         for n in 0..<e.count { self.live[unsafe { b->stores[e.first + n].v }] = true }
     }
 
     /// Replaces the block by a shorter one with the same effects.
-    fn run(mut self, b *mut Ir) {
+    mut fn run(b *mut Ir) {
         unsafe {
             self.out.begin(b->pc, b->tag)
             for n in 0..<b->count {

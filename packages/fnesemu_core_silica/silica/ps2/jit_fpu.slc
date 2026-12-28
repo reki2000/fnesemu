@@ -6,12 +6,12 @@ import jit
 // equal, with the results in binary32.
 
 impl EeCode {
-    fn fget(mut self, r u32) u32 {
+    mut fn fget(r u32) u32 {
         if self.fpr[r] == jit.NO { self.fpr[r] = self.b.ctx(EX_FPR + r) }
         self.fpr[r]
     }
 
-    fn fget_splat(mut self, r u32) u32 {
+    mut fn fget_splat(r u32) u32 {
         if self.fsplat[r] == jit.NO {
             let v = self.fget(r)
             self.fsplat[r] = self.b.splat(v)
@@ -19,13 +19,13 @@ impl EeCode {
         self.fsplat[r]
     }
 
-    fn fput(mut self, r u32, v u32) {
+    mut fn fput(r u32, v u32) {
         self.fpr[r] = v
         self.fsplat[r] = jit.NO
         self.fdirty.add(r)
     }
 
-    fn acc_splat(mut self) u32 {
+    mut fn acc_splat() u32 {
         if self.facc_splat == jit.NO {
             if self.facc == jit.NO { self.facc = self.b.ctx(EX_FACC) }
             self.facc_splat = self.b.splat(self.facc)
@@ -40,23 +40,23 @@ impl EeCode {
     // so FCR31 is made when something reads it.
 
     /// Forgets the flags that were not added yet.
-    fn fcr_drop(mut self) {
+    mut fn fcr_drop() {
         self ..fcr_base = jit.NO ..last_cause = jit.NO ..all_cause = jit.NO ..last_mac = jit.NO ..all_mac = jit.NO ..fcr_cond = jit.NO
     }
 
-    fn fcr_begin(mut self) {
+    mut fn fcr_begin() {
         if self.fcr == jit.NO { self.fcr = self.b.ctx(EX_FCR31) }
         if self.fcr_base == jit.NO { self.fcr_base = self.fcr }
     }
 
-    fn fcr_raise(mut self, cause u32) {
+    mut fn fcr_raise(cause u32) {
         self.fcr_begin()
         self.last_cause = cause
         self.last_mac = jit.NO
         self.all_cause = if self.all_cause == jit.NO { cause } else { self.b.or(self.all_cause, cause) }
     }
 
-    fn fcr_raise_mac(mut self, mac u32) {
+    mut fn fcr_raise_mac(mac u32) {
         self.fcr_begin()
         self.last_mac = mac
         self.last_cause = jit.NO
@@ -64,14 +64,14 @@ impl EeCode {
     }
 
     /// The cause bits of the overflow and the underflow of lane 0.
-    fn mac_cause(mut self, mac u32) u32 {
+    mut fn mac_cause(mac u32) u32 {
         let over = self.b.andc(mac, CAUSE_O)
         let low = self.b.andc(mac, CAUSE_U >> 3)
         let under = self.b.shlc(low, 3)
         self.b.or(over, under)
     }
 
-    fn fcr_settle(mut self) {
+    mut fn fcr_settle() {
         let base = self.fcr_base
         if base == jit.NO { return }
         let cause = if self.last_mac == jit.NO { self.last_cause } else { self.mac_cause(self.last_mac) }
@@ -90,13 +90,13 @@ impl EeCode {
         self.fcr_cond = cond
     }
 
-    fn fcr_get(mut self) u32 {
+    mut fn fcr_get() u32 {
         self.fcr_settle()
         if self.fcr == jit.NO { self.fcr = self.b.ctx(EX_FCR31) }
         self.fcr
     }
 
-    fn fcr_compare(mut self, cond u32) {
+    mut fn fcr_compare(cond u32) {
         let old = self.fcr_get()
         let kept = self.b.andc(old, ~FCR_CONDITION)
         let bit = self.b.shlc(cond, 23)
@@ -107,39 +107,44 @@ impl EeCode {
 
     // ---- instructions ----
 
-    fn cop1(mut self, op u32) {
+    mut fn cop1(op u32) {
         let t = (op >> 16) & 31
         let fs = (op >> 11) & 31
         let fd = (op >> 6) & 31
         if (op >> 21) & 31 {
-        case 0:
+        0 => {
             let v = self.fget(fs)
             self.put_word(t, v)
-        case 2:
+        }
+        2 => {
             let v = if fs == 31 { self.fcr_get() } else { self.b.cu(if fs == 0 { 0x2e00 } else { 0 }) }
             self.put_word(t, v)
-        case 4:
+        }
+        4 => {
             let v = self.word(t)
             self.fput(fs, v)
-        case 6:
+        }
+        6 => {
             if fs != 31 { return }
             self.fcr_drop()
             let v = self.word(t)
             self.fcr = self.b.andc(v, 0x0183ffff)
             self.fcr_dirty = true
-        case 20:
+        }
+        20 => {
             // CVT.S.W truncates as ITOF0 does, and raises nothing
             let v = self.fget(fs)
             let x = self.b.splat(v)
             let y = self.b.vitof(x, 0)
             let r = self.b.extract(y, 0)
             self.fput(fd, r)
-        else: self.cop1_single(op & 63, fs, t, fd)
+        }
+        _ => self.cop1_single(op & 63, fs, t, fd)
         }
     }
 
     /// An integer that orders the images as their values, without a sign.
-    fn order_key(mut self, bits u32) u32 {
+    mut fn order_key(bits u32) u32 {
         let is0 = image_is0(mut self.b, bits)
         let zero = self.b.c(0)
         let v = self.b.select(is0, zero, bits)
@@ -151,7 +156,7 @@ impl EeCode {
     }
 
     /// The cause of a square root of a negative image.
-    fn negative_cause(mut self, bits u32) u32 {
+    mut fn negative_cause(bits u32) u32 {
         let sign = self.b.shr_uc(bits, 31)
         let e = self.b.andc(bits, 0x7f800000)
         let some = self.b.not0(e)
@@ -162,7 +167,7 @@ impl EeCode {
     }
 
     /// DIV.S, or RSQRT.S with `root`
-    fn fdivide(mut self, fs u32, ft u32, fd u32, root bool) {
+    mut fn fdivide(fs u32, ft u32, fd u32, root bool) {
         let x = self.fget(fs)
         let y = self.fget(ft)
         let y0 = image_is0(mut self.b, y)
@@ -195,9 +200,9 @@ impl EeCode {
         self.fput(fd, r)
     }
 
-    fn cop1_single(mut self, f u32, fs u32, ft u32, fd u32) {
+    mut fn cop1_single(f u32, fs u32, ft u32, fd u32) {
         if f < 3 || f >= 0x18 && f <= 0x1f {
-            let op = if f { case 0, 0x18: jit.Op.VAdd  case 1, 0x19: jit.Op.VSub  case 2, 0x1a: jit.Op.VMul  case 0x1c, 0x1e: jit.Op.VMadd  else: jit.Op.VMsub }
+            let op = if f { 0 | 0x18 => jit.Op.VAdd, 1 | 0x19 => jit.Op.VSub, 2 | 0x1a => jit.Op.VMul, 0x1c | 0x1e => jit.Op.VMadd, _ => jit.Op.VMsub }
             self.fcr_begin()
             let x = self.fget_splat(fs)
             let y = self.fget_splat(ft)
@@ -215,10 +220,11 @@ impl EeCode {
             return
         }
         if f {
-        case 0x03, 0x16:
+        0x03 | 0x16 => {
             self.fcr_begin()
             self.fdivide(fs, ft, fd, f == 0x16)
-        case 0x04:
+        }
+        0x04 => {
             self.fcr_begin()
             let y = self.fget(ft)
             let cause = self.negative_cause(y)
@@ -226,16 +232,19 @@ impl EeCode {
             let magnitude = self.b.andc(y, 0x7fffffff)
             let v = single_sqrt(mut self.b, magnitude)
             self.fput(fd, v)
-        case 0x05, 0x07:
+        }
+        0x05 | 0x07 => {
             self.fcr_begin()
             let x = self.fget(fs)
             let sign = self.b.cu(0x80000000)
             let v = if f == 5 { self.b.andc(x, 0x7fffffff) } else { self.b.xor(x, sign) }
             self.fput(fd, v)
-        case 0x06:
+        }
+        0x06 => {
             let v = self.fget(fs)
             self.fput(fd, v)
-        case 0x24:
+        }
+        0x24 => {
             // CVT.W.S
             let x = self.fget(fs)
             let up = self.b.shr_uc(x, 23)
@@ -250,7 +259,8 @@ impl EeCode {
             let v = self.b.ftoint(wide, true)
             let r = self.b.select(small, v, clamped)
             self.fput(fd, r)
-        case 0x28, 0x29:
+        }
+        0x28 | 0x29 => {
             // MAX and MIN take fs when the values are equal
             let x = self.fget(fs)
             let y = self.fget(ft)
@@ -259,10 +269,12 @@ impl EeCode {
             let other = if f == 0x28 { self.b.lt_u(kx, ky) } else { self.b.lt_u(ky, kx) }
             let v = self.b.select(other, y, x)
             self.fput(fd, v)
-        case 0x30:
+        }
+        0x30 => {
             let zero = self.b.c(0)
             self.fcr_compare(zero)
-        else:
+        }
+        _ => {
             let x = self.fget(fs)
             let y = self.fget(ft)
             let kx = self.order_key(x)
@@ -277,6 +289,7 @@ impl EeCode {
                 cond = self.b.is0(above)
             }
             self.fcr_compare(cond)
+        }
         }
     }
 }

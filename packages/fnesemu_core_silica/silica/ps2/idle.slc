@@ -43,9 +43,9 @@ fn is_pure(d u32) bool =
 /// Whether an instruction is a conditional branch without a link.
 fn is_branch(w u32) bool =
     if w >> 26 {
-    case 1: (w >> 16) & 31 <= 3
-    case 4, 5, 6, 7, 20, 21, 22, 23: true
-    else: false
+    1 => (w >> 16) & 31 <= 3
+    4 | 5 | 6 | 7 | 20 | 21 | 22 | 23 => true
+    _ => false
     }
 
 @inline(always)
@@ -56,15 +56,15 @@ fn only_computes(w u32) bool {
     let op = w >> 26
     if op == 0 {
         return if w & 63 {
-        case 0, 2, 3, 0x21, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2a, 0x2b: true
-        else: false
+        0 | 2 | 3 | 0x21 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x2a | 0x2b => true
+        _ => false
         }
     }
     op >= 9 && op <= 15
 }
 
 impl Ps2 {
-    fn idle_reset(mut self) {
+    mut fn idle_reset() {
         self.idle.on = false
         self.idle.same = false
         self.idle.spin_on = false
@@ -76,14 +76,14 @@ impl Ps2 {
 
     /// The passes of `pass` instructions up to `limit`, without the one that
     /// reaches the compare value of COP0.
-    fn idle_passes(self, limit i64, pass u32) i64 {
+    fn idle_passes(limit i64, pass u32) i64 {
         let n = (limit - self.ee.clocks + pass.i64 - 1) / pass.i64
         let until = self.until_compare()
         if until != 0 && n * pass.i64 >= until.i64 { return ((until - 1) / pass).i64 }
         n
     }
 
-    fn idle_skip_spin(mut self, limit i64) bool {
+    mut fn idle_skip_spin(limit i64) bool {
         let pc = self.ee.pc
         if !self.idle.spin_on || pc != self.idle.spin_pc {
             let slot = (pc >> 2) & 2047
@@ -109,7 +109,7 @@ impl Ps2 {
     }
 
     /// Starts to watch a loop of NOPs at `at` in the main memory.
-    fn idle_watch_spin(mut self, at u32) bool {
+    mut fn idle_watch_spin(at u32) bool {
         self.idle.spin_on = false
         if at & 3 != 0 || !self.bus.user_identity { return false }
         let base = at & 0x1fffffff
@@ -133,7 +133,7 @@ impl Ps2 {
 
     /// Called after the interpreter has run the instruction at `at`.
     @inline
-    fn idle_observe(mut self, at u32) {
+    mut fn idle_observe(at u32) {
         if !self.idle.on || at != self.idle.pc {
             let slot = (at >> 2) & 2047
             if self.idle.rejected[slot] == at | 1 { return }
@@ -149,14 +149,14 @@ impl Ps2 {
         for i in 0..<64.u32 { self.idle.regs[i] = unsafe { self.ee.gpr[i] } }
     }
 
-    fn idle_same_registers(self) bool {
+    fn idle_same_registers() bool {
         for i in 0..<64.u32 {
             if unsafe { self.ee.gpr[i] } != self.idle.regs[i] { return false }
         }
         true
     }
 
-    fn idle_same_code(mut self) bool {
+    mut fn idle_same_code() bool {
         let same = self.read32(self.idle.pc) == self.idle.load_word && self.read32(self.idle.branch_at) == self.idle.branch_word
         if self.bus.fault != 0 {
             self.bus.fault = 0
@@ -169,7 +169,7 @@ impl Ps2 {
     /// loads before `read_before`, from when a register may depend on the
     /// clock. Returns false when the instructions must run.
     @inline
-    fn idle_skip(mut self, limit i64, read_before i64) bool {
+    mut fn idle_skip(limit i64, read_before i64) bool {
         if !self.idle.same { return false }
         if self.ee.pc != self.idle.pc + 4 || !self.ee_prepare() ||
             self.ee.clocks != self.idle.clocks && !self.idle_same_registers() || !self.idle_same_code() ||
@@ -188,18 +188,18 @@ impl Ps2 {
     }
 
     /// the value that the load gives now
-    fn idle_read(mut self) i64 {
+    mut fn idle_read() i64 {
         let raw = self.dev_read(self.idle.device, self.idle.size)
         if self.idle.size {
-        case 1: if self.idle.signed_ { raw.i8.i64 } else { raw.u8.i64 }
-        case 2: if self.idle.signed_ { raw.i16.i64 } else { raw.u16.i64 }
-        else: if self.idle.signed_ { raw.i32.i64 } else { raw.u32.i64 }
+        1 => if self.idle.signed_ { raw.i8.i64 } else { raw.u8.i64 }
+        2 => if self.idle.signed_ { raw.i16.i64 } else { raw.u16.i64 }
+        _ => if self.idle.signed_ { raw.i32.i64 } else { raw.u32.i64 }
         }
     }
 
     /// Starts to watch a loop that begins at the load at `at`, which the
     /// interpreter has just run.
-    fn idle_watch(mut self, at u32) bool {
+    mut fn idle_watch(at u32) bool {
         let ok = self.idle_find(at)
         // a fault of these reads is not one of the program
         self.bus.fault = 0
@@ -208,15 +208,15 @@ impl Ps2 {
         ok
     }
 
-    fn idle_find(mut self, at u32) bool {
+    mut fn idle_find(at u32) bool {
         if at & 3 != 0 { return false }
         let word = self.read32(at)
         let op = word >> 26
         let size u32 = if op {
-        case 32, 36: 1
-        case 33, 37: 2
-        case 35, 39: 4
-        else: 0
+        32 | 36 => 1
+        33 | 37 => 2
+        35 | 39 => 4
+        _ => 0
         }
         if size == 0 { return false }
         let base = (word >> 21) & 31

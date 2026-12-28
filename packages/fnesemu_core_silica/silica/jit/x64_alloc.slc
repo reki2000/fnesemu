@@ -58,9 +58,9 @@ fn may_call(i Inst) bool = i.op == .Call || (i.op == .Load || i.op == .Store) &&
 fn can_defer(i Inst) bool {
     if i.ty == .V128 { return false }
     if i.op {
-    case .CtxLoad, .Add, .Sub, .And, .Or, .Xor, .Shl, .ShrU, .ShrS, .Eq, .Ne, .LtS, .LtU, .Select: true
-    case .SExt8, .SExt16, .SExt32, .ZExt8, .ZExt16, .ZExt32, .Trunc32: true
-    else: false
+    .CtxLoad | .Add | .Sub | .And | .Or | .Xor | .Shl | .ShrU | .ShrS | .Eq | .Ne | .LtS | .LtU | .Select => true
+    .SExt8 | .SExt16 | .SExt32 | .ZExt8 | .ZExt16 | .ZExt32 | .Trunc32 => true
+    _ => false
     }
 }
 
@@ -69,24 +69,24 @@ fn in_place(op Op) bool = op == .Add || op == .Sub || op == .Mul || op == .And |
     op == .Shl || op == .ShrU || op == .ShrS || is_compare(op)
 
 impl Registers {
-    fn use_of(mut self, b *const Ir, v u32, at u32, owner u32) {
+    mut fn use_of(b *const Ir, v u32, at u32, owner u32) {
         if v == NO { return }
         let where = if owner != NO && self.owner[v] == NO && unsafe { b->insts[v].op } != .Const { owner } else { at }
         if where.i32 > self.last[v] { self.last[v] = where.i32 }
     }
 
-    fn count_use(mut self, v u32, by u32) {
+    mut fn count_use(v u32, by u32) {
         if v == NO { return }
         self.uses[v] += 1
         if by != NO { self.fused[v] = by }
     }
 
-    fn count_exit(mut self, b *const Ir, e Exit) {
+    mut fn count_exit(b *const Ir, e Exit) {
         for n in 0..<e.count { self.count_use(unsafe { b->stores[e.first + n].v }, NO) }
     }
 
     /// Finds the comparisons that only one branch, exit or select uses.
-    fn fuse(mut self, b *const Ir) {
+    mut fn fuse(b *const Ir) {
         let n = self.count
         for i in 0..<n {
             self.uses[i] = 0
@@ -112,7 +112,7 @@ impl Registers {
         }
     }
 
-    fn place(mut self, v u32, by u32) {
+    mut fn place(v u32, by u32) {
         if v == NO { return }
         // `uses` holds the exit of the uses so far, MAX_INSTS for the main path
         // and NO before the first
@@ -120,13 +120,13 @@ impl Registers {
         self.uses[v] = if old == NO || old == by { by } else { MAX_INSTS }
     }
 
-    fn place_exit(mut self, b *const Ir, e Exit, by u32) {
+    mut fn place_exit(b *const Ir, e Exit, by u32) {
         for n in 0..<e.count { self.place(unsafe { b->stores[e.first + n].v }, by) }
     }
 
     /// Finds the values that only one exit uses, backwards, so that all uses of a
     /// value are known.
-    fn defer_values(mut self, b *const Ir) {
+    mut fn defer_values(b *const Ir) {
         let n = self.count
         for k in 0..<n {
             self.uses[k] = NO
@@ -162,7 +162,7 @@ impl Registers {
         }
     }
 
-    fn run(mut self, b *const Ir, win64 bool) {
+    mut fn run(b *const Ir, win64 bool) {
         let n = unsafe { b->count }
         self.win64 = win64
         self.count = n
@@ -219,18 +219,18 @@ impl Registers {
         }
     }
 
-    fn use_exit(mut self, b *const Ir, e Exit, at u32, owner u32) {
+    mut fn use_exit(b *const Ir, e Exit, at u32, owner u32) {
         for n in 0..<e.count { self.use_of(b, unsafe { b->stores[e.first + n].v }, at, owner) }
     }
 
-    fn reserve_value(mut self, b *const Ir, v u32, at u32) {
+    mut fn reserve_value(b *const Ir, v u32, at u32) {
         if v == NO || self.owner[v] != NO || unsafe { b->insts[v].op } == .Const { return }
         let r = self.reg[v]
         if r != NO && at.i32 > self.reserved[r] { self.reserved[r] = at.i32 }
     }
 
     /// Finds the registers that the stub of the exit at `k` reads.
-    fn reserve(mut self, b *const Ir, k u32) {
+    mut fn reserve(b *const Ir, k u32) {
         for r in 0..<16.u32 { self.reserved[r] = -1 }
         unsafe {
             let e = b->exits[b->insts[k].aux]
@@ -247,7 +247,7 @@ impl Registers {
         }
     }
 
-    fn deactivate(mut self, v u32) {
+    mut fn deactivate(v u32) {
         var to u32 = 0
         for n in 0..<self.active_count {
             if self.active[n] != v {
@@ -259,7 +259,7 @@ impl Registers {
     }
 
     /// The registers that the value `i` can take, by bits.
-    fn allowed(self, i u32, end u32, stub bool) u32 {
+    fn allowed(i u32, end u32, stub bool) u32 {
         if stub {
             var set u32 = 0
             for r in 0..<16.u32 {
@@ -273,10 +273,10 @@ impl Registers {
     }
 
     /// Whether the value `i` can take over the register of its operand `v`.
-    fn takes(self, i u32, v u32, set u32) bool =
+    fn takes(i u32, v u32, set u32) bool =
         v != NO && self.owner[v] == self.owner[i] && self.last[v] == i.i32 && self.reg[v] != NO && (set >> self.reg[v]) & 1 != 0
 
-    fn assign(mut self, b *const Ir, i u32, stub bool) {
+    mut fn assign(b *const Ir, i u32, stub bool) {
         let x = unsafe { b->insts[i] }
         let end = self.last[i]
         if end <= i.i32 || x.ty == .V128 || x.op == .Const || !has_result(x.op) || stub && self.fused[i] != NO { return }

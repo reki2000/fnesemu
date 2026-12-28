@@ -45,20 +45,20 @@ struct Ring {
 
 impl Ring {
     @inline(always)
-    fn push(mut self, v u32) {
+    mut fn push(v u32) {
         self.data[(self.at + self.count) & 0xfffff] = v
         if self.count < 0x100000 { self.count += 1 }
     }
 
     @inline(always)
-    fn pop(mut self) u32 {
+    mut fn pop() u32 {
         let v = self.data[self.at]
         self.at = (self.at + 1) & 0xfffff
         self.count -= 1
         v
     }
 
-    fn state(mut self, mut s common.St) {
+    mut fn state(mut s common.St) {
         let n = s.length(self.count, 0x100000)
         if s.load {
             self.at = 0
@@ -111,14 +111,14 @@ fn is_ee_word(a u32) bool =
 impl Ps2 {
     // ---- the interrupt controller ----
 
-    fn intc_raise(mut self, line u32) {
+    mut fn intc_raise(line u32) {
         self.intc.stat |= 1.u32 << line
         self.intc.dirty = true
     }
 
-    fn intc_read(self, a u32) u32 = if a == 0x1000f000 { self.intc.stat | self.upcoming_vblank() } else { self.intc.mask }
+    fn intc_read(a u32) u32 = if a == 0x1000f000 { self.intc.stat | self.upcoming_vblank() } else { self.intc.mask }
 
-    fn intc_write(mut self, a u32, v u32) {
+    mut fn intc_write(a u32, v u32) {
         if a == 0x1000f000 {
             self.intc.stat = self.intc.stat & ~v
         } else {
@@ -129,7 +129,7 @@ impl Ps2 {
 
     // ---- the timers ----
 
-    fn timers_state(mut self, mut s common.St) {
+    mut fn timers_state(mut s common.St) {
         s.count(4)
         for t in 0..<4.u32 { s.vu32(mut self.tm.count[t]) }
         s.count(4)
@@ -147,20 +147,20 @@ impl Ps2 {
     }
 
     /// The bus clocks until the next compare or overflow.
-    fn timers_next(self) i64 = if self.tm.quiet > self.tm.waiting { self.tm.quiet - self.tm.waiting } else { 1 }
+    fn timers_next() i64 = if self.tm.quiet > self.tm.waiting { self.tm.quiet - self.tm.waiting } else { 1 }
 
-    fn timers_advance(mut self, clocks i64) {
+    mut fn timers_advance(clocks i64) {
         self.tm.waiting += clocks
         if self.tm.waiting >= self.tm.quiet { self.timers_flush() }
     }
 
-    fn timer_counts(self, t u32) bool {
+    fn timer_counts(t u32) bool {
         let m = self.tm.mode[t]
         // gate mode 0 on the vertical blank stops the count in it
         m & TM_ENABLE != 0 && !(self.tm.vblank && m & 0x3c == 12)
     }
 
-    fn timers_flush(mut self) {
+    mut fn timers_flush() {
         let clocks = self.tm.waiting
         self.tm.waiting = 0
         if clocks != 0 {
@@ -177,7 +177,7 @@ impl Ps2 {
         self.timers_quiet()
     }
 
-    fn timers_quiet(mut self) {
+    mut fn timers_quiet() {
         var quiet i64 = 1.i64 << 40
         for t in 0..<4.u32 {
             let select = self.tm.mode[t] & 3
@@ -191,7 +191,7 @@ impl Ps2 {
         self.tm.quiet = quiet
     }
 
-    fn timers_hblank(mut self) {
+    mut fn timers_hblank() {
         self.timers_flush()
         for t in 0..<4.u32 {
             let m = self.tm.mode[t]
@@ -202,7 +202,7 @@ impl Ps2 {
         self.timers_quiet()
     }
 
-    fn timers_vblank(mut self, active bool) {
+    mut fn timers_vblank(active bool) {
         self.timers_flush()
         self.tm.vblank = active
         let edge u32 = if active { 0x10 } else { 0x20 }
@@ -213,7 +213,7 @@ impl Ps2 {
         self.timers_quiet()
     }
 
-    fn timer_tick(mut self, t u32, ticks i64) {
+    mut fn timer_tick(t u32, ticks i64) {
         var left = ticks
         var c = self.tm.count[t].i64
         let k = self.tm.compare[t].i64
@@ -237,39 +237,39 @@ impl Ps2 {
     }
 
     /// The enable bit of the interrupt is two below the flag.
-    fn timer_event(mut self, t u32, flag u32) {
+    mut fn timer_event(t u32, flag u32) {
         let rising = self.tm.mode[t] & flag == 0
         self.tm.mode[t] |= flag
         if rising && self.tm.mode[t] & (flag >> 2) != 0 { self.intc_raise(INT_TIMER0 + t) }
     }
 
-    fn timer_read(mut self, a u32) u32 {
+    mut fn timer_read(a u32) u32 {
         self.timers_flush()
         let t = (a >> 11) & 3
         if (a >> 4) & 15 {
-        case 0: self.tm.count[t]
-        case 1: self.tm.mode[t]
-        case 2: self.tm.compare[t]
-        case 3: if t < 2 { self.tm.hold[t] } else { 0 }
-        else: 0
+        0 => self.tm.count[t]
+        1 => self.tm.mode[t]
+        2 => self.tm.compare[t]
+        3 => if t < 2 { self.tm.hold[t] } else { 0 }
+        _ => 0
         }
     }
 
-    fn timer_write(mut self, a u32, v u32) {
+    mut fn timer_write(a u32, v u32) {
         self.timers_flush()
         let t = (a >> 11) & 3
         if (a >> 4) & 15 {
-        case 0: self.tm.count[t] = v & 0xffff
-        case 1: self.tm.mode[t] = (v & 0x3ff) | (self.tm.mode[t] & 0xc00 & ~v)
-        case 2: self.tm.compare[t] = v & 0xffff
-        else: {}
+        0 => self.tm.count[t] = v & 0xffff
+        1 => self.tm.mode[t] = (v & 0x3ff) | (self.tm.mode[t] & 0xc00 & ~v)
+        2 => self.tm.compare[t] = v & 0xffff
+        _ => {}
         }
         self.timers_quiet()
     }
 
     // ---- the link to the IOP ----
 
-    fn sif_state(mut self, mut s common.St) {
+    mut fn sif_state(mut s common.St) {
         s.count(6)
         s.vu32(mut self.sif.mscom)
         s.vu32(mut self.sif.smcom)
@@ -281,45 +281,47 @@ impl Ps2 {
         self.sif.f1.state(mut s)
     }
 
-    fn sif_iop_read(self, offset u32) u32 =
+    fn sif_iop_read(offset u32) u32 =
         if offset {
-        case 0x00: self.sif.mscom
-        case 0x10: self.sif.smcom
-        case 0x20: self.sif.msflg
-        case 0x30: self.sif.smflg
-        case 0x40: self.sif.control
-        case 0x60: self.sif.bd6
-        else: 0
+        0x00 => self.sif.mscom
+        0x10 => self.sif.smcom
+        0x20 => self.sif.msflg
+        0x30 => self.sif.smflg
+        0x40 => self.sif.control
+        0x60 => self.sif.bd6
+        _ => 0
         }
 
-    fn sif_ee_write(mut self, offset u32, v u32) {
+    mut fn sif_ee_write(offset u32, v u32) {
         if offset {
-        case 0x00: self.sif.mscom = v
-        case 0x20: self.sif.msflg |= v
-        case 0x30: self.sif.smflg = self.sif.smflg & ~v
-        case 0x40: self.sif.control = v
-        case 0x60: self.sif.bd6 = v
-        else: {}
+        0x00 => self.sif.mscom = v
+        0x20 => self.sif.msflg |= v
+        0x30 => self.sif.smflg = self.sif.smflg & ~v
+        0x40 => self.sif.control = v
+        0x60 => self.sif.bd6 = v
+        _ => {}
         }
     }
 
-    fn sif_iop_write(mut self, offset u32, v u32) {
+    mut fn sif_iop_write(offset u32, v u32) {
         if offset {
-        case 0x10:
+        0x10 => {
             self.sif.smcom = v
             self.sif_interrupt()
-        case 0x20: self.sif.msflg = self.sif.msflg & ~v
-        case 0x30:
+        }
+        0x20 => self.sif.msflg = self.sif.msflg & ~v
+        0x30 => {
             self.sif.smflg |= v
             self.sif_interrupt()
-        case 0x40: self.sif.control = v
-        case 0x60: self.sif.bd6 = v
-        else: {}
+        }
+        0x40 => self.sif.control = v
+        0x60 => self.sif.bd6 = v
+        _ => {}
         }
     }
 
     /// The SBUS interrupt, which also latches the counts of T0 and T1.
-    fn sif_interrupt(mut self) {
+    mut fn sif_interrupt() {
         self.timers_flush()
         self.tm.hold[0] = self.tm.count[0]
         self.tm.hold[1] = self.tm.count[1]
@@ -328,7 +330,7 @@ impl Ps2 {
 
     // ---- the registers that keep what was written ----
 
-    fn sys_read(self, a u32) u64 {
+    fn sys_read(a u32) u64 {
         let v = self.sys.regs.get(a)
         // the commands of the memory controller finish at once
         if a == 0x1000f430 || a == 0x1000f410 { v & 0x7fffffff } else { v }
@@ -336,7 +338,7 @@ impl Ps2 {
 
     /// A command of MCH_RICM reaches the first RDRAM device whose id is its
     /// low 6 bits, or all of them for another value.
-    fn sys_write(mut self, a u32, v u64) {
+    mut fn sys_write(a u32, v u64) {
         self.sys.regs.put(a, v)
         if a != 0x1000f430 { return }
         let reg = (v >> 16).u32 & 0xfff
@@ -357,13 +359,13 @@ impl Ps2 {
 
     // ---- the register map ----
 
-    fn dev_read(mut self, a u32, size u32) u64 {
+    mut fn dev_read(a u32, size u32) u64 {
         if a & 3 != 0 && size < 4 && is_ee_word(a) { return self.dev_get(a & ~3, 4) >> ((a & 3) * 8) }
         if is_gs(a) && a & 7 != 0 { return self.gs_priv_read(a & ~7) >> ((a & 7) * 8) }
         self.dev_get(a, size)
     }
 
-    fn dev_get(mut self, a u32, size u32) u64 {
+    mut fn dev_get(a u32, size u32) u64 {
         if is_timer(a) {
             self.sync_devices()
             return self.timer_read(a).u64
@@ -408,7 +410,7 @@ impl Ps2 {
     }
 
     /// The word of a memory of a VU at a physical address, or null.
-    fn vu_memory(self, a u32) *mut u8 {
+    fn vu_memory(a u32) *mut u8 {
         unsafe {
             if a < 0x11001000 { return bitcast(*mut u8, &mut self.vu[0].code[(a & 0xfff) >> 2]) }
             if a >= 0x11008000 && a < 0x1100c000 { return bitcast(*mut u8, &mut self.vu[1].code[(a & 0x3fff) >> 2]) }
@@ -418,7 +420,7 @@ impl Ps2 {
         bitcast(*mut u8, 0.usize)
     }
 
-    fn dev_write(mut self, a u32, size u32, v u64) {
+    mut fn dev_write(a u32, size u32, v u64) {
         if size < 4 && is_ee_word(a) {
             let at = a & ~3
             let shift = (a & 3) * 8
@@ -439,7 +441,7 @@ impl Ps2 {
         self.dev_set(a, size, v)
     }
 
-    fn dev_set(mut self, a u32, size u32, v u64) {
+    mut fn dev_set(a u32, size u32, v u64) {
         if is_intc(a) {
             self.intc_write(a, v.u32)
             return

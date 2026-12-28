@@ -29,7 +29,7 @@ pub fn disc_u32(b [2048]u8, at u32) u32 =
 
 pub fn disc_text(b [2048]u8, at u32, text Str) bool {
     for i in 0..<text.len.u32 {
-        if at + i >= 2048 || b[at + i] != text.byte_at(i).u8 { return false }
+        if at + i >= 2048 || b[at + i] != text.byteAt(i).u8 { return false }
     }
     true
 }

@@ -126,11 +126,11 @@ fn gs_main(core Core, move rx thread.PipeReceiver[ToGs], move tx thread.PipeSend
 }
 
 impl Ps2 {
-    fn gs_thread_start(mut self) {
+    mut fn gs_thread_start() {
         let (to, rx) = thread.Pipe[ToGs].new(TO_GS_COUNT, TO_GS_BYTES)
         let (tx, from) = thread.Pipe[FromGs].new(LEAD_ROOM.usize * 2, 0)
         unsafe {
-            let t = bitcast(*mut GsThread, calloc(1, size_of(GsThread)))
+            let t = bitcast(*mut GsThread, calloc(1, sizeOf(GsThread)))
             self.gst = t
             t->to = move to
             t->from = move from
@@ -140,7 +140,7 @@ impl Ps2 {
         }
     }
 
-    fn gs_thread_stop(mut self) {
+    mut fn gs_thread_stop() {
         unsafe {
             let t = self.gst
             (*t).to.close()
@@ -154,17 +154,17 @@ impl Ps2 {
 
     // ---- the side of the EE ----
 
-    fn gs_post(mut self, msg ToGs, data *const u8, bytes u32) {
+    mut fn gs_post(msg ToGs, data *const u8, bytes u32) {
         unsafe {
             let t = self.gst
             t->clean = false
             t->work_line = t->line
-            if bytes == 0 { (*t).to.send(msg) } else { (*t).to.send_with(msg, slice_from_raw(data, bytes.usize)) }
+            if bytes == 0 { (*t).to.send(msg) } else { (*t).to.sendWith(msg, sliceFromRaw(data, bytes.usize)) }
         }
     }
 
     /// Sends quadwords of a path on.
-    fn path_send(mut self, i u32, src *const u32, quads u32) {
+    mut fn path_send(i u32, src *const u32, quads u32) {
         var at u32 = 0
         for at < quads {
             let n = min_u32(quads - at, MOST_QUADS)
@@ -173,13 +173,13 @@ impl Ps2 {
         }
     }
 
-    fn path_send_quad(mut self, i u32, low u64, high u64) {
+    mut fn path_send_quad(i u32, low u64, high u64) {
         let q = [low, high]
         self.path_send(i, unsafe { bitcast(*const u32, &q[0]) }, 1)
     }
 
     /// Takes the next answer. Returns whether it was that to a `Sync`.
-    fn gs_answer(mut self) bool {
+    mut fn gs_answer() bool {
         unsafe {
             let t = self.gst
             let r = (*t).from.recv() ?? return true
@@ -191,7 +191,7 @@ impl Ps2 {
     }
 
     /// Takes the events that were sent up to `line`, and shows them to the CPU.
-    fn gs_deliver(mut self, line u32) {
+    mut fn gs_deliver(line u32) {
         unsafe {
             let t = self.gst
             for t->early_count > 0 {
@@ -210,7 +210,7 @@ impl Ps2 {
     }
 
     /// Shows the CPU the events up to the next one that waits for it to clear SIGNAL.
-    fn gs_next(mut self) {
+    mut fn gs_next() {
         for self.gsp.held_at < self.gsp.held_end {
             let k = self.gsp.held_at
             let a = unsafe { self.gsp.held[k + 1] }
@@ -246,10 +246,10 @@ impl Ps2 {
         self.gsp.held_end = 0
     }
 
-    fn gs_working(self) bool = unsafe { !self.gst->clean && self.gst->reached <= self.gst->work_line }
+    fn gs_working() bool = unsafe { !self.gst->clean && self.gst->reached <= self.gst->work_line }
 
     /// Waits until the thread has done all work, and takes over what it owns.
-    fn gs_sync(mut self) {
+    mut fn gs_sync() {
         unsafe {
             let t = self.gst
             if t->clean { return }
@@ -266,7 +266,7 @@ impl Ps2 {
     }
 
     /// Expects interrupts for some frames.
-    fn gs_expect(mut self) {
+    mut fn gs_expect() {
         unsafe {
             let t = self.gst
             if t->line + START_LINES > t->expect_line { t->expect_line = t->line + START_LINES }
@@ -274,7 +274,7 @@ impl Ps2 {
     }
 
     /// Gives the thread what this one has changed after `gs_sync`.
-    fn gs_give(mut self) {
+    mut fn gs_give() {
         unsafe {
             let t = self.gst
             for i in 0..<4.u32 {
@@ -286,7 +286,7 @@ impl Ps2 {
 
     /// Ends a scanline: waits when the thread is too far behind, and shows the CPU what
     /// it may see now.
-    fn gs_line(mut self) {
+    mut fn gs_line() {
         unsafe {
             let t = self.gst
             t->line += 1
@@ -302,7 +302,7 @@ impl Ps2 {
         }
     }
 
-    fn gs_lead(self) u32 {
+    fn gs_lead() u32 {
         let lost = unsafe { self.gst->lost }
         if lost + LEAD_LEAST >= LEAD_INTERRUPT { LEAD_LEAST } else { LEAD_INTERRUPT - lost }
     }
@@ -310,13 +310,13 @@ impl Ps2 {
     /// Brings the flags up to date for a read of the CPU. A program that uses SIGNAL
     /// sees them at once: it often waits for each one, and late ones would add up to
     /// more than a frame.
-    fn gs_flags(mut self) {
+    mut fn gs_flags() {
         if unsafe { self.gst->line < self.gst->expect_line } { self.gs_sync() } else { self.gs_catch_up(LEAD_LEAST) }
         self.gs_next()
     }
 
     /// Shows the CPU what was sent up to `lead` scanlines before this one.
-    fn gs_catch_up(mut self, lead u32) {
+    mut fn gs_catch_up(lead u32) {
         unsafe {
             let t = self.gst
             if t->line <= lead { return }
@@ -329,7 +329,7 @@ impl Ps2 {
 
     /// Waits until the picture of the last vertical blank is made. The thread does not
     /// change it before the next one.
-    fn gs_picture(mut self) {
+    mut fn gs_picture() {
         unsafe {
             let t = self.gst
             if t->picture_line > t->line {
@@ -342,39 +342,42 @@ impl Ps2 {
 
     // ---- the thread ----
 
-    fn gs_take(mut self, msg ToGs, data *const u8, bytes u32, mut to thread.PipeSender[FromGs]) {
+    mut fn gs_take(msg ToGs, data *const u8, bytes u32, mut to thread.PipeSender[FromGs]) {
         let words = unsafe { bitcast(*const u32, data) }
         unsafe {
             let t = self.gst
             if msg {
-            case .Unpack(code, cycle, mask, tops):
+            .Unpack(code, cycle, mask, tops) => {
                 t->vif.set_code(code)
                 t->vif ..cl = cycle & 0xff ..wl = (cycle >> 8) & 0xff ..mode = cycle >> 16 ..mask = mask ..tops = tops
                 t->vif.bits = unpack_bits(t->vif.cmd)
                 (*t).vif.unpack(words, self.vu[1].data, self.vu[1].quads, true)
-            case .Row: for i in 0..<4.u32 { t->vif.row[i] = words[i] }
-            case .Col: for i in 0..<4.u32 { t->vif.col[i] = words[i] }
-            case .Micro(base): for i in 0..<bytes >> 2 { self.vu[1].write_micro(base + i, words[i]) }
-            case .Start(at, top, itop):
+            }
+            .Row => { for i in 0..<4.u32 { t->vif.row[i] = words[i] } }
+            .Col => { for i in 0..<4.u32 { t->vif.col[i] = words[i] } }
+            .Micro(base) => { for i in 0..<bytes >> 2 { self.vu[1].write_micro(base + i, words[i]) } }
+            .Start(at, top, itop) => {
                 self.vu_start(1, if at == VU_CONTINUE { self.vu[1].pc } else { at }, top, itop)
-            case .Quads(i): self.path_quads(i, words, bytes >> 4)
-            case .Vblank(some):
+            }
+            .Quads(i) => self.path_quads(i, words, bytes >> 4)
+            .Vblank(some) => {
                 let c = *bitcast(*const Scan, data)
                 self.gpu_vblank(c, some)
-            case .Line(n): self.gs_reach(n, false, mut to)
-            case .Sync(n): self.gs_reach(n, true, mut to)
+            }
+            .Line(n) => self.gs_reach(n, false, mut to)
+            .Sync(n) => self.gs_reach(n, true, mut to)
             }
         }
     }
 
-    fn gs_reach(mut self, line u32, sync bool, mut to thread.PipeSender[FromGs]) {
+    mut fn gs_reach(line u32, sync bool, mut to thread.PipeSender[FromGs]) {
         unsafe {
             let t = self.gst
             to.send(FromGs{line: line, sync: sync, events: t->event_count})
         }
     }
 
-    fn gs_event(mut self, r u32, v u64) {
+    mut fn gs_event(r u32, v u64) {
         unsafe {
             let t = self.gst
             t->events[t->event_count & (EVENTS - 1)] = GsEvent{v: v, r: r}

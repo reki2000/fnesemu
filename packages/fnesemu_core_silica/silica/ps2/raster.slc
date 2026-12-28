@@ -194,10 +194,10 @@ fn top_left(dx i32, dy i32) bool = (dy == 0 && dx > 0) || dy < 0
 
 fn make_wrap(mode u32, size i32, lo i32, hi i32) Wrap =
     if mode {
-    case 0: Wrap{and: size - 1, or: 0, lo: 0, hi: size - 1}
-    case 1: Wrap{and: -1, or: 0, lo: 0, hi: size - 1}
-    case 2: Wrap{and: -1, or: 0, lo: lo, hi: hi}
-    else: Wrap{and: lo, or: hi, lo: 0, hi: 0x7fffffff}
+    0 => Wrap{and: size - 1, or: 0, lo: 0, hi: size - 1}
+    1 => Wrap{and: -1, or: 0, lo: 0, hi: size - 1}
+    2 => Wrap{and: -1, or: 0, lo: lo, hi: hi}
+    _ => Wrap{and: lo, or: hi, lo: 0, hi: 0x7fffffff}
     }
 
 fn wrap(w Wrap, c0 i32) u32 {
@@ -235,25 +235,25 @@ fn clamp_depth(c State, z i64) u32 = (if z > c.zmax { c.zmax } else if z < 0 { 0
 
 fn alpha_passes(c State, a i32) bool =
     if c.atst {
-    case 0: false
-    case 1: true
-    case 2: a < c.aref
-    case 3: a <= c.aref
-    case 4: a == c.aref
-    case 5: a >= c.aref
-    case 6: a > c.aref
-    else: a != c.aref
+    0 => false
+    1 => true
+    2 => a < c.aref
+    3 => a <= c.aref
+    4 => a == c.aref
+    5 => a >= c.aref
+    6 => a > c.aref
+    _ => a != c.aref
     }
 
 /// Reads the texels of a group of formats. A type stands for the format, so the
 /// pixel pipeline is compiled for each.
 interface Texture {
-    fn used(self) bool
+    fn used() bool
     /// the page layout of the format
-    fn x_bits(self, c State) u32
-    fn y_bits(self, c State) u32
-    fn unit_shift(self, c State) u32
-    fn fetch(self, g Gs, c State, unit u32) u32
+    fn x_bits(c State) u32
+    fn y_bits(c State) u32
+    fn unit_shift(c State) u32
+    fn fetch(g Gs, c State, unit u32) u32
 }
 
 struct NoTexture {}
@@ -267,50 +267,50 @@ struct AnyTexture {
 }
 
 impl Texture for NoTexture {
-    fn used(self) bool = false
-    fn x_bits(self, c State) u32 = 6
-    fn y_bits(self, c State) u32 = 5
-    fn unit_shift(self, c State) u32 = 0
-    fn fetch(self, g Gs, c State, unit u32) u32 = 0
+    fn used() bool = false
+    fn x_bits(c State) u32 = 6
+    fn y_bits(c State) u32 = 5
+    fn unit_shift(c State) u32 = 0
+    fn fetch(g Gs, c State, unit u32) u32 = 0
 }
 
 impl Texture for Texture32 {
-    fn used(self) bool = true
-    fn x_bits(self, c State) u32 = 6
-    fn y_bits(self, c State) u32 = 5
-    fn unit_shift(self, c State) u32 = 0
-    fn fetch(self, g Gs, c State, unit u32) u32 = g.word(unit)
+    fn used() bool = true
+    fn x_bits(c State) u32 = 6
+    fn y_bits(c State) u32 = 5
+    fn unit_shift(c State) u32 = 0
+    fn fetch(g Gs, c State, unit u32) u32 = g.word(unit)
 }
 
 impl Texture for Texture8 {
-    fn used(self) bool = true
-    fn x_bits(self, c State) u32 = 7
-    fn y_bits(self, c State) u32 = 6
-    fn unit_shift(self, c State) u32 = 2
-    fn fetch(self, g Gs, c State, unit u32) u32 = g.palette[g.read_at(T8, unit)]
+    fn used() bool = true
+    fn x_bits(c State) u32 = 7
+    fn y_bits(c State) u32 = 6
+    fn unit_shift(c State) u32 = 2
+    fn fetch(g Gs, c State, unit u32) u32 = g.palette[g.read_at(T8, unit)]
 }
 
 impl Texture for Texture4 {
-    fn used(self) bool = true
-    fn x_bits(self, c State) u32 = 7
-    fn y_bits(self, c State) u32 = 7
-    fn unit_shift(self, c State) u32 = 3
-    fn fetch(self, g Gs, c State, unit u32) u32 = g.palette[g.read_at(T4, unit)]
+    fn used() bool = true
+    fn x_bits(c State) u32 = 7
+    fn y_bits(c State) u32 = 7
+    fn unit_shift(c State) u32 = 3
+    fn fetch(g Gs, c State, unit u32) u32 = g.palette[g.read_at(T4, unit)]
 }
 
 impl Texture for AnyTexture {
-    fn used(self) bool = true
-    fn x_bits(self, c State) u32 = c.tlayout.x_bits
-    fn y_bits(self, c State) u32 = c.tlayout.y_bits
-    fn unit_shift(self, c State) u32 = c.tlayout.unit_shift
-    fn fetch(self, g Gs, c State, unit u32) u32 {
+    fn used() bool = true
+    fn x_bits(c State) u32 = c.tlayout.x_bits
+    fn y_bits(c State) u32 = c.tlayout.y_bits
+    fn unit_shift(c State) u32 = c.tlayout.unit_shift
+    fn fetch(g Gs, c State, unit u32) u32 {
         let raw = g.read_at(self.psm, unit)
-        if self.indexed { g.palette[raw & 255] } else { color(c, self.color, raw) }
+        if self.indexed { g.palette[raw & 255] } else { texel_color(c, self.color, raw) }
     }
 }
 
 impl Gs {
-    fn setup(self, n u32, attrs u32) State {
+    fn setup(n u32, attrs u32) State {
         var c State
         let frame = self.reg[R_FRAME + n]
         c.fbp = field(frame, 0, 0x1ff) * 32
@@ -326,9 +326,9 @@ impl Gs {
         // a draw with ZTE=0, which the manual prohibits, writes no depth
         c.zmsk = zbuf.bit(32) || !test.bit(16)
         c.zmax = if c.zpsm {
-        case 0x31: 0xffffff
-        case 0x32, 0x3a: 0xffff
-        else: 0xffffffff
+        0x31 => 0xffffff
+        0x32 | 0x3a => 0xffff
+        _ => 0xffffffff
         }
         c.flayout = self.layouts[c.fpsm]
         c.fpages = c.flayout.pages_in_row(fbw)
@@ -381,7 +381,7 @@ impl Gs {
         c
     }
 
-    fn setup_texture(mut self, mut c State, n u32) {
+    mut fn setup_texture(mut c State, n u32) {
         let t = bitcast(Tex0, self.reg[R_TEX0 + n])
         c.tpsm = t.psm.u32
         c.tcolor = color_format(c.tpsm)
@@ -444,7 +444,7 @@ impl Gs {
     }
 
     /// Decodes the CLUT entries of the texture unless they are the last ones.
-    fn make_palette(mut self, c State, t Tex0) {
+    mut fn make_palette(c State, t Tex0) {
         let psm = clut_format(t)
         let start = clut_start(t, psm)
         let count u32 = if pixel_bits(c.tpsm) == 8 { 256 } else { 16 }
@@ -455,11 +455,11 @@ impl Gs {
         self.pal_source = source
         self.pal_texa = texa
         for i in 0..<count {
-            self.palette[i] = color(c, psm, self.clut[(start + i) & 511])
+            self.palette[i] = texel_color(c, psm, self.clut[(start + i) & 511])
         }
     }
 
-    fn draw(mut self, kind u32, attrs u32) {
+    mut fn draw(kind u32, attrs u32) {
         let n = (attrs >> 9) & 1
         var c = self.setup(n, attrs)
         if c.zte && c.ztst == 0 { return }
@@ -468,29 +468,29 @@ impl Gs {
             self.primitive(kind, c, NoTexture{})
         } else {
             if c.tpsm {
-            case 0x00: self.primitive(kind, c, Texture32{})
-            case 0x13: self.primitive(kind, c, Texture8{})
-            case 0x14: self.primitive(kind, c, Texture4{})
-            else: self.primitive(kind, c, AnyTexture{psm: c.tpsm, color: c.tcolor, indexed: is_indexed(c.tpsm)})
+            0x00 => self.primitive(kind, c, Texture32{})
+            0x13 => self.primitive(kind, c, Texture8{})
+            0x14 => self.primitive(kind, c, Texture4{})
+            _ => self.primitive(kind, c, AnyTexture{psm: c.tpsm, color: c.tcolor, indexed: is_indexed(c.tpsm)})
             }
         }
     }
 
-    fn primitive(mut self, kind u32, c State, tex Texture) {
+    mut fn primitive(kind u32, c State, tex Texture) {
         let v0 = self.vert[self.order[0]]
         let v1 = self.vert[self.order[1]]
         let v2 = self.vert[self.order[2]]
         if kind {
-        case 0: self.point(c, v2, tex)
-        case 1, 2: self.line(c, v1, v2, tex)
-        case 6: self.sprite(c, v1, v2, tex)
-        else: self.triangle(c, v0, v1, v2, tex)
+        0 => self.point(c, v2, tex)
+        1 | 2 => self.line(c, v1, v2, tex)
+        6 => self.sprite(c, v1, v2, tex)
+        _ => self.triangle(c, v0, v1, v2, tex)
         }
     }
 
     // ---- primitives ----
 
-    fn point(mut self, c State, v Vertex, tex Texture) {
+    mut fn point(c State, v Vertex, tex Texture) {
         let x = (v.x - c.ofx) >> 4
         let y = (v.y - c.ofy) >> 4
         if x < c.sx0 || x > c.sx1 || y < c.sy0 || y > c.sy1 { return }
@@ -503,12 +503,12 @@ impl Gs {
     }
 
     /// A pixel on its own, outside of a row.
-    fn pixel_at(mut self, c State, x i32, y i32, f Frag, tex Texture) {
+    mut fn pixel_at(c State, x i32, y i32, f Frag, tex Texture) {
         let row = self.pixel_row(c, y.u32)
         self.pixel(c, row, x.u32, f, tex)
     }
 
-    fn line(mut self, c State, a Vertex, b Vertex, tex Texture) {
+    mut fn line(c State, a Vertex, b Vertex, tex Texture) {
         let x0 = (a.x - c.ofx).f64 / 16.0
         let y0 = (a.y - c.ofy).f64 / 16.0
         let dx = (b.x - c.ofx).f64 / 16.0 - x0
@@ -540,7 +540,7 @@ impl Gs {
     }
 
     /// `a` is the upper left corner and `b` the lower right one.
-    fn sprite(mut self, c State, a Vertex, b Vertex, tex Texture) {
+    mut fn sprite(c State, a Vertex, b Vertex, tex Texture) {
         let x0 = a.x - c.ofx
         let y0 = a.y - c.ofy
         let x1 = b.x - c.ofx
@@ -591,7 +591,7 @@ impl Gs {
         }
     }
 
-    fn triangle(mut self, c State, a Vertex, v1 Vertex, v2 Vertex, tex Texture) {
+    mut fn triangle(c State, a Vertex, v1 Vertex, v2 Vertex, tex Texture) {
         let ax = a.x - c.ofx
         let ay = a.y - c.ofy
         // the products need more than 32 bits
@@ -704,14 +704,14 @@ impl Gs {
 
     // ---- pixel pipeline ----
 
-    fn pixel_row(self, c State, y u32) PixelRow =
+    fn pixel_row(c State, y u32) PixelRow =
         PixelRow{
             frame: self.row(c.flayout, c.fbp, c.fpages, y),
             depth: self.row(c.zlayout, c.zbp, c.zpages, y),
             y: y,
         }
 
-    fn depth_passes(self, c State, row PixelRow, x u32, z i64) bool {
+    fn depth_passes(c State, row PixelRow, x u32, z i64) bool {
         let old = if c.zword {
             self.word(self.unit32(row.depth, x)) & c.zbits
         } else {
@@ -721,13 +721,13 @@ impl Gs {
         if c.zgreater { v > old } else { v >= old }
     }
 
-    fn pixel(mut self, c State, row PixelRow, x u32, p Frag, tex Texture) {
+    mut fn pixel(c State, row PixelRow, x u32, p Frag, tex Texture) {
         if c.ztest && !self.depth_passes(c, row, x, p.z) { return }
         self.shade(c, row, x, p, tex)
     }
 
     /// Colors and writes a pixel that has passed the depth test.
-    fn shade(mut self, c State, row PixelRow, x u32, p Frag, tex Texture) {
+    mut fn shade(c State, row PixelRow, x u32, p Frag, tex Texture) {
         var r = p.r
         var g = p.g
         var b = p.b
@@ -750,9 +750,9 @@ impl Gs {
                 b = clamp8(((tb * b) >> 7) + add)
                 if c.tcc {
                     a = if c.tfx {
-                    case 0: clamp8((ta * a) >> 7)
-                    case 2: clamp8(ta + a)
-                    else: ta
+                    0 => clamp8((ta * a) >> 7)
+                    2 => clamp8(ta + a)
+                    _ => ta
                     }
                 }
             }
@@ -767,12 +767,13 @@ impl Gs {
         var keep_alpha = false
         if c.ate && !alpha_passes(c, a) {
             if c.afail {
-            case 0: return
-            case 1: write_z = false
-            case 2: write_color = false
-            else:
+            0 => return
+            1 => write_z = false
+            2 => write_color = false
+            _ => {
                 write_z = false
                 keep_alpha = true
+            }
             }
         }
         let fi = if c.fword { self.unit32(row.frame, x) } else { self.unit_in(c.flayout, row.frame, x) }
@@ -853,7 +854,7 @@ impl Gs {
 
     // ---- texturing ----
 
-    fn sample(self, c State, p Frag, tex Texture) u32 {
+    fn sample(c State, p Frag, tex Texture) u32 {
         var u = p.u
         var v = p.v
         if !c.fst {
@@ -865,7 +866,7 @@ impl Gs {
     }
 
     /// The texel at (u, v) of level 0 with the LOD of TEX1.
-    fn sample_mipmap(self, c State, u f64, v f64, q f64, tex Texture) u32 {
+    fn sample_mipmap(c State, u f64, v f64, q f64, tex Texture) u32 {
         var lod = c.lod_k
         // UV coordinates carry no Q, so their LOD is K
         let aq = if c.fst { 1.0 } else { q.abs }
@@ -886,7 +887,7 @@ impl Gs {
     }
 
     /// Samples level `n` at the level 0 coordinates (u0, v0).
-    fn sample_level(self, c State, n u32, u0 f64, v0 f64, linear bool, tex Texture) u32 {
+    fn sample_level(c State, n u32, u0 f64, v0 f64, linear bool, tex Texture) u32 {
         var u = u0
         var v = v0
         if n != 0 {
@@ -914,7 +915,7 @@ impl Gs {
         if c00 == c10 && c00 == c01 && c00 == c11 { c00 } else { bilinear(c00, c10, c01, c11, fu, fv) }
     }
 
-    fn texel_row(self, c State, n u32, v u32, tex Texture) RowUnits {
+    fn texel_row(c State, n u32, v u32, tex Texture) RowUnits {
         let yb = tex.y_bits(c)
         RowUnits{
             base: c.level[n].base + (v >> yb) * c.level[n].stride,
@@ -923,7 +924,7 @@ impl Gs {
     }
 
     /// The texel `u` of the row `r` in RGBA8888.
-    fn texel(self, c State, r RowUnits, u u32, tex Texture) u32 {
+    fn texel(c State, r RowUnits, u u32, tex Texture) u32 {
         let xb = tex.x_bits(c)
         let unit = r.base + ((u >> xb) << (11 + tex.unit_shift(c))) + self.table[r.table + (u & ((1.u32 << xb) - 1))].u32
         tex.fetch(self, c, unit)
@@ -933,7 +934,7 @@ impl Gs {
 fn lerp_i(a i32, b i32, t f64) i32 = (a.f64 + (b - a).f64 * t).round.i32
 
 /// Decodes a texel or CLUT entry of format `psm` into RGBA8888.
-fn color(c State, psm u32, raw u32) u32 {
+fn texel_color(c State, psm u32, raw u32) u32 {
     if psm == CT32 { return raw }
     if psm == CT24 {
         let rgb = raw & 0xffffff

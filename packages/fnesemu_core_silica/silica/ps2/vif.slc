@@ -59,14 +59,14 @@ struct Vif {
 fn unpack_bits(cmd u32) u32 = if cmd & 3 == 3 { 16 } else { (((cmd >> 2) & 3) + 1) * (32.u32 >> (cmd & 3)) }
 
 impl Vif {
-    fn set_code(mut self, w u32) {
+    mut fn set_code(w u32) {
         self.code = w
         self.imm = w & 0xffff
         self.num = (w >> 16) & 0xff
         self.cmd = (w >> 24) & 0x7f
     }
 
-    fn state(mut self, mut s common.St, name Str) {
+    mut fn state(mut s common.St, name Str) {
         s.section(name)
         s.count(22)
         s.vu32(mut self.stat)
@@ -106,7 +106,7 @@ impl Vif {
         for i in 0..<self.held_count { s.vu32(mut self.held[(self.held_at + i) & (VIF_HELD - 1)]) }
     }
 
-    fn reset(mut self) {
+    mut fn reset() {
         self.held_count = 0
         self.waiting = false
         self.stop = false
@@ -120,15 +120,15 @@ impl Vif {
     }
 
     /// the data of the code
-    fn words(self) *const u32 = &self.buf[0]
+    fn words() *const u32 = &self.buf[0]
 
-    fn hold(mut self, w u32) {
+    mut fn hold(w u32) {
         if self.held_count == VIF_HELD { return }
         self.held[(self.held_at + self.held_count) & (VIF_HELD - 1)] = w
         self.held_count += 1
     }
 
-    fn hold_first(mut self, w u32) {
+    mut fn hold_first(w u32) {
         if self.held_count == VIF_HELD { return }
         self.held_at = (self.held_at - 1) & (VIF_HELD - 1)
         self.held[self.held_at] = w
@@ -136,45 +136,45 @@ impl Vif {
     }
 
     @inline(always)
-    fn can_put(self) bool = !self.waiting && self.stat & VIF_STALLS == 0
+    fn can_put() bool = !self.waiting && self.stat & VIF_STALLS == 0
 
-    fn expect(mut self, words u32) {
+    mut fn expect(words u32) {
         self.left = words
         self.count = 0
         self.quad_count = 0
     }
 
-    fn vectors(self) u32 = if self.num == 0 { 256 } else { self.num }
+    fn vectors() u32 = if self.num == 0 { 256 } else { self.num }
 
     /// The vectors that read data; a filling write reads only the first CL of
     /// each WL.
-    fn data_vectors(self) u32 {
+    fn data_vectors() u32 {
         let n = self.vectors()
         if self.cl >= self.wl { return n }
         let rest = n % self.wl
         n / self.wl * self.cl + (if rest < self.cl { rest } else { self.cl })
     }
 
-    fn begin_unpack(mut self) {
+    mut fn begin_unpack() {
         self.bits = unpack_bits(self.cmd)
         self.expect((self.data_vectors() * self.bits + 31) >> 5)
     }
 
     /// The vectors or doublewords that UNPACK or MPG has not received yet.
-    fn num_left(self) u32 {
+    fn num_left() u32 {
         if self.left == 0 { return 0 }
         if self.cmd == 0x4a { return ((self.left + 1) >> 1) & 0xff }
         if self.cmd & 0x60 != 0x60 || self.bits == 0 { return 0 }
         ((self.left * 32 + self.bits - 1) / self.bits) & 0xff
     }
 
-    fn element(self, src *const u32, vector u32, j u32, bits u32) u32 {
+    fn element(src *const u32, vector u32, j u32, bits u32) u32 {
         let pos = vector * self.bits + j * bits
         let word = unsafe { src[pos >> 5] }
         if bits == 32 { word } else { (word >> (pos & 31)) & ((1.u32 << bits) - 1) }
     }
 
-    fn unpack(mut self, src *const u32, data *mut u32, quads u32, second bool) {
+    mut fn unpack(src *const u32, data *mut u32, quads u32, second bool) {
         let comps = ((self.cmd >> 2) & 3) + 1
         let size = self.cmd & 3
         let plain = self.imm & 0x4000 != 0
@@ -245,7 +245,7 @@ impl Vif {
 
     /// `unpack` without a filling write or the 5-bit format, for vectors that
     /// all have the mask `fields`; with a mask, the mode is 0.
-    fn unpack_vectors(mut self, src *const u32, data *mut u32, quads u32, addr u32, vectors u32, write u32, cycle u32,
+    mut fn unpack_vectors(src *const u32, data *mut u32, quads u32, addr u32, vectors u32, write u32, cycle u32,
         format u32, plain bool, fields u32) {
         let start = addr & (quads - 1)
         let simple = self.mode == 0 && fields == 0
@@ -261,33 +261,33 @@ impl Vif {
         }
         // a constant format leaves only the loop of that format
         if format | (if plain && format > 3 { 16.u32 } else { 0 }) {
-        case 0: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 0, false, 0, true)
-        case 1: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 1, false, 0, true)
-        case 2: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 2, false, 0, true)
-        case 3: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 3, false, 0, true)
-        case 4: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 4, false, 0, true)
-        case 5: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 5, false, 0, true)
-        case 6: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 6, false, 0, true)
-        case 7: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 7, false, 0, true)
-        case 8: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 8, false, 0, true)
-        case 9: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 9, false, 0, true)
-        case 10: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 10, false, 0, true)
-        case 11: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 11, false, 0, true)
-        case 20: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 4, true, 0, true)
-        case 21: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 5, true, 0, true)
-        case 22: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 6, true, 0, true)
-        case 23: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 7, true, 0, true)
-        case 24: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 8, true, 0, true)
-        case 25: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 9, true, 0, true)
-        case 26: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 10, true, 0, true)
-        else: self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 11, true, 0, true)
+        0 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 0, false, 0, true)
+        1 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 1, false, 0, true)
+        2 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 2, false, 0, true)
+        3 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 3, false, 0, true)
+        4 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 4, false, 0, true)
+        5 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 5, false, 0, true)
+        6 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 6, false, 0, true)
+        7 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 7, false, 0, true)
+        8 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 8, false, 0, true)
+        9 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 9, false, 0, true)
+        10 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 10, false, 0, true)
+        11 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 11, false, 0, true)
+        20 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 4, true, 0, true)
+        21 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 5, true, 0, true)
+        22 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 6, true, 0, true)
+        23 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 7, true, 0, true)
+        24 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 8, true, 0, true)
+        25 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 9, true, 0, true)
+        26 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 10, true, 0, true)
+        _ => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, 11, true, 0, true)
         }
     }
 
     /// The loop for one format: the size * 4 + the components - 1. `simple`
     /// means no mask and mode 0.
     @inline(always)
-    fn unpack_loop(mut self, src *const u32, data *mut u32, quads u32, addr u32, vectors u32, write u32, cycle u32,
+    mut fn unpack_loop(src *const u32, data *mut u32, quads u32, addr u32, vectors u32, write u32, cycle u32,
         format u32, plain bool, fields u32, simple bool) {
         let comps = (format & 3) + 1
         let size = format >> 2
@@ -343,36 +343,37 @@ impl Vif {
         }
     }
 
-    fn read(self, offset u32, limit u32) u32 {
+    fn read(offset u32, limit u32) u32 {
         let k = (offset >> 4) & 3
         if offset & 0xff0 {
-        case 0x000:
+        0x000 => {
             let quads = (self.held_count + 3) >> 2
             self.stat | (if self.left > 0 { 1.u32 } else { 0 }) | (if self.waiting { 8.u32 } else { 0 }) |
                 (if self.dbf { 0x80.u32 } else { 0 }) | (if self.fdr { 0x800000.u32 } else { 0 }) |
                 ((if quads < limit { quads } else { limit }) << 24)
-        case 0x020: self.err
-        case 0x030: self.mark
-        case 0x040: self.cl | (self.wl << 8)
-        case 0x050: self.mode
-        case 0x060: self.num_left()
-        case 0x070: self.mask
-        case 0x080: self.code
-        case 0x090: self.itops
-        case 0x0a0: self.base
-        case 0x0b0: self.ofst
-        case 0x0c0: self.tops
-        case 0x0d0: self.itop
-        case 0x0e0: self.top
-        case 0x100, 0x110, 0x120, 0x130: self.row[k]
-        case 0x200, 0x210, 0x220, 0x230: self.col[k]
-        else: 0
+        }
+        0x020 => self.err
+        0x030 => self.mark
+        0x040 => self.cl | (self.wl << 8)
+        0x050 => self.mode
+        0x060 => self.num_left()
+        0x070 => self.mask
+        0x080 => self.code
+        0x090 => self.itops
+        0x0a0 => self.base
+        0x0b0 => self.ofst
+        0x0c0 => self.tops
+        0x0d0 => self.itop
+        0x0e0 => self.top
+        0x100 | 0x110 | 0x120 | 0x130 => self.row[k]
+        0x200 | 0x210 | 0x220 | 0x230 => self.col[k]
+        _ => 0
         }
     }
 }
 
 impl Ps2 {
-    fn vif_put(mut self, n u32, low u64, high u64) {
+    mut fn vif_put(n u32, low u64, high u64) {
         if self.vif[n].left >= 4 && self.vif[n].can_put() && self.vif[n].held_count == 0 {
             let cmd = self.vif[n].cmd
             if cmd == 0x50 || cmd == 0x51 {
@@ -404,14 +405,14 @@ impl Ps2 {
         self.vif_word(n, (high >> 32).u32)
     }
 
-    fn vif_put_tag(mut self, n u32, high u64) {
+    mut fn vif_put_tag(n u32, high u64) {
         self.vif_word(n, high.u32)
         self.vif_word(n, (high >> 32).u32)
     }
 
     /// Takes up to `quads` quadwords from memory. Returns how many; 0 when the
     /// next must go through `vif_put`.
-    fn vif_quads(mut self, n u32, words *const u32, quads u32) u32 {
+    mut fn vif_quads(n u32, words *const u32, quads u32) u32 {
         if quads == 0 || !self.vif[n].can_put() || self.vif[n].held_count != 0 { return 0 }
         var pos u32 = 0
         let end = quads * 4
@@ -475,13 +476,13 @@ impl Ps2 {
     }
 
     /// Continues after FLUSHA when PATH3 is idle.
-    fn vif_resume(mut self, n u32) {
+    mut fn vif_resume(n u32) {
         if !self.vif[n].waiting || self.dma.gif_finishing { return }
         self.vif[n].waiting = false
         self.vif_drain(n)
     }
 
-    fn vif_drain(mut self, n u32) {
+    mut fn vif_drain(n u32) {
         for self.vif[n].held_count > 0 && self.vif[n].can_put() {
             let w = self.vif[n].held[self.vif[n].held_at]
             self.vif[n].held_at = (self.vif[n].held_at + 1) & (VIF_HELD - 1)
@@ -490,11 +491,11 @@ impl Ps2 {
         }
     }
 
-    fn vif_word(mut self, n u32, w u32) {
+    mut fn vif_word(n u32, w u32) {
         if !self.vif[n].can_put() || self.vif[n].held_count != 0 { self.vif[n].hold(w) } else { self.vif_process(n, w) }
     }
 
-    fn vif_process(mut self, n u32, w u32) {
+    mut fn vif_process(n u32, w u32) {
         if self.vif[n].left == 0 {
             if self.vif[n].stat & VIF_INT != 0 && (w >> 24) & 0x7f != 7 {
                 // the code after an interrupt bit waits for STC
@@ -529,7 +530,7 @@ impl Ps2 {
     }
 
     /// Ends a code: raises its interrupt, and stalls for a STP.
-    fn vif_done(mut self, n u32) {
+    mut fn vif_done(n u32) {
         if self.vif[n].stop {
             self.vif[n].stop = false
             self.vif[n].stat |= VIF_VSS
@@ -539,42 +540,46 @@ impl Ps2 {
         self.intc_raise(INT_VIF0 + n)
     }
 
-    fn vif_decode(mut self, n u32, w u32) {
+    mut fn vif_decode(n u32, w u32) {
         let imm = w & 0xffff
         let num = (w >> 16) & 0xff
         let cmd = (w >> 24) & 0x7f
         self.vif[n].set_code(w)
         // VIF0 skips the codes that only VIF1 defines
         if cmd {
-        case 0x02, 0x03, 0x06, 0x11, 0x13, 0x15, 0x50, 0x51: if n == 0 { return }
-        else: {}
+        0x02 | 0x03 | 0x06 | 0x11 | 0x13 | 0x15 | 0x50 | 0x51 => if n == 0 { return }
+        _ => {}
         }
         if cmd {
-        case 0x00, 0x10, 0x11: {}
-        case 0x01:
+        0x00 | 0x10 | 0x11 => {}
+        0x01 => {
             self.vif[n].cl = imm & 0xff
             self.vif[n].wl = imm >> 8
-        case 0x04: self.vif[n].itops = imm & 0x3ff
-        case 0x05: self.vif[n].mode = imm & 3
-        case 0x07:
+        }
+        0x04 => self.vif[n].itops = imm & 0x3ff
+        0x05 => self.vif[n].mode = imm & 3
+        0x07 => {
             self.vif[n].mark = imm
             self.vif[n].stat |= 0x40
-        case 0x14, 0x15: self.vif_program(n, imm)
-        case 0x17: self.vif_program(n, VU_CONTINUE)
-        case 0x02:
+        }
+        0x14 | 0x15 => self.vif_program(n, imm)
+        0x17 => self.vif_program(n, VU_CONTINUE)
+        0x02 => {
             self.vif[n].ofst = imm & 0x3ff
             self.vif[n].dbf = false
             self.vif[n].tops = self.vif[n].base
-        case 0x03: self.vif[n].base = imm & 0x3ff
-        case 0x06:
+        }
+        0x03 => self.vif[n].base = imm & 0x3ff
+        0x06 => {
             self.gif.vif_mask = imm & 0x8000 != 0
             self.path3_resume()
-        case 0x13: self.vif[n].waiting = self.dma.gif_finishing
-        case 0x20: self.vif[n].expect(1)
-        case 0x30, 0x31: self.vif[n].expect(4)
-        case 0x4a: self.vif[n].expect((if num == 0 { 256 } else { num }) * 2)
-        case 0x50, 0x51: self.vif[n].expect((if imm == 0 { 65536 } else { imm }) * 4)
-        else:
+        }
+        0x13 => self.vif[n].waiting = self.dma.gif_finishing
+        0x20 => self.vif[n].expect(1)
+        0x30 | 0x31 => self.vif[n].expect(4)
+        0x4a => self.vif[n].expect((if num == 0 { 256 } else { num }) * 2)
+        0x50 | 0x51 => self.vif[n].expect((if imm == 0 { 65536 } else { imm }) * 4)
+        _ => {
             // UNPACK formats 3, 7 and 11 are undefined
             if cmd & 0x60 == 0x60 && cmd & 15 != 3 && cmd & 15 != 7 && cmd & 15 != 11 {
                 self.vif[n].begin_unpack()
@@ -582,9 +587,10 @@ impl Ps2 {
                 self.vif[n].stat |= VIF_ER1
             }
         }
+        }
     }
 
-    fn vif_program(mut self, n u32, address u32) {
+    mut fn vif_program(n u32, address u32) {
         if n == 1 {
             self.vif[1].top = self.vif[1].tops
             self.vif[1].dbf = !self.vif[1].dbf
@@ -599,56 +605,58 @@ impl Ps2 {
     }
 
     /// Runs the code whose data is complete in `buf`.
-    fn vif_buffered(mut self, n u32) {
+    mut fn vif_buffered(n u32) {
         let src = self.vif[n].words()
         let count = self.vif[n].count
         self.vif_finish(n, src, count)
     }
 
     /// Runs the code with its `count` words of data.
-    fn vif_finish(mut self, n u32, src *const u32, count u32) {
+    mut fn vif_finish(n u32, src *const u32, count u32) {
         if n == 1 && self.vif[1].cmd != 0x20 {
             self.vif1_finish(src, count)
             return
         }
         unsafe {
             if self.vif[n].cmd {
-            case 0x20: self.vif[n].mask = src[0]
-            case 0x30: for c in 0..<4.u32 { self.vif[n].row[c] = src[c] }
-            case 0x31: for c in 0..<4.u32 { self.vif[n].col[c] = src[c] }
-            case 0x4a:
+            0x20 => self.vif[n].mask = src[0]
+            0x30 => { for c in 0..<4.u32 { self.vif[n].row[c] = src[c] } }
+            0x31 => { for c in 0..<4.u32 { self.vif[n].col[c] = src[c] } }
+            0x4a => {
                 let base = self.vif[n].imm * 2
                 for k in 0..<count { self.vu[n].write_micro(base + k, src[k]) }
-            case 0x50, 0x51: {}
-            else:
+            }
+            0x50 | 0x51 => {}
+            _ => {
                 let data = self.vu[n].data
                 self.vif[n].unpack(src, data, self.vu[n].quads, false)
+            }
             }
         }
     }
 
     /// Sends the data of a code to the thread of the GS.
-    fn vif1_finish(mut self, src *const u32, count u32) {
+    mut fn vif1_finish(src *const u32, count u32) {
         let data = unsafe { bitcast(*const u8, src) }
         if self.vif[1].cmd {
-        case 0x30: self.gs_post(.Row, data, 16)
-        case 0x31: self.gs_post(.Col, data, 16)
-        case 0x4a: self.gs_post(.Micro(self.vif[1].imm * 2), data, count * 4)
-        else: self.gs_post(.Unpack(self.vif[1].code, self.vif[1].cl | (self.vif[1].wl << 8) | (self.vif[1].mode << 16),
+        0x30 => self.gs_post(.Row, data, 16)
+        0x31 => self.gs_post(.Col, data, 16)
+        0x4a => self.gs_post(.Micro(self.vif[1].imm * 2), data, count * 4)
+        _ => self.gs_post(.Unpack(self.vif[1].code, self.vif[1].cl | (self.vif[1].wl << 8) | (self.vif[1].mode << 16),
             self.vif[1].mask, self.vif[1].tops), data, count * 4)
         }
     }
 
     /// Starts VU1 at a pair, with the TOP and ITOP of VIF1.
-    fn vu1_start(mut self, address u32) {
+    mut fn vu1_start(address u32) {
         self.gs_post(.Start(address, self.vif[1].top, self.vif[1].itop), unsafe { bitcast(*const u8, 0.usize) }, 0)
     }
 
-    fn vif_write(mut self, n u32, offset u32, v u32) {
+    mut fn vif_write(n u32, offset u32, v u32) {
         let k = (offset >> 4) & 3
         if offset & 0xff0 {
-        case 0x000: self.vif[n].fdr = common.on(v, 23)
-        case 0x010:
+        0x000 => self.vif[n].fdr = common.on(v, 23)
+        0x010 => {
             if common.on(v, 0) { self.vif[n].reset() }
             self.vif[n].fbrst = v
             if common.on(v, 1) { self.vif[n].stat |= VIF_VFS }
@@ -661,15 +669,18 @@ impl Ps2 {
                 self.vif_drain(n)
                 self.dma_service_channel(D_VIF0 + n)
             }
-        case 0x020: self.vif[n].err = v & 7
-        case 0x030:
+        }
+        0x020 => self.vif[n].err = v & 7
+        0x030 => {
             self.vif[n].mark = v & 0xffff
             self.vif[n].stat = self.vif[n].stat & ~0x40
-        case 0x100, 0x110, 0x120, 0x130, 0x200, 0x210, 0x220, 0x230:
+        }
+        0x100 | 0x110 | 0x120 | 0x130 | 0x200 | 0x210 | 0x220 | 0x230 => {
             if n == 1 { self.gs_sync() }
             if offset & 0x200 == 0 { self.vif[n].row[k] = v } else { self.vif[n].col[k] = v }
             if n == 1 { self.gs_give() }
-        else: {}
+        }
+        _ => {}
         }
     }
 }
