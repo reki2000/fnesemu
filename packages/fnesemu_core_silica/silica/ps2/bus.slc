@@ -185,7 +185,7 @@ impl Bus {
             }
             self.tag[slot] = tag
             self.phys[slot] = phys & ~0xfff
-            self.dirty[slot] = if lo & 4 != 0 { 1 } else { 0 }
+            self.dirty[slot] = (lo & 4 != 0).u8
             return phys
         }
         self.raise(if write { FAULT_TLB_STORE } else { FAULT_TLB_LOAD }, a, true)

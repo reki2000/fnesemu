@@ -94,6 +94,22 @@ impl Path {
 
     fn loops_left() u32 = if self.left == 0 { 0 } else if self.flg <= 1 { (self.left + self.nreg - 1) / self.nreg } else { self.left }
 
+    /// Whether `gs_run` takes what the packet still has.
+    fn runs() bool = self.left > 0 && self.takes_run
+
+    /// Starts a packet of `loops` loops, which is not 0.
+    mut fn open(flg u32, nreg u32, regs u64) {
+        self ..flg = flg ..nreg = nreg ..regs = regs ..index = 0
+        self.takes_run = flg == 0 && run_taken(regs, nreg)
+        self.left = if flg <= 1 { self.loops * nreg } else { self.loops }
+    }
+
+    /// Goes on by `run` registers.
+    mut fn advance(run u32) {
+        self.index = (self.index + run) % self.nreg
+        self.left -= run
+    }
+
     /// The descriptor of the next register.
     @inline(always)
     mut fn next() u32 {
@@ -143,7 +159,7 @@ impl Ps2 {
             let left = self.gif.path[i].left
             if left > 0 && self.gif.path[i].flg == 2 {
                 n += self.path_image(i, at, quads - n)
-            } else if left > 0 && self.gif.path[i].takes_run {
+            } else if self.gif.path[i].runs() {
                 let run = min_u32(left, quads - n)
                 self.path_run(i, at, run)
                 n += run
@@ -161,14 +177,16 @@ impl Ps2 {
             self.path_tag(i, low, high)
             return
         }
-        if self.gif.path[i].flg == 0 {
-            self.path_packed(i, low, high)
-        } else if self.gif.path[i].flg == 1 {
-            self.path_value(i, low)
-            if self.gif.path[i].left > 0 { self.path_value(i, high) }
-        } else {
-            self.gs_quad(low, high)
-            self.gif.path[i].left -= 1
+        if self.gif.path[i].flg {
+            0 => self.path_packed(i, low, high)
+            1 => {
+                self.path_value(i, low)
+                if self.gif.path[i].left > 0 { self.path_value(i, high) }
+            }
+            _ => {
+                self.gs_quad(low, high)
+                self.gif.path[i].left -= 1
+            }
         }
     }
 
@@ -176,7 +194,7 @@ impl Ps2 {
     /// 0 when each must go through `path_put`.
     mut fn path_image(i u32, src *const u32, quads u32) u32 {
         if self.gif.path[i].left == 0 || self.gif.path[i].flg != 2 { return 0 }
-        let n = if quads < self.gif.path[i].left { quads } else { self.gif.path[i].left }
+        let n = min_u32(quads, self.gif.path[i].left)
         self.gs_words(src, n * 4)
         self.gif.path[i].left -= n
         n
@@ -186,21 +204,13 @@ impl Ps2 {
         self.gif.tag_low = low
         self.gif.tag_high = high
         self.gif.last_path = i + 1
-        let loops = low.u32 & 0x7fff
-        self.gif.path[i].loops = loops
-        self.gif.path[i].last_eop = low & 0x8000 != 0
+        let bits(regs u4, flg 2, prim u11, pre u1, _ 30, eop u1, loops 15) = low
+        self.gif.path[i].loops = loops.u32
+        self.gif.path[i].last_eop = eop != 0
         self.gs_set_q(0x3f800000)
         if loops == 0 { return }
-        let flg = (low >> 58).u32 & 3
-        var nreg = (low >> 60).u32
-        if nreg == 0 { nreg = 16 }
-        self.gif.path[i].flg = flg
-        self.gif.path[i].nreg = nreg
-        self.gif.path[i].regs = high
-        self.gif.path[i].index = 0
-        self.gif.path[i].takes_run = flg == 0 && run_taken(high, nreg)
-        if flg <= 1 && (low >> 46) & 1 != 0 { self.gs_write(0, (low >> 47) & 0x7ff) }
-        self.gif.path[i].left = if flg <= 1 { loops * nreg } else { loops }
+        if flg <= 1 && pre != 0 { self.gs_write(0, prim.u64) }
+        self.gif.path[i].open(flg.u32, if regs == 0 { 16 } else { regs.u32 }, high)
     }
 
     /// Sends the PATH1 packet from quadword `quad` of a data memory of `quads`
@@ -209,7 +219,7 @@ impl Ps2 {
         var q = quad
         var n u32 = 0
         for n < quads {
-            if self.gif.path[i].left > 0 && self.gif.path[i].takes_run {
+            if self.gif.path[i].runs() {
                 var run = self.gif.path[i].left
                 if run > quads - n { run = quads - n }
                 if run > quads - q { run = quads - q }
@@ -227,35 +237,35 @@ impl Ps2 {
     }
 
     mut fn path_run(i u32, src *const u32, run u32) {
-        self.gs_run(src, run, self.gif.path[i].regs, self.gif.path[i].nreg, self.gif.path[i].index)
-        self.gif.path[i].index = (self.gif.path[i].index + run) % self.gif.path[i].nreg
-        self.gif.path[i].left -= run
+        let p = self.gif.path[i]
+        self.gs_run(src, run, p.regs, p.nreg, p.index)
+        self.gif.path[i].advance(run)
     }
 
     mut fn path_packed(i u32, low u64, high u64) {
         let d = self.gif.path[i].next()
-        let adc = (high >> 47) & 1 != 0
+        // a register has x or red in its lowest bits
+        let bits(_ 16, y u16, _ 16, x u16) = low
+        let bits(_ 16, adc u1, _ 3, fog u8, _ 8, z u24, _ 4) = high
         if d {
             0 => self.gs_write(0, low & 0x7ff)
             1 => {
-                self.gs_write(1, (low & 0xff) | (((low >> 32) & 0xff) << 8) | ((high & 0xff) << 16) |
-                        (((high >> 32) & 0xff) << 24) | (self.gs_q().u64 << 32))
+                let bits(_ 24, g u8, _ 24, r u8) = low
+                let bits(_ 24, a u8, _ 24, b u8) = high
+                self.gs_write(1, bits.concat(self.gs_q(), a, b, g, r).u64)
             }
             2 => {
                 self.gs_write(2, low)
                 self.gs_set_q(high)
             }
-            3 => self.gs_write(3, (low & 0x3fff) | (((low >> 32) & 0x3fff) << 16))
-            4 | 12 => {
-                self.gs_write(if d == 12 || adc { 0x0c } else { 0x04 }, (low & 0xffff) | (((low >> 32) & 0xffff) << 16) |
-                        (((high >> 4) & 0xffffff) << 32) | (((high >> 36) & 0xff) << 56))
+            3 => {
+                let bits(_ 18, v u14, _ 18, u u14) = low
+                self.gs_write(3, bits.concat(0.u34, v, 0.u2, u).u64)
             }
-            5 | 13 => {
-                self.gs_write(if d == 13 || adc { 0x0d } else { 0x05 }, (low & 0xffff) | (((low >> 32) & 0xffff) << 16) |
-                        (high << 32))
-            }
-            6 | 7 | 8 | 9 => self.gs_write(d, low)
-            10 => self.gs_write(10, ((high >> 36) & 0xff) << 56)
+            4 | 12 => self.gs_write(if adc != 0 { 12 } else { d }, bits.concat(fog, z, y, x).u64)
+            5 | 13 => self.gs_write(if adc != 0 { 13 } else { d }, bits.concat(high.u32, y, x).u64)
+            6..=9 => self.gs_write(d, low)
+            10 => self.gs_write(10, bits.concat(fog, 0.u56).u64)
             14 => self.gs_write(high.u32 & 0xff, low)
             _ => {}
         }

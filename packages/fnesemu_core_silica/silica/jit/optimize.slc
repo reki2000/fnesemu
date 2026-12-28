@@ -63,10 +63,10 @@ fn fold(i Inst, a i32, b i32, c i32, known u32) i32 | None {
         .Shl => a << n.i32
         .ShrS => a >> n.i32
         .ShrU => (a.u32 >> n).i32
-        .Eq => if a == b { 1 } else { 0 }
-        .Ne => if a != b { 1 } else { 0 }
-        .LtS => if a < b { 1 } else { 0 }
-        .LtU => if a.u32 < b.u32 { 1 } else { 0 }
+        .Eq => (a == b).i32
+        .Ne => (a != b).i32
+        .LtS => (a < b).i32
+        .LtU => (a.u32 < b.u32).i32
         _ => none
     }
 }
@@ -213,7 +213,7 @@ impl Optimizer {
         }
         let narrow = i.ty == .I32 && self.narrow(i.a) && self.narrow(i.b) && self.narrow(i.c)
         if narrow {
-            let known = (if x { 1.u32 } else { 0 }) | (if y { 2.u32 } else { 0 }) | (if self.known(i.c) { 4.u32 } else { 0 })
+            let known = x.u32 | y.u32 << 1 | self.known(i.c).u32 << 2
             let k = fold(original, xv, yv, self.number(i.c), known)
             if k != none { return self.c(k) }
         }

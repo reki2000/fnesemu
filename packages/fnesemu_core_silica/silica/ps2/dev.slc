@@ -87,26 +87,37 @@ struct EeSys {
     vif_fifo Quad
 }
 
-fn is_timer(a u32) bool = a >= 0x10000000 && a < 0x10002000
-fn is_intc(a u32) bool = a == 0x1000f000 || a == 0x1000f010
-fn is_dmac(a u32) bool = a >= 0x10008000 && a < 0x1000f000 || a == 0x1000f520 || a == 0x1000f590
-fn is_gs(a u32) bool = a >= 0x12000000 && a < 0x12002000
-fn is_gif(a u32) bool = a >= 0x10003000 && a < 0x10003100 || a >= 0x10006000 && a < 0x10007000
-fn is_vif(a u32) bool = a >= 0x10003800 && a < 0x10004000
-fn is_sif(a u32) bool = a >= 0x1000f200 && a < 0x1000f280
-fn is_ipu(a u32) bool = a >= 0x10002000 && a < 0x10002040
-fn is_ipu_fifo(a u32) bool = a >= 0x10007000 && a < 0x10007020
-fn is_vu_memory(a u32) bool = a >= 0x11000000 && a < 0x11010000
-fn is_iop_ram(a u32) bool = a >= 0x1c000000 && a < 0x1c200000
-fn is_cdvd(a u32) bool = a >= 0x1f402000 && a < 0x1f402040
-fn is_sys(a u32) bool =
-    a >= 0x1000f000 && a < 0x10010000 || a >= 0x1a000000 && a < 0x1a010000 || a >= 0x1f801400 && a < 0x1f801500 ||
-    a >= 0x1f803800 && a < 0x1f803900
+/// What a physical address of the EE reaches outside the RAM.
+enum Dev { None, Timer, Ipu, Gif, Vif, VifFifo, IpuFifo, Dmac, Intc, Sif, Sys, VuMemory, Gs, IopRam, Cdvd }
+
+fn device(a u32) Dev =
+    if a {
+        0x10000000..<0x10002000 => .Timer
+        0x10002000..<0x10002040 => .Ipu
+        0x10003000..<0x10003100 | 0x10006000..<0x10007000 => .Gif
+        0x10003800..<0x10004000 => .Vif
+        0x10004000..<0x10006000 => .VifFifo
+        0x10007000..<0x10007020 => .IpuFifo
+        0x10008000..<0x1000f000 | 0x1000f520 | 0x1000f590 => .Dmac
+        0x1000f000 | 0x1000f010 => .Intc
+        0x1000f200..<0x1000f280 => .Sif
+        0x1000f000..<0x10010000 | 0x1a000000..<0x1a010000 => .Sys
+        0x1f801400..<0x1f801500 | 0x1f803800..<0x1f803900 => .Sys
+        0x11000000..<0x11010000 => .VuMemory
+        0x12000000..<0x12002000 => .Gs
+        0x1c000000..<0x1c200000 => .IopRam
+        0x1f402000..<0x1f402040 => .Cdvd
+        _ => .None
+    }
 
 /// The 32-bit registers that byte and halfword accesses reach as a part of
 /// the aligned word.
 fn is_ee_word(a u32) bool =
-    is_timer(a) || is_intc(a & ~3) || is_dmac(a & ~3) || a >= 0x10003000 && a < 0x10003100 || is_vif(a) || is_sif(a)
+    if device(a & ~3) {
+        .Timer | .Intc | .Dmac | .Vif | .Sif => true
+        .Gif => a < 0x10003100
+        _ => false
+    }
 
 impl Ps2 {
     // ---- the interrupt controller ----
@@ -361,63 +372,70 @@ impl Ps2 {
 
     mut fn dev_read(a u32, size u32) u64 {
         if a & 3 != 0 && size < 4 && is_ee_word(a) { return self.dev_get(a & ~3, 4) >> ((a & 3) * 8) }
-        if is_gs(a) && a & 7 != 0 { return self.gs_priv_read(a & ~7) >> ((a & 7) * 8) }
+        if a & 7 != 0 && device(a) == .Gs { return self.gs_priv_read(a & ~7) >> ((a & 7) * 8) }
         self.dev_get(a, size)
     }
 
     mut fn dev_get(a u32, size u32) u64 {
-        if is_timer(a) {
-            self.sync_devices()
-            return self.timer_read(a).u64
+        if device(a) {
+            .Timer => {
+                self.sync_devices()
+                self.timer_read(a).u64
+            }
+            .Dmac => {
+                self.sync_devices()
+                self.dma_read(a).u64
+            }
+            .Gif => {
+                self.sync_devices()
+                self.gif_read(a).u64
+            }
+            .Sif => {
+                self.sync_devices()
+                self.sif_iop_read(a & 0xff).u64
+            }
+            .Vif => {
+                let n = (a >= 0x10003c00).u32
+                // the thread of the GS has the rows and the columns
+                if n == 1 && a & 0x300 != 0 { self.gs_sync() }
+                self.vif[n].read(a & 0x3ff, if n == 0 { 8 } else { 16 }).u64
+            }
+            .Intc => self.intc_read(a).u64
+            .Gs => self.gs_priv_read(a)
+            .Ipu => self.ipu_read(a, size)
+            .IpuFifo => self.ipu_read_fifo(a)
+            .VuMemory => {
+                if a >= 0x11008000 { self.gs_sync() }
+                let p = self.vu_memory(a)
+                if common.is_null(p) { return 0 }
+                if size == 8 { common.ld64(p, 0) } else { common.ld32(p, 0).u64 }
+            }
+            .IopRam => {
+                let o = a - 0x1c000000
+                if size {
+                    1 => common.ld8(self.iop.ram, o).u64
+                    2 => common.ld16(self.iop.ram, o).u64
+                    4 => common.ld32(self.iop.ram, o).u64
+                    _ => common.ld64(self.iop.ram, o)
+                }
+            }
+            .Cdvd => self.cdvd_read(a).u64
+            .Sys => self.sys_read(a)
+            .VifFifo | .None => 0
         }
-        if is_intc(a) { return self.intc_read(a).u64 }
-        if is_dmac(a) {
-            self.sync_devices()
-            return self.dma_read(a).u64
-        }
-        if is_gs(a) { return self.gs_priv_read(a) }
-        if is_gif(a) {
-            self.sync_devices()
-            return self.gif_read(a).u64
-        }
-        if is_vif(a) {
-            let n u32 = if a < 0x10003c00 { 0 } else { 1 }
-            // the thread of the GS has the rows and the columns
-            if n == 1 && a & 0x300 != 0 { self.gs_sync() }
-            return self.vif[n].read(a & 0x3ff, if n == 0 { 8 } else { 16 }).u64
-        }
-        if is_sif(a) {
-            self.sync_devices()
-            return self.sif_iop_read(a & 0xff).u64
-        }
-        if is_ipu(a) { return self.ipu_read(a, size) }
-        if is_ipu_fifo(a) { return self.ipu_read_fifo(a) }
-        if is_vu_memory(a) {
-            if a >= 0x11008000 { self.gs_sync() }
-            let p = self.vu_memory(a)
-            if common.is_null(p) { return 0 }
-            return if size == 8 { common.ld64(p, 0) } else { common.ld32(p, 0).u64 }
-        }
-        if is_iop_ram(a) {
-            let o = a - 0x1c000000
-            if size == 1 { return common.ld8(self.iop.ram, o).u64 }
-            if size == 2 { return common.ld16(self.iop.ram, o).u64 }
-            return if size == 4 { common.ld32(self.iop.ram, o).u64 } else { common.ld64(self.iop.ram, o) }
-        }
-        if is_cdvd(a) { return self.cdvd_read(a).u64 }
-        if is_sys(a) { return self.sys_read(a) }
-        0
     }
 
     /// The word of a memory of a VU at a physical address, or null.
     fn vu_memory(a u32) *mut u8 {
         unsafe {
-            if a < 0x11001000 { return bitcast(*mut u8, &mut self.vu[0].code[(a & 0xfff) >> 2]) }
-            if a >= 0x11008000 && a < 0x1100c000 { return bitcast(*mut u8, &mut self.vu[1].code[(a & 0x3fff) >> 2]) }
-            if a >= 0x11004000 && a < 0x11005000 { return bitcast(*mut u8, &mut self.vu[0].data[(a & 0xfff) >> 2]) }
-            if a >= 0x1100c000 { return bitcast(*mut u8, &mut self.vu[1].data[(a & 0x3fff) >> 2]) }
+            if a {
+                0x11000000..<0x11001000 => bitcast(*mut u8, &mut self.vu[0].code[(a & 0xfff) >> 2])
+                0x11004000..<0x11005000 => bitcast(*mut u8, &mut self.vu[0].data[(a & 0xfff) >> 2])
+                0x11008000..<0x1100c000 => bitcast(*mut u8, &mut self.vu[1].code[(a & 0x3fff) >> 2])
+                0x1100c000..<0x11010000 => bitcast(*mut u8, &mut self.vu[1].data[(a & 0x3fff) >> 2])
+                _ => bitcast(*mut u8, 0.usize)
+            }
         }
-        bitcast(*mut u8, 0.usize)
     }
 
     mut fn dev_write(a u32, size u32, v u64) {
@@ -426,11 +444,11 @@ impl Ps2 {
             let shift = (a & 3) * 8
             let mask = (if size == 1 { 0xff.u64 } else { 0xffff }) << shift
             // the bytes that a narrow write does not cover clear nothing
-            let old = if is_intc(at) || at == 0x1000e010 { 0 } else { self.dev_get(at, 4) }
+            let old = if device(at) == .Intc || at == 0x1000e010 { 0 } else { self.dev_get(at, 4) }
             self.dev_set(at, 4, (old & ~mask) | ((v << shift) & mask))
             return
         }
-        if is_gs(a) && size < 8 {
+        if size < 8 && device(a) == .Gs {
             let at = a & ~7
             let shift = (a & 7) * 8
             let mask = ((1.u64 << (size * 8)) - 1) << shift
@@ -442,74 +460,65 @@ impl Ps2 {
     }
 
     mut fn dev_set(a u32, size u32, v u64) {
-        if is_intc(a) {
-            self.intc_write(a, v.u32)
-            return
-        }
-        if is_gs(a) {
-            self.gs_priv_write(a, v)
-            return
-        }
-        if is_vu_memory(a) {
-            let first = a >= 0x11008000
-            if first { self.gs_sync() }
-            let micro = a < 0x11001000 || first && a < 0x1100c000
-            if micro {
-                let n u32 = if first { 1 } else { 0 }
-                let w = (a & 0x3fff) >> 2
-                self.vu[n].write_micro(w, v.u32)
-                if size == 8 { self.vu[n].write_micro(w + 1, (v >> 32).u32) }
-                return
+        if device(a) {
+            .Intc => self.intc_write(a, v.u32)
+            .Gs => self.gs_priv_write(a, v)
+            .VuMemory => self.vu_memory_write(a, size, v)
+            .Sys => self.sys_write(a, v)
+            .VifFifo => {
+                if self.sys.vif_fifo.write(a, size, v) {
+                    self.sync_devices()
+                    self.vif_put((a >= 0x10005000).u32, self.sys.vif_fifo.q[0], self.sys.vif_fifo.q[1])
+                    self.shorten_quantum()
+                }
             }
-            let p = self.vu_memory(a)
-            if common.is_null(p) { return }
-            if size == 8 { common.st64(p, 0, v) } else { common.st32(p, 0, v.u32) }
-            return
-        }
-        if a >= 0x10004000 && a < 0x10006000 {
-            if self.sys.vif_fifo.write(a, size, v) {
+            _ => {
                 self.sync_devices()
-                self.vif_put(if a < 0x10005000 { 0 } else { 1 }, self.sys.vif_fifo.q[0], self.sys.vif_fifo.q[1])
-                self.shorten_quantum()
+                if self.dev_set_timed(a, size, v) { self.shorten_quantum() }
             }
-            return
         }
-        if is_sys(a) && !is_sif(a) && !is_dmac(a) {
-            self.sys_write(a, v)
-            return
-        }
-        self.sync_devices()
-        if is_timer(a) {
-            self.timer_write(a, v.u32)
-        } else if is_dmac(a) {
-            self.dma_write(a, v.u32)
-        } else if is_gif(a) {
-            self.gif_write(a, size, v)
-        } else if is_sif(a) {
-            self.sif_ee_write(a & 0xff, v.u32)
-        } else if is_ipu(a) {
-            self.ipu_write(a, v.u32)
-        } else if is_ipu_fifo(a) {
-            self.ipu_write_fifo(a, size, v)
-        } else if is_vif(a) {
-            self.vif_write(if a < 0x10003c00 { 0 } else { 1 }, a & 0x3ff, v.u32)
-        } else if is_iop_ram(a) {
-            let o = a - 0x1c000000
-            if size == 1 {
-                common.st8(self.iop.ram, o, v.u32)
-            } else if size == 2 {
-                common.st16(self.iop.ram, o, v.u32)
-            } else if size == 4 {
-                common.st32(self.iop.ram, o, v.u32)
-            } else {
-                common.st64(self.iop.ram, o, v)
+    }
+
+    /// Writes to a device that the other processors can notice. Returns false for
+    /// an address without one.
+    mut fn dev_set_timed(a u32, size u32, v u64) bool {
+        if device(a) {
+            .Timer => self.timer_write(a, v.u32)
+            .Dmac => self.dma_write(a, v.u32)
+            .Gif => self.gif_write(a, size, v)
+            .Sif => self.sif_ee_write(a & 0xff, v.u32)
+            .Ipu => self.ipu_write(a, v.u32)
+            .IpuFifo => self.ipu_write_fifo(a, size, v)
+            .Vif => self.vif_write((a >= 0x10003c00).u32, a & 0x3ff, v.u32)
+            .Cdvd => self.cdvd_write(a, v.u32)
+            .IopRam => {
+                let o = a - 0x1c000000
+                if size {
+                    1 => common.st8(self.iop.ram, o, v.u32)
+                    2 => common.st16(self.iop.ram, o, v.u32)
+                    4 => common.st32(self.iop.ram, o, v.u32)
+                    _ => common.st64(self.iop.ram, o, v)
+                }
+                self.iop_quiet = false
             }
-            self.iop_quiet = false
-        } else if is_cdvd(a) {
-            self.cdvd_write(a, v.u32)
-        } else {
+            _ => return false
+        }
+        true
+    }
+
+    mut fn vu_memory_write(a u32, size u32, v u64) {
+        let first = a >= 0x11008000
+        if first { self.gs_sync() }
+        let micro = a < 0x11001000 || first && a < 0x1100c000
+        if micro {
+            let n = first.u32
+            let w = (a & 0x3fff) >> 2
+            self.vu[n].write_micro(w, v.u32)
+            if size == 8 { self.vu[n].write_micro(w + 1, (v >> 32).u32) }
             return
         }
-        self.shorten_quantum()
+        let p = self.vu_memory(a)
+        if common.is_null(p) { return }
+        if size == 8 { common.st64(p, 0, v) } else { common.st32(p, 0, v.u32) }
     }
 }

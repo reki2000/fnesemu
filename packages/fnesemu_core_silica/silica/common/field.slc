@@ -216,7 +216,7 @@ impl Fields {
             let to = &mut self.motion[parity * size]
             for i in 0..<size {
                 let d = luma(now[i]) - luma(before[i])
-                to[i] = if d > MOVE_THRESHOLD || d < -MOVE_THRESHOLD { 1 } else { 0 }
+                to[i] = (d > MOVE_THRESHOLD || d < -MOVE_THRESHOLD).u8
             }
         }
     }

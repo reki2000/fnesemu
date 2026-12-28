@@ -99,7 +99,7 @@ impl Asm {
 
     @inline(always)
     mut fn rex(w bool, reg u32, index u32, base u32, force bool) {
-        let v = 0x40 | (if w { 8.u32 } else { 0 }) | ((reg >> 3) & 1) << 2 | ((index >> 3) & 1) << 1 | ((base >> 3) & 1)
+        let v = 0x40 | w.u32 << 3 | reg.bit(3).u32 << 2 | index.bit(3).u32 << 1 | base.bit(3).u32
         if v != 0x40 || force { self.u8(v) }
     }
 

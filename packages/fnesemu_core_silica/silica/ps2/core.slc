@@ -330,7 +330,7 @@ pub fn ps2_load(m *mut Ps2, what u32, size u64) i32 = unsafe {
             (*m).load_bios(from, size)
             0
         }
-        common.LOAD_ROM => if (*m).load_elf(from, size) { 0 } else { 1 }
+        common.LOAD_ROM => (!(*m).load_elf(from, size)).u32
         common.LOAD_STATE => {
             if (*m).gpu_on() { (*m->gpu->gpu).idle() }
             var s = common.St{buf: from, at: 0, cap: size, load: true, old: m->outer->state_version == 4, fail: false}
@@ -339,9 +339,9 @@ pub fn ps2_load(m *mut Ps2, what u32, size u64) i32 = unsafe {
             (*m).jit_clear()
             (*m).gpu_take_memory()
             (*m).gs_apply_held()
-            if s.fail || s.at != size { 1 } else { 0 }
+            (s.fail || s.at != size).u32
         }
-        common.LOAD_GPU => if (*m).gpu_attach(from, size) { 0 } else { 1 }
+        common.LOAD_GPU => (!(*m).gpu_attach(from, size)).u32
         _ => 1
     }
 }
@@ -380,7 +380,7 @@ pub fn ps2_get(m *mut Ps2, what u32) i64 = unsafe {
         common.GET_SRAM_TO => if m->sio2.card_dirty { CARD_SIZE.i64 } else { 0 }
         common.GET_DISC_PENDING => {
             (*m).look_up_disc()
-            if m->outer->disc_pending { 1 } else { 0 }
+            m->outer->disc_pending.u32
         }
         _ => 0
     }

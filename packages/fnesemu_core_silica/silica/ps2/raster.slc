@@ -1,5 +1,7 @@
 package ps2
 
+import common
+
 // The rasterizer: takes one primitive at a time and runs the pixel pipeline.
 
 extern "C" {
@@ -611,9 +613,9 @@ impl Gs {
         let max_y = min_i((max_i(ay, max_i(by, cy)) + 15) >> 4, c.sy1)
         // An edge that is not a top or left one leaves out its points: its
         // value 0 does not pass.
-        let min_ab i64 = if top_left(bx - ax, by - ay) { 0 } else { 1 }
-        let min_bc i64 = if top_left(cx - bx, cy - by) { 0 } else { 1 }
-        let min_ca i64 = if top_left(ax - cx, ay - cy) { 0 } else { 1 }
+        let min_ab = (!top_left(bx - ax, by - ay)).i64
+        let min_bc = (!top_left(cx - bx, cy - by)).i64
+        let min_ca = (!top_left(ax - cx, ay - cy)).i64
         let inv = 1.0 / area.f64
         let d_ab = (ay - by).i64 * 16
         let d_bc = (by - cy).i64 * 16
@@ -941,5 +943,5 @@ fn texel_color(c State, psm u32, raw u32) u32 {
         return rgb | (if c.aem && rgb == 0 { 0 } else { c.ta0 } << 24)
     }
     let alpha = if c.aem && raw & 0x7fff == 0 { 0 } else if raw.bit(15) { c.ta1 } else { c.ta0 }
-    ((raw & 31) << 3) | (((raw >> 5) & 31) << 11) | (((raw >> 10) & 31) << 19) | (alpha << 24)
+    common.rgba5551(raw, alpha)
 }

@@ -59,16 +59,19 @@ struct RowUnits {
 /// The unit of pixel (x, y) in its page.
 fn page_unit(psm u32, x u32, y u32) u32 {
     if psm == CT16 || psm == CT16S || psm == Z16 || psm == Z16S {
-        let at = ((y >> 3) & 7) * 4 + ((x >> 4) & 3)
+        let bits(_ 26, bx 2, cx 4) = x
+        let bits(_ 26, by 3, pair 2, cy 1) = y
+        let at = by * 4 + bx
         var block = if psm == CT16S || psm == Z16S { BLK16S[at] } else { BLK16[at] }
         if psm >= Z32 { block = block ^ 24 }
-        return block * 128 + ((y >> 1) & 3) * 32 + COL16[(y & 1) * 16 + (x & 15)]
+        return block * 128 + pair * 32 + COL16[cy * 16 + cx]
     }
     if psm == T8 {
-        let block = BLK32[((y >> 4) & 3) * 8 + ((x >> 4) & 7)]
-        let column = (y >> 2) & 3
-        let cx = if column & 1 == 0 { x & 15 } else { (x & 15) ^ 4 }
-        return block * 256 + column * 64 + COL8[(y & 3) * 16 + cx]
+        let bits(_ 25, bx 3, cx 4) = x
+        let bits(_ 26, by 2, column 2, cy 2) = y
+        // the odd columns have the halves of 8 pixels swapped
+        let at = if column.bit(0) { cx ^ 4 } else { cx }
+        return BLK32[by * 8 + bx] * 256 + column * 64 + COL8[cy * 16 + at]
     }
     if psm == T4 {
         // a block of 32x16 pixels takes the 8x8 block of the 32-bit page with
@@ -78,27 +81,29 @@ fn page_unit(psm u32, x u32, y u32) u32 {
         let cy = ((x & 0x60) >> 2) | ((((y & 0x7c) >> 1) + (y & 1)) & 7)
         return (page_unit(CT32, cx, cy) * 4 + ((x >> 3) & 3)) * 2 + ((y >> 1) & 1)
     }
-    var block = BLK32[((y >> 3) & 3) * 8 + ((x >> 3) & 7)]
+    let bits(_ 26, bx 3, cx 3) = x
+    let bits(_ 27, by 2, pair 2, cy 1) = y
+    var block = BLK32[by * 8 + bx]
     if psm >= Z32 { block = block ^ 24 }
-    block * 64 + ((y >> 1) & 3) * 16 + COL32[(y & 1) * 8 + (x & 7)]
+    block * 64 + pair * 16 + COL32[cy * 8 + cx]
 }
 
 /// Bits carried by one pixel of the format.
 fn pixel_bits(psm u32) u32 =
     if psm {
-        0x00 | 0x30 => 32
-        0x01 | 0x31 => 24
-        0x02 | 0x0a | 0x32 | 0x3a => 16
-        0x13 | 0x1b => 8
+        CT32 | Z32 => 32
+        CT24 | Z24 => 24
+        CT16 | CT16S | Z16 | Z16S => 16
+        T8 | T8H => 8
         _ => 4
     }
 
 /// Bits that one pixel of the format takes in the memory.
 fn storage_bits(psm u32) u32 =
     if psm {
-        0x00 | 0x01 | 0x30 | 0x31 | 0x1b | 0x24 | 0x2c => 32
-        0x02 | 0x0a | 0x32 | 0x3a => 16
-        0x13 => 8
+        CT32 | CT24 | Z32 | Z24 | T8H | T4HL | T4HH => 32
+        CT16 | CT16S | Z16 | Z16S => 16
+        T8 => 8
         _ => 4
     }
 
@@ -171,30 +176,43 @@ impl Gs {
         self.mem[at] = (self.mem[at] & ~mask) | (v & mask)
     }
 
+    /// The value of unit `i` of `size` bits, of which a word has `1 << shift`.
+    @inline
+    fn part(i u32, shift u32, size u32) u32 {
+        let at = (i & ((1.u32 << shift) - 1)) * size
+        (self.word(i >> shift) >> at) & ((1.u32 << size) - 1)
+    }
+
+    @inline
+    mut fn set_part(i u32, shift u32, size u32, v u32) {
+        let at = (i & ((1.u32 << shift) - 1)) * size
+        self.merge(i >> shift, ((1.u32 << size) - 1) << at, v << at)
+    }
+
     /// The raw pixel value of format `psm` at unit `i`.
     fn read_at(psm u32, i u32) u32 =
         if psm {
-            0x00 | 0x30 => self.word(i)
-            0x01 | 0x31 => self.word(i) & 0xffffff
-            0x1b => self.word(i) >> 24
-            0x24 => (self.word(i) >> 24) & 15
-            0x2c => self.word(i) >> 28
-            0x13 => (self.word(i >> 2) >> ((i & 3) * 8)) & 0xff
-            0x14 => (self.word(i >> 3) >> ((i & 7) * 4)) & 15
-            _ => (self.word(i >> 1) >> ((i & 1) * 16)) & 0xffff
+            CT32 | Z32 => self.word(i)
+            CT24 | Z24 => self.word(i) & 0xffffff
+            T8H => self.word(i) >> 24
+            T4HL => (self.word(i) >> 24) & 15
+            T4HH => self.word(i) >> 28
+            T8 => self.part(i, 2, 8)
+            T4 => self.part(i, 3, 4)
+            _ => self.part(i, 1, 16)
         }
 
     /// Writes the pixel at unit `i`.
     mut fn write_at(psm u32, i u32, v u32) {
         if psm {
-            0x00 | 0x30 => self.set_word(i, v)
-            0x01 | 0x31 => self.merge(i, 0xffffff, v)
-            0x1b => self.merge(i, 0xff000000, v << 24)
-            0x24 => self.merge(i, 0x0f000000, v << 24)
-            0x2c => self.merge(i, 0xf0000000, v << 28)
-            0x13 => self.merge(i >> 2, 0xff.u32 << ((i & 3) * 8), (v & 0xff) << ((i & 3) * 8))
-            0x14 => self.merge(i >> 3, 15.u32 << ((i & 7) * 4), (v & 15) << ((i & 7) * 4))
-            _ => self.merge(i >> 1, 0xffff.u32 << ((i & 1) * 16), (v & 0xffff) << ((i & 1) * 16))
+            CT32 | Z32 => self.set_word(i, v)
+            CT24 | Z24 => self.merge(i, 0xffffff, v)
+            T8H => self.merge(i, 0xff000000, v << 24)
+            T4HL => self.merge(i, 0x0f000000, v << 24)
+            T4HH => self.merge(i, 0xf0000000, v << 28)
+            T8 => self.set_part(i, 2, 8, v)
+            T4 => self.set_part(i, 3, 4, v)
+            _ => self.set_part(i, 1, 16, v)
         }
     }
 }

@@ -186,35 +186,40 @@ fn vu_supported(low u32, high u32) bool {
     let op = low >> 25
     if op {
         0x00 | 0x01 | 0x04 | 0x05 | 0x08 | 0x09 => true
-        0x10 | 0x11 | 0x12 | 0x13 | 0x14 | 0x15 | 0x16 | 0x17 | 0x18 | 0x1a | 0x1b | 0x1c => true
-        0x20 | 0x21 | 0x24 | 0x25 | 0x28 | 0x29 | 0x2c | 0x2d | 0x2e | 0x2f => true
-        0x40 => {
-            if low & 63 < 0x3c { return true }
-            let code = ((low >> 6) & 31) << 2 | (low & 3)
-            code >= 0x30 && code < 0x44 || code == 0x64 || code == 0x7b || code >= 0x70 && code < 0x74 ||
-                code == 0x76 || code >= 0x78 && code < 0x7b || code == 0x68 || code == 0x69 || code == 0x6c
-        }
+        0x10..=0x18 | 0x1a..=0x1c => true
+        0x20 | 0x21 | 0x24 | 0x25 | 0x28 | 0x29 | 0x2c..=0x2f => true
+        0x40 => low & 63 < 0x3c || vu_special_supported(special_code(low))
         _ => false
     }
 }
 
+fn vu_special_supported(code u32) bool =
+    if code {
+        0x30..=0x43 | 0x64 | 0x68 | 0x69 | 0x6c => true
+        0x70..=0x73 | 0x76 | 0x78..=0x7b => true
+        _ => false
+    }
+
 /// Whether the upper word sets the MAC flags.
 fn vu_sets_mac(high u32) bool {
-    let op = high & 63
-    if op < 0x3c {
-        // all but MAX and MINI below 0x30
-        return op < 0x10 || op >= 0x18 && op < 0x30 && op != 0x1d && op != 0x1f && op != 0x2b && op != 0x2f
+    // all but MAX and MINI below 0x30
+    if high & 63 {
+        0x00..=0x0f | 0x18..=0x1c | 0x1e | 0x20..=0x2a | 0x2c..=0x2e => return true
+        0x3c..=0x3f => {}
+        _ => return false
     }
-    let bits (_ 21, sub 5, _ 4, col 2) = high
-    sub < 4 || sub == 6 || sub == 8 || sub == 9 || sub == 7 && col & 1 == 0 || (sub == 10 || sub == 11) && col < 3
+    let bits(_ 21, sub 5, _ 4, col 2) = high
+    if sub {
+        0..=3 | 6 | 8 | 9 => true
+        7 => col & 1 == 0
+        10 | 11 => col < 3
+        _ => false
+    }
 }
 
 /// Whether the target of a branch is in its word. JR, JALR and the reserved codes
 /// have none.
-fn vu_has_target(low u32) bool {
-    let op = low >> 25
-    op == 0x20 || op == 0x21 || op == 0x28 || op == 0x29 || op >= 0x2c
-}
+fn vu_has_target(low u32) bool = if low >> 25 { 0x20 | 0x21 | 0x28 | 0x29 | 0x2c..=0x7f => true, _ => false }
 
 /// The 11-bit offset of a branch or an access.
 fn vu_rel11(low u32) i32 = (low << 21).i32 >> 21
@@ -335,7 +340,7 @@ impl VuCode {
     /// 1 when the cycle `x` is before `y` for sure, 0 when it is not, or 2.
     fn before(x u32, y u32) u32 {
         if self.base_of(x) != self.base_of(y) { return 2 }
-        if self.plus_of(x) < self.plus_of(y) { 1 } else { 0 }
+        (self.plus_of(x) < self.plus_of(y)).u32
     }
 
     mut fn later(x u32, y u32) u32 {
@@ -1061,7 +1066,7 @@ impl VuCode {
             self.set_vi((ir >> 6) & 15, v)
             return
         }
-        let code = ((ir >> 6) & 31) << 2 | (f & 3)
+        let code = special_code(ir)
         let bits (_ 7, ftf 2, fsf 2, _ 21) = ir
         if code {
             0x30 | 0x31 => {

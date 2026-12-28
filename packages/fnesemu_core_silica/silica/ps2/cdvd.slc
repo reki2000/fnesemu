@@ -254,17 +254,18 @@ impl Ps2 {
         for i in 0..<15 { self.cdvd.key[i] = 0 }
         self.cdvd.key_valid = 0
         if !self.cdvd.id_valid { return }
-        let c0 = self.cdvd.id[0].u32
-        let c1 = self.cdvd.id[1].u32
-        let c2 = self.cdvd.id[2].u32
-        let c3 = self.cdvd.id[3].u32
-        let n = self.cdvd.id_number
-        self.cdvd.key[0] = (((n >> 10) & 0x7f) | ((c3 & 1) << 7)).u8
-        self.cdvd.key[1] = (((c3 >> 1) & 0x3f) | ((c2 & 3) << 6)).u8
-        self.cdvd.key[2] = (((c2 >> 2) & 0x1f) | ((c1 & 7) << 5)).u8
-        self.cdvd.key[3] = (((c1 >> 3) & 15) | ((c0 & 15) << 4)).u8
-        self.cdvd.key[4] = (((c0 >> 4) & 7) | ((n & 31) << 3)).u8
-        self.cdvd.key[14] = (((n >> 5) & 31) << 3).u8
+        // the disc key has the letters from the last one on, packed across the bytes
+        let bits(_ 1, a_high u3, a_low u4) = self.cdvd.id[0]
+        let bits(_ 1, b_high u4, b_low u3) = self.cdvd.id[1]
+        let bits(_ 1, c_high u5, c_low u2) = self.cdvd.id[2]
+        let bits(_ 1, d_high u6, d_low u1) = self.cdvd.id[3]
+        let bits(_ 15, n_high u7, n_mid u5, n_low u5) = self.cdvd.id_number
+        self.cdvd.key[0] = bits.concat(d_low, n_high)
+        self.cdvd.key[1] = bits.concat(c_low, d_high)
+        self.cdvd.key[2] = bits.concat(b_low, c_high)
+        self.cdvd.key[3] = bits.concat(a_low, b_high)
+        self.cdvd.key[4] = bits.concat(n_low, a_high)
+        self.cdvd.key[14] = bits.concat(n_mid, 0.u3)
         self.cdvd.key_valid = 7
     }
 

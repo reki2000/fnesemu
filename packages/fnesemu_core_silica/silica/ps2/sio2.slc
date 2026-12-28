@@ -305,14 +305,14 @@ impl Ps2 {
                 0x45 => {
                     data[0] = 3
                     data[1] = 2
-                    data[2] = if self.sio2.analog { 1 } else { 0 }
+                    data[2] = self.sio2.analog.u32
                     data[3] = 2
                     data[4] = 1
                 }
                 0x46 => {
                     data[2] = 1
                     data[3] = if arg == 0 { 2 } else { 1 }
-                    data[4] = if arg == 0 { 0 } else { 1 }
+                    data[4] = (arg != 0).u32
                     data[5] = if arg == 0 { 0x0a } else { 0x14 }
                 }
                 0x47 => {

@@ -189,7 +189,7 @@ impl Registers {
                 self.use_of(b, i.c, k, owner)
                 let e = (*b).exit_of(i)
                 if e != NO { self.use_exit(b, b->exits[e], k, if self.deferred && i.op == .ExitIf && self.first_owned[k] != NO { k } else { NO }) }
-                self.calls[k + 1] = self.calls[k] + (if may_call(i) { 1.u32 } else { 0 })
+                self.calls[k + 1] = self.calls[k] + may_call(i).u32
             }
             if b->term == .Branch || b->term == .Dyn { self.use_of(b, b->v, n, NO) }
             if b->term == .Exit { self.use_exit(b, b->last, n, NO) }

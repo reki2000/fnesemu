@@ -9,7 +9,7 @@ fn macro_supported(op u32) bool {
     let f = op & 63
     if f < 0x36 { return f != 0x33 }
     if f < 0x3c { return false }
-    let code = ((op >> 6) & 31) << 2 | (op & 3)
+    let code = special_code(op)
     code < 0x30 || code == 0x30 || code == 0x31 || code >= 0x3b && code <= 0x3d
 }
 

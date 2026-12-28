@@ -107,10 +107,10 @@ impl Vu {
         unsafe {
             x[VX_Q] = self.s(S_Q)
             x[VX_Q_VALUE] = self.q_value
-            x[VX_Q_BUSY] = if self.q_busy { 1 } else { 0 }
+            x[VX_Q_BUSY] = self.q_busy.u32
             x[VX_P] = self.p
             x[VX_P_VALUE] = self.p_value
-            x[VX_P_BUSY] = if self.p_busy { 1 } else { 0 }
+            x[VX_P_BUSY] = self.p_busy.u32
             x[VX_R] = self.s(S_R)
             x[VX_I] = self.s(S_I)
             x[VX_KICK] = 0xffffffff
@@ -473,7 +473,7 @@ impl Ps2 {
                 }
                 if j->used[i] < j->used[oldest] { oldest = i }
             }
-            let tag = (j->count << 1) | (if status { 1.u32 } else { 0 })
+            let tag = (j->count << 1) | status.u32
             j->count += 1
             j->hash[oldest] = h
             j->tag[oldest] = tag

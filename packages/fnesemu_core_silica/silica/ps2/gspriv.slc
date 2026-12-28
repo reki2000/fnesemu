@@ -60,7 +60,7 @@ impl Ps2 {
         if i.u32 != P_CSR { return v }
         // a read that ends after the vertical blank starts sees the next field
         let early = self.upcoming_vblank() == 1.u32 << INT_VBLANK_START
-        v | ((self.gsp.field ^ (if early { 1 } else { 0 })).u64 << 13) | 0x551b0000
+        v | ((self.gsp.field ^ early.u32).u64 << 13) | 0x551b0000
     }
 
     mut fn gs_priv_write(a u32, v u64) {

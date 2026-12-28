@@ -64,6 +64,12 @@ const EQUAL u32 = 3
 const MAX u32 = 4
 const MIN u32 = 5
 
+/// An RGBA8888 color with the top 5 bits of red, green and blue and the top bit of alpha.
+fn to_5551(v u32) u32 {
+    let bits(a u1, _ 7, b u5, _ 3, g u5, _ 3, r u5, _ 3) = v
+    bits.concat(a, b, g, r).u32
+}
+
 impl Ps2 {
     fn lanes(n u32) Lanes {
         var v = no_lanes()
@@ -299,18 +305,15 @@ impl Ps2 {
                 let b = self.lanes(rt)
                 var r = no_lanes()
                 for i in 0..<4 {
-                    let v = b.u(4, i)
-                    r.set(4, i, ((v & 31) << 3) | (((v >> 5) & 31) << 11) | (((v >> 10) & 31) << 19) | (((v >> 15) & 1) << 31))
+                    let v = b.u(4, i).u32
+                    r.set(4, i, common.rgba5551(v, (v >> 8) & 0x80).i64)
                 }
                 self.set_lanes(rd, r)
             }
             0x1f => {
                 let b = self.lanes(rt)
                 var r = no_lanes()
-                for i in 0..<4 {
-                    let v = b.u(4, i)
-                    r.set(4, i, ((v >> 3) & 31) | (((v >> 11) & 31) << 5) | (((v >> 19) & 31) << 10) | (((v >> 31) & 1) << 15))
-                }
+                for i in 0..<4 { r.set(4, i, to_5551(b.u(4, i).u32).i64) }
                 self.set_lanes(rd, r)
             }
             _ => return false

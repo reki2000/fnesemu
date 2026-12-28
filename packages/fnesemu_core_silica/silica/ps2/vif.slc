@@ -330,8 +330,7 @@ impl Vif {
         if offset & 0xff0 {
             0x000 => {
                 let quads = (self.held_count + 3) >> 2
-                self.stat | (if self.left > 0 { 1.u32 } else { 0 }) | (if self.waiting { 8.u32 } else { 0 }) |
-                    (if self.dbf { 0x80.u32 } else { 0 }) | (if self.fdr { 0x800000.u32 } else { 0 }) |
+                self.stat | (self.left > 0).u32 | self.waiting.u32 << 3 | self.dbf.u32 << 7 | self.fdr.u32 << 23 |
                     ((if quads < limit { quads } else { limit }) << 24)
             }
             0x020 => self.err

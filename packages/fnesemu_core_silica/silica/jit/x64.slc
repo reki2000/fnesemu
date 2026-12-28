@@ -1647,7 +1647,7 @@ impl X64 {
             }
             let m = mem(RAX, (at - base).i32)
             if self.vectors && k + 3 < count && host[k + 1] == at + 4 && host[k + 2] == at + 8 && host[k + 3] == at + 12 {
-                let x = if groups == 0 { 1.u32 } else { 0 }
+                let x = (groups == 0).u32
                 self.vload(x, m)
                 let l = self.words4(word[k], word[k + 1], word[k + 2], word[k + 3])
                 self.a.vl(V_XOR, x, x, l)

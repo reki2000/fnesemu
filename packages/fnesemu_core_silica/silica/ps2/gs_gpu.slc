@@ -197,7 +197,7 @@ impl Ps2 {
             let pixels = c.width * c.height
             let pages = self.gs->layouts[c.psm].pages_in_row(c.bw)
             let k = (*r).linear_step(STEP_DISPLAY, pixels)
-            let flags = (if c.interlaced && !c.consecutive { 1.u32 } else { 0 }) | (if c.interlaced { 2 } else { 0 })
+            let flags = (c.interlaced && !c.consecutive).u32 | c.interlaced.u32 << 1
             let params = [c.psm, c.bp, pages, c.x | c.y << 16, c.width, c.height, flags, c.parity, c.magv + 1]
             for i in 0..<9 { (*r).set_param(k, i, params[i]) }
             (*r).submit()

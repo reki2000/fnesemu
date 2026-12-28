@@ -416,7 +416,7 @@ impl Ir {
     }
 
     mut fn ftoint(a u32, truncate bool) u32 =
-        self.push(inst(.FToInt, .I32) ..a = a ..imm = if truncate { 1 } else { 0 })
+        self.push(inst(.FToInt, .I32) ..a = a ..imm = truncate.i32)
 
     // ---- vectors ----
 
@@ -445,7 +445,7 @@ impl Ir {
     /// Loads `size` bytes at `addr`, leaving by `out` on an unmapped page.
     mut fn load(size u32, addr u32, signed bool, ty Ty, out Exit) u32 {
         let e = self.use_exit(out)
-        self.push(inst(.Load, ty) ..a = addr ..imm = size.i32 ..aux = if signed { 1 } else { 0 } ..exit = e)
+        self.push(inst(.Load, ty) ..a = addr ..imm = size.i32 ..aux = signed.u32 ..exit = e)
     }
 
     mut fn store(size u32, addr u32, v u32, out Exit) {
@@ -503,7 +503,7 @@ impl Ir {
 
     mut fn guard_mapped(addr u32, e Exit, write bool) {
         let n = self.use_exit(e)
-        let _ = self.push(inst(.GuardMapped, .I32) ..a = addr ..aux = n ..imm = if write { 1 } else { 0 })
+        let _ = self.push(inst(.GuardMapped, .I32) ..a = addr ..aux = n ..imm = write.i32)
     }
 
     mut fn guard(addr u32, value u32, entry bool) {

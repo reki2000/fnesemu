@@ -373,7 +373,7 @@ impl Runtime {
 
     mut fn set_writes(host u64, write bool) {
         unsafe {
-            if !common.is_null(self.flags) { self.flags[(host - self.flag_base) >> self.page_shift] = if write { 0 } else { 1 } }
+            if !common.is_null(self.flags) { self.flags[(host - self.flag_base) >> self.page_shift] = (!write).u8 }
             for n in 0..<self.map_count {
                 let m = self.maps[n]
                 if host < m.host || host - m.host >= m.size.u64 { continue }

@@ -103,8 +103,9 @@ fn decode_stall(upper u32, lower_word u32) u64 {
     var d = STALL_DECODED
     var n u32 = 0
     let read = upper_read_fields(upper)
-    stall_group(mut d, mut n, (upper >> 11) & 31, read & 15)
-    stall_group(mut d, mut n, (upper >> 16) & 31, read >> 4)
+    let bits(_ 11, upper_ft 5, upper_fs 5, _ 11) = upper
+    stall_group(mut d, mut n, upper_fs, read & 15)
+    stall_group(mut d, mut n, upper_ft, read >> 4)
     let op = lower >> 25
     let bits (_ 7, mask 4, ft 5, fs 5, _ 11) = lower
     if op == 1 {
@@ -112,7 +113,7 @@ fn decode_stall(upper u32, lower_word u32) u64 {
     } else if op == 0x40 && lower & 0x3c == 0x3c {
         let fsf = 8.u32 >> ((lower >> 21) & 3)
         let ftf = 8.u32 >> ((lower >> 23) & 3)
-        let code = (((lower >> 6) & 31) << 2) | (lower & 3)
+        let code = special_code(lower)
         if code {
             0x30 | 0x35 | 0x37 => stall_group(mut d, mut n, fs, mask)
             0x31 => stall_group(mut d, mut n, fs, ((mask >> 1) | (mask << 3)) & 15)
@@ -128,13 +129,29 @@ fn decode_stall(upper u32, lower_word u32) u64 {
             }
             0x3b => d |= STALL_Q
             0x7b => d |= STALL_P
-            0x70 | 0x71 | 0x72 | 0x73 | 0x74 | 0x75 => stall_group(mut d, mut n, fs, 14)
+            0x70..=0x75 => stall_group(mut d, mut n, fs, 14)
             0x76 => stall_group(mut d, mut n, fs, 15)
             _ => if code >= 0x78 { stall_group(mut d, mut n, fs, fsf) }
         }
     }
     d
 }
+
+/// The code of a lower instruction of the special group: its bits 6 to 10, then 0 and 1.
+fn special_code(ins u32) u32 {
+    let bits(_ 21, high u5, _ 4, low u2) = ins
+    bits.concat(high, low).u32
+}
+
+/// The next value of R: a shift register of 23 bits in the mantissa of a float from 1 to 2.
+fn next_random(r u32) u32 {
+    let feedback = ((r >> 4) ^ (r >> 22)) & 1
+    0x3f800000 | (((r << 1) | feedback) & 0x7fffff)
+}
+
+/// Whether a field mask, which has x in its highest bit, has lane `c`.
+@inline
+fn has_lane(mask u32, c u32) bool = mask & (8.u32 >> c) != 0
 
 /// The fields of fs in bits 0 to 3 and of ft in bits 4 to 7 that an upper
 /// instruction reads.
@@ -610,28 +627,33 @@ impl Vu {
         if reg == 0 { return }
         self.lowered(reg, mask)
         for c in 0..<4 {
-            if mask & (8.u32 >> c) != 0 { self.set_lane(reg, c, unsafe { self.data[at * 4 + c] }) }
+            if has_lane(mask, c) { self.set_lane(reg, c, unsafe { self.data[at * 4 + c] }) }
         }
     }
 
     mut fn store_quad(reg u32, mask u32, at u32) {
         for c in 0..<4 {
-            if mask & (8.u32 >> c) != 0 { unsafe { self.data[at * 4 + c] = self.vf[reg * 4 + c] } }
+            if has_lane(mask, c) { unsafe { self.data[at * 4 + c] = self.vf[reg * 4 + c] } }
         }
     }
 
     /// Fills the fields of a quadword of the data memory with VI `n`.
     mut fn store_int(n u32, mask u32, at u32) {
         for c in 0..<4 {
-            if mask & (8.u32 >> c) != 0 { unsafe { self.data[at * 4 + c] = self.i(n) } }
+            if has_lane(mask, c) { unsafe { self.data[at * 4 + c] = self.i(n) } }
         }
     }
 
     mut fn splat(reg u32, mask u32, v u32) {
         if reg == 0 { return }
         for c in 0..<4 {
-            if mask & (8.u32 >> c) != 0 { self.set_lane(reg, c, v) }
+            if has_lane(mask, c) { self.set_lane(reg, c, v) }
         }
+    }
+
+    mut fn link(reg u32, to u32) {
+        self.set_i(reg, self.pc + 2)
+        self.branch(to)
     }
 
     mut fn branch(to u32) { self.pending = (to & (self.words / 2 - 1)).i32 }
@@ -651,28 +673,22 @@ impl Vu {
             0x05 => self.store_int(it, mask, self.address(isv, imm))
             0x08 => self.set_i(it, isv + imm15)
             0x09 => self.set_i(it, isv - imm15)
-            0x10 => self.set_i(1, if self.s(S_CLIP) & 0xffffff == ins & 0xffffff { 1 } else { 0 })
+            0x10 => self.set_i(1, (self.s(S_CLIP) & 0xffffff == ins & 0xffffff).u32)
             0x11 => self.set_s(S_CLIP, ins & 0xffffff)
-            0x12 => self.set_i(1, if self.s(S_CLIP) & ins & 0xffffff != 0 { 1 } else { 0 })
-            0x13 => self.set_i(1, if (self.s(S_CLIP) | ins) & 0xffffff == 0xffffff { 1 } else { 0 })
-            0x14 => self.set_i(it, if self.s(S_STATUS) & 0xfff == imm12 { 1 } else { 0 })
+            0x12 => self.set_i(1, (self.s(S_CLIP) & ins & 0xffffff != 0).u32)
+            0x13 => self.set_i(1, ((self.s(S_CLIP) | ins) & 0xffffff == 0xffffff).u32)
+            0x14 => self.set_i(it, (self.s(S_STATUS) & 0xfff == imm12).u32)
             0x15 => self.set_s(S_STATUS, (self.s(S_STATUS) & 0x3f) | (imm12 & 0xfc0))
             0x16 => self.set_i(it, self.s(S_STATUS) & imm12)
             0x17 => self.set_i(it, self.s(S_STATUS) | imm12)
-            0x18 => self.set_i(it, if self.s(S_MAC) == isv { 1 } else { 0 })
+            0x18 => self.set_i(it, (self.s(S_MAC) == isv).u32)
             0x1a => self.set_i(it, self.s(S_MAC) & isv)
             0x1b => self.set_i(it, self.s(S_MAC) | isv)
             0x1c => self.set_i(it, self.s(S_CLIP) & 0xfff)
             0x20 => self.branch(to)
-            0x21 => {
-                self.set_i(it, self.pc + 2)
-                self.branch(to)
-            }
+            0x21 => self.link(it, to)
             0x24 => self.branch(isv)
-            0x25 => {
-                self.set_i(it, self.pc + 2)
-                self.branch(isv)
-            }
+            0x25 => self.link(it, isv)
             0x28 => if self.i(it) == isv { self.branch(to) }
             0x29 => if self.i(it) != isv { self.branch(to) }
             0x2c => if signed_ < 0 { self.branch(to) }
@@ -697,27 +713,12 @@ impl Vu {
             _ => {}
         }
         if op < 0x3c { return }
-        let code = (((ins >> 6) & 31) << 2) | (op & 3)
+        let code = special_code(ins)
         let bits (_ 7, ftf 2, fsf 2, _ 21) = ins
         let top = self.quads - 1
         if code {
-            0x30 => {
-                self.lowered(it, mask)
-                if it != 0 {
-                    for c in 0..<4 {
-                        if mask & (8.u32 >> c) != 0 { self.set_lane(it, c, self.lane(fs, c)) }
-                    }
-                }
-            }
-            0x31 => {
-                self.lowered(it, mask)
-                let x = self.lane(fs, 0)
-                if it != 0 {
-                    for c in 0..<4 {
-                        if mask & (8.u32 >> c) != 0 { self.set_lane(it, c, if c == 3 { x } else { self.lane(fs, c + 1) }) }
-                    }
-                }
-            }
+            0x30 => self.move_quad(it, mask, fs, 0)
+            0x31 => self.move_quad(it, mask, fs, 1)
             0x34 => {
                 self.load_quad(it, mask, a & top)
                 self.set_i(fs, a + 1)
@@ -746,8 +747,7 @@ impl Vu {
             0x3e => self.set_i(it, unsafe { self.data[(a & top) * 4 + mask_lane(mask)] })
             0x3f => self.store_int(it, mask, a & top)
             0x40 => {
-                let r = self.s(S_R)
-                self.set_s(S_R, 0x3f800000 | (((r << 1) | (((r >> 4) ^ (r >> 22)) & 1)) & 0x7fffff))
+                self.set_s(S_R, next_random(self.s(S_R)))
                 self.scalar_to(it, mask, self.s(S_R))
             }
             0x41 => self.scalar_to(it, mask, self.s(S_R))
@@ -758,6 +758,16 @@ impl Vu {
             0x69 => self.set_i(it, self.itop & 0x3ff)
             0x6c => self.kick = (a & top).i32
             _ => if code >= 0x70 { self.efu(code, fs, fsf) }
+        }
+    }
+
+    /// Copies the lanes of `from`, each from the lane `turn` places on.
+    mut fn move_quad(reg u32, mask u32, from u32, turn u32) {
+        self.lowered(reg, mask)
+        if reg == 0 { return }
+        let v = [self.lane(from, 0), self.lane(from, 1), self.lane(from, 2), self.lane(from, 3)]
+        for c in 0..<4 {
+            if has_lane(mask, c) { self.set_lane(reg, c, v[(c + turn) & 3]) }
         }
     }
 

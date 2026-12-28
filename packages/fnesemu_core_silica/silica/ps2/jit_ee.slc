@@ -755,12 +755,12 @@ impl EeCode {
                 self.put(d, v)
             }
             16 | 18 => {
-                let v = self.mul_get(if f == 16 { 0 } else { 1 })
+                let v = self.mul_get((f != 16).u32)
                 self.put(d, v)
             }
             17 | 19 => {
                 let v = self.get(s)
-                self.mul_set(if f == 17 { 0 } else { 1 }, v)
+                self.mul_set((f != 17).u32, v)
             }
             20 | 22 | 23 => {
                 let x = self.word(s)
