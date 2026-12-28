@@ -46,7 +46,7 @@ impl Ps2 {
         var held u32 = 0xffff
         unsafe {
             for i in 0..<16 {
-                if common.on(o->buttons, i) { held = held & ~(1.u32 << BUTTON_BITS[i]) }
+                if common.on(o->buttons, i) { held = held & ~(1 << BUTTON_BITS[i]) }
             }
             for i in 0..<4 { self.sio2.stick[i] = ((o->axes >> (STICK_AXES[i] * 8)).i8.i32 + 0x80).u32 }
             self.cdvd.host_clock = o->unix_seconds - UNIX_TO_2000 + JST
@@ -101,7 +101,7 @@ impl Ps2 {
             let _ = memset(bitcast(*mut u8, &mut self.host), 0, sizeOf(Ps2))
             for i in 0..<26 { self.set_memory(i, keep[i]) }
             // the registers and the memories but that of the EE
-            for i in 1..<24 { let _ = memset(keep[i], 0, MEMORIES[i].usize) }
+            for i in 1..<24 { let _ = memset(keep[i], 0, MEMORIES[i]) }
             self ..host = host ..gpu = gpu ..own = own ..jits = jits ..gst = gst ..fields = fields ..outer = outer
             self.unmapped_pc = 1
             self.gs = gs_create()
@@ -136,7 +136,7 @@ impl Ps2 {
         let table = common.ld32(from, 28)
         let step = common.ld16(from, 42)
         let count = common.ld16(from, 44)
-        if step < 32 || table.u64 + count.u64 * step.u64 > size { return false }
+        if step < 32 || table + count.u64 * step > size { return false }
         // all segments are checked before the memory changes
         for pass in 0..<2 {
             for i in 0..<count {
@@ -147,12 +147,12 @@ impl Ps2 {
                 let bytes = common.ld32(from, h + 16)
                 let room = common.ld32(from, h + 20)
                 if pass == 0 {
-                    if offset.u64 + bytes.u64 > size || bytes > room || to.u64 + room.u64 > EE_RAM.u64 { return false }
+                    if offset.u64 + bytes > size || bytes > room || to.u64 + room > EE_RAM { return false }
                 } else {
-                    unsafe { let _ = memcpy(&mut self.bus.ram[to], &from[offset], bytes.usize) }
+                    unsafe { let _ = memcpy(&mut self.bus.ram[to], &from[offset], bytes) }
                 }
             }
-            if pass == 0 { unsafe { let _ = memset(self.bus.ram, 0, EE_RAM.usize) } }
+            if pass == 0 { unsafe { let _ = memset(self.bus.ram, 0, EE_RAM) } }
         }
         unsafe {
             self.outer->has_entry = true
@@ -175,7 +175,7 @@ impl Ps2 {
         s.vu32(mut self.line)
         unsafe {
             let o = self.outer
-            let entry = s.long(if o->has_entry { o->entry.i64 } else { -1 })
+            let entry = s.long(if o->has_entry { o->entry } else { -1 })
             o->has_entry = entry >= 0
             o->entry = entry.u32
         }
@@ -200,7 +200,7 @@ impl Ps2 {
         }
         self.state_picture(mut s)
         let n = s.length((self.gsp.held_end - self.gsp.held_at) + 1, 0x4000000)
-        let _ = s.long(self.gs_q().i64)
+        let _ = s.long(self.gs_q())
         if s.load {
             self.gsp.held_at = 0
             self.gsp.held_end = 0
@@ -227,10 +227,10 @@ impl Ps2 {
                 if s.load { (*f).reset() }
                 return
             }
-            let width = s.long(f->width.i64).u32
+            let width = s.long(f->width).u32
             let height = s.long((f->rows * 2).i64).u32
-            let shown_width = s.long(f->display_width.i64).u32
-            let shown_height = s.long(f->display_height.i64).u32
+            let shown_width = s.long(f->display_width).u32
+            let shown_height = s.long(f->display_height).u32
             if s.load {
                 if n != 4 || width == 0 || width > 4096 || height == 0 || height > 4096 || height & 1 != 0 {
                     s.fail = true
@@ -253,7 +253,7 @@ pub fn ps2_create(host *mut u8) *mut Ps2 = unsafe {
     let m = bitcast(*mut Ps2, calloc(1, sizeOf(Ps2)))
     m->host = host
     var total usize = 0
-    for i in 0..<26 { total += (MEMORIES[i].usize + 63) & ~63 }
+    for i in 0..<26 { total += (MEMORIES[i] + 63) & ~63 }
     m->jits = bitcast(*mut JitSet, calloc(1, sizeOf(JitSet)))
     m->fields = bitcast(*mut common.Fields, calloc(1, sizeOf(common.Fields)))
     m->outer = bitcast(*mut Outer, calloc(1, sizeOf(Outer)))
@@ -262,7 +262,7 @@ pub fn ps2_create(host *mut u8) *mut Ps2 = unsafe {
     var at usize = 0
     for i in 0..<26 {
         (*m).set_memory(i, &mut m->own[at])
-        at += (MEMORIES[i].usize + 63) & ~63
+        at += (MEMORIES[i] + 63) & ~63
     }
     (*m).jit_create()
     (*m).gs_thread_start()
@@ -330,7 +330,7 @@ pub fn ps2_load(m *mut Ps2, what u32, size u64) i32 = unsafe {
             (*m).load_bios(from, size)
             0
         }
-        common.LOAD_ROM => (!(*m).load_elf(from, size)).u32
+        common.LOAD_ROM => (!(*m).load_elf(from, size)).i32
         common.LOAD_STATE => {
             if (*m).gpu_on() { (*m->gpu->gpu).idle() }
             var s = common.St{buf: from, at: 0, cap: size, load: true, old: m->outer->state_version == 4, fail: false}
@@ -339,9 +339,9 @@ pub fn ps2_load(m *mut Ps2, what u32, size u64) i32 = unsafe {
             (*m).jit_clear()
             (*m).gpu_take_memory()
             (*m).gs_apply_held()
-            (s.fail || s.at != size).u32
+            (s.fail || s.at != size).i32
         }
-        common.LOAD_GPU => (!(*m).gpu_attach(from, size)).u32
+        common.LOAD_GPU => (!(*m).gpu_attach(from, size)).i32
         _ => 1
     }
 }
@@ -355,7 +355,7 @@ pub fn ps2_save(m *mut Ps2) u64 = unsafe {
         (*m->gs).read_back()
     }
     // the memories and the picture are the bulk of it
-    let room = 0x4000000.u64
+    let room = 0x4000000
     var s = common.St{buf: ps2_buffer(m, room), at: 0, cap: room, load: false, old: false, fail: false}
     (*m).state(mut s)
     if s.fail { 0 } else { s.at }
@@ -365,19 +365,19 @@ pub fn ps2_save(m *mut Ps2) u64 = unsafe {
 pub fn ps2_get(m *mut Ps2, what u32) i64 = unsafe {
     if what {
         common.GET_CLOCKS => m->ee.clocks
-        common.GET_LINES => m->rendered.i64
+        common.GET_LINES => m->rendered
         common.GET_IMAGE_WIDTH => {
             // the first number that the host asks for makes the picture
             (*m).show()
-            (*m->fields).image_width().i64
+            (*m->fields).image_width()
         }
-        common.GET_IMAGE_HEIGHT => (*m->fields).image_height().i64
-        common.GET_DISPLAY_WIDTH => (*m->fields).shown_width().i64
-        common.GET_DISPLAY_HEIGHT => (*m->fields).shown_height().i64
-        common.GET_AUDIO => m->spu2.audio_count.i64
-        common.GET_SRAM_SIZE => CARD_SIZE.i64
+        common.GET_IMAGE_HEIGHT => (*m->fields).image_height()
+        common.GET_DISPLAY_WIDTH => (*m->fields).shown_width()
+        common.GET_DISPLAY_HEIGHT => (*m->fields).shown_height()
+        common.GET_AUDIO => m->spu2.audio_count
+        common.GET_SRAM_SIZE => CARD_SIZE
         common.GET_SRAM_FROM => 0
-        common.GET_SRAM_TO => if m->sio2.card_dirty { CARD_SIZE.i64 } else { 0 }
+        common.GET_SRAM_TO => if m->sio2.card_dirty { CARD_SIZE } else { 0 }
         common.GET_DISC_PENDING => {
             (*m).look_up_disc()
             m->outer->disc_pending.u32

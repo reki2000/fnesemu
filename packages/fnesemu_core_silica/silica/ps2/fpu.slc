@@ -82,8 +82,8 @@ impl Ps2 {
     mut fn fpu_execute(ins u32) bool {
         let bits (_ 11, ft 5, fs 5, fd 5, _ 6) = ins
         if (ins >> 21) & 31 {
-            0 => self.set_reg(ft, self.fpr(fs).i32.i64)
-            2 => self.set_reg(ft, if fs == 31 { self.fcr().i64 } else if fs == 0 { 0x2e00 } else { 0 })
+            0 => self.set_reg(ft, self.fpr(fs).i32)
+            2 => self.set_reg(ft, if fs == 31 { self.fcr() } else if fs == 0 { 0x2e00 } else { 0 })
             4 => self.set_fpr(fs, self.reg(ft).u32)
             6 => if fs == 31 { self.set_fcr(self.reg(ft).u32 & 0x0183ffff) }
             16 => return self.fpu_single(ins & 63, fs, ft, fd)

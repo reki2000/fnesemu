@@ -40,7 +40,7 @@ impl EeCode {
         var count = self.b.c(0)
         for k in 0..<5 {
             let step = 16.u32 >> k
-            let limit = self.b.cu(1.u32 << (32 - step))
+            let limit = self.b.cu(1 << (32 - step))
             let clear = self.b.lt_u(x, limit)
             let bit = self.b.shlc(clear, 4 - k)
             count = self.b.or(count, bit)

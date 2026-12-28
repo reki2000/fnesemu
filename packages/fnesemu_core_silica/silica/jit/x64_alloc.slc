@@ -263,7 +263,7 @@ impl Registers {
         if stub {
             var set u32 = 0
             for r in 0..<16 {
-                if self.reserved[r] < i.i32 { set |= 1.u32 << r }
+                if self.reserved[r] < i.i32 { set |= 1 << r }
             }
             return set
         }
@@ -291,7 +291,7 @@ impl Registers {
         }
         self.active_count = to
         var occupied u32 = 0
-        for n in 0..<to { occupied |= 1.u32 << self.reg[self.active[n]] }
+        for n in 0..<to { occupied |= 1 << self.reg[self.active[n]] }
         let set = self.allowed(i, end.u32, stub)
         var reg = NO
         if x.op == .Select {

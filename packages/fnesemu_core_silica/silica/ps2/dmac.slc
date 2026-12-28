@@ -324,7 +324,7 @@ impl Ps2 {
 
     mut fn dma_finish(i u32) {
         self.dma.ch[i].chcr = self.dma.ch[i].chcr & ~DMA_STR
-        self.dma.stat |= 1.u32 << i
+        self.dma.stat |= 1 << i
         self.dma.dirty = true
     }
 
@@ -446,7 +446,7 @@ impl Ps2 {
             if i < 2 || i == D_GIF && self.dma.ch[i].qwc > 1 {
                 let k = self.dma_bulk(i)
                 if k > 0 {
-                    if i == D_GIF { self.dma.moved += k.i64 }
+                    if i == D_GIF { self.dma.moved += k }
                     self.dma.ch[i].madr += k * 16
                     self.dma.ch[i].qwc -= k
                     continue

@@ -140,7 +140,7 @@ fn decode_stall(upper u32, lower_word u32) u64 {
 /// The code of a lower instruction of the special group: its bits 6 to 10, then 0 and 1.
 fn special_code(ins u32) u32 {
     let bits(_ 21, high u5, _ 4, low u2) = ins
-    bits.concat(high, low).u32
+    bits.concat(high, low)
 }
 
 /// The next value of R: a shift register of 23 bits in the mantissa of a float from 1 to 2.
@@ -151,20 +151,20 @@ fn next_random(r u32) u32 {
 
 /// Whether a field mask, which has x in its highest bit, has lane `c`.
 @inline
-fn has_lane(mask u32, c u32) bool = mask & (8.u32 >> c) != 0
+fn has_lane(mask u32, c u32) bool = mask & (8 >> c) != 0
 
 /// The fields of fs in bits 0 to 3 and of ft in bits 4 to 7 that an upper
 /// instruction reads.
 fn upper_read_fields(ins u32) u32 {
     let bits (_ 7, mask 4, _ 15, op 6) = ins
-    if op < 0x1c { return mask | ((8.u32 >> (op & 3)) << 4) }
+    if op < 0x1c { return mask | ((8 >> (op & 3)) << 4) }
     if op < 0x28 { return mask }
     if op == 0x2e { return 0xee }
     if op < 0x30 { return mask | (mask << 4) }
     if op < 0x3c { return 0 }
     let col = op & 3
     if (ins >> 6) & 31 {
-        0 | 1 | 2 | 3 | 6 => mask | ((8.u32 >> col) << 4)
+        0 | 1 | 2 | 3 | 6 => mask | ((8 >> col) << 4)
         4 | 5 | 8 | 9 => mask
         7 => if col == 3 { 0x1e } else { mask }
         10 => if col == 3 { mask } else { mask | (mask << 4) }
@@ -181,9 +181,9 @@ fn mac_bits(c u32, r u64) u32 {
     let bits = r.u32
     let cause = (r >> 32).u32
     var m = (bits >> 31) << (4 + shift)
-    if bits & 0x7fffffff == 0 { m |= 1.u32 << shift }
-    if cause & CAUSE_U != 0 { m |= 0x100.u32 << shift }
-    if cause & CAUSE_O != 0 { m |= 0x1000.u32 << shift }
+    if bits & 0x7fffffff == 0 { m |= 1 << shift }
+    if cause & CAUSE_U != 0 { m |= 0x100 << shift }
+    if cause & CAUSE_O != 0 { m |= 0x1000 << shift }
     m
 }
 
@@ -197,8 +197,8 @@ fn sign11(v u32) i32 = (v << 21).i32 >> 21
 fn status_of(status u32, mac u32, all u32) u32 {
     var st = status & 0xff0
     for k in 0..<4 {
-        if (mac >> (4 * k)) & 15 != 0 { st |= 1.u32 << k }
-        if (all >> (4 * k)) & 15 != 0 { st |= 0x40.u32 << k }
+        if (mac >> (4 * k)) & 15 != 0 { st |= 1 << k }
+        if (all >> (4 * k)) & 15 != 0 { st |= 0x40 << k }
     }
     st
 }
@@ -211,7 +211,7 @@ impl Vu {
     mut fn set_lane(reg u32, c u32, v u32) { unsafe { self.vf[reg * 4 + c] = v } }
 
     @inline(always)
-    fn i(n u32) u32 = unsafe { self.vi[n & 15].u32 }
+    fn i(n u32) u32 = unsafe { self.vi[n & 15] }
 
     @inline(always)
     mut fn set_i(n u32, v u32) { unsafe { self.vi[n & 15] = v.u16 } }
@@ -388,7 +388,7 @@ impl Vu {
     mut fn set_ready(reg u32, fields u32, cycle i64) {
         if self.reg_ready[reg] < cycle { self.reg_ready[reg] = cycle }
         for c in 0..<4 {
-            if fields & (8.u32 >> c) != 0 { unsafe { self.ready[reg * 4 + c] = cycle } }
+            if fields & (8 >> c) != 0 { unsafe { self.ready[reg * 4 + c] = cycle } }
         }
     }
 
@@ -398,7 +398,7 @@ impl Vu {
     }
 
     mut fn stall(upper u32, lower u32) {
-        let key = (upper.u64 << 32) | lower.u64
+        let key = (upper.u64 << 32) | lower
         var d = self.stall_reads[self.pc]
         if self.stall_keys[self.pc] != key || d == 0 {
             d = decode_stall(upper, lower)
@@ -412,7 +412,7 @@ impl Vu {
             let fields = (g.u32 >> 5) & 15
             if self.reg_ready[reg] > t {
                 for c in 0..<4 {
-                    if fields & (8.u32 >> c) != 0 {
+                    if fields & (8 >> c) != 0 {
                         let r = unsafe { self.ready[reg * 4 + c] }
                         if r > t { t = r }
                     }
@@ -462,7 +462,7 @@ impl Vu {
     @inline(always)
     mut fn write_result() {
         for c in 0..<4 {
-            if self.up_mask & (8.u32 >> c) != 0 { self.set_lane(self.up_reg, c, self.res[c]) }
+            if self.up_mask & (8 >> c) != 0 { self.set_lane(self.up_reg, c, self.res[c]) }
         }
     }
 
@@ -519,7 +519,7 @@ impl Vu {
         }
         if kind == K_MAX || kind == K_MINI {
             for c in 0..<4 {
-                if mask & (8.u32 >> c) == 0 { continue }
+                if mask & (8 >> c) == 0 { continue }
                 let a = self.lane(fs, c)
                 let b = if vector { self.lane(ft, c) } else { scalar }
                 let x = decode(a)
@@ -532,7 +532,7 @@ impl Vu {
         var mac u32 = 0
         for c in 0..<4 {
             // a lane outside the mask is neither written nor flagged
-            if mask & (8.u32 >> c) == 0 { continue }
+            if mask & (8 >> c) == 0 { continue }
             let x = decode(self.lane(fs, c))
             let y = if vector { decode(self.lane(ft, c)) } else { value }
             let v = if kind {
@@ -595,8 +595,8 @@ impl Vu {
                 var bits i32 = 0
                 for c in 0..<3 {
                     let v = decode(self.lane(fs, c))
-                    if v > w { bits |= 1.i32 << (c * 2) }
-                    if v < 0.0 - w { bits |= 2.i32 << (c * 2) }
+                    if v > w { bits |= 1 << (c * 2) }
+                    if v < 0.0 - w { bits |= 2 << (c * 2) }
                 }
                 self.up_clip = bits
             }
@@ -738,7 +738,7 @@ impl Vu {
             0x38 => self.div(decode(self.lane(fs, fsf)), decode(self.lane(it, ftf)))
             0x39 => {
                 let v = decode(self.lane(it, ftf))
-                self.set_s(S_STATUS, (self.s(S_STATUS) & ~0x30) | (if v < 0.0 { 0x10.u32 } else { 0 }))
+                self.set_s(S_STATUS, (self.s(S_STATUS) & ~0x30) | (if v < 0.0 { 0x10 } else { 0 }))
                 self.set_q(encode(v.abs.sqrt).u32, 7)
             }
             0x3a => self.rsqrt(decode(self.lane(fs, fsf)), decode(self.lane(it, ftf)))
@@ -780,8 +780,8 @@ impl Vu {
         let st = self.s(S_STATUS) & ~0x30
         self.set_s(S_STATUS, st)
         if b == 0.0 {
-            self.set_s(S_STATUS, st | (if a == 0.0 { 0x10.u32 } else { 0x20 }))
-            self.set_q((if a < 0.0 { 0x80000000.u32 } else { 0 }) | 0x7fffffff, 7)
+            self.set_s(S_STATUS, st | (if a == 0.0 { 0x10 } else { 0x20 }))
+            self.set_q((if a < 0.0 { 0x80000000 } else { 0 }) | 0x7fffffff, 7)
             return
         }
         self.set_q(encode(a / b).u32, 7)
@@ -792,8 +792,8 @@ impl Vu {
         if b < 0.0 { st |= 0x10 }
         let root = b.abs.sqrt
         if root == 0.0 {
-            self.set_s(S_STATUS, st | (if a == 0.0 { 0x10.u32 } else { 0x20 }))
-            self.set_q((if a < 0.0 { 0x80000000.u32 } else { 0 }) | 0x7fffffff, 13)
+            self.set_s(S_STATUS, st | (if a == 0.0 { 0x10 } else { 0x20 }))
+            self.set_q((if a < 0.0 { 0x80000000 } else { 0 }) | 0x7fffffff, 13)
             return
         }
         self.set_s(S_STATUS, st)

@@ -116,12 +116,12 @@ impl Fields {
     mut fn begin_field(width u32, rows u32, display_width u32, display_height u32) *mut u32 {
         if !self.has_planes || width != self.width || rows != self.rows || display_width != self.display_width || display_height != self.display_height {
             if width != self.width || rows != self.rows {
-                let size = width.usize * rows.usize
+                let size = width.usize * rows
                 unsafe {
                     free(bitcast(*mut u8, self.px))
                     free(bitcast(*mut u8, self.out))
                     free(self.motion)
-                    self.px = bitcast(*mut u32, calloc(size * PLANES.usize, 4))
+                    self.px = bitcast(*mut u32, calloc(size * PLANES, 4))
                     self.out = bitcast(*mut u32, calloc(size * 2, 4))
                     self.motion = calloc(size * 2, 1)
                 }
@@ -174,7 +174,7 @@ impl Fields {
         if size > self.still_room {
             unsafe {
                 free(bitcast(*mut u8, self.still))
-                self.still = bitcast(*mut u32, calloc(size.usize, 4))
+                self.still = bitcast(*mut u32, calloc(size, 4))
             }
             self.still_room = size
         }
@@ -236,7 +236,7 @@ impl Fields {
             let above = if parity == 0 { k } else if k == 0 { 0 } else { k - 1 }
             let below = if parity == 1 { k } else if k + 1 == self.rows { k } else { k + 1 }
             unsafe {
-                let _ = memcpy(bitcast(*mut u8, &mut self.out[(k * 2 + parity) * w]), bitcast(*const u8, &fresh[k * w]), w.usize * 4)
+                let _ = memcpy(bitcast(*mut u8, &mut self.out[(k * 2 + parity) * w]), bitcast(*const u8, &fresh[k * w]), w * 4)
                 let to = &mut self.out[(k * 2 + other) * w]
                 let p = &fresh[above * w]
                 let q = &fresh[below * w]

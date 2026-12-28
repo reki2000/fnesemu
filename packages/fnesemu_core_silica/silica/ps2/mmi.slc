@@ -23,7 +23,7 @@ impl Lanes {
     fn u(width u32, i u32) i64 {
         unsafe {
             let p = bitcast(*const u8, &self.b[0])
-            if width == 1 { common.ld8(p, i).i64 } else if width == 2 { common.ld16(p, i * 2).i64 } else { common.ld32(p, i * 4).i64 }
+            if width == 1 { common.ld8(p, i) } else if width == 2 { common.ld16(p, i * 2) } else { common.ld32(p, i * 4) }
         }
     }
 
@@ -31,7 +31,7 @@ impl Lanes {
     fn s(width u32, i u32) i64 {
         unsafe {
             let p = bitcast(*const u8, &self.b[0])
-            if width == 1 { common.ld8(p, i).i8.i64 } else if width == 2 { common.ld16(p, i * 2).i16.i64 } else { common.ld32(p, i * 4).i32.i64 }
+            if width == 1 { common.ld8(p, i).i8 } else if width == 2 { common.ld16(p, i * 2).i16 } else { common.ld32(p, i * 4).i32 }
         }
     }
 
@@ -67,7 +67,7 @@ const MIN u32 = 5
 /// An RGBA8888 color with the top 5 bits of red, green and blue and the top bit of alpha.
 fn to_5551(v u32) u32 {
     let bits(a u1, _ 7, b u5, _ 3, g u5, _ 3, r u5, _ 3) = v
-    bits.concat(a, b, g, r).u32
+    bits.concat(a, b, g, r)
 }
 
 impl Ps2 {
@@ -174,8 +174,8 @@ impl Ps2 {
             0x11 => self.set_mul(HI1, self.reg(rs))
             0x12 => self.set_reg(rd, self.mul(LO1))
             0x13 => self.set_mul(LO1, self.reg(rs))
-            0x18 => self.ee_mult(2, rd, self.reg(rs).i32.i64 * self.reg(rt).i32.i64)
-            0x19 => self.ee_mult(2, rd, (self.reg(rs).u32.u64 * self.reg(rt).u32.u64).i64)
+            0x18 => self.ee_mult(2, rd, self.reg(rs).i32.i64 * self.reg(rt).i32)
+            0x19 => self.ee_mult(2, rd, (self.reg(rs).u32.u64 * self.reg(rt).u32).i64)
             0x1a => self.ee_div(2, self.reg(rs).i32, self.reg(rt).i32)
             0x1b => self.ee_divu(2, self.reg(rs).u32, self.reg(rt).u32)
             0x20 => self.mmi_madd(rs, rt, rd, true, 2)
@@ -199,12 +199,12 @@ impl Ps2 {
         true
     }
 
-    fn accumulator(at u32) i64 = (self.mul(at) << 32) | self.mul(at + 1).u32.i64
+    fn accumulator(at u32) i64 = (self.mul(at) << 32) | self.mul(at + 1).u32
 
     mut fn mmi_madd(rs u32, rt u32, rd u32, signed_ bool, at u32) {
         let a = self.reg(rs)
         let b = self.reg(rt)
-        let p = if signed_ { a.i32.i64 * b.i32.i64 } else { (a.u32.u64 * b.u32.u64).i64 }
+        let p = if signed_ { a.i32.i64 * b.i32 } else { (a.u32.u64 * b.u32).i64 }
         self.ee_mult(at, rd, self.accumulator(at) + p)
     }
 
@@ -214,8 +214,8 @@ impl Ps2 {
         let hi1 = self.mul(HI1)
         let lo1 = self.mul(LO1)
         if kind {
-            0 => self.set128(rd, (hi << 32) | lo.u32.i64, (hi1 << 32) | lo1.u32.i64)
-            1 => self.set128(rd, ((hi >> 32) << 32) | (lo >> 32).u32.i64, ((hi1 >> 32) << 32) | (lo1 >> 32).u32.i64)
+            0 => self.set128(rd, (hi << 32) | lo.u32, (hi1 << 32) | lo1.u32)
+            1 => self.set128(rd, ((hi >> 32) << 32) | (lo >> 32).u32, ((hi1 >> 32) << 32) | (lo1 >> 32).u32)
             2 => {
                 self.set128(rd, clamp(self.accumulator(0), -2147483648, 2147483647),
                     clamp(self.accumulator(2), -2147483648, 2147483647))
@@ -270,10 +270,10 @@ impl Ps2 {
         let (q1, r1) = divide(a.s(4, 1).i32, d)
         let (q2, r2) = divide(a.s(4, 2).i32, d)
         let (q3, r3) = divide(a.s(4, 3).i32, d)
-        self.set_mul(LO, with_low(q1.i64 << 32, q0.i64))
-        self.set_mul(HI, with_low(r1.i64 << 32, r0.i64))
-        self.set_mul(LO1, with_low(q3.i64 << 32, q2.i64))
-        self.set_mul(HI1, with_low(r3.i64 << 32, r2.i64))
+        self.set_mul(LO, with_low(q1.i64 << 32, q0))
+        self.set_mul(HI, with_low(r1.i64 << 32, r0))
+        self.set_mul(LO1, with_low(q3.i64 << 32, q2))
+        self.set_mul(HI1, with_low(r3.i64 << 32, r2))
     }
 
     mut fn mmi0(sa u32, rs u32, rt u32, rd u32) bool {
@@ -306,14 +306,14 @@ impl Ps2 {
                 var r = no_lanes()
                 for i in 0..<4 {
                     let v = b.u(4, i).u32
-                    r.set(4, i, common.rgba5551(v, (v >> 8) & 0x80).i64)
+                    r.set(4, i, common.rgba5551(v, (v >> 8) & 0x80))
                 }
                 self.set_lanes(rd, r)
             }
             0x1f => {
                 let b = self.lanes(rt)
                 var r = no_lanes()
-                for i in 0..<4 { r.set(4, i, to_5551(b.u(4, i).u32).i64) }
+                for i in 0..<4 { r.set(4, i, to_5551(b.u(4, i).u32)) }
                 self.set_lanes(rd, r)
             }
             _ => return false
@@ -367,8 +367,8 @@ impl Ps2 {
         let b1 = self.reg_high(rt)
         if sa {
             0x00 => self.mmi_pmadd(rs, rt, rd, true, 1)
-            0x02 => self.set128(rd, (b.u32 << (a.u32 & 31)).i32.i64, (b1.u32 << (a1.u32 & 31)).i32.i64)
-            0x03 => self.set128(rd, (b.u32 >> (a.u32 & 31)).i32.i64, (b1.u32 >> (a1.u32 & 31)).i32.i64)
+            0x02 => self.set128(rd, (b.u32 << (a.u32 & 31)).i32, (b1.u32 << (a1.u32 & 31)).i32)
+            0x03 => self.set128(rd, (b.u32 >> (a.u32 & 31)).i32, (b1.u32 >> (a1.u32 & 31)).i32)
             0x04 => self.mmi_pmadd(rs, rt, rd, true, -1)
             0x08 => self.set128(rd, self.mul(HI), self.mul(HI1))
             0x09 => self.set128(rd, self.mul(LO), self.mul(LO1))
@@ -412,7 +412,7 @@ impl Ps2 {
         let b1 = self.reg_high(rt)
         if sa {
             0x00 => self.mmi_pmadd(rs, rt, rd, false, 1)
-            0x03 => self.set128(rd, (b.i32 >> (a.u32 & 31)).i64, (b1.i32 >> (a1.u32 & 31)).i64)
+            0x03 => self.set128(rd, (b.i32 >> (a.u32 & 31)), (b1.i32 >> (a1.u32 & 31)))
             0x08 => {
                 self.set_mul(HI, a)
                 self.set_mul(HI1, a1)
@@ -450,7 +450,7 @@ impl Ps2 {
     fn mmi_product(rs u32, rt u32, high bool, signed_ bool) i64 {
         let a = if high { self.reg_high(rs) } else { self.reg(rs) }
         let b = if high { self.reg_high(rt) } else { self.reg(rt) }
-        if signed_ { a.i32.i64 * b.i32.i64 } else { (a.u32.u64 * b.u32.u64).i64 }
+        if signed_ { a.i32.i64 * b.i32 } else { (a.u32.u64 * b.u32).i64 }
     }
 
     mut fn mmi_pmult(rs u32, rt u32, rd u32, signed_ bool) {
@@ -463,15 +463,15 @@ impl Ps2 {
     }
 
     mut fn mmi_products(rd u32, p0 i64, p1 i64) {
-        self.set_mul(LO, p0.i32.i64)
-        self.set_mul(HI, (p0 >> 32).i32.i64)
-        self.set_mul(LO1, p1.i32.i64)
-        self.set_mul(HI1, (p1 >> 32).i32.i64)
+        self.set_mul(LO, p0.i32)
+        self.set_mul(HI, (p0 >> 32).i32)
+        self.set_mul(LO1, p1.i32)
+        self.set_mul(HI1, (p1 >> 32).i32)
         self.set128(rd, p0, p1)
     }
 }
 
-fn with_low(v i64, low i64) i64 = (v & ~0xffffffff.i64) | low.u32.i64
+fn with_low(v i64, low i64) i64 = (v & ~0xffffffff) | low.u32
 
 /// The halfwords 0 and 2 of LO and of HI, or their saturated words.
 fn halves(lo i64, hi i64, saturated bool) i64 {

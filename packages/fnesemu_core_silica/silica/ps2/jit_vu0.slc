@@ -190,7 +190,7 @@ impl EeCode {
                 // ABS
                 var v = self.vf_get(fs)
                 for c in 0..<4 {
-                    if mask & (8.u32 >> c) == 0 { continue }
+                    if mask & (8 >> c) == 0 { continue }
                     let lane = self.b.extract(v, c)
                     let positive = self.b.andc(lane, 0x7fffffff)
                     v = self.b.insert(v, positive, c)

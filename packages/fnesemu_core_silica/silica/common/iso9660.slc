@@ -25,7 +25,7 @@ pub fn disc_user(host *mut u8, first u32, lba u32, mut to [2048]u8) i32 {
 }
 
 pub fn disc_u32(b [2048]u8, at u32) u32 =
-    b[at].u32 | (b[at + 1].u32 << 8) | (b[at + 2].u32 << 16) | (b[at + 3].u32 << 24)
+    b[at] | (b[at + 1].u32 << 8) | (b[at + 2].u32 << 16) | (b[at + 3].u32 << 24)
 
 pub fn disc_text(b [2048]u8, at u32, text Str) bool {
     for i in 0..<text.len.u32 {
@@ -44,7 +44,7 @@ pub fn disc_find(host *mut u8, first u32, name Str, mut file DiscFile) i32 {
     let root = disc_u32(sector, 158)
     let size = disc_u32(sector, 166)
     // a root outside the volume is of another session
-    if sector[181] & 2 == 0 || root.u64 + (size.u64 + 2047) / 2048 > blocks.u64 { return DISC_NONE }
+    if sector[181] & 2 == 0 || root.u64 + (size + 2047) / 2048 > blocks { return DISC_NONE }
     let n = name.len.u32
     for k in 0..<(size + 2047) / 2048 {
         let got = disc_user(host, first, root + k, mut sector)

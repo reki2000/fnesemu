@@ -266,7 +266,7 @@ impl Gpu {
                 if kind == KIND_PARAMS {
                     self.params_at = i
                     layout_entry[i] ..buffer_kind = BIND_UNIFORM ..dynamic = 1 ..min_size = size
-                    let b = self.new_buffer(stride.u64 * most.u64, USE_UNIFORM | USE_COPY_DST)
+                    let b = self.new_buffer(stride.u64 * most, USE_UNIFORM | USE_COPY_DST)
                     self.buffers[i] = b
                 } else {
                     layout_entry[i].buffer_kind = if kind == KIND_READ_ONLY { BIND_READ_ONLY } else { BIND_STORAGE }
@@ -275,11 +275,11 @@ impl Gpu {
                 }
                 group_entry[i] ..binding = i ..buffer = self.buffers[i] ..size = size
             }
-            let layout_desc = WLayoutDesc{next: null(), label: no_text(), count: count.usize, entries: &layout_entry[0]}
+            let layout_desc = WLayoutDesc{next: null(), label: no_text(), count: count, entries: &layout_entry[0]}
             let layout = wgpuDeviceCreateBindGroupLayout(self.device, &layout_desc)
             let pipeline_layout_desc = WPipelineLayoutDesc{next: null(), label: no_text(), count: 1, layouts: &layout, immediate: 0}
             let pipeline_layout = wgpuDeviceCreatePipelineLayout(self.device, &pipeline_layout_desc)
-            let group_desc = WGroupDesc{next: null(), label: no_text(), layout: layout, count: count.usize, entries: &group_entry[0]}
+            let group_desc = WGroupDesc{next: null(), label: no_text(), layout: layout, count: count, entries: &group_entry[0]}
             self.group = wgpuDeviceCreateBindGroup(self.device, &group_desc)
             var source = WShaderSource{next: null(), kind: STYPE_WGSL, code: text(code)}
             let shader_desc = WShaderDesc{next: &mut source, label: no_text()}
@@ -316,7 +316,7 @@ impl Gpu {
         if !self.started { return 0 }
         unsafe {
             fsc_lock(self.monitor)
-            for self.sent - self.finished >= GPU_JOBS.u64 { fsc_wait(self.monitor) }
+            for self.sent - self.finished >= GPU_JOBS { fsc_wait(self.monitor) }
             self.jobs[self.sent & (GPU_JOBS - 1).u64] = job.clone
             self.sent += 1
             let n = self.sent
@@ -377,7 +377,7 @@ impl Gpu {
         let steps = self.jobs[at].steps
         let has_params = self.params_at != NO_BINDING
         if has_params {
-            wgpuQueueWriteBuffer(self.queue, self.buffers[self.params_at], 0, self.jobs[at].params, count.usize * self.stride.usize)
+            wgpuQueueWriteBuffer(self.queue, self.buffers[self.params_at], 0, self.jobs[at].params, count.usize * self.stride)
         }
         let nothing = bitcast(*const u8, 0.usize)
         let encoder = wgpuDeviceCreateCommandEncoder(self.device, nothing)

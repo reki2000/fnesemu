@@ -518,7 +518,7 @@ impl VuCode {
         for g in 0..<4 {
             let group = (stall >> (9 * g)).u32 & 0x1ff
             for c in 0..<4 {
-                if (group >> 5) & (8.u32 >> c) == 0 { continue }
+                if (group >> 5) & (8 >> c) == 0 { continue }
                 let k = (group & 31) * 4 + c
                 if self.p - self.ready_pair[k] >= VU_AGE { continue }
                 let r = self.ready_of(k)
@@ -532,7 +532,7 @@ impl VuCode {
         if stall & STALL_P != 0 { t = self.wait_for(UNIT_P, t) }
         self.issued = t
         self.cycles = self.plus(t, 1)
-        self.ready_new = self.plus(t, VU_AGE.i64)
+        self.ready_new = self.plus(t, VU_AGE)
         self.kick = jit.NO
 
         self.upper(high)
@@ -549,7 +549,7 @@ impl VuCode {
                 self.set_vector(self.up_reg, self.up_mask, self.up_vector)
             } else {
                 for c in 0..<4 {
-                    if self.up_mask & (8.u32 >> c) != 0 { self.set_lane(self.up_reg, c, self.up_lanes[c]) }
+                    if self.up_mask & (8 >> c) != 0 { self.set_lane(self.up_reg, c, self.up_lanes[c]) }
                 }
             }
             self.set_ready(self.up_reg, self.up_mask)
@@ -654,7 +654,7 @@ impl VuCode {
     mut fn set_ready(reg u32, mask u32) {
         if reg == 0 { return }
         for c in 0..<4 {
-            if mask & (8.u32 >> c) == 0 { continue }
+            if mask & (8 >> c) == 0 { continue }
             let k = reg * 4 + c
             self.ready[k] = self.ready_new
             self.ready_dirty[k] = true
@@ -743,7 +743,7 @@ impl VuCode {
             self.cycles = self.wait_for(u, self.cycles)
             self.finish(u)
         }
-        let ready = self.plus(self.cycles, latency.i64 - 1)
+        let ready = self.plus(self.cycles, latency - 1)
         let one = self.b.c(1)
         let p = self.p
         self.unit[u] ..busy = one ..pending = v ..ready = ready ..pair = p ..latency = latency ..idle = false ..dirty = true
@@ -799,7 +799,7 @@ impl VuCode {
         } else if sub == 7 && col == 1 {
             // ABS
             for c in 0..<4 {
-                if mask & (8.u32 >> c) == 0 { continue }
+                if mask & (8 >> c) == 0 { continue }
                 let v = self.lane(fs, c)
                 self.up_lanes[c] = self.b.andc(v, 0x7fffffff)
             }
@@ -833,7 +833,7 @@ impl VuCode {
             }
             let scalar_key = if scalar != jit.NO { self.key(scalar) } else { jit.NO }
             for c in 0..<4 {
-                if mask & (8.u32 >> c) == 0 { continue }
+                if mask & (8 >> c) == 0 { continue }
                 let x = self.lane(fs, c)
                 let y = if scalar != jit.NO { scalar } else { self.lane(ft, c) }
                 let kx = self.key(x)
@@ -939,7 +939,7 @@ impl VuCode {
             return
         }
         for c in 0..<4 {
-            if mask & (8.u32 >> c) == 0 { continue }
+            if mask & (8 >> c) == 0 { continue }
             let at = self.lane_address(quad, c)
             let v = self.lane(reg, c)
             self.b.local_store(at, v)
@@ -956,7 +956,7 @@ impl VuCode {
     mut fn store_vi(reg u32, mask u32, quad u32) {
         let v = self.get_vi(reg)
         for c in 0..<4 {
-            if mask & (8.u32 >> c) == 0 { continue }
+            if mask & (8 >> c) == 0 { continue }
             let at = self.lane_address(quad, c)
             self.b.local_store(at, v)
         }
@@ -1081,10 +1081,10 @@ impl VuCode {
                 }
                 var from = [jit.NO, jit.NO, jit.NO, jit.NO]
                 for c in 0..<4 {
-                    if code == 0x31 || mask & (8.u32 >> c) != 0 { from[c] = self.lane(fs, (c + (code & 1)) & 3) }
+                    if code == 0x31 || mask & (8 >> c) != 0 { from[c] = self.lane(fs, (c + (code & 1)) & 3) }
                 }
                 for c in 0..<4 {
-                    if mask & (8.u32 >> c) != 0 { self.set_lane(it, c, from[c]) }
+                    if mask & (8 >> c) != 0 { self.set_lane(it, c, from[c]) }
                 }
             }
             0x34 => {
@@ -1145,7 +1145,7 @@ impl VuCode {
                 let x = self.get_vi(vs)
                 let v = self.b.sext16(x)
                 for c in 0..<4 {
-                    if mask & (8.u32 >> c) != 0 { self.set_lane(it, c, v) }
+                    if mask & (8 >> c) != 0 { self.set_lane(it, c, v) }
                 }
             }
             0x3e => {
@@ -1218,7 +1218,7 @@ impl VuCode {
         if reg == 0 { return }
         self.set_ready(reg, mask)
         for c in 0..<4 {
-            if mask & (8.u32 >> c) != 0 { self.set_lane(reg, c, v) }
+            if mask & (8 >> c) != 0 { self.set_lane(reg, c, v) }
         }
     }
 
@@ -1631,7 +1631,7 @@ impl VuCode {
             let group = (stall >> (9 * g)).u32 & 0x1ff
             for c in 0..<4 {
                 let k = (group & 31) * 4 + c
-                if (group >> 5) & (8.u32 >> c) != 0 && self.waits[k] < age { self.waits[k] = age }
+                if (group >> 5) & (8 >> c) != 0 && self.waits[k] < age { self.waits[k] = age }
             }
         }
     }
@@ -1721,7 +1721,7 @@ impl VuCode {
 fn mac_groups(mut b jit.Ir, mac u32, shift u32) u32 {
     var r = b.c(0)
     for g in 0..<4 {
-        let field = b.andc(mac, 0xf.u32 << (g * 4))
+        let field = b.andc(mac, 0xf << (g * 4))
         let some = b.not0(field)
         let bit = b.shlc(some, g + shift)
         r = b.or(r, bit)

@@ -73,8 +73,8 @@ impl Ps2 {
     fn upcoming_vblank() u32 {
         if self.next_line - self.ee.clocks > READ_CLOCKS { return 0 }
         let next = self.line + 1
-        if next == VBLANK_LINE { return 1.u32 << INT_VBLANK_START }
-        if next == SCANLINES { return 1.u32 << INT_VBLANK_END }
+        if next == VBLANK_LINE { return 1 << INT_VBLANK_START }
+        if next == SCANLINES { return 1 << INT_VBLANK_END }
         0
     }
 
@@ -139,7 +139,7 @@ impl Ps2 {
         self.iop_quiet = false
         for steps > 0 {
             let slice = if steps > IOP_QUANTUM >> 3 { IOP_QUANTUM >> 3 } else { steps }
-            let ran = if self.iop_idle(slice.u32) { slice } else { self.iop_run(slice.u32).i64 }
+            let ran = if self.iop_idle(slice.u32) { slice } else { self.iop_run(slice.u32) }
             steps -= ran
             self.iop_devices(ran)
         }

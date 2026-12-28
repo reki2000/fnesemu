@@ -331,7 +331,7 @@ impl IopCode {
                 return
             }
             let x = self.get(rs)
-            let k = if op < 0xc { self.b.c(ins.i16.i32) } else { self.b.cu(ins & 0xffff) }
+            let k = if op < 0xc { self.b.c(ins.i16) } else { self.b.cu(ins & 0xffff) }
             if op == 8 {
                 self.overflowing(rt, x, k, true)
                 return
@@ -354,7 +354,7 @@ impl IopCode {
             return
         }
         let base = self.get(rs)
-        let offset = self.b.c(ins.i16.i32)
+        let offset = self.b.c(ins.i16)
         let ea = self.b.add(base, offset)
         if op {
             0x20 => {

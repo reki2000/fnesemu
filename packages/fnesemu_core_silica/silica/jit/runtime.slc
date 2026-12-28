@@ -202,8 +202,8 @@ impl Table {
         let size = self.size
         self.size = if size == 0 { 1024 } else { size * 2 }
         self.count = 0
-        self.keys = unsafe { bitcast(*mut u64, calloc(self.size.usize, 8)) }
-        self.vals = unsafe { bitcast(*mut u32, calloc(self.size.usize, 4)) }
+        self.keys = unsafe { bitcast(*mut u64, calloc(self.size, 8)) }
+        self.vals = unsafe { bitcast(*mut u32, calloc(self.size, 4)) }
         for k in 0..<size {
             unsafe {
                 if vals[k] != 0 { self.add(keys[k], vals[k] - 1) }
@@ -218,7 +218,7 @@ impl Table {
     mut fn clear() {
         if self.count == 0 { return }
         self.count = 0
-        unsafe { let _ = memset(bitcast(*mut u8, self.vals), 0, self.size.usize * 4) }
+        unsafe { let _ = memset(bitcast(*mut u8, self.vals), 0, self.size * 4) }
     }
 
     mut fn free_all() {
@@ -235,8 +235,8 @@ fn room_for(p *mut u8, count u32, mut room u32, size usize) *mut u8 {
     let old = room
     room = if old == 0 { 256 } else { old * 2 }
     unsafe {
-        let to = calloc(room.usize, size)
-        if old > 0 { let _ = memcpy(to, p, old.usize * size) }
+        let to = calloc(room, size)
+        if old > 0 { let _ = memcpy(to, p, old * size) }
         free(p)
         to
     }
@@ -270,26 +270,26 @@ pub fn runtime_create(host Host, core *mut u8, which u32, words u32, addr_mask u
     t->write_at = at.u32
     at += (pages * 8 + 4095) & ~4095
     t->slots_at = at.u32
-    at += MAX_SLOTS.u64 * 8
+    at += MAX_SLOTS * 8
     t->dyn_at = at.u32
-    at += DYN_SETS.u64 * 32
+    at += DYN_SETS * 32
     t->size = at
     let tables = fsc_pages(at, false)
-    t->code = fsc_pages(CODE_SIZE.u64, true)
+    t->code = fsc_pages(CODE_SIZE, true)
     if common.is_null(tables) || common.is_null(t->code) {
         free(bitcast(*mut u8, t))
         return nothing
     }
     t->ctx = bitcast(*mut u32, tables)
     *bitcast(*mut u64, &mut t->ctx[CTX_CORE]) = bitcast(u64, core)
-    t->slot_next = bitcast(*mut u32, calloc(MAX_SLOTS.usize, 4))
+    t->slot_next = bitcast(*mut u32, calloc(MAX_SLOTS, 4))
     t->optimizer = bitcast(*mut Optimizer, calloc(1, sizeOf(Optimizer)))
     t->x64 = bitcast(*mut X64, calloc(1, sizeOf(X64)))
-    t->x64->a.code = calloc(1, X64_CODE_MOST.usize)
+    t->x64->a.code = calloc(1, X64_CODE_MOST)
     let end = (*t->x64).trampoline(bitcast(u64, tables), t->win64, single, t->avx)
     let size = t->x64->a.at
-    if !fsc_publish(t->code, t->x64->a.code, size.u64) { t->off = true }
-    t->exit_stub = bitcast(u64, t->code) + end.u64
+    if !fsc_publish(t->code, t->x64->a.code, size) { t->off = true }
+    t->exit_stub = bitcast(u64, t->code) + end
     t->code_start = (size + 63) & ~63
     t->code_end = t->code_start
     t
@@ -299,7 +299,7 @@ pub fn runtime_free(t *mut Runtime) {
     unsafe {
         if common.is_null(bitcast(*mut u8, t)) { return }
         fsc_free_pages(bitcast(*mut u8, t->ctx), t->size)
-        fsc_free_pages(t->code, CODE_SIZE.u64)
+        fsc_free_pages(t->code, CODE_SIZE)
         t->index.free_all()
         t->page_index.free_all()
         free(bitcast(*mut u8, t->blocks))
@@ -325,7 +325,7 @@ impl Runtime {
     fn host_of(addr u32) u64 {
         let at = addr & self.addr_mask
         let page = unsafe { self.page_table(false)[at >> self.page_shift] }
-        if page == 0 { 0 } else { page + (at & ((1.u32 << self.page_shift) - 1)).u64 }
+        if page == 0 { 0 } else { page + (at & ((1 << self.page_shift) - 1)).u64 }
     }
 
     /// Maps `size` bytes at `guest` to `host`.
@@ -376,7 +376,7 @@ impl Runtime {
             if !common.is_null(self.flags) { self.flags[(host - self.flag_base) >> self.page_shift] = (!write).u8 }
             for n in 0..<self.map_count {
                 let m = self.maps[n]
-                if host < m.host || host - m.host >= m.size.u64 { continue }
+                if host < m.host || host - m.host >= m.size { continue }
                 let at = ((m.guest + (host - m.host).u32) & self.addr_mask) >> self.page_shift
                 self.page_table(true)[at] = if write { host } else { 0 }
             }
@@ -460,7 +460,7 @@ impl Runtime {
         unsafe { bitcast(*mut u64, &mut bitcast(*mut u8, self.ctx)[self.dyn_at + (((pc >> 2) ^ tag) & (DYN_SETS - 1)) * 32]) }
 
     mut fn publish_dyn(pc u32, tag u32, entry u64) {
-        let key = pc.u64 | (tag.u64 << 32)
+        let key = pc | (tag.u64 << 32)
         let d = self.dyn_set(pc, tag)
         unsafe {
             if d[0] != key {
@@ -475,7 +475,7 @@ impl Runtime {
     }
 
     mut fn block_of(pc u32, tag u32) u32 {
-        let key = pc.u64 | (tag.u64 << 32)
+        let key = pc | (tag.u64 << 32)
         let found = self.index.find(key)
         if found != NO { return found }
         let n = self.block_count
@@ -522,7 +522,7 @@ impl Runtime {
 
     /// Drops the code of a block. With `retain` it can come back.
     mut fn invalidate(pc u32, tag u32, retain bool) {
-        let key = pc.u64 | (tag.u64 << 32)
+        let key = pc | (tag.u64 << 32)
         let n = self.index.find(key)
         if n == NO { return }
         unsafe {
@@ -585,8 +585,8 @@ impl Runtime {
             for n in 0..<self.page_count {
                 if self.pages[n].protected { self.set_writes(self.pages[n].host, true) }
             }
-            let _ = memset(bitcast(*mut u8, self.slots()), 0, self.slot_count.usize * 8)
-            let _ = memset(&mut bitcast(*mut u8, self.ctx)[self.dyn_at], 0, DYN_SETS.usize * 32)
+            let _ = memset(bitcast(*mut u8, self.slots()), 0, self.slot_count * 8)
+            let _ = memset(&mut bitcast(*mut u8, self.ctx)[self.dyn_at], 0, DYN_SETS * 32)
         }
         self ..page_count = 0 ..link_count = 0 ..block_count = 0 ..slot_count = 0 ..guard_count = 0
         self.page_index.clear()
@@ -609,7 +609,7 @@ impl Runtime {
                 if !b->full {
                     let to = &mut self.code[self.code_end]
                     size = (*self.x64).compile(b, &mut self, bitcast(u64, to))
-                    if size != 0 && !fsc_publish(to, self.x64->a.code, size.u64) {
+                    if size != 0 && !fsc_publish(to, self.x64->a.code, size) {
                         // the pages may have lost their code
                         self.off = true
                         return 0
@@ -621,7 +621,7 @@ impl Runtime {
                 self.blocks[n].refused = self.host.word(self.core, self.which, pc)
                 return 0
             }
-            let entry = bitcast(u64, self.code) + self.code_end.u64
+            let entry = bitcast(u64, self.code) + self.code_end
             self.code_end = (self.code_end + size + 15) & ~15
             self.blocks[n].guards = self.guard_count
             self.blocks[n].guard_count = b->guard_count
@@ -640,7 +640,7 @@ impl Runtime {
     /// when the interpreter has to go on.
     @inline
     mut fn ready(pc u32, tag u32) u64 {
-        let key = pc.u64 | (tag.u64 << 32)
+        let key = pc | (tag.u64 << 32)
         let d = self.dyn_set(pc, tag)
         unsafe {
             if d[0] == key && d[1] != 0 { return d[1] }
@@ -694,7 +694,7 @@ impl Runtime {
                 code = self.ready(pc, tag)
             }
             self.spent = budget - x[CTX_BUDGET].i32
-            self.clocks += self.spent.i64
+            self.clocks += self.spent
         }
         why
     }

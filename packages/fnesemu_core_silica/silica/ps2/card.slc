@@ -52,9 +52,9 @@ fn card_cluster(card *mut u8, index u32, from *mut u8) {
 
 fn card_format(card *mut u8) {
     let p = unsafe { calloc(1, 1024) }
-    unsafe { let _ = memset(card, 0xff, CARD_SIZE.usize) }
+    unsafe { let _ = memset(card, 0xff, CARD_SIZE) }
     let name = "Sony PS2 Memory Card Format 1.2.0.0"
-    for i in 0..<name.len.u32 { common.st8(p, i, name.byteAt(i).u32) }
+    for i in 0..<name.len.u32 { common.st8(p, i, name.byteAt(i)) }
     common.st16(p, 0x28, 512)
     common.st16(p, 0x2a, 2)
     common.st16(p, 0x2c, 16)
@@ -65,7 +65,7 @@ fn card_format(card *mut u8) {
     common.st32(p, 0x40, 1023)
     common.st32(p, 0x44, 1022)
     common.st32(p, 0x50, CARD_IFC)
-    for i in 0xd0..<0x150.u32 { common.st8(p, i, 0xff) }
+    for i in 0xd0..<0x150 { common.st8(p, i, 0xff) }
     common.st8(p, 0x150, 2)
     common.st8(p, 0x151, 0x2b)
     card_cluster(card, 0, p)

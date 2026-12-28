@@ -5654,7 +5654,7 @@ static SLC_UNUSED void jit__Asm__vex(jit__Asm* self, uint32_t pp, uint32_t map, 
     SLC_UNUSED uint32_t rest_63 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((~(uint64_t)(v)) & 4294967295ULL))) & (uint64_t)(((uint32_t)15ULL))) & 4294967295ULL))) << ((uint64_t)(((uint32_t)3ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(({
     SLC_UNUSED uint32_t __if_64 = ((uint32_t)0);
     if (wide) {
-        __if_64 = ((uint32_t)((uint64_t)(((uint64_t)4ULL)) & 4294967295ULL));
+        __if_64 = ((uint32_t)4ULL);
     } else {
         __if_64 = ((uint32_t)0ULL);
     }
@@ -5670,7 +5670,7 @@ static SLC_UNUSED void jit__Asm__vex(jit__Asm* self, uint32_t pp, uint32_t map, 
     ({ __auto_type __op_65 = self; jit__Asm__u8(__op_65, ((uint32_t)(((uint64_t)(({
     SLC_UNUSED uint32_t __if_66 = ((uint32_t)0);
     if (w) {
-        __if_66 = ((uint32_t)((uint64_t)(((uint64_t)128ULL)) & 4294967295ULL));
+        __if_66 = ((uint32_t)128ULL);
     } else {
         __if_66 = ((uint32_t)0ULL);
     }
@@ -5764,7 +5764,7 @@ static SLC_UNUSED void jit__Asm__vw_if(jit__Asm* self, uint32_t op, uint32_t reg
 static SLC_UNUSED void jit__Asm__vm(jit__Asm* self, uint32_t op, uint32_t reg, const jit__Mem* m) {
     SLC_UNUSED uint32_t index_69 = ((uint32_t)0);
     if ((m->index) == (jit__NO)) {
-        index_69 = ((uint32_t)((uint64_t)(((uint64_t)0ULL)) & 4294967295ULL));
+        index_69 = ((uint32_t)0ULL);
     } else {
         index_69 = m->index;
     }
@@ -6322,7 +6322,7 @@ static SLC_UNUSED uint32_t jit__Registers__allowed(const jit__Registers* self, u
             for (size_t __cur_202 = __lo_200; __cur_202 < __hi_201; __cur_202++) {
                 SLC_UNUSED size_t r_199 = __cur_202;
                 if ((self->reserved[r_199]) < (((int32_t)slc_sx((uint64_t)(i) & 4294967295ULL, 32U)))) {
-                    set_198 = ((uint32_t)(((uint64_t)(set_198) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(r_199) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+                    set_198 = ((uint32_t)(((uint64_t)(set_198) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(r_199) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
                 }
             }
         }
@@ -6375,7 +6375,7 @@ static SLC_UNUSED void jit__Registers__assign(jit__Registers* self, const jit__I
         uint32_t __hi_214 = (uint32_t)(to_205);
         for (uint32_t __cur_215 = __lo_213; __cur_215 < __hi_214; __cur_215++) {
             SLC_UNUSED uint32_t n_212 = __cur_215;
-            occupied_211 = ((uint32_t)(((uint64_t)(occupied_211) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(self->reg[self->active[n_212]]) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+            occupied_211 = ((uint32_t)(((uint64_t)(occupied_211) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(self->reg[self->active[n_212]]) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
         }
     }
     SLC_UNUSED uint32_t set_216 = jit__Registers__allowed(self, i, ((uint32_t)((uint64_t)(end_204) & 4294967295ULL)), stub);
@@ -7063,7 +7063,7 @@ static SLC_UNUSED void jit__X64__call_host(jit__X64* self, uint64_t f) {
 
 static SLC_UNUSED uint32_t jit__X64__page_mask(const jit__X64* self) {
     {
-        return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((self->rt)->page_shift)) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
+        return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((self->rt)->page_shift)) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
     }
 }
 
@@ -7170,7 +7170,7 @@ static SLC_UNUSED void jit__X64__slow_access(jit__X64* self, const jit__Stub* s)
     SLC_UNUSED bool slc_v_long_402 = (i_395.imm) == (((int32_t)8ULL));
     SLC_UNUSED uint32_t size_403 = ((uint32_t)0);
     if (slc_v_long_402) {
-        size_403 = ((uint32_t)((uint64_t)(((uint64_t)4ULL)) & 4294967295ULL));
+        size_403 = ((uint32_t)4ULL);
     } else {
         size_403 = ((uint32_t)((uint64_t)(i_395.imm) & 4294967295ULL));
     }
@@ -7415,7 +7415,7 @@ static SLC_UNUSED void jit__X64__decode_half(jit__X64* self, uint32_t to, const 
     SLC_UNUSED uint32_t fraction_461 = jit__X64__all64(self, ((uint64_t)8388607ULL));
     jit__Asm__vl((&self->a), jit__V_GTQ, to, ((uint32_t)5ULL), fraction_461);
     jit__Asm__v_shift((&self->a), jit__V_SHIFTQ, ((uint32_t)6ULL), ((uint32_t)5ULL), ((uint32_t)5ULL), ((uint32_t)29ULL), false);
-    SLC_UNUSED uint32_t bias_462 = jit__X64__all64(self, ((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)896ULL)) & 18446744073709551615ULL))) << ((uint64_t)(((uint64_t)52ULL)) & 63ULL)) & 18446744073709551615ULL)));
+    SLC_UNUSED uint32_t bias_462 = jit__X64__all64(self, ((uint64_t)(((uint64_t)(((uint64_t)896ULL)) << ((uint64_t)(((uint64_t)52ULL)) & 63ULL)) & 18446744073709551615ULL)));
     jit__Asm__vl((&self->a), jit__V_ADDQ, ((uint32_t)5ULL), ((uint32_t)5ULL), bias_462);
     jit__Asm__v((&self->a), jit__V_OR, ((uint32_t)4ULL), ((uint32_t)4ULL), ((uint32_t)5ULL));
     jit__Asm__v((&self->a), jit__V_AND, to, to, ((uint32_t)4ULL));
@@ -7430,7 +7430,7 @@ static SLC_UNUSED void jit__X64__decode(jit__X64* self, uint32_t to, uint32_t x)
     SLC_UNUSED uint32_t fraction_465 = jit__X64__all64(self, ((uint64_t)8388607ULL));
     jit__Asm__vyl((&self->a), jit__V_GTQ, to, ((uint32_t)5ULL), fraction_465);
     jit__Asm__v_shift((&self->a), jit__V_SHIFTQ, ((uint32_t)6ULL), ((uint32_t)5ULL), ((uint32_t)5ULL), ((uint32_t)29ULL), true);
-    SLC_UNUSED uint32_t bias_466 = jit__X64__all64(self, ((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)896ULL)) & 18446744073709551615ULL))) << ((uint64_t)(((uint64_t)52ULL)) & 63ULL)) & 18446744073709551615ULL)));
+    SLC_UNUSED uint32_t bias_466 = jit__X64__all64(self, ((uint64_t)(((uint64_t)(((uint64_t)896ULL)) << ((uint64_t)(((uint64_t)52ULL)) & 63ULL)) & 18446744073709551615ULL)));
     jit__Asm__vyl((&self->a), jit__V_ADDQ, ((uint32_t)5ULL), ((uint32_t)5ULL), bias_466);
     jit__Asm__vy((&self->a), jit__V_OR, ((uint32_t)4ULL), ((uint32_t)4ULL), ((uint32_t)5ULL));
     jit__Asm__vy((&self->a), jit__V_AND, to, to, ((uint32_t)4ULL));
@@ -7439,10 +7439,10 @@ static SLC_UNUSED void jit__X64__decode(jit__X64* self, uint32_t to, uint32_t x)
 static SLC_UNUSED void jit__X64__masks(jit__X64* self, bool flags) {
     SLC_UNUSED uint32_t magnitude_467 = jit__X64__all32(self, ((uint32_t)2147483647ULL));
     jit__Asm__vl((&self->a), jit__V_AND, ((uint32_t)1ULL), ((uint32_t)2ULL), magnitude_467);
-    SLC_UNUSED uint32_t least_468 = jit__X64__all32(self, ((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)897ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)20ULL)) & 31ULL)) & 4294967295ULL)));
+    SLC_UNUSED uint32_t least_468 = jit__X64__all32(self, ((uint32_t)(((uint64_t)(((uint32_t)897ULL)) << ((uint64_t)(((uint32_t)20ULL)) & 31ULL)) & 4294967295ULL)));
     jit__Asm__vl((&self->a), jit__V_MOVE, ((uint32_t)4ULL), ((uint32_t)0ULL), least_468);
     jit__Asm__v((&self->a), jit__V_GTD, ((uint32_t)4ULL), ((uint32_t)4ULL), ((uint32_t)1ULL));
-    SLC_UNUSED uint32_t most_469 = jit__X64__all32(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1152ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)20ULL)) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)));
+    SLC_UNUSED uint32_t most_469 = jit__X64__all32(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1152ULL)) << ((uint64_t)(((uint32_t)20ULL)) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)));
     jit__Asm__vl((&self->a), jit__V_GTD, ((uint32_t)5ULL), ((uint32_t)1ULL), most_469);
     if (flags) {
         jit__Asm__v((&self->a), jit__V_XOR, ((uint32_t)3ULL), ((uint32_t)3ULL), ((uint32_t)3ULL));
@@ -7452,7 +7452,7 @@ static SLC_UNUSED void jit__X64__masks(jit__X64* self, bool flags) {
 }
 
 static SLC_UNUSED void jit__X64__encode(jit__X64* self) {
-    SLC_UNUSED uint32_t bias_470 = jit__X64__all32(self, ((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)896ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)23ULL)) & 31ULL)) & 4294967295ULL)));
+    SLC_UNUSED uint32_t bias_470 = jit__X64__all32(self, ((uint32_t)(((uint64_t)(((uint32_t)896ULL)) << ((uint64_t)(((uint32_t)23ULL)) & 31ULL)) & 4294967295ULL)));
     jit__Asm__vl((&self->a), jit__V_SUBD, ((uint32_t)0ULL), ((uint32_t)0ULL), bias_470);
     jit__Asm__v((&self->a), jit__V_OR, ((uint32_t)1ULL), ((uint32_t)4ULL), ((uint32_t)5ULL));
     jit__Asm__v((&self->a), jit__V_ANDN, ((uint32_t)0ULL), ((uint32_t)1ULL), ((uint32_t)0ULL));
@@ -7999,7 +7999,7 @@ static SLC_UNUSED void jit__X64__float_op(jit__X64* self, uint32_t op, uint32_t 
         ({ __auto_type __op_558 = ((uint32_t)(((uint64_t)(({
     SLC_UNUSED uint32_t __if_557 = ((uint32_t)0);
     if (w) {
-        __if_557 = ((uint32_t)((uint64_t)(((uint64_t)12544ULL)) & 4294967295ULL));
+        __if_557 = ((uint32_t)12544ULL);
     } else {
         __if_557 = ((uint32_t)8448ULL);
     }
@@ -8064,7 +8064,7 @@ static SLC_UNUSED void jit__X64__emit_float(jit__X64* self, uint32_t n, const ji
             ({ __auto_type __op_565 = ((uint32_t)(((uint64_t)(({
     SLC_UNUSED uint32_t __if_564 = ((uint32_t)0);
     if (w_559) {
-        __if_564 = ((uint32_t)((uint64_t)(((uint64_t)12544ULL)) & 4294967295ULL));
+        __if_564 = ((uint32_t)12544ULL);
     } else {
         __if_564 = ((uint32_t)8448ULL);
     }
@@ -8089,16 +8089,16 @@ static SLC_UNUSED void jit__X64__emit_float(jit__X64* self, uint32_t n, const ji
         }
         case jit__Op_FSub:
         {
-            op_566 = ((uint64_t)92ULL);
+            op_566 = ((uint32_t)92ULL);
             break;
         }
         case jit__Op_FMul:
         {
-            op_566 = ((uint64_t)89ULL);
+            op_566 = ((uint32_t)89ULL);
             break;
         }
         default: {
-            op_566 = ((uint64_t)94ULL);
+            op_566 = ((uint32_t)94ULL);
             break;
         }
         }
@@ -9285,7 +9285,7 @@ static SLC_UNUSED uint64_t jit__Runtime__host_of(const jit__Runtime* self, uint3
     if ((page_885) == (((uint64_t)0ULL))) {
         return ((uint64_t)0ULL);
     } else {
-        return ((uint64_t)(((uint64_t)(page_885) + (uint64_t)(((uint64_t)((uint64_t)(((uint32_t)(((uint64_t)(at_884) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(self->page_shift) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
+        return ((uint64_t)(((uint64_t)(page_885) + (uint64_t)(((uint64_t)((uint64_t)(((uint32_t)(((uint64_t)(at_884) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(self->page_shift) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
     }
 }
 
@@ -12773,7 +12773,7 @@ static SLC_UNUSED uint32_t slc_fn_next_random(uint32_t r) {
 }
 
 static SLC_UNUSED inline bool slc_fn_has_lane(uint32_t mask, uint32_t c) {
-    return (((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL));
+    return (((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL));
 }
 
 static SLC_UNUSED uint32_t slc_fn_upper_read_fields(uint32_t ins) {
@@ -12781,7 +12781,7 @@ static SLC_UNUSED uint32_t slc_fn_upper_read_fields(uint32_t ins) {
     SLC_UNUSED uint32_t mask_1852 = (uint32_t)(((uint64_t)(__bits_1851) >> 21U) & 15ULL);
     SLC_UNUSED uint32_t op_1853 = (uint32_t)(((uint64_t)(__bits_1851) >> 0U) & 63ULL);
     if ((op_1853) < (((uint32_t)28ULL))) {
-        return ((uint32_t)(((uint64_t)(mask_1852) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(((uint32_t)(((uint64_t)(op_1853) & (uint64_t)(((uint32_t)3ULL))) & 4294967295ULL))) & 31ULL)))) << ((uint64_t)(((uint32_t)4ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+        return ((uint32_t)(((uint64_t)(mask_1852) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(((uint32_t)(((uint64_t)(op_1853) & (uint64_t)(((uint32_t)3ULL))) & 4294967295ULL))) & 31ULL)))) << ((uint64_t)(((uint32_t)4ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     }
     if ((op_1853) < (((uint32_t)40ULL))) {
         return mask_1852;
@@ -12804,7 +12804,7 @@ static SLC_UNUSED uint32_t slc_fn_upper_read_fields(uint32_t ins) {
     case 3ULL:
     case 6ULL:
     {
-        return ((uint32_t)(((uint64_t)(mask_1852) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(col_1854) & 31ULL)))) << ((uint64_t)(((uint32_t)4ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+        return ((uint32_t)(((uint64_t)(mask_1852) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(col_1854) & 31ULL)))) << ((uint64_t)(((uint32_t)4ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
         SLC_UNREACHABLE();
     }
     case 4ULL:
@@ -12857,13 +12857,13 @@ static SLC_UNUSED SLC_ALWAYS_INLINE uint32_t slc_fn_mac_bits(uint32_t c, uint64_
     SLC_UNUSED uint32_t cause_1858 = ((uint32_t)((uint64_t)(((uint64_t)(((uint64_t)(r) & 18446744073709551615ULL) >> ((uint64_t)(((uint64_t)32ULL)) & 63ULL)))) & 4294967295ULL));
     SLC_UNUSED uint32_t m_1859 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(bits_1857) & 4294967295ULL) >> ((uint64_t)(((uint32_t)31ULL)) & 31ULL)))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)4ULL)) + (uint64_t)(shift_1856)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL));
     if ((((uint32_t)(((uint64_t)(bits_1857) & (uint64_t)(((uint32_t)2147483647ULL))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
-        m_1859 = ((uint32_t)(((uint64_t)(m_1859) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(shift_1856) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+        m_1859 = ((uint32_t)(((uint64_t)(m_1859) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(shift_1856) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     }
     if ((((uint32_t)(((uint64_t)(cause_1858) & (uint64_t)(CAUSE_U)) & 4294967295ULL))) != (((uint32_t)0ULL))) {
-        m_1859 = ((uint32_t)(((uint64_t)(m_1859) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)256ULL)) & 4294967295ULL))) << ((uint64_t)(shift_1856) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+        m_1859 = ((uint32_t)(((uint64_t)(m_1859) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)256ULL)) << ((uint64_t)(shift_1856) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     }
     if ((((uint32_t)(((uint64_t)(cause_1858) & (uint64_t)(CAUSE_O)) & 4294967295ULL))) != (((uint32_t)0ULL))) {
-        m_1859 = ((uint32_t)(((uint64_t)(m_1859) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)4096ULL)) & 4294967295ULL))) << ((uint64_t)(shift_1856) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+        m_1859 = ((uint32_t)(((uint64_t)(m_1859) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)4096ULL)) << ((uint64_t)(shift_1856) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     }
     return m_1859;
 }
@@ -12892,10 +12892,10 @@ static SLC_UNUSED uint32_t slc_fn_status_of(uint32_t status, uint32_t mac, uint3
         for (size_t __cur_1864 = __lo_1862; __cur_1864 < __hi_1863; __cur_1864++) {
             SLC_UNUSED size_t k_1861 = __cur_1864;
             if ((((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(mac) & 4294967295ULL) >> ((uint64_t)(((size_t)(((uint64_t)(((size_t)4ULL)) * (uint64_t)(k_1861)) & 18446744073709551615ULL))) & 31ULL)))) & (uint64_t)(((uint32_t)15ULL))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
-                st_1860 = ((uint32_t)(((uint64_t)(st_1860) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(k_1861) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+                st_1860 = ((uint32_t)(((uint64_t)(st_1860) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(k_1861) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
             }
             if ((((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(all) & 4294967295ULL) >> ((uint64_t)(((size_t)(((uint64_t)(((size_t)4ULL)) * (uint64_t)(k_1861)) & 18446744073709551615ULL))) & 31ULL)))) & (uint64_t)(((uint32_t)15ULL))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
-                st_1860 = ((uint32_t)(((uint64_t)(st_1860) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)64ULL)) & 4294967295ULL))) << ((uint64_t)(k_1861) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+                st_1860 = ((uint32_t)(((uint64_t)(st_1860) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)64ULL)) << ((uint64_t)(k_1861) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
             }
         }
     }
@@ -13183,7 +13183,7 @@ static SLC_UNUSED void Vu__set_ready(Vu* self, uint32_t reg, uint32_t fields, in
         uint32_t __hi_1928 = (uint32_t)(((uint32_t)4ULL));
         for (uint32_t __cur_1929 = __lo_1927; __cur_1929 < __hi_1928; __cur_1929++) {
             SLC_UNUSED uint32_t c_1926 = __cur_1929;
-            if ((((uint32_t)(((uint64_t)(fields) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_1926) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+            if ((((uint32_t)(((uint64_t)(fields) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_1926) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
                 {
                     self->ready[((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(reg) * (uint64_t)(((uint32_t)4ULL))) & 4294967295ULL))) + (uint64_t)(c_1926)) & 4294967295ULL))] = cycle;
                 }
@@ -13217,7 +13217,7 @@ static SLC_UNUSED void Vu__stall(Vu* self, uint32_t upper, uint32_t lower) {
                 uint32_t __hi_1938 = (uint32_t)(((uint32_t)4ULL));
                 for (uint32_t __cur_1939 = __lo_1937; __cur_1939 < __hi_1938; __cur_1939++) {
                     SLC_UNUSED uint32_t c_1936 = __cur_1939;
-                    if ((((uint32_t)(((uint64_t)(fields_1935) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_1936) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+                    if ((((uint32_t)(((uint64_t)(fields_1935) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_1936) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
                         SLC_UNUSED int64_t r_1940 = ((int64_t)0);
                         {
                             r_1940 = self->ready[((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(reg_1934) * (uint64_t)(((uint32_t)4ULL))) & 4294967295ULL))) + (uint64_t)(c_1936)) & 4294967295ULL))];
@@ -13306,7 +13306,7 @@ static SLC_UNUSED SLC_ALWAYS_INLINE void Vu__write_result(Vu* self) {
         uint32_t __hi_1953 = (uint32_t)(((uint32_t)4ULL));
         for (uint32_t __cur_1954 = __lo_1952; __cur_1954 < __hi_1953; __cur_1954++) {
             SLC_UNUSED uint32_t c_1951 = __cur_1954;
-            if ((((uint32_t)(((uint64_t)(self->up_mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_1951) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+            if ((((uint32_t)(((uint64_t)(self->up_mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_1951) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
                 Vu__set_lane(self, self->up_reg, c_1951, self->res[c_1951]);
             }
         }
@@ -13455,7 +13455,7 @@ static SLC_UNUSED void Vu__fmac(Vu* self, uint32_t kind, uint32_t bsel, uint32_t
             uint32_t __hi_1965 = (uint32_t)(((uint32_t)4ULL));
             for (uint32_t __cur_1966 = __lo_1964; __cur_1966 < __hi_1965; __cur_1966++) {
                 SLC_UNUSED uint32_t c_1963 = __cur_1966;
-                if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_1963) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
+                if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_1963) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
                     continue;
                 }
                 SLC_UNUSED uint32_t a_1967 = Vu__lane(self, fs, c_1963);
@@ -13493,7 +13493,7 @@ static SLC_UNUSED void Vu__fmac(Vu* self, uint32_t kind, uint32_t bsel, uint32_t
         uint32_t __hi_1977 = (uint32_t)(((uint32_t)4ULL));
         for (uint32_t __cur_1978 = __lo_1976; __cur_1978 < __hi_1977; __cur_1978++) {
             SLC_UNUSED uint32_t c_1975 = __cur_1978;
-            if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_1975) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
+            if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_1975) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
                 continue;
             }
             SLC_UNUSED double x_1979 = slc_fn_decode(Vu__lane(self, fs, c_1975));
@@ -13652,10 +13652,10 @@ static SLC_UNUSED bool Vu__special(Vu* self, uint32_t ins, uint32_t mask, uint32
                 SLC_UNUSED uint32_t c_2010 = __cur_2013;
                 SLC_UNUSED double v_2014 = slc_fn_decode(Vu__lane(self, fs, c_2010));
                 if ((v_2014) > (w_2008)) {
-                    bits_2009 = ((int32_t)(slc_sx(((uint64_t)(bits_2009) | (uint64_t)(((int32_t)(((uint64_t)(((int32_t)slc_sx((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL, 32U))) << ((uint64_t)(((uint32_t)(((uint64_t)(c_2010) * (uint64_t)(((uint32_t)2ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL, 32U)));
+                    bits_2009 = ((int32_t)(slc_sx(((uint64_t)(bits_2009) | (uint64_t)(((int32_t)(((uint64_t)(((int32_t)1ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(c_2010) * (uint64_t)(((uint32_t)2ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL, 32U)));
                 }
                 if ((v_2014) < (((0.0) - (w_2008)))) {
-                    bits_2009 = ((int32_t)(slc_sx(((uint64_t)(bits_2009) | (uint64_t)(((int32_t)(((uint64_t)(((int32_t)slc_sx((uint64_t)(((uint64_t)2ULL)) & 4294967295ULL, 32U))) << ((uint64_t)(((uint32_t)(((uint64_t)(c_2010) * (uint64_t)(((uint32_t)2ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL, 32U)));
+                    bits_2009 = ((int32_t)(slc_sx(((uint64_t)(bits_2009) | (uint64_t)(((int32_t)(((uint64_t)(((int32_t)2ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(c_2010) * (uint64_t)(((uint32_t)2ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL, 32U)));
                 }
             }
         }
@@ -14085,7 +14085,7 @@ static SLC_UNUSED void Vu__lower_special(Vu* self, uint32_t ins, uint32_t mask, 
         ({ __auto_type __op_2100 = self; __auto_type __op_2101 = S_STATUS; Vu__set_s(__op_2100, __op_2101, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(Vu__s(self, S_STATUS)) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)48ULL))) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(({
     SLC_UNUSED uint32_t __if_2102 = ((uint32_t)0);
     if ((v_2099) < (0.0)) {
-        __if_2102 = ((uint32_t)((uint64_t)(((uint64_t)16ULL)) & 4294967295ULL));
+        __if_2102 = ((uint32_t)16ULL);
     } else {
         __if_2102 = ((uint32_t)0ULL);
     }
@@ -14199,7 +14199,7 @@ static SLC_UNUSED void Vu__div(Vu* self, double a, double b) {
         ({ __auto_type __op_2128 = self; __auto_type __op_2129 = S_STATUS; Vu__set_s(__op_2128, __op_2129, ((uint32_t)(((uint64_t)(st_2127) | (uint64_t)(({
     SLC_UNUSED uint32_t __if_2130 = ((uint32_t)0);
     if ((a) == (0.0)) {
-        __if_2130 = ((uint32_t)((uint64_t)(((uint64_t)16ULL)) & 4294967295ULL));
+        __if_2130 = ((uint32_t)16ULL);
     } else {
         __if_2130 = ((uint32_t)32ULL);
     }
@@ -14208,7 +14208,7 @@ static SLC_UNUSED void Vu__div(Vu* self, double a, double b) {
         ({ __auto_type __op_2131 = self; Vu__set_q(__op_2131, ((uint32_t)(((uint64_t)(({
     SLC_UNUSED uint32_t __if_2132 = ((uint32_t)0);
     if ((a) < (0.0)) {
-        __if_2132 = ((uint32_t)((uint64_t)(((uint64_t)2147483648ULL)) & 4294967295ULL));
+        __if_2132 = ((uint32_t)2147483648ULL);
     } else {
         __if_2132 = ((uint32_t)0ULL);
     }
@@ -14229,7 +14229,7 @@ static SLC_UNUSED void Vu__rsqrt(Vu* self, double a, double b) {
         ({ __auto_type __op_2136 = self; __auto_type __op_2137 = S_STATUS; Vu__set_s(__op_2136, __op_2137, ((uint32_t)(((uint64_t)(st_2134) | (uint64_t)(({
     SLC_UNUSED uint32_t __if_2138 = ((uint32_t)0);
     if ((a) == (0.0)) {
-        __if_2138 = ((uint32_t)((uint64_t)(((uint64_t)16ULL)) & 4294967295ULL));
+        __if_2138 = ((uint32_t)16ULL);
     } else {
         __if_2138 = ((uint32_t)32ULL);
     }
@@ -14238,7 +14238,7 @@ static SLC_UNUSED void Vu__rsqrt(Vu* self, double a, double b) {
         ({ __auto_type __op_2139 = self; Vu__set_q(__op_2139, ((uint32_t)(((uint64_t)(({
     SLC_UNUSED uint32_t __if_2140 = ((uint32_t)0);
     if ((a) < (0.0)) {
-        __if_2140 = ((uint32_t)((uint64_t)(((uint64_t)2147483648ULL)) & 4294967295ULL));
+        __if_2140 = ((uint32_t)2147483648ULL);
     } else {
         __if_2140 = ((uint32_t)0ULL);
     }
@@ -14500,7 +14500,7 @@ static SLC_UNUSED uint32_t slc_fn_unpack_bits(uint32_t cmd) {
     if ((((uint32_t)(((uint64_t)(cmd) & (uint64_t)(((uint32_t)3ULL))) & 4294967295ULL))) == (((uint32_t)3ULL))) {
         return ((uint32_t)16ULL);
     } else {
-        return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(cmd) & 4294967295ULL) >> ((uint64_t)(((uint32_t)2ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)3ULL))) & 4294967295ULL))) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) * (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)32ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(((uint32_t)(((uint64_t)(cmd) & (uint64_t)(((uint32_t)3ULL))) & 4294967295ULL))) & 31ULL))))) & 4294967295ULL));
+        return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(cmd) & 4294967295ULL) >> ((uint64_t)(((uint32_t)2ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)3ULL))) & 4294967295ULL))) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) * (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)32ULL)) & 4294967295ULL) >> ((uint64_t)(((uint32_t)(((uint64_t)(cmd) & (uint64_t)(((uint32_t)3ULL))) & 4294967295ULL))) & 31ULL))))) & 4294967295ULL));
     }
 }
 
@@ -14654,7 +14654,7 @@ static SLC_UNUSED uint32_t Vif__element(const Vif* self, const uint32_t* src, ui
     if ((bits) == (((uint32_t)32ULL))) {
         return word_2176;
     } else {
-        return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(word_2176) & 4294967295ULL) >> ((uint64_t)(((uint32_t)(((uint64_t)(pos_2175) & (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) & 31ULL)))) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(bits) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL));
+        return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(word_2176) & 4294967295ULL) >> ((uint64_t)(((uint32_t)(((uint64_t)(pos_2175) & (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) & 31ULL)))) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(bits) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL));
     }
 }
 
@@ -14835,7 +14835,7 @@ static SLC_UNUSED void Vif__unpack_vectors(Vif* self, const uint32_t* src, uint3
     SLC_UNUSED uint32_t kind_2231 = ((uint32_t)(((uint64_t)(format) | (uint64_t)(({
     SLC_UNUSED uint32_t __if_2232 = ((uint32_t)0);
     if (((plain) && ((format) > (((uint32_t)3ULL))))) {
-        __if_2232 = ((uint32_t)((uint64_t)(((uint64_t)16ULL)) & 4294967295ULL));
+        __if_2232 = ((uint32_t)16ULL);
     } else {
         __if_2232 = ((uint32_t)0ULL);
     }
@@ -14950,7 +14950,7 @@ static SLC_UNUSED void Vif__unpack_vectors(Vif* self, const uint32_t* src, uint3
 static SLC_UNUSED SLC_ALWAYS_INLINE void Vif__unpack_loop(Vif* self, const uint32_t* src, uint32_t* data, uint32_t quads, uint32_t addr, uint32_t vectors, uint32_t write, uint32_t cycle, uint32_t format, bool plain, uint32_t fields, bool simple) {
     SLC_UNUSED uint32_t comps_2234 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(format) & (uint64_t)(((uint32_t)3ULL))) & 4294967295ULL))) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
     SLC_UNUSED uint32_t size_2235 = ((uint32_t)(((uint64_t)(format) & 4294967295ULL) >> ((uint64_t)(((uint32_t)2ULL)) & 31ULL)));
-    SLC_UNUSED uint32_t step_2236 = ((uint32_t)(((uint64_t)(comps_2234) * (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)4ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(size_2235) & 31ULL))))) & 4294967295ULL));
+    SLC_UNUSED uint32_t step_2236 = ((uint32_t)(((uint64_t)(comps_2234) * (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)4ULL)) & 4294967295ULL) >> ((uint64_t)(size_2235) & 31ULL))))) & 4294967295ULL));
     SLC_UNUSED const uint8_t* p_2237 = ({ const uint32_t* __bs_2238 = src; const uint8_t* __bd_2239 = NULL; memcpy(&__bd_2239, &__bs_2238, sizeof(__bd_2239)); __bd_2239; });
     SLC_UNUSED uint32_t line_2240 = addr;
     SLC_UNUSED uint32_t slot_2241 = ((uint32_t)0ULL);
@@ -16274,8 +16274,8 @@ static SLC_UNUSED void SpuCore__key_on(SpuCore* self, uint32_t bits) {
             SLC_UNUSED uint32_t i_2444 = __cur_2447;
             if (slc_fn_common__on(bits, i_2444)) {
                 Voice__key_on((&(self->voice[i_2444])));
-                self->active = ((uint32_t)(((uint64_t)(self->active) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(i_2444) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
-                self->endx = ((uint32_t)(((uint64_t)(self->endx) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(i_2444) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL));
+                self->active = ((uint32_t)(((uint64_t)(self->active) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(i_2444) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+                self->endx = ((uint32_t)(((uint64_t)(self->endx) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(i_2444) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL));
             }
         }
     }
@@ -16309,7 +16309,7 @@ static SLC_UNUSED void SpuCore__state(SpuCore* self, common__St* s) {
             SLC_UNUSED size_t i_2451 = __cur_2454;
             Voice__state((&(self->voice[i_2451])), s);
             if ((self->voice[i_2451].phase) != (V_OFF)) {
-                mask_2450 = ((uint32_t)(((uint64_t)(mask_2450) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(i_2451) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+                mask_2450 = ((uint32_t)(((uint64_t)(mask_2450) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(i_2451) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
             }
         }
     }
@@ -16695,7 +16695,7 @@ static SLC_UNUSED void Ps2__spu2_write16(Ps2* self, uint32_t a, uint32_t v) {
     {
         self->spu2.core[c_2502].attr = v;
         if ((!(slc_fn_common__on(v, ((uint32_t)6ULL))))) {
-            self->spu2.irq_info = ((uint32_t)(((uint64_t)(self->spu2.irq_info) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)4ULL)) & 4294967295ULL))) << ((uint64_t)(c_2502) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL));
+            self->spu2.irq_info = ((uint32_t)(((uint64_t)(self->spu2.irq_info) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)4ULL)) << ((uint64_t)(c_2502) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL));
         }
         break;
     }
@@ -16853,7 +16853,7 @@ static SLC_UNUSED inline void Ps2__spu2_check_irq(Ps2* self, uint32_t at, uint32
             SLC_UNUSED uint32_t i_2539 = __cur_2542;
             SLC_UNUSED uint32_t a_2543 = self->spu2.core[i_2539].irqa;
             if (((((((slc_fn_common__on(self->spu2.core[i_2539].attr, ((uint32_t)6ULL))) && ((a_2543) >= (at)))) && ((a_2543) < (((uint32_t)(((uint64_t)(at) + (uint64_t)(length)) & 4294967295ULL)))))) && ((!(slc_fn_common__on(self->spu2.irq_info, ((uint32_t)(((uint64_t)(((uint32_t)2ULL)) + (uint64_t)(i_2539)) & 4294967295ULL)))))))) {
-                self->spu2.irq_info = ((uint32_t)(((uint64_t)(self->spu2.irq_info) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)4ULL)) & 4294967295ULL))) << ((uint64_t)(i_2539) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+                self->spu2.irq_info = ((uint32_t)(((uint64_t)(self->spu2.irq_info) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)4ULL)) << ((uint64_t)(i_2539) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
                 Ps2__iop_raise(self, IRQ_SPU2);
             }
         }
@@ -17735,7 +17735,7 @@ static SLC_UNUSED void Ps2__pad_transfer(Ps2* self, uint32_t base, uint32_t leng
             switch (__sc_2755) {
             case 0ULL:
             {
-                v_2754 = ((uint32_t)((uint64_t)(((uint64_t)255ULL)) & 4294967295ULL));
+                v_2754 = ((uint32_t)255ULL);
                 break;
             }
             case 1ULL:
@@ -17745,7 +17745,7 @@ static SLC_UNUSED void Ps2__pad_transfer(Ps2* self, uint32_t base, uint32_t leng
             }
             case 2ULL:
             {
-                v_2754 = ((uint64_t)90ULL);
+                v_2754 = ((uint32_t)90ULL);
                 break;
             }
             default: {
@@ -17931,7 +17931,7 @@ static SLC_UNUSED uint64_t slc_fn_hash64(uint64_t v) {
 }
 
 static SLC_UNUSED uint32_t slc_fn_low_bit(uint32_t w) {
-    return ((uint32_t)(((uint64_t)(((uint32_t)31ULL)) - (uint64_t)(((uint32_t)((uint64_t)(({ uint64_t _x = (uint64_t)(((uint32_t)(((uint64_t)(w) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)0ULL)) & 4294967295ULL))) - (uint64_t)(w)) & 4294967295ULL)))) & 4294967295ULL))) & 4294967295ULL; _x == 0 ? 32U : (uint32_t)(__builtin_clzll(_x) - 32); })) & 4294967295ULL)))) & 4294967295ULL));
+    return ((uint32_t)(((uint64_t)(((uint32_t)31ULL)) - (uint64_t)(((uint32_t)((uint64_t)(({ uint64_t _x = (uint64_t)(((uint32_t)(((uint64_t)(w) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)0ULL)) - (uint64_t)(w)) & 4294967295ULL)))) & 4294967295ULL))) & 4294967295ULL; _x == 0 ? 32U : (uint32_t)(__builtin_clzll(_x) - 32); })) & 4294967295ULL)))) & 4294967295ULL));
 }
 
 static SLC_UNUSED uint32_t slc_fn_min_u32(uint32_t a, uint32_t b) {
@@ -17967,7 +17967,7 @@ static SLC_UNUSED void Pages__clear(Pages* self) {
 
 static SLC_UNUSED void Pages__add(Pages* self, uint32_t page) {
     uint32_t* __slot_2791 = (&(self->bits[((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(page) & 4294967295ULL) >> ((uint64_t)(((uint32_t)5ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)15ULL))) & 4294967295ULL))]));
-    (*__slot_2791) = ((uint32_t)(((uint64_t)((*__slot_2791)) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(page) & (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+    (*__slot_2791) = ((uint32_t)(((uint64_t)((*__slot_2791)) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(page) & (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     self->any = true;
 }
 
@@ -18037,7 +18037,7 @@ static SLC_UNUSED void Blocks__clear(Blocks* self) {
 
 static SLC_UNUSED void Blocks__add(Blocks* self, uint32_t block) {
     uint32_t* __slot_2811 = (&(self->bits[((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(block) & 4294967295ULL) >> ((uint64_t)(((uint32_t)5ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)511ULL))) & 4294967295ULL))]));
-    (*__slot_2811) = ((uint32_t)(((uint64_t)((*__slot_2811)) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(block) & (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+    (*__slot_2811) = ((uint32_t)(((uint64_t)((*__slot_2811)) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(block) & (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     self->any = true;
 }
 
@@ -18337,7 +18337,7 @@ static SLC_UNUSED bool slc_fn_mark_cols(uint32_t* words, Pages* pages, const Map
                     SLC_UNUSED uint32_t column_2912 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(m->table[((uint32_t)(((uint64_t)(row_2905) + (uint64_t)(((uint32_t)(((uint64_t)(x_2911) & (uint64_t)(xm_2896)) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(l_2888.unit_shift) & 31ULL)))) & 4294967295ULL) >> ((uint64_t)(((uint32_t)4ULL)) & 31ULL)));
                     SLC_UNUSED uint32_t page_2913 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(base_2898) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(y_2904) & 4294967295ULL) >> ((uint64_t)(l_2888.y_bits) & 31ULL)))) * (uint64_t)(per_row_2895)) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)(((uint64_t)(x_2911) & 4294967295ULL) >> ((uint64_t)(l_2888.x_bits) & 31ULL))))) & 4294967295ULL))) & (uint64_t)(((uint32_t)511ULL))) & 4294967295ULL));
                     uint32_t* __slot_2914 = (&(words[((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(page_2913) * (uint64_t)(((uint32_t)4ULL))) & 4294967295ULL))) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(column_2912) & 4294967295ULL) >> ((uint64_t)(((uint32_t)5ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)3ULL))) & 4294967295ULL)))) & 4294967295ULL))]));
-                    (*__slot_2914) = ((uint32_t)(((uint64_t)((*__slot_2914)) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(column_2912) & (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+                    (*__slot_2914) = ((uint32_t)(((uint64_t)((*__slot_2914)) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(column_2912) & (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
                     Pages__add(pages, page_2913);
                 }
             }
@@ -18467,7 +18467,7 @@ static SLC_UNUSED TexInfo slc_fn_tex_info(const Gs* g, uint32_t ci) {
 
 static SLC_UNUSED Surface slc_fn_next_level(const TexInfo* t, uint32_t n, const Surface* prev, uint32_t pw, uint32_t ph) {
     if ((((slc_fn_field(t->t1, ((uint32_t)9ULL), ((uint32_t)1ULL))) != (((uint32_t)0ULL))) && ((n) <= (((uint32_t)3ULL))))) {
-        SLC_UNUSED uint32_t words_2952 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(pw) & 31ULL)) & 4294967295ULL))) * (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(ph) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) * (uint64_t)(slc_fn_storage_bits(t->src.psm))) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(((uint32_t)5ULL)) & 31ULL)));
+        SLC_UNUSED uint32_t words_2952 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(pw) & 31ULL)) & 4294967295ULL))) * (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(ph) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) * (uint64_t)(slc_fn_storage_bits(t->src.psm))) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(((uint32_t)5ULL)) & 31ULL)));
         return ((Surface){ .psm = prev->psm, .bp = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(prev->bp) + (uint64_t)(((uint32_t)(((uint64_t)(words_2952) & 4294967295ULL) >> ((uint64_t)(((uint32_t)6ULL)) & 31ULL))))) & 4294967295ULL))) & (uint64_t)(((uint32_t)16383ULL))) & 4294967295ULL)), .bw = slc_fn_max_u32(((uint32_t)(((uint64_t)(prev->bw) & 4294967295ULL) >> ((uint64_t)(((uint32_t)1ULL)) & 31ULL))), ((uint32_t)1ULL)) });
     }
     SLC_UNUSED uint64_t f_2954 = ((uint64_t)(((uint64_t)(({
@@ -18517,7 +18517,7 @@ static SLC_UNUSED void slc_fn_texture_footprint(Pages* set, const Maps* m, const
             } else {
                 lh_2963 = ((uint32_t)0ULL);
             }
-            ({ __auto_type __op_2968 = set; __auto_type __op_2969 = m; Rect __rd_2970 = ((Rect){ .x0 = ((uint32_t)0ULL), .y0 = ((uint32_t)0ULL), .x1 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(lw_2962) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)), .y1 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(lh_2963) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)) }); slc_fn_mark_rect(__op_2968, __op_2969, (&s_2961), (&__rd_2970)); });
+            ({ __auto_type __op_2968 = set; __auto_type __op_2969 = m; Rect __rd_2970 = ((Rect){ .x0 = ((uint32_t)0ULL), .y0 = ((uint32_t)0ULL), .x1 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(lw_2962) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)), .y1 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(lh_2963) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)) }); slc_fn_mark_rect(__op_2968, __op_2969, (&s_2961), (&__rd_2970)); });
         }
     }
 }
@@ -18561,7 +18561,7 @@ static SLC_UNUSED bool slc_fn_texture_covered(const Pages* set, const Maps* m, c
             } else {
                 lh_2978 = ((uint32_t)0ULL);
             }
-            if ((!(({ __auto_type __op_2983 = set; __auto_type __op_2984 = m; Rect __rd_2985 = ((Rect){ .x0 = ((uint32_t)0ULL), .y0 = ((uint32_t)0ULL), .x1 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(lw_2977) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)), .y1 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(lh_2978) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)) }); bool __tr_2987 = slc_fn_rect_covered(__op_2983, __op_2984, (&s_2976), (&__rd_2985)); __tr_2987; })))) {
+            if ((!(({ __auto_type __op_2983 = set; __auto_type __op_2984 = m; Rect __rd_2985 = ((Rect){ .x0 = ((uint32_t)0ULL), .y0 = ((uint32_t)0ULL), .x1 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(lw_2977) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)), .y1 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(lh_2978) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)) }); bool __tr_2987 = slc_fn_rect_covered(__op_2983, __op_2984, (&s_2976), (&__rd_2985)); __tr_2987; })))) {
                 return false;
             }
         }
@@ -18880,9 +18880,9 @@ static SLC_UNUSED uint32_t Rec__step(Rec* self, uint32_t kind, uint32_t x, uint3
     if ((((uint32_t)(((uint64_t)(self->step_count) + (uint64_t)(({
     SLC_UNUSED uint32_t __if_3061 = ((uint32_t)0);
     if ((self->pre_count) > (((uint32_t)0ULL))) {
-        __if_3061 = ((uint32_t)((uint64_t)(((uint64_t)3ULL)) & 4294967295ULL));
+        __if_3061 = ((uint32_t)3ULL);
     } else {
-        __if_3061 = ((uint32_t)((uint64_t)(((uint64_t)2ULL)) & 4294967295ULL));
+        __if_3061 = ((uint32_t)2ULL);
     }
     __if_3061;
 }))) & 4294967295ULL))) > (MAX_STEPS)) {
@@ -18918,7 +18918,7 @@ static SLC_UNUSED void Rec__submit(Rec* self) {
     __cas_3066->count = self->step_count;
     gpu__GpuWrite (*__cas_3067) = (&(job_3065.write[((size_t)0ULL)]));
     __cas_3067->binding = BUFFER_PRIMS;
-    __cas_3067->bytes = ((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(self->prim_count) & 18446744073709551615ULL))) * (uint64_t)(((uint64_t)((uint64_t)(((size_t)sizeof(GpuPrim))) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
+    __cas_3067->bytes = ((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(self->prim_count) & 18446744073709551615ULL))) * (uint64_t)(((uint64_t)sizeof(GpuPrim)))) & 18446744073709551615ULL));
     gpu__GpuWrite (*__cas_3068) = (&(job_3065.write[((size_t)1ULL)]));
     __cas_3068->binding = BUFFER_DATA;
     __cas_3068->bytes = ((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(self->data_length) & 18446744073709551615ULL))) * (uint64_t)(((uint64_t)4ULL))) & 18446744073709551615ULL));
@@ -19159,10 +19159,10 @@ static SLC_UNUSED bool Rec__pages_unwritten(const Rec* self, uint32_t t, uint32_
 static SLC_UNUSED uint32_t Rec__clut_table(Rec* self, const Gs* g, uint32_t cbp, uint32_t cpsm, uint32_t count, bool csm2, uint32_t pages, uint32_t cou, uint32_t cov) {
     SLC_UNUSED uint64_t key_3150 = ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(cbp) & 18446744073709551615ULL))) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(cpsm) & 18446744073709551615ULL))) << ((uint64_t)(((uint64_t)14ULL)) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(pages) & 18446744073709551615ULL))) << ((uint64_t)(((uint64_t)22ULL)) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
     if ((count) == (((uint32_t)256ULL))) {
-        key_3150 = ((uint64_t)(((uint64_t)(key_3150) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)1ULL)) & 18446744073709551615ULL))) << ((uint64_t)(((uint64_t)20ULL)) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
+        key_3150 = ((uint64_t)(((uint64_t)(key_3150) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)1ULL)) << ((uint64_t)(((uint64_t)20ULL)) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
     }
     if (csm2) {
-        key_3150 = ((uint64_t)(((uint64_t)(key_3150) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)1ULL)) & 18446744073709551615ULL))) << ((uint64_t)(((uint64_t)21ULL)) & 63ULL)) & 18446744073709551615ULL))) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint32_t)(((uint64_t)(cou) & 4294967295ULL) >> ((uint64_t)(((uint32_t)4ULL)) & 31ULL)))) & 18446744073709551615ULL))) << ((uint64_t)(((uint64_t)29ULL)) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(cov) & 18446744073709551615ULL))) << ((uint64_t)(((uint64_t)35ULL)) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
+        key_3150 = ((uint64_t)(((uint64_t)(key_3150) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)1ULL)) << ((uint64_t)(((uint64_t)21ULL)) & 63ULL)) & 18446744073709551615ULL))) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint32_t)(((uint64_t)(cou) & 4294967295ULL) >> ((uint64_t)(((uint32_t)4ULL)) & 31ULL)))) & 18446744073709551615ULL))) << ((uint64_t)(((uint64_t)29ULL)) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(cov) & 18446744073709551615ULL))) << ((uint64_t)(((uint64_t)35ULL)) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
     }
     SLC_UNUSED uint32_t slot_3151 = ((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(key_3150) ^ (uint64_t)(((uint64_t)(((uint64_t)(key_3150) & 18446744073709551615ULL) >> ((uint64_t)(((uint64_t)13ULL)) & 63ULL))))) & 18446744073709551615ULL))) ^ (uint64_t)(((uint64_t)(((uint64_t)(key_3150) & 18446744073709551615ULL) >> ((uint64_t)(((uint64_t)27ULL)) & 63ULL))))) & 18446744073709551615ULL))) & 4294967295ULL))) & (uint64_t)(((uint32_t)1023ULL))) & 4294967295ULL));
     if (((self->tables[slot_3151].valid) && ((self->tables[slot_3151].key) == (key_3150)))) {
@@ -19218,9 +19218,9 @@ static SLC_UNUSED uint32_t Rec__clut_table(Rec* self, const Gs* g, uint32_t cbp,
             __val_3171 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)2147483648ULL)) | (uint64_t)(({
     SLC_UNUSED uint32_t __if_3172 = ((uint32_t)0);
     if (csm2) {
-        __if_3172 = ((uint32_t)((uint64_t)(((uint64_t)67108864ULL)) & 4294967295ULL));
+        __if_3172 = ((uint32_t)67108864ULL);
     } else {
-        __if_3172 = ((uint32_t)((uint64_t)(((uint64_t)0ULL)) & 4294967295ULL));
+        __if_3172 = ((uint32_t)0ULL);
     }
     __if_3172;
 }))) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(cpsm) << ((uint64_t)(((uint32_t)20ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(pages) << ((uint64_t)(((uint32_t)14ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(cbp)) & 4294967295ULL));
@@ -19279,7 +19279,7 @@ static SLC_UNUSED void Rec__load_clut(Rec* self, uint32_t start, uint32_t count,
                 uint32_t __hi_3183 = (uint32_t)(((uint32_t)(((uint64_t)(count) & 4294967295ULL) >> ((uint64_t)(((uint32_t)4ULL)) & 31ULL))));
                 for (uint32_t __cur_3184 = __lo_3182; __cur_3184 < __hi_3183; __cur_3184++) {
                     SLC_UNUSED uint32_t e_3181 = __cur_3184;
-                    self->pending_runs = ((uint32_t)(((uint64_t)(self->pending_runs) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(start) & 4294967295ULL) >> ((uint64_t)(((uint32_t)4ULL)) & 31ULL)))) + (uint64_t)(e_3181)) & 4294967295ULL))) & (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+                    self->pending_runs = ((uint32_t)(((uint64_t)(self->pending_runs) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(start) & 4294967295ULL) >> ((uint64_t)(((uint32_t)4ULL)) & 31ULL)))) + (uint64_t)(e_3181)) & 4294967295ULL))) & (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
                 }
             }
         }
@@ -19389,8 +19389,8 @@ static SLC_UNUSED void Rec__emit_batch(Rec* self) {
     }
     SLC_UNUSED Surface c_3211 = slc_fn_frame_surface(self->batch_frame);
     SLC_UNUSED Surface z_3212 = slc_fn_depth_surface(self->batch_z, c_3211.bw);
-    SLC_UNUSED uint32_t x0_3213 = ((uint32_t)(((uint64_t)(self->box.x0) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)((uint64_t)(((uint64_t)7ULL)) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL));
-    SLC_UNUSED uint32_t y0_3214 = ((uint32_t)(((uint64_t)(self->box.y0) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)((uint64_t)(((uint64_t)7ULL)) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL));
+    SLC_UNUSED uint32_t x0_3213 = ((uint32_t)(((uint64_t)(self->box.x0) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL));
+    SLC_UNUSED uint32_t y0_3214 = ((uint32_t)(((uint64_t)(self->box.y0) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL));
     SLC_UNUSED uint32_t tiles_x_3215 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(self->box.x1) - (uint64_t)(x0_3213)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(((uint32_t)3ULL)) & 31ULL)))) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
     SLC_UNUSED uint32_t tiles_y_3216 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(self->box.y1) - (uint64_t)(y0_3214)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(((uint32_t)3ULL)) & 31ULL)))) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
     SLC_UNUSED uint32_t words_3217 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(self->batch_count) + (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(((uint32_t)5ULL)) & 31ULL)));
@@ -19596,7 +19596,7 @@ static SLC_UNUSED void Rec__texture_state(Rec* self, const Gs* g, uint32_t at, u
     if (t_3269.mipmap) {
         __if_3287 = ((uint32_t)(((uint64_t)(t_3269.mxl) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
     } else {
-        __if_3287 = ((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL));
+        __if_3287 = ((uint32_t)1ULL);
     }
     __if_3287;
 }));
@@ -19724,7 +19724,7 @@ static SLC_UNUSED uint32_t Rec__find_texture(Rec* self, const Gs* g, const TexIn
     if ((slc_fn_pixel_bits(t->src.psm)) == (((uint32_t)4ULL))) {
         __if_3332 = ((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL));
     } else {
-        __if_3332 = ((uint32_t)((uint64_t)(((uint64_t)16ULL)) & 4294967295ULL));
+        __if_3332 = ((uint32_t)16ULL);
     }
     __if_3332;
 }));
@@ -19744,7 +19744,7 @@ static SLC_UNUSED uint32_t Rec__find_texture(Rec* self, const Gs* g, const TexIn
         self->textures[slot_3337].area = ((uint32_t)0ULL);
         self->textures[slot_3337].credit = ((uint32_t)0ULL);
         Pages__clear((&self->textures[slot_3337].pages));
-        ({ __auto_type __op_3338 = (&self->textures[slot_3337].pages); Rect __rd_3339 = ((Rect){ .x0 = ((uint32_t)0ULL), .y0 = ((uint32_t)0ULL), .x1 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(t->tw) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)), .y1 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(t->th) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)) }); slc_fn_mark_rect(__op_3338, (&self->maps), (&t->src), (&__rd_3339)); });
+        ({ __auto_type __op_3338 = (&self->textures[slot_3337].pages); Rect __rd_3339 = ((Rect){ .x0 = ((uint32_t)0ULL), .y0 = ((uint32_t)0ULL), .x1 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(t->tw) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)), .y1 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(t->th) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)) }); slc_fn_mark_rect(__op_3338, (&self->maps), (&t->src), (&__rd_3339)); });
     }
     if (((Pages__meets((&self->textures[slot_3337].pages), (&self->batch_writes))) || (Pages__meets((&self->textures[slot_3337].pages), (&self->target))))) {
         return ((uint32_t)0ULL);
@@ -19839,7 +19839,7 @@ static SLC_UNUSED void Rec__emit_decodes(Rec* self) {
                     p_3365[k_3366] = self->decodes[((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(i_3358) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL))) + (uint64_t)(k_3366)) & 4294967295ULL))];
                 }
             }
-            Rec__add_op(self, OP_DECODE, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(p_3365[((size_t)3ULL)]) & (uint64_t)(((uint32_t)255ULL))) & 4294967295ULL))) + (uint64_t)(((uint32_t)(((uint64_t)(p_3365[((size_t)3ULL)]) & 4294967295ULL) >> ((uint64_t)(((uint32_t)8ULL)) & 31ULL))))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL))) + (uint64_t)(((uint32_t)255ULL))) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(((uint32_t)8ULL)) & 31ULL))), p_3365);
+            Rec__add_op(self, OP_DECODE, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(p_3365[((size_t)3ULL)]) & (uint64_t)(((uint32_t)255ULL))) & 4294967295ULL))) + (uint64_t)(((uint32_t)(((uint64_t)(p_3365[((size_t)3ULL)]) & 4294967295ULL) >> ((uint64_t)(((uint32_t)8ULL)) & 31ULL))))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL))) + (uint64_t)(((uint32_t)255ULL))) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(((uint32_t)8ULL)) & 31ULL))), p_3365);
             Pages__add_all((&self->pre_reads), (&pages_3362));
         }
     }
@@ -19851,7 +19851,7 @@ static SLC_UNUSED void Rec__record(Rec* self, const Gs* g, const Shape* shape, u
     if (((((((uint64_t)(attrs) >> ((uint64_t)(((uint32_t)4ULL)) & 31ULL)) & 1ULL) != 0)) && ((!(snap))))) {
         place_3371 = Rec__texture_place(self, g, attrs, shape, r);
     } else {
-        place_3371 = ((uint32_t)((uint64_t)(((uint64_t)0ULL)) & 4294967295ULL));
+        place_3371 = ((uint32_t)0ULL);
     }
     if ((((shape->kind) == (((uint32_t)4ULL))) || (((((((uint64_t)(attrs) >> ((uint64_t)(((uint32_t)4ULL)) & 31ULL)) & 1ULL) != 0)) && ((place_3371) == (((uint32_t)0ULL))))))) {
         self->batch_plain = false;
@@ -19868,9 +19868,9 @@ static SLC_UNUSED void Rec__record(Rec* self, const Gs* g, const Shape* shape, u
         __val_3374 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(shape->kind) | (uint64_t)(((uint32_t)(((uint64_t)(attrs) << ((uint64_t)(((uint32_t)8ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(({
     SLC_UNUSED uint32_t __if_3375 = ((uint32_t)0);
     if (snap) {
-        __if_3375 = ((uint32_t)((uint64_t)(((uint64_t)16777216ULL)) & 4294967295ULL));
+        __if_3375 = ((uint32_t)16777216ULL);
     } else {
-        __if_3375 = ((uint32_t)((uint64_t)(((uint64_t)0ULL)) & 4294967295ULL));
+        __if_3375 = ((uint32_t)0ULL);
     }
     __if_3375;
 }))) & 4294967295ULL));
@@ -20800,8 +20800,8 @@ static SLC_UNUSED bool slc_fn_clip_run(int64_t e, int64_t d, int64_t* from, int6
 }
 
 static SLC_UNUSED void slc_fn_finish_level(const State* c, Level* l, uint32_t n) {
-    l->width = ((int32_t)(((uint64_t)(((int32_t)slc_sx((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL, 32U))) << ((uint64_t)(l->tw) & 31ULL)) & 4294967295ULL));
-    l->height = ((int32_t)(((uint64_t)(((int32_t)slc_sx((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL, 32U))) << ((uint64_t)(l->th) & 31ULL)) & 4294967295ULL));
+    l->width = ((int32_t)(((uint64_t)(((int32_t)1ULL)) << ((uint64_t)(l->tw) & 31ULL)) & 4294967295ULL));
+    l->height = ((int32_t)(((uint64_t)(((int32_t)1ULL)) << ((uint64_t)(l->th) & 31ULL)) & 4294967295ULL));
     l->base = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(l->tbp) * (uint64_t)(((uint32_t)64ULL))) & 4294967295ULL))) << ((uint64_t)(c->tlayout.unit_shift) & 31ULL)) & 4294967295ULL));
     l->stride = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(l->pages) * (uint64_t)(((uint32_t)2048ULL))) & 4294967295ULL))) << ((uint64_t)(c->tlayout.unit_shift) & 31ULL)) & 4294967295ULL));
     SLC_UNUSED uint32_t su_3689 = ((uint32_t)0);
@@ -21304,7 +21304,7 @@ static SLC_UNUSED void Gs__setup_texture(Gs* self, State* c, uint32_t n) {
                 l_3744.th = ((uint32_t)0ULL);
             }
             if (((auto_base_3736) && ((i_3738) <= (((uint32_t)3ULL))))) {
-                SLC_UNUSED uint32_t words_3745 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(p_3743.tw) + (uint64_t)(p_3743.th)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL))) * (uint64_t)(slc_fn_storage_bits(c->tpsm))) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(((uint32_t)5ULL)) & 31ULL)));
+                SLC_UNUSED uint32_t words_3745 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(p_3743.tw) + (uint64_t)(p_3743.th)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL))) * (uint64_t)(slc_fn_storage_bits(c->tpsm))) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(((uint32_t)5ULL)) & 31ULL)));
                 l_3744.tbp = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(p_3743.tbp) + (uint64_t)(((uint32_t)(((uint64_t)(words_3745) & 4294967295ULL) >> ((uint64_t)(((uint32_t)6ULL)) & 31ULL))))) & 4294967295ULL))) & (uint64_t)(((uint32_t)16383ULL))) & 4294967295ULL));
                 if ((tbw_3737) > (((uint32_t)3ULL))) {
                     tbw_3737 = ((uint32_t)(((uint64_t)(tbw_3737) & 4294967295ULL) >> ((uint64_t)(((uint32_t)1ULL)) & 31ULL)));
@@ -22541,7 +22541,7 @@ static SLC_UNUSED void Ps2__mmi_products(Ps2* self, uint32_t rd, int64_t p0, int
 }
 
 static SLC_UNUSED int64_t slc_fn_with_low(int64_t v, int64_t low) {
-    return ((int64_t)(((uint64_t)(((int64_t)(((uint64_t)(v) & (uint64_t)(((int64_t)((~(uint64_t)(((int64_t)((uint64_t)(((uint64_t)4294967295ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) | (uint64_t)(((int64_t)((uint64_t)(((uint32_t)((uint64_t)(low) & 4294967295ULL))) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
+    return ((int64_t)(((uint64_t)(((int64_t)(((uint64_t)(v) & (uint64_t)(((int64_t)((~(uint64_t)(((int64_t)4294967295ULL))) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) | (uint64_t)(((int64_t)((uint64_t)(((uint32_t)((uint64_t)(low) & 4294967295ULL))) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
 }
 
 static SLC_UNUSED int64_t slc_fn_halves(int64_t lo, int64_t hi, bool saturated) {
@@ -22741,7 +22741,7 @@ static SLC_UNUSED uint32_t Gs__add_layout(Gs* self, uint32_t psm, uint32_t at, u
             }
         }
     }
-    return ((uint32_t)(((uint64_t)(at) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(x_bits) + (uint64_t)(y_bits)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+    return ((uint32_t)(((uint64_t)(at) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(x_bits) + (uint64_t)(y_bits)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
 }
 
 static SLC_UNUSED void Gs__init_layouts(Gs* self) {
@@ -22765,15 +22765,15 @@ static SLC_UNUSED void Gs__init_layouts(Gs* self) {
 }
 
 static SLC_UNUSED uint32_t Gs__unit(const Gs* self, const Layout* l, uint32_t bp, uint32_t pages, uint32_t x, uint32_t y) {
-    return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(bp) * (uint64_t)(((uint32_t)64ULL))) & 4294967295ULL))) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(y) & 4294967295ULL) >> ((uint64_t)(l->y_bits) & 31ULL)))) * (uint64_t)(pages)) & 4294967295ULL))) + (uint64_t)(((uint32_t)(((uint64_t)(x) & 4294967295ULL) >> ((uint64_t)(l->x_bits) & 31ULL))))) & 4294967295ULL))) * (uint64_t)(((uint32_t)2048ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(l->unit_shift) & 31ULL)) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[((uint32_t)(((uint64_t)(l->table) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(y) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(l->y_bits) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(l->x_bits) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(x) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(l->x_bits) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL)))) & 4294967295ULL));
+    return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(bp) * (uint64_t)(((uint32_t)64ULL))) & 4294967295ULL))) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(y) & 4294967295ULL) >> ((uint64_t)(l->y_bits) & 31ULL)))) * (uint64_t)(pages)) & 4294967295ULL))) + (uint64_t)(((uint32_t)(((uint64_t)(x) & 4294967295ULL) >> ((uint64_t)(l->x_bits) & 31ULL))))) & 4294967295ULL))) * (uint64_t)(((uint32_t)2048ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(l->unit_shift) & 31ULL)) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[((uint32_t)(((uint64_t)(l->table) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(y) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(l->y_bits) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(l->x_bits) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(x) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(l->x_bits) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL)))) & 4294967295ULL));
 }
 
 static SLC_UNUSED RowUnits Gs__row(const Gs* self, const Layout* l, uint32_t bp, uint32_t pages, uint32_t y) {
-    return ((RowUnits){ .base = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(bp) * (uint64_t)(((uint32_t)64ULL))) & 4294967295ULL))) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(y) & 4294967295ULL) >> ((uint64_t)(l->y_bits) & 31ULL)))) * (uint64_t)(pages)) & 4294967295ULL))) * (uint64_t)(((uint32_t)2048ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(l->unit_shift) & 31ULL)) & 4294967295ULL)), .table = ((uint32_t)(((uint64_t)(l->table) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(y) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(l->y_bits) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(l->x_bits) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)) });
+    return ((RowUnits){ .base = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(bp) * (uint64_t)(((uint32_t)64ULL))) & 4294967295ULL))) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(y) & 4294967295ULL) >> ((uint64_t)(l->y_bits) & 31ULL)))) * (uint64_t)(pages)) & 4294967295ULL))) * (uint64_t)(((uint32_t)2048ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(l->unit_shift) & 31ULL)) & 4294967295ULL)), .table = ((uint32_t)(((uint64_t)(l->table) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(y) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(l->y_bits) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(l->x_bits) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)) });
 }
 
 static SLC_UNUSED uint32_t Gs__unit_in(const Gs* self, const Layout* l, const RowUnits* r, uint32_t x) {
-    return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r->base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(x) & 4294967295ULL) >> ((uint64_t)(l->x_bits) & 31ULL)))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(l->unit_shift)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[((uint32_t)(((uint64_t)(r->table) + (uint64_t)(((uint32_t)(((uint64_t)(x) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(l->x_bits) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL)))) & 4294967295ULL));
+    return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r->base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(x) & 4294967295ULL) >> ((uint64_t)(l->x_bits) & 31ULL)))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(l->unit_shift)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[((uint32_t)(((uint64_t)(r->table) + (uint64_t)(((uint32_t)(((uint64_t)(x) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(l->x_bits) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL)))) & 4294967295ULL));
 }
 
 static SLC_UNUSED uint32_t Gs__unit32(const Gs* self, const RowUnits* r, uint32_t x) {
@@ -22794,13 +22794,13 @@ static SLC_UNUSED void Gs__merge(Gs* self, uint32_t i, uint32_t mask, uint32_t v
 }
 
 static SLC_UNUSED inline uint32_t Gs__part(const Gs* self, uint32_t i, uint32_t shift, uint32_t size) {
-    SLC_UNUSED uint32_t at_4141 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(i) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(shift) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) * (uint64_t)(size)) & 4294967295ULL));
-    return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(Gs__word(self, ((uint32_t)(((uint64_t)(i) & 4294967295ULL) >> ((uint64_t)(shift) & 31ULL))))) & 4294967295ULL) >> ((uint64_t)(at_4141) & 31ULL)))) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(size) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL));
+    SLC_UNUSED uint32_t at_4141 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(i) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(shift) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) * (uint64_t)(size)) & 4294967295ULL));
+    return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(Gs__word(self, ((uint32_t)(((uint64_t)(i) & 4294967295ULL) >> ((uint64_t)(shift) & 31ULL))))) & 4294967295ULL) >> ((uint64_t)(at_4141) & 31ULL)))) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(size) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL));
 }
 
 static SLC_UNUSED inline void Gs__set_part(Gs* self, uint32_t i, uint32_t shift, uint32_t size, uint32_t v) {
-    SLC_UNUSED uint32_t at_4142 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(i) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(shift) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) * (uint64_t)(size)) & 4294967295ULL));
-    Gs__merge(self, ((uint32_t)(((uint64_t)(i) & 4294967295ULL) >> ((uint64_t)(shift) & 31ULL))), ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(size) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) << ((uint64_t)(at_4142) & 31ULL)) & 4294967295ULL)), ((uint32_t)(((uint64_t)(v) << ((uint64_t)(at_4142) & 31ULL)) & 4294967295ULL)));
+    SLC_UNUSED uint32_t at_4142 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(i) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(shift) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) * (uint64_t)(size)) & 4294967295ULL));
+    Gs__merge(self, ((uint32_t)(((uint64_t)(i) & 4294967295ULL) >> ((uint64_t)(shift) & 31ULL))), ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(size) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) << ((uint64_t)(at_4142) & 31ULL)) & 4294967295ULL)), ((uint32_t)(((uint64_t)(v) << ((uint64_t)(at_4142) & 31ULL)) & 4294967295ULL)));
 }
 
 static SLC_UNUSED uint32_t Gs__read_at(const Gs* self, uint32_t psm, uint32_t i) {
@@ -23153,10 +23153,10 @@ static SLC_UNUSED uint32_t Ps2__upcoming_vblank(const Ps2* self) {
     }
     SLC_UNUSED uint32_t next_4213 = ((uint32_t)(((uint64_t)(self->line) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
     if ((next_4213) == (VBLANK_LINE)) {
-        return ((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(INT_VBLANK_START) & 31ULL)) & 4294967295ULL));
+        return ((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(INT_VBLANK_START) & 31ULL)) & 4294967295ULL));
     }
     if ((next_4213) == (SCANLINES)) {
-        return ((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(INT_VBLANK_END) & 31ULL)) & 4294967295ULL));
+        return ((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(INT_VBLANK_END) & 31ULL)) & 4294967295ULL));
     }
     return ((uint32_t)0ULL);
 }
@@ -23734,7 +23734,7 @@ static SLC_UNUSED void EeCode__vu_special(EeCode* self, uint32_t ir, uint32_t ma
             uint32_t __hi_4294 = (uint32_t)(((uint32_t)4ULL));
             for (uint32_t __cur_4295 = __lo_4293; __cur_4295 < __hi_4294; __cur_4295++) {
                 SLC_UNUSED uint32_t c_4292 = __cur_4295;
-                if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_4292) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
+                if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_4292) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
                     continue;
                 }
                 SLC_UNUSED uint32_t lane_4296 = jit__Ir__extract((&self->b), v_4291, c_4292);
@@ -24317,7 +24317,7 @@ static SLC_UNUSED void VuCode__pair(VuCode* self, uint32_t pc) {
                 uint32_t __hi_4440 = (uint32_t)(((uint32_t)4ULL));
                 for (uint32_t __cur_4441 = __lo_4439; __cur_4441 < __hi_4440; __cur_4441++) {
                     SLC_UNUSED uint32_t c_4438 = __cur_4441;
-                    if ((((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(group_4437) & 4294967295ULL) >> ((uint64_t)(((uint32_t)5ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_4438) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
+                    if ((((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(group_4437) & 4294967295ULL) >> ((uint64_t)(((uint32_t)5ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_4438) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
                         continue;
                     }
                     SLC_UNUSED uint32_t k_4442 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(group_4437) & (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) * (uint64_t)(((uint32_t)4ULL))) & 4294967295ULL))) + (uint64_t)(c_4438)) & 4294967295ULL));
@@ -24362,7 +24362,7 @@ static SLC_UNUSED void VuCode__pair(VuCode* self, uint32_t pc) {
                 uint32_t __hi_4446 = (uint32_t)(((uint32_t)4ULL));
                 for (uint32_t __cur_4447 = __lo_4445; __cur_4447 < __hi_4446; __cur_4447++) {
                     SLC_UNUSED uint32_t c_4444 = __cur_4447;
-                    if ((((uint32_t)(((uint64_t)(self->up_mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_4444) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+                    if ((((uint32_t)(((uint64_t)(self->up_mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_4444) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
                         VuCode__set_lane(self, self->up_reg, c_4444, self->up_lanes[c_4444]);
                     }
                 }
@@ -24531,7 +24531,7 @@ static SLC_UNUSED void VuCode__set_ready(VuCode* self, uint32_t reg, uint32_t ma
         uint32_t __hi_4482 = (uint32_t)(((uint32_t)4ULL));
         for (uint32_t __cur_4483 = __lo_4481; __cur_4483 < __hi_4482; __cur_4483++) {
             SLC_UNUSED uint32_t c_4480 = __cur_4483;
-            if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_4480) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
+            if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_4480) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
                 continue;
             }
             SLC_UNUSED uint32_t k_4484 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(reg) * (uint64_t)(((uint32_t)4ULL))) & 4294967295ULL))) + (uint64_t)(c_4480)) & 4294967295ULL));
@@ -24750,7 +24750,7 @@ static SLC_UNUSED void VuCode__upper_special(VuCode* self, uint32_t ir, uint32_t
             uint32_t __hi_4534 = (uint32_t)(((uint32_t)4ULL));
             for (uint32_t __cur_4535 = __lo_4533; __cur_4535 < __hi_4534; __cur_4535++) {
                 SLC_UNUSED uint32_t c_4532 = __cur_4535;
-                if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_4532) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
+                if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_4532) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
                     continue;
                 }
                 SLC_UNUSED uint32_t v_4536 = VuCode__lane(self, fs, c_4532);
@@ -24831,7 +24831,7 @@ static SLC_UNUSED void VuCode__fmac(VuCode* self, uint32_t kind, uint32_t by, ui
             uint32_t __hi_4553 = (uint32_t)(((uint32_t)4ULL));
             for (uint32_t __cur_4554 = __lo_4552; __cur_4554 < __hi_4553; __cur_4554++) {
                 SLC_UNUSED uint32_t c_4551 = __cur_4554;
-                if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_4551) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
+                if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_4551) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
                     continue;
                 }
                 SLC_UNUSED uint32_t x_4555 = VuCode__lane(self, fs, c_4551);
@@ -25001,7 +25001,7 @@ static SLC_UNUSED void VuCode__store_quad(VuCode* self, uint32_t reg, uint32_t m
         uint32_t __hi_4595 = (uint32_t)(((uint32_t)4ULL));
         for (uint32_t __cur_4596 = __lo_4594; __cur_4596 < __hi_4595; __cur_4596++) {
             SLC_UNUSED uint32_t c_4593 = __cur_4596;
-            if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_4593) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
+            if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_4593) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
                 continue;
             }
             SLC_UNUSED uint32_t at_4597 = VuCode__lane_address(self, quad, c_4593);
@@ -25034,7 +25034,7 @@ static SLC_UNUSED void VuCode__store_vi(VuCode* self, uint32_t reg, uint32_t mas
         uint32_t __hi_4605 = (uint32_t)(((uint32_t)4ULL));
         for (uint32_t __cur_4606 = __lo_4604; __cur_4606 < __hi_4605; __cur_4606++) {
             SLC_UNUSED uint32_t c_4603 = __cur_4606;
-            if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_4603) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
+            if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_4603) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
                 continue;
             }
             SLC_UNUSED uint32_t at_4607 = VuCode__lane_address(self, quad, c_4603);
@@ -25261,7 +25261,7 @@ static SLC_UNUSED void VuCode__lower_special(VuCode* self, uint32_t ir, uint32_t
             uint32_t __hi_4667 = (uint32_t)(((uint32_t)4ULL));
             for (uint32_t __cur_4668 = __lo_4666; __cur_4668 < __hi_4667; __cur_4668++) {
                 SLC_UNUSED uint32_t c_4665 = __cur_4668;
-                if ((((code_4658) == (((uint32_t)49ULL))) || ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_4665) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))))) {
+                if ((((code_4658) == (((uint32_t)49ULL))) || ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_4665) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))))) {
                     uint32_t __val_4669 = ((uint32_t)0);
                     __val_4669 = VuCode__lane(self, fs, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(c_4665) + (uint64_t)(((uint32_t)(((uint64_t)(code_4658) & (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) & (uint64_t)(((uint32_t)3ULL))) & 4294967295ULL)));
                     from_4664[c_4665] = __val_4669;
@@ -25273,7 +25273,7 @@ static SLC_UNUSED void VuCode__lower_special(VuCode* self, uint32_t ir, uint32_t
             uint32_t __hi_4672 = (uint32_t)(((uint32_t)4ULL));
             for (uint32_t __cur_4673 = __lo_4671; __cur_4673 < __hi_4672; __cur_4673++) {
                 SLC_UNUSED uint32_t c_4670 = __cur_4673;
-                if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_4670) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+                if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_4670) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
                     VuCode__set_lane(self, it, c_4670, from_4664[c_4670]);
                 }
             }
@@ -25358,7 +25358,7 @@ static SLC_UNUSED void VuCode__lower_special(VuCode* self, uint32_t ir, uint32_t
             uint32_t __hi_4699 = (uint32_t)(((uint32_t)4ULL));
             for (uint32_t __cur_4700 = __lo_4698; __cur_4700 < __hi_4699; __cur_4700++) {
                 SLC_UNUSED uint32_t c_4697 = __cur_4700;
-                if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_4697) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+                if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_4697) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
                     VuCode__set_lane(self, it, c_4697, v_4696);
                 }
             }
@@ -25461,7 +25461,7 @@ static SLC_UNUSED void VuCode__write_scalar(VuCode* self, uint32_t reg, uint32_t
         uint32_t __hi_4724 = (uint32_t)(((uint32_t)4ULL));
         for (uint32_t __cur_4725 = __lo_4723; __cur_4725 < __hi_4724; __cur_4725++) {
             SLC_UNUSED uint32_t c_4722 = __cur_4725;
-            if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_4722) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+            if ((((uint32_t)(((uint64_t)(mask) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_4722) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
                 VuCode__set_lane(self, reg, c_4722, v);
             }
         }
@@ -26032,7 +26032,7 @@ static SLC_UNUSED void VuCode__mark_pair(VuCode* self, uint32_t low, uint32_t hi
                 for (uint32_t __cur_4899 = __lo_4897; __cur_4899 < __hi_4898; __cur_4899++) {
                     SLC_UNUSED uint32_t c_4896 = __cur_4899;
                     SLC_UNUSED uint32_t k_4900 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(group_4895) & (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) * (uint64_t)(((uint32_t)4ULL))) & 4294967295ULL))) + (uint64_t)(c_4896)) & 4294967295ULL));
-                    if ((((((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(group_4895) & 4294967295ULL) >> ((uint64_t)(((uint32_t)5ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(c_4896) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) && ((self->waits[k_4900]) < (age)))) {
+                    if ((((((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(group_4895) & 4294967295ULL) >> ((uint64_t)(((uint32_t)5ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)8ULL)) & 4294967295ULL) >> ((uint64_t)(c_4896) & 31ULL))))) & 4294967295ULL))) != (((uint32_t)0ULL))) && ((self->waits[k_4900]) < (age)))) {
                         self->waits[k_4900] = age;
                     }
                 }
@@ -26170,7 +26170,7 @@ static SLC_UNUSED uint32_t slc_fn_mac_groups(jit__Ir* b, uint32_t mac, uint32_t 
         uint32_t __hi_4939 = (uint32_t)(((uint32_t)4ULL));
         for (uint32_t __cur_4940 = __lo_4938; __cur_4940 < __hi_4939; __cur_4940++) {
             SLC_UNUSED uint32_t g_4937 = __cur_4940;
-            SLC_UNUSED uint32_t field_4941 = jit__Ir__andc(b, mac, ((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)15ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(g_4937) * (uint64_t)(((uint32_t)4ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)));
+            SLC_UNUSED uint32_t field_4941 = jit__Ir__andc(b, mac, ((uint32_t)(((uint64_t)(((uint32_t)15ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(g_4937) * (uint64_t)(((uint32_t)4ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)));
             SLC_UNUSED uint32_t some_4942 = jit__Ir__not0(b, field_4941);
             SLC_UNUSED uint32_t bit_4943 = jit__Ir__shlc(b, some_4942, ((uint32_t)(((uint64_t)(g_4937) + (uint64_t)(shift)) & 4294967295ULL)));
             r_4936 = jit__Ir__or(b, r_4936, bit_4943);
@@ -26209,7 +26209,7 @@ static SLC_UNUSED uint32_t EeCode__leading_signs(EeCode* self, uint32_t word) {
         for (uint32_t __cur_4958 = __lo_4956; __cur_4958 < __hi_4957; __cur_4958++) {
             SLC_UNUSED uint32_t k_4955 = __cur_4958;
             SLC_UNUSED uint32_t step_4959 = ((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)16ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(k_4955) & 31ULL)));
-            SLC_UNUSED uint32_t limit_4960 = jit__Ir__cu((&self->b), ((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)32ULL)) - (uint64_t)(step_4959)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)));
+            SLC_UNUSED uint32_t limit_4960 = jit__Ir__cu((&self->b), ((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)32ULL)) - (uint64_t)(step_4959)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)));
             SLC_UNUSED uint32_t clear_4961 = jit__Ir__lt_u((&self->b), x_4953, limit_4960);
             SLC_UNUSED uint32_t bit_4962 = jit__Ir__shlc((&self->b), clear_4961, ((uint32_t)(((uint64_t)(((uint32_t)4ULL)) - (uint64_t)(k_4955)) & 4294967295ULL)));
             count_4954 = jit__Ir__or((&self->b), count_4954, bit_4962);
@@ -27925,14 +27925,14 @@ static SLC_UNUSED void RegSet__add(RegSet* self, uint32_t r) {
     }
     self->list[self->count] = r;
     self->count = ((uint32_t)(((uint64_t)(self->count) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
-    self->has = ((uint64_t)(((uint64_t)(self->has) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)1ULL)) & 18446744073709551615ULL))) << ((uint64_t)(r) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
+    self->has = ((uint64_t)(((uint64_t)(self->has) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)1ULL)) << ((uint64_t)(r) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
 }
 
 static SLC_UNUSED void RegSet__remove(RegSet* self, uint32_t r) {
     if ((!(RegSet__holds(self, r)))) {
         return;
     }
-    self->has = ((uint64_t)(((uint64_t)(self->has) & (uint64_t)(((uint64_t)((~(uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)1ULL)) & 18446744073709551615ULL))) << ((uint64_t)(r) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
+    self->has = ((uint64_t)(((uint64_t)(self->has) & (uint64_t)(((uint64_t)((~(uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)1ULL)) << ((uint64_t)(r) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
     SLC_UNUSED uint32_t n_5412 = ((uint32_t)0ULL);
     {
         uint32_t __lo_5414 = (uint32_t)(((uint32_t)0ULL));
@@ -28568,7 +28568,7 @@ static SLC_UNUSED void EeCode__check_status(EeCode* self, uint32_t status, const
     SLC_UNUSED uint32_t some_5532 = jit__Ir__ne((&self->b), waiting_5528, zero_5525);
     SLC_UNUSED uint32_t taken_5533 = jit__Ir__and((&self->b), enabled_5531, some_5532);
     jit__Ir__exit_if((&self->b), taken_5533, leave);
-    SLC_UNUSED uint32_t allows_5534 = jit__Ir__andc((&self->b), status, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)28ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(ST_ERL)) & 4294967295ULL))) | (uint64_t)(ST_EXL)) & 4294967295ULL)));
+    SLC_UNUSED uint32_t allows_5534 = jit__Ir__andc((&self->b), status, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)28ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(ST_ERL)) & 4294967295ULL))) | (uint64_t)(ST_EXL)) & 4294967295ULL)));
     SLC_UNUSED uint32_t no_right_5535 = jit__Ir__eq((&self->b), allows_5534, zero_5525);
     SLC_UNUSED uint32_t mode_5536 = jit__Ir__andc((&self->b), status, ((uint32_t)24ULL));
     SLC_UNUSED uint32_t user_5537 = jit__Ir__ne((&self->b), mode_5536, zero_5525);
@@ -28586,7 +28586,7 @@ static SLC_UNUSED void EeCode__cop0(EeCode* self, uint32_t op, uint32_t t, uint3
         SLC_UNUSED uint32_t v_5542 = EeCode__word(self, t);
         SLC_UNUSED uint32_t old_5543 = jit__Ir__ctx((&self->b), status_5539);
         SLC_UNUSED uint32_t differ_5544 = jit__Ir__xor((&self->b), old_5543, v_5542);
-        SLC_UNUSED uint32_t changed_5545 = jit__Ir__andc((&self->b), differ_5544, ((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)3ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)29ULL)) & 31ULL)) & 4294967295ULL)));
+        SLC_UNUSED uint32_t changed_5545 = jit__Ir__andc((&self->b), differ_5544, ((uint32_t)(((uint64_t)(((uint32_t)3ULL)) << ((uint64_t)(((uint32_t)29ULL)) & 31ULL)) & 4294967295ULL)));
         SLC_UNUSED uint32_t cond_5546 = jit__Ir__not0((&self->b), changed_5545);
         jit__Ir__exit_if((&self->b), cond_5546, leave);
         EeCode__check_status(self, v_5542, leave);
@@ -29579,7 +29579,7 @@ static SLC_UNUSED uint32_t slc_fn_help_mfc0(uint32_t n, uint32_t b, uint32_t c, 
             return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v_5792) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)1024ULL))) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(({
     SLC_UNUSED uint32_t __if_5793 = ((uint32_t)0);
     if (((m_5791)->iop).line) {
-        __if_5793 = ((uint32_t)((uint64_t)(((uint64_t)1024ULL)) & 4294967295ULL));
+        __if_5793 = ((uint32_t)1024ULL);
     } else {
         __if_5793 = ((uint32_t)0ULL);
     }
@@ -30090,7 +30090,7 @@ static SLC_UNUSED void Ps2__vu0_copy(Ps2* self, uint32_t* x, bool out) {
     {
         SLC_UNUSED uint8_t* parts_5968[3] = { ({ uint32_t* __bs_5969 = self->vu[((size_t)0ULL)].vf; uint8_t* __bd_5970 = NULL; memcpy(&__bd_5970, &__bs_5969, sizeof(__bd_5970)); __bd_5970; }), ({ uint32_t* __bs_5971 = self->vu[((size_t)0ULL)].acc; uint8_t* __bd_5972 = NULL; memcpy(&__bd_5972, &__bs_5971, sizeof(__bd_5972)); __bd_5972; }), ({ uint16_t* __bs_5973 = self->vu[((size_t)0ULL)].vi; uint8_t* __bd_5974 = NULL; memcpy(&__bd_5974, &__bs_5973, sizeof(__bd_5974)); __bd_5974; }) };
         SLC_UNUSED uint32_t at_5975[3] = { ((uint32_t)8ULL), ((uint32_t)136ULL), ((uint32_t)140ULL) };
-        SLC_UNUSED size_t size_5976[3] = { ((size_t)((uint64_t)(((uint64_t)512ULL)) & 18446744073709551615ULL)), ((size_t)((uint64_t)(((uint64_t)16ULL)) & 18446744073709551615ULL)), ((size_t)((uint64_t)(((uint64_t)32ULL)) & 18446744073709551615ULL)) };
+        SLC_UNUSED size_t size_5976[3] = { ((size_t)((uint64_t)(((uint64_t)512ULL)) & 18446744073709551615ULL)), ((size_t)16ULL), ((size_t)32ULL) };
         {
             size_t __lo_5978 = (size_t)(((size_t)0ULL));
             size_t __hi_5979 = (size_t)(((size_t)3ULL));
@@ -30112,7 +30112,7 @@ static SLC_UNUSED bool Quad__write(Quad* self, uint32_t a, uint32_t size, uint64
     if ((size) == (((uint32_t)4ULL))) {
         SLC_UNUSED uint32_t w_5985 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(a) & 4294967295ULL) >> ((uint64_t)(((uint32_t)2ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)3ULL))) & 4294967295ULL));
         SLC_UNUSED uint32_t shift_5986 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(w_5985) & (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) * (uint64_t)(((uint32_t)32ULL))) & 4294967295ULL));
-        self->q[((uint32_t)(((uint64_t)(w_5985) & 4294967295ULL) >> ((uint64_t)(((uint32_t)1ULL)) & 31ULL)))] = ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(self->q[((uint32_t)(((uint64_t)(w_5985) & 4294967295ULL) >> ((uint64_t)(((uint32_t)1ULL)) & 31ULL)))]) & (uint64_t)(((uint64_t)((~(uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)4294967295ULL)) & 18446744073709551615ULL))) << ((uint64_t)(shift_5986) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(v) & (uint64_t)(((uint64_t)4294967295ULL))) & 18446744073709551615ULL))) << ((uint64_t)(shift_5986) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
+        self->q[((uint32_t)(((uint64_t)(w_5985) & 4294967295ULL) >> ((uint64_t)(((uint32_t)1ULL)) & 31ULL)))] = ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(self->q[((uint32_t)(((uint64_t)(w_5985) & 4294967295ULL) >> ((uint64_t)(((uint32_t)1ULL)) & 31ULL)))]) & (uint64_t)(((uint64_t)((~(uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)4294967295ULL)) << ((uint64_t)(shift_5986) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(v) & (uint64_t)(((uint64_t)4294967295ULL))) & 18446744073709551615ULL))) << ((uint64_t)(shift_5986) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
         return (w_5985) == (((uint32_t)3ULL));
     }
     if ((size) == (((uint32_t)8ULL))) {
@@ -30155,7 +30155,7 @@ static SLC_UNUSED void Ipu__init(Ipu* self) {
                     }
                 }
             }
-            at_5989 = ((uint32_t)(((uint64_t)(at_5989) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(bits_5994) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+            at_5989 = ((uint32_t)(((uint64_t)(at_5989) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(bits_5994) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
         }
     }
 }
@@ -30289,32 +30289,32 @@ static SLC_UNUSED uint32_t Ipu__ctrl(const Ipu* self) {
     SLC_UNUSED uint32_t v_6024 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(Ipu__ifc(self)) | (uint64_t)(((uint32_t)(((uint64_t)(({
     SLC_UNUSED uint32_t __if_6025 = ((uint32_t)0);
     if ((n_6023) > (((uint32_t)8ULL))) {
-        __if_6025 = ((uint32_t)((uint64_t)(((uint64_t)8ULL)) & 4294967295ULL));
+        __if_6025 = ((uint32_t)8ULL);
     } else {
         __if_6025 = n_6023;
     }
     __if_6025;
 })) << ((uint64_t)(((uint32_t)4ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(self->cbp) << ((uint64_t)(((uint32_t)8ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(self->idp) << ((uint64_t)(((uint32_t)16ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(self->picture) << ((uint64_t)(((uint32_t)24ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     if (self->ecd) {
-        v_6024 = ((uint32_t)(((uint64_t)(v_6024) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)14ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+        v_6024 = ((uint32_t)(((uint64_t)(v_6024) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)14ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     }
     if (self->scd) {
-        v_6024 = ((uint32_t)(((uint64_t)(v_6024) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)15ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+        v_6024 = ((uint32_t)(((uint64_t)(v_6024) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)15ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     }
     if (self->alternate) {
-        v_6024 = ((uint32_t)(((uint64_t)(v_6024) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)20ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+        v_6024 = ((uint32_t)(((uint64_t)(v_6024) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)20ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     }
     if (self->vlc1) {
-        v_6024 = ((uint32_t)(((uint64_t)(v_6024) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)21ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+        v_6024 = ((uint32_t)(((uint64_t)(v_6024) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)21ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     }
     if (self->nonlinear) {
-        v_6024 = ((uint32_t)(((uint64_t)(v_6024) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)22ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+        v_6024 = ((uint32_t)(((uint64_t)(v_6024) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)22ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     }
     if (self->mpeg1) {
-        v_6024 = ((uint32_t)(((uint64_t)(v_6024) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)23ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+        v_6024 = ((uint32_t)(((uint64_t)(v_6024) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)23ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     }
     if (self->busy) {
-        v_6024 = ((uint32_t)(((uint64_t)(v_6024) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)31ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+        v_6024 = ((uint32_t)(((uint64_t)(v_6024) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)31ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     }
     return v_6024;
 }
@@ -30394,7 +30394,7 @@ static SLC_UNUSED uint32_t Ipu__peek_raw(const Ipu* self, uint32_t n) {
 }))) & 18446744073709551615ULL));
         }
     }
-    return ((uint32_t)((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(v_6031) & 18446744073709551615ULL) >> ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)40ULL)) - (uint64_t)(((uint32_t)((uint64_t)(((int64_t)(((uint64_t)(self->bit) & (uint64_t)(((int64_t)7ULL))) & 18446744073709551615ULL))) & 4294967295ULL)))) & 4294967295ULL))) - (uint64_t)(n)) & 4294967295ULL))) & 63ULL)))) & (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)1ULL)) & 18446744073709551615ULL))) << ((uint64_t)(n) & 63ULL)) & 18446744073709551615ULL))) - (uint64_t)(((uint64_t)1ULL))) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) & 4294967295ULL));
+    return ((uint32_t)((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(v_6031) & 18446744073709551615ULL) >> ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)40ULL)) - (uint64_t)(((uint32_t)((uint64_t)(((int64_t)(((uint64_t)(self->bit) & (uint64_t)(((int64_t)7ULL))) & 18446744073709551615ULL))) & 4294967295ULL)))) & 4294967295ULL))) - (uint64_t)(n)) & 4294967295ULL))) & 63ULL)))) & (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)1ULL)) << ((uint64_t)(n) & 63ULL)) & 18446744073709551615ULL))) - (uint64_t)(((uint64_t)1ULL))) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) & 4294967295ULL));
 }
 
 static SLC_UNUSED void Ipu__reset_dc(Ipu* self) {
@@ -30570,7 +30570,7 @@ static SLC_UNUSED void Ipu__convert(Ipu* self, bool rgb16, bool dither, bool sig
 
 static SLC_UNUSED uint32_t Ipu__nearest(const Ipu* self, int32_t r, int32_t g, int32_t b) {
     SLC_UNUSED uint32_t best_6105 = ((uint32_t)0ULL);
-    SLC_UNUSED int32_t distance_6106 = ((int32_t)(((uint64_t)(((int32_t)slc_sx((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL, 32U))) << ((uint64_t)(((int32_t)30ULL)) & 31ULL)) & 4294967295ULL));
+    SLC_UNUSED int32_t distance_6106 = ((int32_t)(((uint64_t)(((int32_t)1ULL)) << ((uint64_t)(((int32_t)30ULL)) & 31ULL)) & 4294967295ULL));
     {
         uint32_t __lo_6108 = (uint32_t)(((uint32_t)0ULL));
         uint32_t __hi_6109 = (uint32_t)(((uint32_t)16ULL));
@@ -30614,7 +30614,7 @@ static SLC_UNUSED uint32_t slc_fn_to_rgb16(int32_t r, int32_t g, int32_t b, uint
     return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((int32_t)(slc_sx((uint64_t)(slc_fn_clip8(((int32_t)(slc_sx(((uint64_t)(r) + (uint64_t)(d)) & 4294967295ULL, 32U))))), 32U) >> ((uint64_t)(((int32_t)3ULL)) & 31ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((int32_t)(slc_sx((uint64_t)(slc_fn_clip8(((int32_t)(slc_sx(((uint64_t)(g) + (uint64_t)(d)) & 4294967295ULL, 32U))))), 32U) >> ((uint64_t)(((int32_t)3ULL)) & 31ULL)))) & 4294967295ULL))) << ((uint64_t)(((uint32_t)5ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((int32_t)(slc_sx((uint64_t)(slc_fn_clip8(((int32_t)(slc_sx(((uint64_t)(b) + (uint64_t)(d)) & 4294967295ULL, 32U))))), 32U) >> ((uint64_t)(((int32_t)3ULL)) & 31ULL)))) & 4294967295ULL))) << ((uint64_t)(((uint32_t)10ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(({
     SLC_UNUSED uint32_t __if_6116 = ((uint32_t)0);
     if ((alpha) != (((uint32_t)0ULL))) {
-        __if_6116 = ((uint32_t)((uint64_t)(((uint64_t)32768ULL)) & 4294967295ULL));
+        __if_6116 = ((uint32_t)32768ULL);
     } else {
         __if_6116 = ((uint32_t)0ULL);
     }
@@ -30634,7 +30634,7 @@ static SLC_UNUSED uint64_t Ps2__ipu_read(Ps2* self, uint32_t a, uint32_t size) {
         return ((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(self->ipu.result) & 18446744073709551615ULL))) | (uint64_t)(({
     SLC_UNUSED uint64_t __if_6118 = ((uint64_t)0);
     if ((((size) == (((uint32_t)8ULL))) && (self->ipu.busy))) {
-        __if_6118 = ((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)1ULL)) & 18446744073709551615ULL))) << ((uint64_t)(((uint64_t)63ULL)) & 63ULL)) & 18446744073709551615ULL));
+        __if_6118 = ((uint64_t)(((uint64_t)(((uint64_t)1ULL)) << ((uint64_t)(((uint64_t)63ULL)) & 63ULL)) & 18446744073709551615ULL));
     } else {
         __if_6118 = ((uint64_t)0ULL);
     }
@@ -30668,7 +30668,7 @@ static SLC_UNUSED uint64_t Ps2__ipu_read(Ps2* self, uint32_t a, uint32_t size) {
         return ((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(Ipu__peek_raw((&self->ipu), ((uint32_t)32ULL))) & 18446744073709551615ULL))) | (uint64_t)(({
     SLC_UNUSED uint64_t __if_6120 = ((uint64_t)0);
     if ((((size) == (((uint32_t)8ULL))) && ((!(ready_6119))))) {
-        __if_6120 = ((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)1ULL)) & 18446744073709551615ULL))) << ((uint64_t)(((uint64_t)63ULL)) & 63ULL)) & 18446744073709551615ULL));
+        __if_6120 = ((uint64_t)(((uint64_t)(((uint64_t)1ULL)) << ((uint64_t)(((uint64_t)63ULL)) & 63ULL)) & 18446744073709551615ULL));
     } else {
         __if_6120 = ((uint64_t)0ULL);
     }
@@ -31070,7 +31070,7 @@ static SLC_UNUSED void Ps2__ipu_macroblock(Ps2* self, bool intra, uint32_t cbp, 
         uint32_t __hi_6167 = (uint32_t)(((uint32_t)6ULL));
         for (uint32_t __cur_6168 = __lo_6166; __cur_6168 < __hi_6167; __cur_6168++) {
             SLC_UNUSED uint32_t b_6165 = __cur_6168;
-            if ((((uint32_t)(((uint64_t)(cbp) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)32ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(b_6165) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
+            if ((((uint32_t)(((uint64_t)(cbp) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)32ULL)) & 4294967295ULL) >> ((uint64_t)(b_6165) & 31ULL))))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
                 {
                     size_t __lo_6170 = (size_t)(((size_t)0ULL));
                     size_t __hi_6171 = (size_t)(((size_t)64ULL));
@@ -31178,8 +31178,8 @@ static SLC_UNUSED void Ps2__ipu_block(Ps2* self, uint32_t b, bool intra, uint32_
             if (self->ipu.under) {
                 return;
             }
-            if ((diff_6203) < (((int32_t)(((uint64_t)(((int32_t)slc_sx((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL, 32U))) << ((uint64_t)(((uint32_t)(((uint64_t)(size_6202) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) {
-                diff_6203 = ((int32_t)(slc_sx(((uint64_t)(diff_6203) - (uint64_t)(((int32_t)(slc_sx(((uint64_t)(((int32_t)(((uint64_t)(((int32_t)slc_sx((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL, 32U))) << ((uint64_t)(size_6202) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((int32_t)1ULL))) & 4294967295ULL, 32U))))) & 4294967295ULL, 32U)));
+            if ((diff_6203) < (((int32_t)(((uint64_t)(((int32_t)1ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(size_6202) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) {
+                diff_6203 = ((int32_t)(slc_sx(((uint64_t)(diff_6203) - (uint64_t)(((int32_t)(slc_sx(((uint64_t)(((int32_t)(((uint64_t)(((int32_t)1ULL)) << ((uint64_t)(size_6202) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((int32_t)1ULL))) & 4294967295ULL, 32U))))) & 4294967295ULL, 32U)));
             }
         }
         int32_t* __slot_6204 = (&(self->ipu.dc[c_6197]));
@@ -31626,7 +31626,7 @@ static SLC_UNUSED void Ps2__iio_state(Ps2* self, common__St* s) {
 }
 
 static SLC_UNUSED void Ps2__iop_raise(Ps2* self, uint32_t irq) {
-    self->iio.stat = ((uint32_t)(((uint64_t)(self->iio.stat) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(irq) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+    self->iio.stat = ((uint32_t)(((uint64_t)(self->iio.stat) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(irq) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     self->iio.dirty = true;
 }
 
@@ -31687,7 +31687,7 @@ static SLC_UNUSED uint32_t Ps2__port_get(Ps2* self, uint32_t a, uint32_t size) {
         return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(self->iio.dicr) & (uint64_t)(((uint32_t)2147483647ULL))) & 4294967295ULL))) | (uint64_t)(({
     SLC_UNUSED uint32_t __if_6283 = ((uint32_t)0);
     if (Ps2__idma_master(self)) {
-        __if_6283 = ((uint32_t)((uint64_t)(((uint64_t)2147483648ULL)) & 4294967295ULL));
+        __if_6283 = ((uint32_t)2147483648ULL);
     } else {
         __if_6283 = ((uint32_t)0ULL);
     }
@@ -31775,7 +31775,7 @@ static SLC_UNUSED void Ps2__port_write(Ps2* self, uint32_t a, uint32_t size, uin
     if ((size) == (((uint32_t)1ULL))) {
         __if_6296 = ((uint32_t)((uint64_t)(((uint64_t)255ULL)) & 4294967295ULL));
     } else {
-        __if_6296 = ((uint32_t)((uint64_t)(((uint64_t)65535ULL)) & 4294967295ULL));
+        __if_6296 = ((uint32_t)65535ULL);
     }
     __if_6296;
 })) << ((uint64_t)(shift_6294) & 31ULL)) & 4294967295ULL));
@@ -31784,7 +31784,7 @@ static SLC_UNUSED void Ps2__port_write(Ps2* self, uint32_t a, uint32_t size, uin
         switch (__sc_6298) {
         case 528486512ULL:
         {
-            old_6297 = ((uint32_t)((uint64_t)(((uint64_t)4294967295ULL)) & 4294967295ULL));
+            old_6297 = ((uint32_t)4294967295ULL);
             break;
         }
         case 528486644ULL:
@@ -31987,9 +31987,9 @@ static SLC_UNUSED void Ps2__idma_rose(Ps2* self, bool was) {
 
 static SLC_UNUSED void Ps2__idma_flag(Ps2* self, uint32_t ch) {
     if ((ch) < (((uint32_t)7ULL))) {
-        self->iio.dicr = ((uint32_t)(((uint64_t)(self->iio.dicr) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)24ULL)) + (uint64_t)(ch)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+        self->iio.dicr = ((uint32_t)(((uint64_t)(self->iio.dicr) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)24ULL)) + (uint64_t)(ch)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     } else {
-        self->iio.dicr2 = ((uint32_t)(((uint64_t)(self->iio.dicr2) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)17ULL)) + (uint64_t)(ch)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+        self->iio.dicr2 = ((uint32_t)(((uint64_t)(self->iio.dicr2) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)17ULL)) + (uint64_t)(ch)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     }
     if (((Ps2__idma_master(self)) && ((((uint32_t)(((uint64_t)(self->iio.dmacinten) & (uint64_t)(((uint32_t)2ULL))) & 4294967295ULL))) == (((uint32_t)0ULL))))) {
         Ps2__iop_raise(self, IRQ_DMA);
@@ -32256,7 +32256,7 @@ static SLC_UNUSED bool Ps2__idma_sio2_in(Ps2* self) {
     SLC_UNUSED uint32_t size_6359 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(c_6358.bcr) & (uint64_t)(((uint32_t)65535ULL))) & 4294967295ULL))) * (uint64_t)(((uint32_t)4ULL))) & 4294967295ULL));
     SLC_UNUSED uint32_t count_6360 = ((uint32_t)0);
     if ((((uint32_t)(((uint64_t)(c_6358.bcr) & 4294967295ULL) >> ((uint64_t)(((uint32_t)16ULL)) & 31ULL)))) == (((uint32_t)0ULL))) {
-        count_6360 = ((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL));
+        count_6360 = ((uint32_t)1ULL);
     } else {
         count_6360 = ((uint32_t)(((uint64_t)(c_6358.bcr) & 4294967295ULL) >> ((uint64_t)(((uint32_t)16ULL)) & 31ULL)));
     }
@@ -32418,7 +32418,7 @@ static SLC_UNUSED void Ps2__iop_timer_write(Ps2* self, uint32_t t, uint32_t offs
         __val_6402 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & (uint64_t)(({
     SLC_UNUSED uint32_t __if_6403 = ((uint32_t)0);
     if ((t) >= (((uint32_t)4ULL))) {
-        __if_6403 = ((uint32_t)((uint64_t)(((uint64_t)25599ULL)) & 4294967295ULL));
+        __if_6403 = ((uint32_t)25599ULL);
     } else {
         __if_6403 = ((uint32_t)1023ULL);
     }
@@ -32517,7 +32517,7 @@ static SLC_UNUSED int64_t Ps2__iop_timers_quiet(const Ps2* self) {
             SLC_UNUSED int64_t ticks_6430 = ((int64_t)(((uint64_t)(({
     SLC_UNUSED int64_t __if_6431 = ((int64_t)0);
     if ((t_6421) >= (((uint32_t)3ULL))) {
-        __if_6431 = ((int64_t)((uint64_t)(((uint64_t)4294967296ULL)) & 18446744073709551615ULL));
+        __if_6431 = ((int64_t)4294967296ULL);
     } else {
         __if_6431 = ((int64_t)65536ULL);
     }
@@ -32942,7 +32942,7 @@ static SLC_UNUSED void Ps2__iop_lwl(Ps2* self, uint32_t reg, uint32_t ea) {
     if ((sh_6490) == (((uint32_t)24ULL))) {
         to_6491 = v_6489;
     } else {
-        to_6491 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v_6489) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)24ULL)) - (uint64_t)(sh_6490)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(Ps2__iop_merge_base(self, reg)) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)16777215ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(sh_6490) & 31ULL))))) & 4294967295ULL)))) & 4294967295ULL));
+        to_6491 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v_6489) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)24ULL)) - (uint64_t)(sh_6490)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(Ps2__iop_merge_base(self, reg)) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)16777215ULL)) & 4294967295ULL) >> ((uint64_t)(sh_6490) & 31ULL))))) & 4294967295ULL)))) & 4294967295ULL));
     }
     Ps2__iop_delay(self, reg, ((int64_t)((uint64_t)(to_6491) & 18446744073709551615ULL)));
 }
@@ -32954,7 +32954,7 @@ static SLC_UNUSED void Ps2__iop_lwr(Ps2* self, uint32_t reg, uint32_t ea) {
     if ((sh_6493) == (((uint32_t)0ULL))) {
         to_6494 = v_6492;
     } else {
-        to_6494 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v_6492) & 4294967295ULL) >> ((uint64_t)(sh_6493) & 31ULL)))) | (uint64_t)(((uint32_t)(((uint64_t)(Ps2__iop_merge_base(self, reg)) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)4294967295ULL)) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(sh_6493) & 31ULL))))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL));
+        to_6494 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v_6492) & 4294967295ULL) >> ((uint64_t)(sh_6493) & 31ULL)))) | (uint64_t)(((uint32_t)(((uint64_t)(Ps2__iop_merge_base(self, reg)) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)4294967295ULL)) & 4294967295ULL) >> ((uint64_t)(sh_6493) & 31ULL))))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL));
     }
     Ps2__iop_delay(self, reg, ((int64_t)((uint64_t)(to_6494) & 18446744073709551615ULL)));
 }
@@ -32963,7 +32963,7 @@ static SLC_UNUSED void Ps2__iop_swl(Ps2* self, uint32_t ea, uint32_t b) {
     SLC_UNUSED uint32_t sh_6495 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)3ULL))) & 4294967295ULL))) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL));
     SLC_UNUSED uint32_t v_6496 = b;
     if ((sh_6495) != (((uint32_t)24ULL))) {
-        v_6496 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(b) & 4294967295ULL) >> ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)24ULL)) - (uint64_t)(sh_6495)) & 4294967295ULL))) & 31ULL)))) | (uint64_t)(((uint32_t)(((uint64_t)(Ps2__iop_read__u32(self, ((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)3ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)4294967040ULL)) & 4294967295ULL))) << ((uint64_t)(sh_6495) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL));
+        v_6496 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(b) & 4294967295ULL) >> ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)24ULL)) - (uint64_t)(sh_6495)) & 4294967295ULL))) & 31ULL)))) | (uint64_t)(((uint32_t)(((uint64_t)(Ps2__iop_read__u32(self, ((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)3ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)4294967040ULL)) << ((uint64_t)(sh_6495) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL));
     }
     if ((!(Ps2__iop_isolated(self)))) {
         Ps2__iop_write__u32(self, ((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)3ULL))) & 4294967295ULL)))) & 4294967295ULL)), v_6496);
@@ -32974,7 +32974,7 @@ static SLC_UNUSED void Ps2__iop_swr(Ps2* self, uint32_t ea, uint32_t b) {
     SLC_UNUSED uint32_t sh_6497 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)3ULL))) & 4294967295ULL))) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL));
     SLC_UNUSED uint32_t v_6498 = b;
     if ((sh_6497) != (((uint32_t)0ULL))) {
-        v_6498 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(b) << ((uint64_t)(sh_6497) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(Ps2__iop_read__u32(self, ((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)3ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(sh_6497) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL));
+        v_6498 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(b) << ((uint64_t)(sh_6497) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(Ps2__iop_read__u32(self, ((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)3ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(sh_6497) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL));
     }
     if ((!(Ps2__iop_isolated(self)))) {
         Ps2__iop_write__u32(self, ((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)3ULL))) & 4294967295ULL)))) & 4294967295ULL)), v_6498);
@@ -33919,7 +33919,7 @@ static SLC_UNUSED void Ps2__gs_next(Ps2* self) {
                 continue;
             }
         }
-        self->gsp.reg[P_CSR] = ((uint64_t)(((uint64_t)(self->gsp.reg[P_CSR]) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)1ULL)) & 18446744073709551615ULL))) << ((uint64_t)(b_6686) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
+        self->gsp.reg[P_CSR] = ((uint64_t)(((uint64_t)(self->gsp.reg[P_CSR]) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)1ULL)) << ((uint64_t)(b_6686) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
         Ps2__gs_interrupt(self);
     }
     self->gsp.held_at = ((uint32_t)0ULL);
@@ -34232,7 +34232,7 @@ static SLC_UNUSED uint64_t Ps2__gs_priv_read(Ps2* self, uint32_t a) {
     if ((((uint32_t)((uint64_t)(i_6768) & 4294967295ULL))) != (P_CSR)) {
         return v_6769;
     }
-    SLC_UNUSED bool early_6770 = (Ps2__upcoming_vblank(self)) == (((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(INT_VBLANK_START) & 31ULL)) & 4294967295ULL)));
+    SLC_UNUSED bool early_6770 = (Ps2__upcoming_vblank(self)) == (((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(INT_VBLANK_START) & 31ULL)) & 4294967295ULL)));
     return ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(v_6769) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint32_t)(((uint64_t)(self->gsp.field) ^ (uint64_t)(((uint32_t)((uint64_t)(early_6770) & 4294967295ULL)))) & 4294967295ULL))) & 18446744073709551615ULL))) << ((uint64_t)(((uint64_t)13ULL)) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) | (uint64_t)(((uint64_t)1427832832ULL))) & 18446744073709551615ULL));
 }
 
@@ -34339,7 +34339,7 @@ static SLC_UNUSED void Ps2__gs_vblank(Ps2* self) {
     if (Ps2__gpu_on(self)) {
         SLC_UNUSED Scan c_6778 = ((Scan){0});
         SLC_UNUSED bool some_6779 = Ps2__scan(self, (&c_6778));
-        ({ __auto_type __op_6780 = self; ToGs __rd_6781 = ((ToGs){ .tag = 6, .data = { .v6 = { ._0 = some_6779 } } }); __auto_type __op_6785 = ({ const Scan* __bs_6783 = (&c_6778); const uint8_t* __bd_6784 = NULL; memcpy(&__bd_6784, &__bs_6783, sizeof(__bd_6784)); __bd_6784; }); Ps2__gs_post(__op_6780, (&__rd_6781), __op_6785, ((uint32_t)((uint64_t)(((size_t)sizeof(Scan))) & 4294967295ULL))); });
+        ({ __auto_type __op_6780 = self; ToGs __rd_6781 = ((ToGs){ .tag = 6, .data = { .v6 = { ._0 = some_6779 } } }); __auto_type __op_6785 = ({ const Scan* __bs_6783 = (&c_6778); const uint8_t* __bd_6784 = NULL; memcpy(&__bd_6784, &__bs_6783, sizeof(__bd_6784)); __bd_6784; }); Ps2__gs_post(__op_6780, (&__rd_6781), __op_6785, ((uint32_t)sizeof(Scan))); });
         {
             ((self->gst)->picture_line) = ((uint32_t)(((uint64_t)(((self->gst)->line)) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
         }
@@ -34964,7 +34964,7 @@ static SLC_UNUSED void Gs__host_word(Gs* self, uint32_t word) {
     SLC_UNUSED uint32_t dx_6920 = slc_fn_field(pos_6919, ((uint32_t)32ULL), ((uint32_t)2047ULL));
     SLC_UNUSED uint32_t dy_6921 = slc_fn_field(pos_6919, ((uint32_t)48ULL), ((uint32_t)2047ULL));
     SLC_UNUSED uint32_t w_6922 = slc_fn_field(self->reg[R_TRXREG], ((uint32_t)0ULL), ((uint32_t)4095ULL));
-    SLC_UNUSED uint64_t mask_6923 = ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)1ULL)) & 18446744073709551615ULL))) << ((uint64_t)(bits_6916) & 63ULL)) & 18446744073709551615ULL))) - (uint64_t)(((uint64_t)1ULL))) & 18446744073709551615ULL));
+    SLC_UNUSED uint64_t mask_6923 = ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)1ULL)) << ((uint64_t)(bits_6916) & 63ULL)) & 18446744073709551615ULL))) - (uint64_t)(((uint64_t)1ULL))) & 18446744073709551615ULL));
     SLC_UNUSED uint64_t acc_6924 = ((uint64_t)(((uint64_t)(self->acc) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(word) & 18446744073709551615ULL))) << ((uint64_t)(self->acc_bits) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
     SLC_UNUSED uint32_t acc_bits_6925 = ((uint32_t)(((uint64_t)(self->acc_bits) + (uint64_t)(((uint32_t)32ULL))) & 4294967295ULL));
     while ((((acc_bits_6925) >= (bits_6916)) && ((self->trx_left) > (((uint32_t)0ULL))))) {
@@ -35798,7 +35798,7 @@ static SLC_UNUSED uint32_t Ps2__gif_read(Ps2* self, uint32_t a) {
         return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(self->gif.mode) & (uint64_t)(((uint32_t)5ULL))) & 4294967295ULL))) | (uint64_t)(({
     SLC_UNUSED uint32_t __if_7138 = ((uint32_t)0);
     if (self->gif.vif_mask) {
-        __if_7138 = ((uint32_t)((uint64_t)(((uint64_t)2ULL)) & 4294967295ULL));
+        __if_7138 = ((uint32_t)2ULL);
     } else {
         __if_7138 = ((uint32_t)0ULL);
     }
@@ -35806,7 +35806,7 @@ static SLC_UNUSED uint32_t Ps2__gif_read(Ps2* self, uint32_t a) {
 }))) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(self->gif.ctrl) & (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(({
     SLC_UNUSED uint32_t __if_7139 = ((uint32_t)0);
     if ((self->gif.wait_count) > (((uint32_t)0ULL))) {
-        __if_7139 = ((uint32_t)((uint64_t)(((uint64_t)64ULL)) & 4294967295ULL));
+        __if_7139 = ((uint32_t)64ULL);
     } else {
         __if_7139 = ((uint32_t)0ULL);
     }
@@ -35814,7 +35814,7 @@ static SLC_UNUSED uint32_t Ps2__gif_read(Ps2* self, uint32_t a) {
 }))) & 4294967295ULL))) | (uint64_t)(({
     SLC_UNUSED uint32_t __if_7140 = ((uint32_t)0);
     if ((active_7137) != (((uint32_t)0ULL))) {
-        __if_7140 = ((uint32_t)((uint64_t)(((uint64_t)512ULL)) & 4294967295ULL));
+        __if_7140 = ((uint32_t)512ULL);
     } else {
         __if_7140 = ((uint32_t)0ULL);
     }
@@ -36436,7 +36436,7 @@ static SLC_UNUSED void Ps2__ee_exception(Ps2* self, uint32_t code, uint32_t at, 
     ({ __auto_type __op_7240 = self; Ps2__ee_jump(__op_7240, ((uint32_t)(((uint64_t)(({
     SLC_UNUSED uint32_t __if_7241 = ((uint32_t)0);
     if ((((uint32_t)(((uint64_t)(status_7235) & (uint64_t)(ST_BEV)) & 4294967295ULL))) != (((uint32_t)0ULL))) {
-        __if_7241 = ((uint32_t)((uint64_t)(((uint64_t)3217031680ULL)) & 4294967295ULL));
+        __if_7241 = ((uint32_t)3217031680ULL);
     } else {
         __if_7241 = ((uint32_t)2147483648ULL);
     }
@@ -36581,7 +36581,7 @@ static SLC_UNUSED void Ps2__ee_trap(Ps2* self, bool c, uint32_t at) {
 
 static SLC_UNUSED bool Ps2__ee_unusable(Ps2* self, uint32_t unit, uint32_t at) {
     SLC_UNUSED uint32_t status_7262 = Ps2__c0(self, C0_STATUS);
-    if ((((uint32_t)(((uint64_t)(status_7262) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)28ULL)) + (uint64_t)(unit)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+    if ((((uint32_t)(((uint64_t)(status_7262) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)28ULL)) + (uint64_t)(unit)) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
         return false;
     }
     if ((((unit) == (((uint32_t)0ULL))) && ((((((uint32_t)(((uint64_t)(status_7262) & (uint64_t)(((uint32_t)6ULL))) & 4294967295ULL))) != (((uint32_t)0ULL))) || ((((uint32_t)(((uint64_t)(status_7262) & (uint64_t)(((uint32_t)24ULL))) & 4294967295ULL))) == (((uint32_t)0ULL))))))) {
@@ -36839,7 +36839,7 @@ static SLC_UNUSED bool Ps2__ee_execute(Ps2* self, uint32_t ins, uint32_t at) {
     if ((((uint32_t)(((uint64_t)(ea_7274) & (uint64_t)(((uint32_t)3ULL))) & 4294967295ULL))) == (((uint32_t)0ULL))) {
         __if_7298 = ((int64_t)slc_sx((uint64_t)(((int32_t)slc_sx((uint64_t)(v_7295) & 4294967295ULL, 32U))), 32U));
     } else {
-        __if_7298 = ((int64_t)(((uint64_t)(((int64_t)(((uint64_t)(b_7273) & (uint64_t)(((int64_t)((~(uint64_t)(((int64_t)((uint64_t)(((uint64_t)4294967295ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) | (uint64_t)(((int64_t)(((uint64_t)(v_7295) & (uint64_t)(((int64_t)((uint64_t)(((uint64_t)4294967295ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
+        __if_7298 = ((int64_t)(((uint64_t)(((int64_t)(((uint64_t)(b_7273) & (uint64_t)(((int64_t)((~(uint64_t)(((int64_t)4294967295ULL))) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) | (uint64_t)(((int64_t)(((uint64_t)(v_7295) & (uint64_t)(((int64_t)4294967295ULL))) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
     }
     __if_7298;
 })); });
@@ -37564,7 +37564,7 @@ static SLC_UNUSED int64_t Ps2__ee_load_part(Ps2* self, uint32_t a, uint32_t size
                 if (__cur_7382 > __hi_7381) break;
                 SLC_UNUSED uint32_t j_7379 = __cur_7382;
                 SLC_UNUSED uint32_t sh_7384 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(size) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) - (uint64_t)(k_7377)) & 4294967295ULL))) + (uint64_t)(j_7379)) & 4294967295ULL))) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL));
-                v_7378 = ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(v_7378) & (uint64_t)(((uint64_t)((~(uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)255ULL)) & 18446744073709551615ULL))) << ((uint64_t)(sh_7384) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(Ps2__read__u8(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(a) - (uint64_t)(k_7377)) & 4294967295ULL))) + (uint64_t)(j_7379)) & 4294967295ULL)))) & 18446744073709551615ULL))) << ((uint64_t)(sh_7384) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
+                v_7378 = ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(v_7378) & (uint64_t)(((uint64_t)((~(uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)255ULL)) << ((uint64_t)(sh_7384) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(Ps2__read__u8(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(a) - (uint64_t)(k_7377)) & 4294967295ULL))) + (uint64_t)(j_7379)) & 4294967295ULL)))) & 18446744073709551615ULL))) << ((uint64_t)(sh_7384) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
             }
         }
     } else {
@@ -37573,7 +37573,7 @@ static SLC_UNUSED int64_t Ps2__ee_load_part(Ps2* self, uint32_t a, uint32_t size
             uint32_t __hi_7387 = (uint32_t)(((uint32_t)(((uint64_t)(size) - (uint64_t)(k_7377)) & 4294967295ULL)));
             for (uint32_t __cur_7388 = __lo_7386; __cur_7388 < __hi_7387; __cur_7388++) {
                 SLC_UNUSED uint32_t j_7385 = __cur_7388;
-                v_7378 = ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(v_7378) & (uint64_t)(((uint64_t)((~(uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)255ULL)) & 18446744073709551615ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(j_7385) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL))) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(Ps2__read__u8(self, ((uint32_t)(((uint64_t)(a) + (uint64_t)(j_7385)) & 4294967295ULL)))) & 18446744073709551615ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(j_7385) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL))) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
+                v_7378 = ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(v_7378) & (uint64_t)(((uint64_t)((~(uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)255ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(j_7385) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL))) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(Ps2__read__u8(self, ((uint32_t)(((uint64_t)(a) + (uint64_t)(j_7385)) & 4294967295ULL)))) & 18446744073709551615ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(j_7385) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL))) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
             }
         }
     }
@@ -38224,7 +38224,7 @@ static SLC_UNUSED void Ps2__dma_run(Ps2* self, uint32_t i) {
 
 static SLC_UNUSED void Ps2__dma_finish(Ps2* self, uint32_t i) {
     self->dma.ch[i].chcr = ((uint32_t)(((uint64_t)(self->dma.ch[i].chcr) & (uint64_t)(((uint32_t)((~(uint64_t)(DMA_STR)) & 4294967295ULL)))) & 4294967295ULL));
-    self->dma.stat = ((uint32_t)(((uint64_t)(self->dma.stat) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(i) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+    self->dma.stat = ((uint32_t)(((uint64_t)(self->dma.stat) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(i) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     self->dma.dirty = true;
 }
 
@@ -39053,7 +39053,7 @@ static SLC_UNUSED bool slc_fn_is_ee_word(uint32_t a) {
 }
 
 static SLC_UNUSED void Ps2__intc_raise(Ps2* self, uint32_t line) {
-    self->intc.stat = ((uint32_t)(((uint64_t)(self->intc.stat) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(line) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
+    self->intc.stat = ((uint32_t)(((uint64_t)(self->intc.stat) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(line) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL));
     self->intc.dirty = true;
 }
 
@@ -39175,7 +39175,7 @@ static SLC_UNUSED void Ps2__timers_flush(Ps2* self) {
 }
 
 static SLC_UNUSED void Ps2__timers_quiet(Ps2* self) {
-    SLC_UNUSED int64_t quiet_7616 = ((int64_t)(((uint64_t)(((int64_t)((uint64_t)(((uint64_t)1ULL)) & 18446744073709551615ULL))) << ((uint64_t)(((int64_t)40ULL)) & 63ULL)) & 18446744073709551615ULL));
+    SLC_UNUSED int64_t quiet_7616 = ((int64_t)(((uint64_t)(((int64_t)1ULL)) << ((uint64_t)(((int64_t)40ULL)) & 63ULL)) & 18446744073709551615ULL));
     {
         uint32_t __lo_7618 = (uint32_t)(((uint32_t)0ULL));
         uint32_t __hi_7619 = (uint32_t)(((uint32_t)4ULL));
@@ -39692,7 +39692,7 @@ static SLC_UNUSED void Ps2__dev_write(Ps2* self, uint32_t a, uint32_t size, uint
         SLC_UNUSED uint64_t mask_7686 = ((uint64_t)(((uint64_t)(({
     SLC_UNUSED uint64_t __if_7687 = ((uint64_t)0);
     if ((size) == (((uint32_t)1ULL))) {
-        __if_7687 = ((uint64_t)((uint64_t)(((uint64_t)255ULL)) & 18446744073709551615ULL));
+        __if_7687 = ((uint64_t)255ULL);
     } else {
         __if_7687 = ((uint64_t)65535ULL);
     }
@@ -39710,7 +39710,7 @@ static SLC_UNUSED void Ps2__dev_write(Ps2* self, uint32_t a, uint32_t size, uint
     if ((((size) < (((uint32_t)8ULL))) && ((slc_fn_device(a)) == (Dev_Gs)))) {
         SLC_UNUSED uint32_t at_7689 = ((uint32_t)(((uint64_t)(a) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL));
         SLC_UNUSED uint32_t shift_7690 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(a) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL))) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL));
-        SLC_UNUSED uint64_t mask_7691 = ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)((uint64_t)(((uint64_t)1ULL)) & 18446744073709551615ULL))) << ((uint64_t)(((uint32_t)(((uint64_t)(size) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL))) & 63ULL)) & 18446744073709551615ULL))) - (uint64_t)(((uint64_t)1ULL))) & 18446744073709551615ULL))) << ((uint64_t)(shift_7690) & 63ULL)) & 18446744073709551615ULL));
+        SLC_UNUSED uint64_t mask_7691 = ((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)1ULL)) << ((uint64_t)(((uint32_t)(((uint64_t)(size) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL))) & 63ULL)) & 18446744073709551615ULL))) - (uint64_t)(((uint64_t)1ULL))) & 18446744073709551615ULL))) << ((uint64_t)(shift_7690) & 63ULL)) & 18446744073709551615ULL));
         SLC_UNUSED uint64_t old_7692 = ((uint64_t)0);
         if ((((uint32_t)(((uint64_t)(at_7689) & (uint64_t)(((uint32_t)8191ULL))) & 4294967295ULL))) == (((uint32_t)4096ULL))) {
             old_7692 = ((uint64_t)0ULL);
@@ -39880,7 +39880,7 @@ static SLC_UNUSED void Ps2__take_input(Ps2* self) {
             for (uint32_t __cur_7707 = __lo_7705; __cur_7707 < __hi_7706; __cur_7707++) {
                 SLC_UNUSED uint32_t i_7704 = __cur_7707;
                 if (slc_fn_common__on(((o_7702)->buttons), i_7704)) {
-                    held_7703 = ((uint32_t)(((uint64_t)(held_7703) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(BUTTON_BITS[i_7704]) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL));
+                    held_7703 = ((uint32_t)(((uint64_t)(held_7703) & (uint64_t)(((uint32_t)((~(uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(BUTTON_BITS[i_7704]) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL));
                 }
             }
         }
@@ -40310,7 +40310,7 @@ SLC_EXPORT int32_t ps2_load(Ps2* m, uint32_t what, uint64_t size) {
         }
         case 1ULL:
         {
-            return ((uint32_t)((uint64_t)((!(Ps2__load_elf(m, from_7859, size)))) & 4294967295ULL));
+            return ((int32_t)slc_sx(((uint64_t)((!(Ps2__load_elf(m, from_7859, size)))) & 4294967295ULL), 32U));
             SLC_UNREACHABLE();
         }
         case 2ULL:
@@ -40324,12 +40324,12 @@ SLC_EXPORT int32_t ps2_load(Ps2* m, uint32_t what, uint64_t size) {
             Ps2__jit_clear(m);
             Ps2__gpu_take_memory(m);
             Ps2__gs_apply_held(m);
-            return ((uint32_t)((uint64_t)(((s_7861.fail) || ((s_7861.at) != (size)))) & 4294967295ULL));
+            return ((int32_t)slc_sx(((uint64_t)(((s_7861.fail) || ((s_7861.at) != (size)))) & 4294967295ULL), 32U));
             SLC_UNREACHABLE();
         }
         case 3ULL:
         {
-            return ((uint32_t)((uint64_t)((!(Ps2__gpu_attach(m, from_7859, size)))) & 4294967295ULL));
+            return ((int32_t)slc_sx(((uint64_t)((!(Ps2__gpu_attach(m, from_7859, size)))) & 4294967295ULL), 32U));
             SLC_UNREACHABLE();
         }
         default: {
@@ -40347,7 +40347,7 @@ SLC_EXPORT uint64_t ps2_save(Ps2* m) {
             Ps2__gpu_picture(m);
             Gs__read_back(((m)->gs));
         }
-        SLC_UNUSED uint64_t room_7863 = ((uint64_t)((uint64_t)(((uint64_t)67108864ULL)) & 18446744073709551615ULL));
+        SLC_UNUSED uint64_t room_7863 = ((uint64_t)67108864ULL);
         SLC_UNUSED common__St s_7864 = ((common__St){ .buf = ps2_buffer(m, room_7863), .at = ((uint64_t)0ULL), .cap = room_7863, .load = false, .old = false, .fail = false });
         Ps2__state(m, (&s_7864));
         if (s_7864.fail) {
@@ -40420,7 +40420,7 @@ SLC_EXPORT int64_t ps2_get(Ps2* m, uint32_t what) {
         case 10ULL:
         {
             Ps2__look_up_disc(m);
-            return ((uint32_t)((uint64_t)(((((m)->outer))->disc_pending)) & 4294967295ULL));
+            return ((int64_t)((uint64_t)(((uint32_t)((uint64_t)(((((m)->outer))->disc_pending)) & 4294967295ULL))) & 18446744073709551615ULL));
             SLC_UNREACHABLE();
         }
         default: {
@@ -40720,7 +40720,7 @@ static SLC_UNUSED int64_t Ps2__cdvd_block_cycles(const Ps2* self, uint32_t size)
     return ((int64_t)((int64_t)(((int64_t)(((uint64_t)(IOP_CLOCK) * (uint64_t)(((int64_t)((uint64_t)(size) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) / (int64_t)(({
     SLC_UNUSED int64_t __if_7899 = ((int64_t)0);
     if (self->cdvd.dvd) {
-        __if_7899 = ((int64_t)((uint64_t)(((uint64_t)5529600ULL)) & 18446744073709551615ULL));
+        __if_7899 = ((int64_t)5529600ULL);
     } else {
         __if_7899 = ((int64_t)3686400ULL);
     }
@@ -40752,7 +40752,7 @@ static SLC_UNUSED int64_t Ps2__cdvd_seek(Ps2* self, uint32_t to, uint32_t size) 
     if ((delta_7901) < (({
     SLC_UNUSED int64_t __if_7903 = ((int64_t)0);
     if (self->cdvd.dvd) {
-        __if_7903 = ((int64_t)((uint64_t)(((uint64_t)14764ULL)) & 18446744073709551615ULL));
+        __if_7903 = ((int64_t)14764ULL);
     } else {
         __if_7903 = ((int64_t)4371ULL);
     }
@@ -40860,7 +40860,7 @@ static SLC_UNUSED void Ps2__cdvd_command(Ps2* self, uint32_t command) {
         switch (__sc_7915) {
         case 7ULL:
         {
-            self->cdvd.block = ((uint32_t)((uint64_t)(((uint64_t)2352ULL)) & 4294967295ULL));
+            self->cdvd.block = ((uint32_t)2352ULL);
             break;
         }
         case 8ULL:
@@ -41121,7 +41121,7 @@ static SLC_UNUSED void Ps2__cdvd_user_bytes(Ps2* self, uint32_t lba) {
         ({ __auto_type __op_7973 = self; Ps2__cdvd_be32(__op_7973, ((uint32_t)0ULL), ((uint32_t)(((uint64_t)(({
     SLC_UNUSED uint32_t __if_7974 = ((uint32_t)0);
     if (second_7970) {
-        __if_7974 = ((uint32_t)((uint64_t)(((uint64_t)553648128ULL)) & 4294967295ULL));
+        __if_7974 = ((uint32_t)553648128ULL);
     } else {
         __if_7974 = ((uint32_t)536870912ULL);
     }
@@ -41383,7 +41383,7 @@ static SLC_UNUSED void slc_fn_card_format(uint8_t* card) {
     slc_fn_common__st32(p_8034, ((uint32_t)80ULL), CARD_IFC);
     {
         uint32_t __lo_8044 = (uint32_t)(((uint32_t)208ULL));
-        uint32_t __hi_8045 = (uint32_t)(((uint32_t)((uint64_t)(((uint64_t)336ULL)) & 4294967295ULL)));
+        uint32_t __hi_8045 = (uint32_t)(((uint32_t)336ULL));
         for (uint32_t __cur_8046 = __lo_8044; __cur_8046 < __hi_8045; __cur_8046++) {
             SLC_UNUSED uint32_t i_8043 = __cur_8046;
             slc_fn_common__st8(p_8034, i_8043, ((uint32_t)255ULL));
@@ -41825,7 +41825,7 @@ static SLC_UNUSED uint16_t Ps2__iop_read__u16(Ps2* self, uint32_t a) {
     }
     SLC_UNUSED uint8_t* p_8158 = Ps2__iop_place(self, phys_8157, false);
     if (slc_fn_common__is_null(p_8158)) {
-        return ((uint16_t)((uint64_t)(({ __auto_type __op_8159 = self; __auto_type __op_8160 = phys_8157; uint32_t __tr_8161 = Ps2__port_read(__op_8159, __op_8160, ((uint32_t)((uint64_t)(((size_t)sizeof(uint16_t))) & 4294967295ULL))); __tr_8161; })) & 65535ULL));
+        return ((uint16_t)((uint64_t)(({ __auto_type __op_8159 = self; __auto_type __op_8160 = phys_8157; uint32_t __tr_8161 = Ps2__port_read(__op_8159, __op_8160, ((uint32_t)sizeof(uint16_t))); __tr_8161; })) & 65535ULL));
     } else {
         return slc_fn_common__load__u16(p_8158, ((uint32_t)0ULL));
     }
@@ -41984,7 +41984,7 @@ static SLC_UNUSED void Ps2__iop_write__u32(Ps2* self, uint32_t a, uint32_t v) {
     }
     SLC_UNUSED uint8_t* p_8183 = Ps2__iop_place(self, phys_8182, true);
     if (slc_fn_common__is_null(p_8183)) {
-        ({ __auto_type __op_8184 = self; __auto_type __op_8185 = phys_8182; __auto_type __op_8186 = ((uint32_t)((uint64_t)(((size_t)sizeof(uint32_t))) & 4294967295ULL)); Ps2__port_write(__op_8184, __op_8185, __op_8186, ((uint32_t)((uint64_t)(v) & 4294967295ULL))); });
+        ({ __auto_type __op_8184 = self; __auto_type __op_8185 = phys_8182; __auto_type __op_8186 = ((uint32_t)sizeof(uint32_t)); Ps2__port_write(__op_8184, __op_8185, __op_8186, ((uint32_t)((uint64_t)(v) & 4294967295ULL))); });
     } else {
         slc_fn_common__store__u32(p_8183, ((uint32_t)0ULL), v);
     }
@@ -41997,7 +41997,7 @@ static SLC_UNUSED uint32_t Ps2__iop_read__u32(Ps2* self, uint32_t a) {
     }
     SLC_UNUSED uint8_t* p_8188 = Ps2__iop_place(self, phys_8187, false);
     if (slc_fn_common__is_null(p_8188)) {
-        return ((uint32_t)((uint64_t)(({ __auto_type __op_8189 = self; __auto_type __op_8190 = phys_8187; uint32_t __tr_8191 = Ps2__port_read(__op_8189, __op_8190, ((uint32_t)((uint64_t)(((size_t)sizeof(uint32_t))) & 4294967295ULL))); __tr_8191; })) & 4294967295ULL));
+        return ((uint32_t)((uint64_t)(({ __auto_type __op_8189 = self; __auto_type __op_8190 = phys_8187; uint32_t __tr_8191 = Ps2__port_read(__op_8189, __op_8190, ((uint32_t)sizeof(uint32_t))); __tr_8191; })) & 4294967295ULL));
     } else {
         return slc_fn_common__load__u32(p_8188, ((uint32_t)0ULL));
     }
@@ -42011,7 +42011,7 @@ static SLC_UNUSED void Ps2__iop_write__u8(Ps2* self, uint32_t a, uint8_t v) {
     }
     SLC_UNUSED uint8_t* p_8193 = Ps2__iop_place(self, phys_8192, true);
     if (slc_fn_common__is_null(p_8193)) {
-        ({ __auto_type __op_8194 = self; __auto_type __op_8195 = phys_8192; __auto_type __op_8196 = ((uint32_t)((uint64_t)(((size_t)sizeof(uint8_t))) & 4294967295ULL)); Ps2__port_write(__op_8194, __op_8195, __op_8196, ((uint32_t)((uint64_t)(v) & 4294967295ULL))); });
+        ({ __auto_type __op_8194 = self; __auto_type __op_8195 = phys_8192; __auto_type __op_8196 = ((uint32_t)sizeof(uint8_t)); Ps2__port_write(__op_8194, __op_8195, __op_8196, ((uint32_t)((uint64_t)(v) & 4294967295ULL))); });
     } else {
         slc_fn_common__store__u8(p_8193, ((uint32_t)0ULL), v);
     }
@@ -42024,7 +42024,7 @@ static SLC_UNUSED uint8_t Ps2__iop_read__u8(Ps2* self, uint32_t a) {
     }
     SLC_UNUSED uint8_t* p_8198 = Ps2__iop_place(self, phys_8197, false);
     if (slc_fn_common__is_null(p_8198)) {
-        return ((uint8_t)((uint64_t)(({ __auto_type __op_8199 = self; __auto_type __op_8200 = phys_8197; uint32_t __tr_8201 = Ps2__port_read(__op_8199, __op_8200, ((uint32_t)((uint64_t)(((size_t)sizeof(uint8_t))) & 4294967295ULL))); __tr_8201; })) & 255ULL));
+        return ((uint8_t)((uint64_t)(({ __auto_type __op_8199 = self; __auto_type __op_8200 = phys_8197; uint32_t __tr_8201 = Ps2__port_read(__op_8199, __op_8200, ((uint32_t)sizeof(uint8_t))); __tr_8201; })) & 255ULL));
     } else {
         return slc_fn_common__load__u8(p_8198, ((uint32_t)0ULL));
     }
@@ -42038,14 +42038,14 @@ static SLC_UNUSED void Ps2__iop_write__u16(Ps2* self, uint32_t a, uint16_t v) {
     }
     SLC_UNUSED uint8_t* p_8203 = Ps2__iop_place(self, phys_8202, true);
     if (slc_fn_common__is_null(p_8203)) {
-        ({ __auto_type __op_8204 = self; __auto_type __op_8205 = phys_8202; __auto_type __op_8206 = ((uint32_t)((uint64_t)(((size_t)sizeof(uint16_t))) & 4294967295ULL)); Ps2__port_write(__op_8204, __op_8205, __op_8206, ((uint32_t)((uint64_t)(v) & 4294967295ULL))); });
+        ({ __auto_type __op_8204 = self; __auto_type __op_8205 = phys_8202; __auto_type __op_8206 = ((uint32_t)sizeof(uint16_t)); Ps2__port_write(__op_8204, __op_8205, __op_8206, ((uint32_t)((uint64_t)(v) & 4294967295ULL))); });
     } else {
         slc_fn_common__store__u16(p_8203, ((uint32_t)0ULL), v);
     }
 }
 
 static SLC_UNUSED void Ps2__iop_load__i8(Ps2* self, uint32_t reg, uint32_t ea) {
-    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((size_t)sizeof(int8_t))) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)sizeof(int8_t))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
         Ps2__iop_misaligned(self, ea, EXC_ADEL);
     } else {
         ({ __auto_type __op_8207 = self; __auto_type __op_8208 = reg; Ps2__iop_delay(__op_8207, __op_8208, ((int64_t)slc_sx((uint64_t)(Ps2__iop_read__i8(self, ea)), 8U))); });
@@ -42053,7 +42053,7 @@ static SLC_UNUSED void Ps2__iop_load__i8(Ps2* self, uint32_t reg, uint32_t ea) {
 }
 
 static SLC_UNUSED void Ps2__iop_load__i16(Ps2* self, uint32_t reg, uint32_t ea) {
-    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((size_t)sizeof(int16_t))) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)sizeof(int16_t))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
         Ps2__iop_misaligned(self, ea, EXC_ADEL);
     } else {
         ({ __auto_type __op_8209 = self; __auto_type __op_8210 = reg; Ps2__iop_delay(__op_8209, __op_8210, ((int64_t)slc_sx((uint64_t)(Ps2__iop_read__i16(self, ea)), 16U))); });
@@ -42061,7 +42061,7 @@ static SLC_UNUSED void Ps2__iop_load__i16(Ps2* self, uint32_t reg, uint32_t ea) 
 }
 
 static SLC_UNUSED void Ps2__iop_load__u32(Ps2* self, uint32_t reg, uint32_t ea) {
-    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((size_t)sizeof(uint32_t))) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)sizeof(uint32_t))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
         Ps2__iop_misaligned(self, ea, EXC_ADEL);
     } else {
         ({ __auto_type __op_8211 = self; __auto_type __op_8212 = reg; Ps2__iop_delay(__op_8211, __op_8212, ((int64_t)((uint64_t)(Ps2__iop_read__u32(self, ea)) & 18446744073709551615ULL))); });
@@ -42069,7 +42069,7 @@ static SLC_UNUSED void Ps2__iop_load__u32(Ps2* self, uint32_t reg, uint32_t ea) 
 }
 
 static SLC_UNUSED void Ps2__iop_load__u8(Ps2* self, uint32_t reg, uint32_t ea) {
-    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((size_t)sizeof(uint8_t))) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)sizeof(uint8_t))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
         Ps2__iop_misaligned(self, ea, EXC_ADEL);
     } else {
         ({ __auto_type __op_8213 = self; __auto_type __op_8214 = reg; Ps2__iop_delay(__op_8213, __op_8214, ((int64_t)((uint64_t)(Ps2__iop_read__u8(self, ea)) & 18446744073709551615ULL))); });
@@ -42077,7 +42077,7 @@ static SLC_UNUSED void Ps2__iop_load__u8(Ps2* self, uint32_t reg, uint32_t ea) {
 }
 
 static SLC_UNUSED void Ps2__iop_load__u16(Ps2* self, uint32_t reg, uint32_t ea) {
-    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((size_t)sizeof(uint16_t))) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)sizeof(uint16_t))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
         Ps2__iop_misaligned(self, ea, EXC_ADEL);
     } else {
         ({ __auto_type __op_8215 = self; __auto_type __op_8216 = reg; Ps2__iop_delay(__op_8215, __op_8216, ((int64_t)((uint64_t)(Ps2__iop_read__u16(self, ea)) & 18446744073709551615ULL))); });
@@ -42085,7 +42085,7 @@ static SLC_UNUSED void Ps2__iop_load__u16(Ps2* self, uint32_t reg, uint32_t ea) 
 }
 
 static SLC_UNUSED void Ps2__iop_store__u8(Ps2* self, uint32_t ea, uint32_t v) {
-    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((size_t)sizeof(uint8_t))) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)sizeof(uint8_t))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
         Ps2__iop_misaligned(self, ea, EXC_ADES);
     } else if ((!(Ps2__iop_isolated(self)))) {
         Ps2__iop_write__u8(self, ea, ((uint8_t)((uint64_t)(v) & 255ULL)));
@@ -42093,7 +42093,7 @@ static SLC_UNUSED void Ps2__iop_store__u8(Ps2* self, uint32_t ea, uint32_t v) {
 }
 
 static SLC_UNUSED void Ps2__iop_store__u16(Ps2* self, uint32_t ea, uint32_t v) {
-    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((size_t)sizeof(uint16_t))) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)sizeof(uint16_t))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
         Ps2__iop_misaligned(self, ea, EXC_ADES);
     } else if ((!(Ps2__iop_isolated(self)))) {
         Ps2__iop_write__u16(self, ea, ((uint16_t)((uint64_t)(v) & 65535ULL)));
@@ -42101,7 +42101,7 @@ static SLC_UNUSED void Ps2__iop_store__u16(Ps2* self, uint32_t ea, uint32_t v) {
 }
 
 static SLC_UNUSED void Ps2__iop_store__u32(Ps2* self, uint32_t ea, uint32_t v) {
-    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((size_t)sizeof(uint32_t))) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
+    if ((((uint32_t)(((uint64_t)(ea) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)sizeof(uint32_t))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
         Ps2__iop_misaligned(self, ea, EXC_ADES);
     } else if ((!(Ps2__iop_isolated(self)))) {
         Ps2__iop_write__u32(self, ea, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
@@ -42111,7 +42111,7 @@ static SLC_UNUSED void Ps2__iop_store__u32(Ps2* self, uint32_t ea, uint32_t v) {
 static SLC_UNUSED inline uint32_t Ps2__read__u32(Ps2* self, uint32_t a) {
     SLC_UNUSED uint8_t* p_8217 = Ps2__ee_rptr(self, a);
     if (slc_fn_common__is_null(p_8217)) {
-        return ((uint32_t)((uint64_t)(({ __auto_type __op_8218 = self; uint64_t __tr_8219 = Ps2__ee_io_read(__op_8218, ((uint32_t)((uint64_t)(((size_t)sizeof(uint32_t))) & 4294967295ULL))); __tr_8219; })) & 4294967295ULL));
+        return ((uint32_t)((uint64_t)(({ __auto_type __op_8218 = self; uint64_t __tr_8219 = Ps2__ee_io_read(__op_8218, ((uint32_t)sizeof(uint32_t))); __tr_8219; })) & 4294967295ULL));
     } else {
         return slc_fn_common__load__u32(p_8217, ((uint32_t)0ULL));
     }
@@ -42136,14 +42136,14 @@ static SLC_UNUSED slc_tup_Tup_thread__PipeSender__FromGs_thread__PipeReceiver__F
 static SLC_UNUSED inline int64_t Ps2__read__i64(Ps2* self, uint32_t a) {
     SLC_UNUSED uint8_t* p_8230 = Ps2__ee_rptr(self, a);
     if (slc_fn_common__is_null(p_8230)) {
-        return ((int64_t)((uint64_t)(({ __auto_type __op_8231 = self; uint64_t __tr_8232 = Ps2__ee_io_read(__op_8231, ((uint32_t)((uint64_t)(((size_t)sizeof(int64_t))) & 4294967295ULL))); __tr_8232; })) & 18446744073709551615ULL));
+        return ((int64_t)((uint64_t)(({ __auto_type __op_8231 = self; uint64_t __tr_8232 = Ps2__ee_io_read(__op_8231, ((uint32_t)sizeof(int64_t))); __tr_8232; })) & 18446744073709551615ULL));
     } else {
         return slc_fn_common__load__i64(p_8230, ((uint32_t)0ULL));
     }
 }
 
 static SLC_UNUSED inline void Ps2__write__u64(Ps2* self, uint32_t a, uint64_t v) {
-    SLC_UNUSED uint32_t size_8233 = ((uint32_t)((uint64_t)(((size_t)sizeof(uint64_t))) & 4294967295ULL));
+    SLC_UNUSED uint32_t size_8233 = ((uint32_t)sizeof(uint64_t));
     SLC_UNUSED uint8_t* p_8234 = Ps2__ee_wptr(self, a, size_8233);
     if (slc_fn_common__is_null(p_8234)) {
         Ps2__ee_io_write(self, size_8233, ((uint64_t)((uint64_t)(v) & 18446744073709551615ULL)));
@@ -42155,7 +42155,7 @@ static SLC_UNUSED inline void Ps2__write__u64(Ps2* self, uint32_t a, uint64_t v)
 static SLC_UNUSED inline int8_t Ps2__read__i8(Ps2* self, uint32_t a) {
     SLC_UNUSED uint8_t* p_8235 = Ps2__ee_rptr(self, a);
     if (slc_fn_common__is_null(p_8235)) {
-        return ((int8_t)slc_sx((uint64_t)(({ __auto_type __op_8236 = self; uint64_t __tr_8237 = Ps2__ee_io_read(__op_8236, ((uint32_t)((uint64_t)(((size_t)sizeof(int8_t))) & 4294967295ULL))); __tr_8237; })) & 255ULL, 8U));
+        return ((int8_t)slc_sx((uint64_t)(({ __auto_type __op_8236 = self; uint64_t __tr_8237 = Ps2__ee_io_read(__op_8236, ((uint32_t)sizeof(int8_t))); __tr_8237; })) & 255ULL, 8U));
     } else {
         return slc_fn_common__load__i8(p_8235, ((uint32_t)0ULL));
     }
@@ -42164,7 +42164,7 @@ static SLC_UNUSED inline int8_t Ps2__read__i8(Ps2* self, uint32_t a) {
 static SLC_UNUSED inline int16_t Ps2__read__i16(Ps2* self, uint32_t a) {
     SLC_UNUSED uint8_t* p_8238 = Ps2__ee_rptr(self, a);
     if (slc_fn_common__is_null(p_8238)) {
-        return ((int16_t)slc_sx((uint64_t)(({ __auto_type __op_8239 = self; uint64_t __tr_8240 = Ps2__ee_io_read(__op_8239, ((uint32_t)((uint64_t)(((size_t)sizeof(int16_t))) & 4294967295ULL))); __tr_8240; })) & 65535ULL, 16U));
+        return ((int16_t)slc_sx((uint64_t)(({ __auto_type __op_8239 = self; uint64_t __tr_8240 = Ps2__ee_io_read(__op_8239, ((uint32_t)sizeof(int16_t))); __tr_8240; })) & 65535ULL, 16U));
     } else {
         return slc_fn_common__load__i16(p_8238, ((uint32_t)0ULL));
     }
@@ -42173,7 +42173,7 @@ static SLC_UNUSED inline int16_t Ps2__read__i16(Ps2* self, uint32_t a) {
 static SLC_UNUSED inline int32_t Ps2__read__i32(Ps2* self, uint32_t a) {
     SLC_UNUSED uint8_t* p_8241 = Ps2__ee_rptr(self, a);
     if (slc_fn_common__is_null(p_8241)) {
-        return ((int32_t)slc_sx((uint64_t)(({ __auto_type __op_8242 = self; uint64_t __tr_8243 = Ps2__ee_io_read(__op_8242, ((uint32_t)((uint64_t)(((size_t)sizeof(int32_t))) & 4294967295ULL))); __tr_8243; })) & 4294967295ULL, 32U));
+        return ((int32_t)slc_sx((uint64_t)(({ __auto_type __op_8242 = self; uint64_t __tr_8243 = Ps2__ee_io_read(__op_8242, ((uint32_t)sizeof(int32_t))); __tr_8243; })) & 4294967295ULL, 32U));
     } else {
         return slc_fn_common__load__i32(p_8241, ((uint32_t)0ULL));
     }
@@ -42182,7 +42182,7 @@ static SLC_UNUSED inline int32_t Ps2__read__i32(Ps2* self, uint32_t a) {
 static SLC_UNUSED inline uint8_t Ps2__read__u8(Ps2* self, uint32_t a) {
     SLC_UNUSED uint8_t* p_8244 = Ps2__ee_rptr(self, a);
     if (slc_fn_common__is_null(p_8244)) {
-        return ((uint8_t)((uint64_t)(({ __auto_type __op_8245 = self; uint64_t __tr_8246 = Ps2__ee_io_read(__op_8245, ((uint32_t)((uint64_t)(((size_t)sizeof(uint8_t))) & 4294967295ULL))); __tr_8246; })) & 255ULL));
+        return ((uint8_t)((uint64_t)(({ __auto_type __op_8245 = self; uint64_t __tr_8246 = Ps2__ee_io_read(__op_8245, ((uint32_t)sizeof(uint8_t))); __tr_8246; })) & 255ULL));
     } else {
         return slc_fn_common__load__u8(p_8244, ((uint32_t)0ULL));
     }
@@ -42191,14 +42191,14 @@ static SLC_UNUSED inline uint8_t Ps2__read__u8(Ps2* self, uint32_t a) {
 static SLC_UNUSED inline uint16_t Ps2__read__u16(Ps2* self, uint32_t a) {
     SLC_UNUSED uint8_t* p_8247 = Ps2__ee_rptr(self, a);
     if (slc_fn_common__is_null(p_8247)) {
-        return ((uint16_t)((uint64_t)(({ __auto_type __op_8248 = self; uint64_t __tr_8249 = Ps2__ee_io_read(__op_8248, ((uint32_t)((uint64_t)(((size_t)sizeof(uint16_t))) & 4294967295ULL))); __tr_8249; })) & 65535ULL));
+        return ((uint16_t)((uint64_t)(({ __auto_type __op_8248 = self; uint64_t __tr_8249 = Ps2__ee_io_read(__op_8248, ((uint32_t)sizeof(uint16_t))); __tr_8249; })) & 65535ULL));
     } else {
         return slc_fn_common__load__u16(p_8247, ((uint32_t)0ULL));
     }
 }
 
 static SLC_UNUSED inline void Ps2__write__u8(Ps2* self, uint32_t a, uint8_t v) {
-    SLC_UNUSED uint32_t size_8250 = ((uint32_t)((uint64_t)(((size_t)sizeof(uint8_t))) & 4294967295ULL));
+    SLC_UNUSED uint32_t size_8250 = ((uint32_t)sizeof(uint8_t));
     SLC_UNUSED uint8_t* p_8251 = Ps2__ee_wptr(self, a, size_8250);
     if (slc_fn_common__is_null(p_8251)) {
         Ps2__ee_io_write(self, size_8250, ((uint64_t)((uint64_t)(v) & 18446744073709551615ULL)));
@@ -42208,7 +42208,7 @@ static SLC_UNUSED inline void Ps2__write__u8(Ps2* self, uint32_t a, uint8_t v) {
 }
 
 static SLC_UNUSED inline void Ps2__write__u16(Ps2* self, uint32_t a, uint16_t v) {
-    SLC_UNUSED uint32_t size_8252 = ((uint32_t)((uint64_t)(((size_t)sizeof(uint16_t))) & 4294967295ULL));
+    SLC_UNUSED uint32_t size_8252 = ((uint32_t)sizeof(uint16_t));
     SLC_UNUSED uint8_t* p_8253 = Ps2__ee_wptr(self, a, size_8252);
     if (slc_fn_common__is_null(p_8253)) {
         Ps2__ee_io_write(self, size_8252, ((uint64_t)((uint64_t)(v) & 18446744073709551615ULL)));
@@ -42218,7 +42218,7 @@ static SLC_UNUSED inline void Ps2__write__u16(Ps2* self, uint32_t a, uint16_t v)
 }
 
 static SLC_UNUSED inline void Ps2__write__u32(Ps2* self, uint32_t a, uint32_t v) {
-    SLC_UNUSED uint32_t size_8254 = ((uint32_t)((uint64_t)(((size_t)sizeof(uint32_t))) & 4294967295ULL));
+    SLC_UNUSED uint32_t size_8254 = ((uint32_t)sizeof(uint32_t));
     SLC_UNUSED uint8_t* p_8255 = Ps2__ee_wptr(self, a, size_8254);
     if (slc_fn_common__is_null(p_8255)) {
         Ps2__ee_io_write(self, size_8254, ((uint64_t)((uint64_t)(v) & 18446744073709551615ULL)));
@@ -43560,7 +43560,7 @@ static SLC_UNUSED int8_t Ps2__iop_read__i8(Ps2* self, uint32_t a) {
     }
     SLC_UNUSED uint8_t* p_8999 = Ps2__iop_place(self, phys_8998, false);
     if (slc_fn_common__is_null(p_8999)) {
-        return ((int8_t)slc_sx((uint64_t)(({ __auto_type __op_9000 = self; __auto_type __op_9001 = phys_8998; uint32_t __tr_9002 = Ps2__port_read(__op_9000, __op_9001, ((uint32_t)((uint64_t)(((size_t)sizeof(int8_t))) & 4294967295ULL))); __tr_9002; })) & 255ULL, 8U));
+        return ((int8_t)slc_sx((uint64_t)(({ __auto_type __op_9000 = self; __auto_type __op_9001 = phys_8998; uint32_t __tr_9002 = Ps2__port_read(__op_9000, __op_9001, ((uint32_t)sizeof(int8_t))); __tr_9002; })) & 255ULL, 8U));
     } else {
         return slc_fn_common__load__i8(p_8999, ((uint32_t)0ULL));
     }
@@ -43573,7 +43573,7 @@ static SLC_UNUSED int16_t Ps2__iop_read__i16(Ps2* self, uint32_t a) {
     }
     SLC_UNUSED uint8_t* p_9004 = Ps2__iop_place(self, phys_9003, false);
     if (slc_fn_common__is_null(p_9004)) {
-        return ((int16_t)slc_sx((uint64_t)(({ __auto_type __op_9005 = self; __auto_type __op_9006 = phys_9003; uint32_t __tr_9007 = Ps2__port_read(__op_9005, __op_9006, ((uint32_t)((uint64_t)(((size_t)sizeof(int16_t))) & 4294967295ULL))); __tr_9007; })) & 65535ULL, 16U));
+        return ((int16_t)slc_sx((uint64_t)(({ __auto_type __op_9005 = self; __auto_type __op_9006 = phys_9003; uint32_t __tr_9007 = Ps2__port_read(__op_9005, __op_9006, ((uint32_t)sizeof(int16_t))); __tr_9007; })) & 65535ULL, 16U));
     } else {
         return slc_fn_common__load__i16(p_9004, ((uint32_t)0ULL));
     }
@@ -45166,56 +45166,56 @@ static SLC_UNUSED uint32_t Gs__sample_level__AnyTexture(const Gs* self, const St
 
 static SLC_UNUSED RowUnits Gs__texel_row__NoTexture(const Gs* self, const State* c, uint32_t n, uint32_t v, const NoTexture* tex) {
     SLC_UNUSED uint32_t yb_9463 = NoTexture__y_bits(tex, c);
-    return ((RowUnits){ .base = ((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & 4294967295ULL) >> ((uint64_t)(yb_9463) & 31ULL)))) * (uint64_t)(c->level[n].stride)) & 4294967295ULL)))) & 4294967295ULL)), .table = ((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(yb_9463) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(NoTexture__x_bits(tex, c)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)) });
+    return ((RowUnits){ .base = ((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & 4294967295ULL) >> ((uint64_t)(yb_9463) & 31ULL)))) * (uint64_t)(c->level[n].stride)) & 4294967295ULL)))) & 4294967295ULL)), .table = ((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(yb_9463) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(NoTexture__x_bits(tex, c)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)) });
 }
 
 static SLC_UNUSED uint32_t Gs__texel__NoTexture(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const NoTexture* tex) {
     SLC_UNUSED uint32_t xb_9465 = NoTexture__x_bits(tex, c);
-    SLC_UNUSED uint32_t unit_9466 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r->base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(u) & 4294967295ULL) >> ((uint64_t)(xb_9465) & 31ULL)))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(NoTexture__unit_shift(tex, c))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[((uint32_t)(((uint64_t)(r->table) + (uint64_t)(((uint32_t)(((uint64_t)(u) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(xb_9465) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL)))) & 4294967295ULL));
+    SLC_UNUSED uint32_t unit_9466 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r->base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(u) & 4294967295ULL) >> ((uint64_t)(xb_9465) & 31ULL)))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(NoTexture__unit_shift(tex, c))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[((uint32_t)(((uint64_t)(r->table) + (uint64_t)(((uint32_t)(((uint64_t)(u) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(xb_9465) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL)))) & 4294967295ULL));
     return NoTexture__fetch(tex, self, c, unit_9466);
 }
 
 static SLC_UNUSED RowUnits Gs__texel_row__Texture32(const Gs* self, const State* c, uint32_t n, uint32_t v, const Texture32* tex) {
     SLC_UNUSED uint32_t yb_9467 = Texture32__y_bits(tex, c);
-    return ((RowUnits){ .base = ((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & 4294967295ULL) >> ((uint64_t)(yb_9467) & 31ULL)))) * (uint64_t)(c->level[n].stride)) & 4294967295ULL)))) & 4294967295ULL)), .table = ((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(yb_9467) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(Texture32__x_bits(tex, c)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)) });
+    return ((RowUnits){ .base = ((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & 4294967295ULL) >> ((uint64_t)(yb_9467) & 31ULL)))) * (uint64_t)(c->level[n].stride)) & 4294967295ULL)))) & 4294967295ULL)), .table = ((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(yb_9467) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(Texture32__x_bits(tex, c)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)) });
 }
 
 static SLC_UNUSED uint32_t Gs__texel__Texture32(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const Texture32* tex) {
     SLC_UNUSED uint32_t xb_9469 = Texture32__x_bits(tex, c);
-    SLC_UNUSED uint32_t unit_9470 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r->base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(u) & 4294967295ULL) >> ((uint64_t)(xb_9469) & 31ULL)))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(Texture32__unit_shift(tex, c))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[((uint32_t)(((uint64_t)(r->table) + (uint64_t)(((uint32_t)(((uint64_t)(u) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(xb_9469) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL)))) & 4294967295ULL));
+    SLC_UNUSED uint32_t unit_9470 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r->base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(u) & 4294967295ULL) >> ((uint64_t)(xb_9469) & 31ULL)))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(Texture32__unit_shift(tex, c))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[((uint32_t)(((uint64_t)(r->table) + (uint64_t)(((uint32_t)(((uint64_t)(u) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(xb_9469) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL)))) & 4294967295ULL));
     return Texture32__fetch(tex, self, c, unit_9470);
 }
 
 static SLC_UNUSED RowUnits Gs__texel_row__Texture8(const Gs* self, const State* c, uint32_t n, uint32_t v, const Texture8* tex) {
     SLC_UNUSED uint32_t yb_9471 = Texture8__y_bits(tex, c);
-    return ((RowUnits){ .base = ((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & 4294967295ULL) >> ((uint64_t)(yb_9471) & 31ULL)))) * (uint64_t)(c->level[n].stride)) & 4294967295ULL)))) & 4294967295ULL)), .table = ((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(yb_9471) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(Texture8__x_bits(tex, c)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)) });
+    return ((RowUnits){ .base = ((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & 4294967295ULL) >> ((uint64_t)(yb_9471) & 31ULL)))) * (uint64_t)(c->level[n].stride)) & 4294967295ULL)))) & 4294967295ULL)), .table = ((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(yb_9471) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(Texture8__x_bits(tex, c)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)) });
 }
 
 static SLC_UNUSED uint32_t Gs__texel__Texture8(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const Texture8* tex) {
     SLC_UNUSED uint32_t xb_9473 = Texture8__x_bits(tex, c);
-    SLC_UNUSED uint32_t unit_9474 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r->base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(u) & 4294967295ULL) >> ((uint64_t)(xb_9473) & 31ULL)))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(Texture8__unit_shift(tex, c))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[((uint32_t)(((uint64_t)(r->table) + (uint64_t)(((uint32_t)(((uint64_t)(u) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(xb_9473) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL)))) & 4294967295ULL));
+    SLC_UNUSED uint32_t unit_9474 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r->base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(u) & 4294967295ULL) >> ((uint64_t)(xb_9473) & 31ULL)))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(Texture8__unit_shift(tex, c))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[((uint32_t)(((uint64_t)(r->table) + (uint64_t)(((uint32_t)(((uint64_t)(u) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(xb_9473) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL)))) & 4294967295ULL));
     return Texture8__fetch(tex, self, c, unit_9474);
 }
 
 static SLC_UNUSED RowUnits Gs__texel_row__Texture4(const Gs* self, const State* c, uint32_t n, uint32_t v, const Texture4* tex) {
     SLC_UNUSED uint32_t yb_9475 = Texture4__y_bits(tex, c);
-    return ((RowUnits){ .base = ((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & 4294967295ULL) >> ((uint64_t)(yb_9475) & 31ULL)))) * (uint64_t)(c->level[n].stride)) & 4294967295ULL)))) & 4294967295ULL)), .table = ((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(yb_9475) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(Texture4__x_bits(tex, c)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)) });
+    return ((RowUnits){ .base = ((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & 4294967295ULL) >> ((uint64_t)(yb_9475) & 31ULL)))) * (uint64_t)(c->level[n].stride)) & 4294967295ULL)))) & 4294967295ULL)), .table = ((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(yb_9475) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(Texture4__x_bits(tex, c)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)) });
 }
 
 static SLC_UNUSED uint32_t Gs__texel__Texture4(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const Texture4* tex) {
     SLC_UNUSED uint32_t xb_9477 = Texture4__x_bits(tex, c);
-    SLC_UNUSED uint32_t unit_9478 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r->base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(u) & 4294967295ULL) >> ((uint64_t)(xb_9477) & 31ULL)))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(Texture4__unit_shift(tex, c))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[((uint32_t)(((uint64_t)(r->table) + (uint64_t)(((uint32_t)(((uint64_t)(u) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(xb_9477) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL)))) & 4294967295ULL));
+    SLC_UNUSED uint32_t unit_9478 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r->base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(u) & 4294967295ULL) >> ((uint64_t)(xb_9477) & 31ULL)))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(Texture4__unit_shift(tex, c))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[((uint32_t)(((uint64_t)(r->table) + (uint64_t)(((uint32_t)(((uint64_t)(u) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(xb_9477) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL)))) & 4294967295ULL));
     return Texture4__fetch(tex, self, c, unit_9478);
 }
 
 static SLC_UNUSED RowUnits Gs__texel_row__AnyTexture(const Gs* self, const State* c, uint32_t n, uint32_t v, const AnyTexture* tex) {
     SLC_UNUSED uint32_t yb_9479 = AnyTexture__y_bits(tex, c);
-    return ((RowUnits){ .base = ((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & 4294967295ULL) >> ((uint64_t)(yb_9479) & 31ULL)))) * (uint64_t)(c->level[n].stride)) & 4294967295ULL)))) & 4294967295ULL)), .table = ((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(yb_9479) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(AnyTexture__x_bits(tex, c)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)) });
+    return ((RowUnits){ .base = ((uint32_t)(((uint64_t)(c->level[n].base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & 4294967295ULL) >> ((uint64_t)(yb_9479) & 31ULL)))) * (uint64_t)(c->level[n].stride)) & 4294967295ULL)))) & 4294967295ULL)), .table = ((uint32_t)(((uint64_t)(c->tlayout.table) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(v) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(yb_9479) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) << ((uint64_t)(AnyTexture__x_bits(tex, c)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL)) });
 }
 
 static SLC_UNUSED uint32_t Gs__texel__AnyTexture(const Gs* self, const State* c, const RowUnits* r, uint32_t u, const AnyTexture* tex) {
     SLC_UNUSED uint32_t xb_9481 = AnyTexture__x_bits(tex, c);
-    SLC_UNUSED uint32_t unit_9482 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r->base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(u) & 4294967295ULL) >> ((uint64_t)(xb_9481) & 31ULL)))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(AnyTexture__unit_shift(tex, c))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[((uint32_t)(((uint64_t)(r->table) + (uint64_t)(((uint32_t)(((uint64_t)(u) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((uint64_t)1ULL)) & 4294967295ULL))) << ((uint64_t)(xb_9481) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL)))) & 4294967295ULL));
+    SLC_UNUSED uint32_t unit_9482 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r->base) + (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(u) & 4294967295ULL) >> ((uint64_t)(xb_9481) & 31ULL)))) << ((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)11ULL)) + (uint64_t)(AnyTexture__unit_shift(tex, c))) & 4294967295ULL))) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(self->table[((uint32_t)(((uint64_t)(r->table) + (uint64_t)(((uint32_t)(((uint64_t)(u) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(xb_9481) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL)))) & 4294967295ULL))]) & 4294967295ULL)))) & 4294967295ULL));
     return AnyTexture__fetch(tex, self, c, unit_9482);
 }
 

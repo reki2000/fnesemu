@@ -161,7 +161,7 @@ impl Ps2 {
     }
 
     mut fn ee_idle_clocks(spent u32) {
-        self.ee.clocks += spent.i64
+        self.ee.clocks += spent
         self.set_c0(C0_COUNT, self.c0(C0_COUNT) + spent)
     }
 
@@ -179,7 +179,7 @@ impl Ps2 {
         }
         self.set_c0(C0_CAUSE, cause)
         self.set_c0(C0_STATUS, status | ST_EXL)
-        self.ee_jump((if status & ST_BEV != 0 { 0xbfc00200.u32 } else { 0x80000000 }) + vector)
+        self.ee_jump((if status & ST_BEV != 0 { 0xbfc00200 } else { 0x80000000 }) + vector)
     }
 
     /// Raises the exception for the address fault of the instruction at `at`.
@@ -285,7 +285,7 @@ impl Ps2 {
     /// also usable in kernel mode.
     mut fn ee_unusable(unit u32, at u32) bool {
         let status = self.c0(C0_STATUS)
-        if status & (1.u32 << (28 + unit)) != 0 { return false }
+        if status & (1 << (28 + unit)) != 0 { return false }
         if unit == 0 && (status & 6 != 0 || status & 0x18 == 0) { return false }
         self.ee_exception(11, at, 0x180)
         self.set_c0(C0_CAUSE, (self.c0(C0_CAUSE) & ~0x30000000) | (unit << 28))
@@ -308,7 +308,7 @@ impl Ps2 {
                 self.ee.next_pc = (at & 0xf0000000) | ((ins & 0x3ffffff) << 2)
             }
             3 => {
-                self.set_reg(31, (at + 8).i32.i64)
+                self.set_reg(31, (at + 8).i32)
                 self.ee.branch_pending = true
                 self.ee.next_pc = (at & 0xf0000000) | ((ins & 0x3ffffff) << 2)
             }
@@ -317,16 +317,16 @@ impl Ps2 {
             6 => self.ee_branch(a <= 0, at, ins)
             7 => self.ee_branch(a > 0, at, ins)
             8 => {
-                let r = a.i32.i64 + simm
-                if r != r.i32.i64 { self.ee_exception(EXC_OVERFLOW, at, 0x180) } else { self.set_reg(rt, r) }
+                let r = a.i32 + simm
+                if r != r.i32 { self.ee_exception(EXC_OVERFLOW, at, 0x180) } else { self.set_reg(rt, r) }
             }
-            9 => self.set_reg(rt, (a + simm).i32.i64)
+            9 => self.set_reg(rt, (a + simm).i32)
             10 => self.set_reg(rt, (a < simm).i64)
             11 => self.set_reg(rt, (a.u64 < simm.u64).i64)
             12 => self.set_reg(rt, a & imm)
             13 => self.set_reg(rt, a | imm)
             14 => self.set_reg(rt, a ^ imm)
-            15 => self.set_reg(rt, (ins << 16).i32.i64)
+            15 => self.set_reg(rt, (ins << 16).i32)
             16 => return self.ee_unusable(0, at) || self.ee_cop0(ins, at, rs, rt, rd)
             17 => {
                 if self.ee_unusable(1, at) { return true }
@@ -397,7 +397,7 @@ impl Ps2 {
             }
             38 => {
                 let v = self.ee_load_part(ea, 4, false, b)
-                self.ee_loaded(rt, if ea & 3 == 0 { v.i32.i64 } else { (b & ~0xffffffff.i64) | (v & 0xffffffff.i64) })
+                self.ee_loaded(rt, if ea & 3 == 0 { v.i32 } else { (b & ~0xffffffff) | (v & 0xffffffff) })
             }
             39 => {
                 if self.ee_aligned(ea, 3, false) {
@@ -462,18 +462,18 @@ impl Ps2 {
         let n = a.u32 & 31
         let m = a.u32 & 63
         if ins & 0x3f {
-            0 => self.set_reg(rd, (b.u32 << sh).i32.i64)
-            2 => self.set_reg(rd, (b.u32 >> sh).i32.i64)
-            3 => self.set_reg(rd, (b.i32 >> sh).i64)
-            4 => self.set_reg(rd, (b.u32 << n).i32.i64)
-            6 => self.set_reg(rd, (b.u32 >> n).i32.i64)
-            7 => self.set_reg(rd, (b.i32 >> n).i64)
+            0 => self.set_reg(rd, (b.u32 << sh).i32)
+            2 => self.set_reg(rd, (b.u32 >> sh).i32)
+            3 => self.set_reg(rd, (b.i32 >> sh))
+            4 => self.set_reg(rd, (b.u32 << n).i32)
+            6 => self.set_reg(rd, (b.u32 >> n).i32)
+            7 => self.set_reg(rd, (b.i32 >> n))
             8 => {
                 self.ee.branch_pending = true
                 self.ee.next_pc = a.u32
             }
             9 => {
-                self.set_reg(rd, (at + 8).i32.i64)
+                self.set_reg(rd, (at + 8).i32)
                 self.ee.branch_pending = true
                 self.ee.next_pc = a.u32
             }
@@ -489,20 +489,20 @@ impl Ps2 {
             20 => self.set_reg(rd, b << m)
             22 => self.set_reg(rd, (b.u64 >> m).i64)
             23 => self.set_reg(rd, b >> m)
-            24 => self.ee_mult(0, rd, a.i32.i64 * b.i32.i64)
-            25 => self.ee_mult(0, rd, (a.u32.u64 * b.u32.u64).i64)
+            24 => self.ee_mult(0, rd, a.i32.i64 * b.i32)
+            25 => self.ee_mult(0, rd, (a.u32.u64 * b.u32).i64)
             26 => self.ee_div(0, a.i32, b.i32)
             27 => self.ee_divu(0, a.u32, b.u32)
             32 => {
-                let r = a.i32.i64 + b.i32.i64
-                self.ee_checked(rd, r, r != r.i32.i64, at)
+                let r = a.i32.i64 + b.i32
+                self.ee_checked(rd, r, r != r.i32, at)
             }
-            33 => self.set_reg(rd, (a + b).i32.i64)
+            33 => self.set_reg(rd, (a + b).i32)
             34 => {
-                let r = a.i32.i64 - b.i32.i64
-                self.ee_checked(rd, r, r != r.i32.i64, at)
+                let r = a.i32.i64 - b.i32
+                self.ee_checked(rd, r, r != r.i32, at)
             }
-            35 => self.set_reg(rd, (a - b).i32.i64)
+            35 => self.set_reg(rd, (a - b).i32)
             36 => self.set_reg(rd, a & b)
             37 => self.set_reg(rd, a | b)
             38 => self.set_reg(rd, a ^ b)
@@ -540,20 +540,20 @@ impl Ps2 {
 
     /// Puts a product into HI and LO (`at` 0) or HI1 and LO1 (2) and into rd.
     mut fn ee_mult(at u32, rd u32, p i64) {
-        self.set_mul(at + 1, p.i32.i64)
-        self.set_mul(at, (p >> 32).i32.i64)
-        self.set_reg(rd, p.i32.i64)
+        self.set_mul(at + 1, p.i32)
+        self.set_mul(at, (p >> 32).i32)
+        self.set_reg(rd, p.i32)
     }
 
     mut fn ee_div(at u32, n i32, d i32) {
         let (q, r) = divide(n, d)
-        self.set_mul(at + 1, q.i64)
-        self.set_mul(at, r.i64)
+        self.set_mul(at + 1, q)
+        self.set_mul(at, r)
     }
 
     mut fn ee_divu(at u32, n u32, d u32) {
-        self.set_mul(at + 1, if d == 0 { -1 } else { (n / d).i32.i64 })
-        self.set_mul(at, if d == 0 { n.i32.i64 } else { (n % d).i32.i64 })
+        self.set_mul(at + 1, if d == 0 { -1 } else { (n / d).i32 })
+        self.set_mul(at, if d == 0 { n.i32 } else { (n % d).i32 })
     }
 
     mut fn ee_regimm(ins u32, at u32, rt u32, a i64, simm i64) bool {
@@ -565,7 +565,7 @@ impl Ps2 {
             12 => self.ee_trap(a == simm, at)
             14 => self.ee_trap(a != simm, at)
             0 | 1 | 2 | 3 | 16 | 17 | 18 | 19 => {
-                if rt >= 16 { self.set_reg(31, (at + 8).i32.i64) }
+                if rt >= 16 { self.set_reg(31, (at + 8).i32) }
                 let taken = if rt & 1 == 0 { a < 0 } else { a >= 0 }
                 if rt & 2 == 0 { self.ee_branch(taken, at, ins) } else { self.ee_likely(taken, at, ins) }
             }
@@ -578,7 +578,7 @@ impl Ps2 {
 
     mut fn ee_cop0(ins u32, at u32, rs u32, rt u32, rd u32) bool {
         if rs {
-            0 => self.set_reg(rt, self.ee_read_c0(rd).i32.i64)
+            0 => self.set_reg(rt, self.ee_read_c0(rd).i32)
             4 => self.ee_write_c0(rd, self.reg(rt).u32)
             8 => return self.ee_branch_cop(rt, self.dma_condition(), at, ins)
             16 => {
@@ -619,7 +619,7 @@ impl Ps2 {
 
     fn ee_read_c0(n u32) u32 {
         if n == C0_RANDOM {
-            let span = TLB_COUNT.i64 - self.c0(C0_WIRED).i64
+            let span = TLB_COUNT.i64 - self.c0(C0_WIRED)
             let r = self.ee.clocks % span
             return (TLB_COUNT.i64 - 1 - r).u32
         }
@@ -658,10 +658,10 @@ impl Ps2 {
         if left {
             for j in 0..=k {
                 let sh = (size - 1 - k + j) * 8
-                v = (v & ~(0xff.u64 << sh)) | (self.read[u8](a - k + j).u64 << sh)
+                v = (v & ~(0xff << sh)) | (self.read[u8](a - k + j).u64 << sh)
             }
         } else {
-            for j in 0..<size - k { v = (v & ~(0xff.u64 << (j * 8))) | (self.read[u8](a + j).u64 << (j * 8)) }
+            for j in 0..<size - k { v = (v & ~(0xff << (j * 8))) | (self.read[u8](a + j).u64 << (j * 8)) }
         }
         v.i64
     }
@@ -685,11 +685,11 @@ impl Ps2 {
         if rs {
             1 => {
                 if rt != 0 {
-                    self.set128(rt, (self.vu[0].lane(rd, 0).u64 | (self.vu[0].lane(rd, 1).u64 << 32)).i64,
-                        (self.vu[0].lane(rd, 2).u64 | (self.vu[0].lane(rd, 3).u64 << 32)).i64)
+                    self.set128(rt, (self.vu[0].lane(rd, 0) | (self.vu[0].lane(rd, 1).u64 << 32)).i64,
+                        (self.vu[0].lane(rd, 2) | (self.vu[0].lane(rd, 3).u64 << 32)).i64)
                 }
             }
-            2 => self.set_reg(rt, self.vu_read_control(0, rd).i32.i64)
+            2 => self.set_reg(rt, self.vu_read_control(0, rd).i32)
             5 => {
                 if rd != 0 {
                     let low = self.reg(rt).u64

@@ -64,11 +64,11 @@ impl Gs {
             let gpu = r->gpu
             if first != NONE {
                 let bytes = (last - first + 1) * PAGE_BYTES
-                (*gpu).prefetch(READ_MEMORY, BUFFER_VRAM, (first * PAGE_BYTES).u64, bytes.u64)
+                (*gpu).prefetch(READ_MEMORY, BUFFER_VRAM, (first * PAGE_BYTES).u64, bytes)
                 let _ = (*gpu).read(READ_MEMORY, bitcast(*mut u8, &mut self.mem[first * PAGE_BYTES / 4]))
                 for i in 0..<16 { r->dirty[i] = 0 }
             }
-            (*gpu).prefetch(READ_MEMORY, BUFFER_CLUTS, r->version.u64 * CLUT_BYTES.u64, CLUT_BYTES.u64)
+            (*gpu).prefetch(READ_MEMORY, BUFFER_CLUTS, r->version.u64 * CLUT_BYTES, CLUT_BYTES)
             let _ = (*gpu).read(READ_MEMORY, bitcast(*mut u8, &mut self.clut[0]))
             self.clut_changes += 1
         }
@@ -141,7 +141,7 @@ impl Ps2 {
             var job gpu.Job
             job ..kind = gpu.JOB_RUN ..write_count = 2
             job.write[0] ..data = bitcast(*const u8, &self.gs->mem[0]) ..binding = BUFFER_VRAM ..bytes = GS_SIZES[0]
-            job.write[1] ..data = bitcast(*const u8, &self.gs->clut[0]) ..binding = BUFFER_CLUTS ..bytes = CLUT_BYTES.u64
+            job.write[1] ..data = bitcast(*const u8, &self.gs->clut[0]) ..binding = BUFFER_CLUTS ..bytes = CLUT_BYTES
             let _ = (*g->gpu).send(job)
             (*g->gpu).idle()
         }
@@ -201,7 +201,7 @@ impl Ps2 {
             let params = [c.psm, c.bp, pages, c.x | c.y << 16, c.width, c.height, flags, c.parity, c.magv + 1]
             for i in 0..<9 { (*r).set_param(k, i, params[i]) }
             (*r).submit()
-            (*g->gpu).prefetch(READ_PICTURE, BUFFER_SNAPSHOT, 0, pixels.u64 * 4)
+            (*g->gpu).prefetch(READ_PICTURE, BUFFER_SNAPSHOT, 0, pixels * 4)
             g->waiting = true
             g->some = some
             g->scan = c

@@ -115,7 +115,7 @@ impl Asm {
 
     mut fn modrm(reg u32, m Mem) {
         let base = m.base & 7
-        let mode = if m.disp == 0 && base != RBP { 0.u32 } else if is_i8(m.disp.i64) { 1 } else { 2 }
+        let mode = if m.disp == 0 && base != RBP { 0.u32 } else if is_i8(m.disp) { 1 } else { 2 }
         if m.index != NO || base == RSP {
             self.u8(mode << 6 | (reg & 7) << 3 | 4)
             self.u8(m.scale << 6 | (if m.index == NO { 4 } else { m.index & 7 }) << 3 | base)
@@ -174,7 +174,7 @@ impl Asm {
     mut fn mov_rv(to u32, v i64) {
         if v.u64 <= 0xffffffff {
             self.mov_ri(to, v.u32)
-        } else if v == v.i32.i64 {
+        } else if v == v.i32 {
             self.op_r(0xc7, 0, to, true)
             self.u32(v.u32)
         } else {
@@ -268,7 +268,7 @@ impl Asm {
         let r = ((reg >> 3) & 1) ^ 1
         let x = ((index >> 3) & 1) ^ 1
         let b = ((base >> 3) & 1) ^ 1
-        let rest = (~v & 15) << 3 | (if wide { 4.u32 } else { 0 }) | pp
+        let rest = (~v & 15) << 3 | (if wide { 4 } else { 0 }) | pp
         if map == 1 && !w && x == 1 && b == 1 {
             self.u8(0xc5)
             self.u8(r << 7 | rest)
@@ -276,7 +276,7 @@ impl Asm {
         }
         self.u8(0xc4)
         self.u8(r << 7 | x << 6 | b << 5 | map)
-        self.u8((if w { 0x80.u32 } else { 0 }) | rest)
+        self.u8((if w { 0x80 } else { 0 }) | rest)
     }
 
     /// The prefixes and the opcode of a legacy form.
@@ -347,7 +347,7 @@ impl Asm {
 
     /// A load or a store of `reg`.
     mut fn vm(op u32, reg u32, m Mem) {
-        let index = if m.index == NO { 0.u32 } else { m.index }
+        let index = if m.index == NO { 0 } else { m.index }
         if self.avx {
             self.vex(op >> 12, (op >> 8) & 15, reg, index, m.base, 0, false, false)
             self.u8(op)
@@ -425,7 +425,7 @@ impl Asm {
     /// A jump to `target` in code that is placed at `base`.
     mut fn jmp_to(target u64, base u64) {
         self.u8(0xe9)
-        self.u32((target - (base + self.at.u64 + 4)).u32)
+        self.u32((target - (base + self.at + 4)).u32)
     }
 
     mut fn jmp_r(r u32) { self.op_r(0xff, 4, r, false) }

@@ -143,7 +143,7 @@ impl Ps2 {
     }
 
     mut fn iop_raise(irq u32) {
-        self.iio.stat |= 1.u32 << irq
+        self.iio.stat |= 1 << irq
         self.iio.dirty = true
     }
 
@@ -175,7 +175,7 @@ impl Ps2 {
                 return v
             }
             0x1f8010f0 => return self.iio.dpcr
-            0x1f8010f4 => return (self.iio.dicr & 0x7fffffff) | (if self.idma_master() { 0x80000000.u32 } else { 0 })
+            0x1f8010f4 => return (self.iio.dicr & 0x7fffffff) | (if self.idma_master() { 0x80000000 } else { 0 })
             0x1f801570 => return self.iio.dpcr2
             0x1f801574 => return self.iio.dicr2
             0x1f801578 => return self.iio.dmacen
@@ -204,11 +204,11 @@ impl Ps2 {
         if size < 4 && is_word_register(a & ~3) {
             let word = a & ~3
             let shift = (a & 3) * 8
-            let mask = (if size == 1 { 0xff.u32 } else { 0xffff.u32 }) << shift
+            let mask = (if size == 1 { 0xff.u32 } else { 0xffff }) << shift
             // the bytes not written keep their value: ones for the acknowledge
             // of I_STAT and zeros for the flags of DICR
             let old = if word {
-                0x1f801070 => 0xffffffff.u32
+                0x1f801070 => 0xffffffff
                 0x1f8010f4 => self.iio.dicr & 0xffffff
                 0x1f801574 => self.iio.dicr2 & 0xffffff
                 _ => self.port_get(word, 4)
@@ -341,7 +341,7 @@ impl Ps2 {
     }
 
     mut fn idma_flag(ch u32) {
-        if ch < 7 { self.iio.dicr |= 1.u32 << (24 + ch) } else { self.iio.dicr2 |= 1.u32 << (17 + ch) }
+        if ch < 7 { self.iio.dicr |= 1 << (24 + ch) } else { self.iio.dicr2 |= 1 << (17 + ch) }
         if self.idma_master() && self.iio.dmacinten & 2 == 0 { self.iop_raise(IRQ_DMA) }
     }
 
@@ -424,7 +424,7 @@ impl Ps2 {
                 self.iio.sif1_pad = (4 - (w1 & 3)) & 3
             }
             for self.iio.sif1_left > 0 {
-                if self.sif.f1.count.u64 < self.iio.sif1_left.u64 + self.iio.sif1_pad.u64 { return false }
+                if self.sif.f1.count < self.iio.sif1_left.u64 + self.iio.sif1_pad { return false }
                 let w = self.sif.f1.pop()
                 self.iop_write[u32](self.iio.sif1_address, w)
                 self.iio.sif1_address += 4
@@ -481,7 +481,7 @@ impl Ps2 {
 
     /// Channel 3 moves the sectors read by the drive to memory.
     mut fn idma_cdvd() bool {
-        if self.iio.cdvd_left < 0 { self.iio.cdvd_left = idma_words(self.iio.ch[3]).i64 * 4 }
+        if self.iio.cdvd_left < 0 { self.iio.cdvd_left = idma_words(self.iio.ch[3]) * 4 }
         for self.iio.cdvd_left > 0 && self.cdvd.data_pos < self.cdvd.data_len {
             let v = self.cdvd.data[self.cdvd.data_pos].u32
             self.iop_write[u8](self.iio.ch[3].madr, v.u8)
@@ -498,7 +498,7 @@ impl Ps2 {
     mut fn idma_sio2_in() bool {
         let c = self.iio.ch[11]
         let size = (c.bcr & 0xffff) * 4
-        let count = if c.bcr >> 16 == 0 { 1.u32 } else { c.bcr >> 16 }
+        let count = if c.bcr >> 16 == 0 { 1 } else { c.bcr >> 16 }
         for b in 0..<count {
             for i in 0..<size {
                 let v = self.iop_read[u8](c.madr + b * size + i).u32
@@ -555,7 +555,7 @@ impl Ps2 {
             }
             return true
         }
-        if self.iio.spu2_left[core] < 0 { self.iio.spu2_left[core] = idma_words(self.iio.ch[ch]).i64 * 2 }
+        if self.iio.spu2_left[core] < 0 { self.iio.spu2_left[core] = idma_words(self.iio.ch[ch]) * 2 }
         for self.iio.spu2_left[core] >= 512 && self.spu2.core[core].adma_free > 0 {
             self.spu2_adma_block(core, self.iio.ch[ch].madr)
             self.iio.ch[ch].madr += 1024
@@ -587,15 +587,15 @@ impl Ps2 {
         self.iop_timers_flush()
         let wide u32 = if t >= 3 { 0xffffffff } else { 0xffff }
         if offset {
-            0 => self.iio.t_count[t] = (v & wide).i64
+            0 => self.iio.t_count[t] = (v & wide)
             4 => {
                 // a write enables the interrupt (bit 10) and resets the count
-                self.iio.t_mode[t] = (v & (if t >= 4 { 0x63ff.u32 } else { 0x3ff })) | 0x400
+                self.iio.t_mode[t] = (v & (if t >= 4 { 0x63ff } else { 0x3ff })) | 0x400
                 self.iio.t_count[t] = 0
                 self.iio.t_fraction[t] = 0
             }
             8 => {
-                self.iio.t_target[t] = (v & wide).i64
+                self.iio.t_target[t] = (v & wide)
                 if !common.on(self.iio.t_mode[t], 7) { self.iio.t_mode[t] |= 0x400 }
             }
             _ => {}
@@ -649,7 +649,7 @@ impl Ps2 {
             let (num, den) = self.timer_rate(t)
             let count = self.iio.t_count[t]
             let target = self.iio.t_target[t]
-            var ticks = (if t >= 3 { 0x100000000.i64 } else { 0x10000 }) - count
+            var ticks = (if t >= 3 { 0x100000000 } else { 0x10000 }) - count
             if count < target && target - count < ticks { ticks = target - count }
             let clocks = (ticks * den - self.iio.t_fraction[t] + num - 1) / num
             if clocks < quiet { quiet = clocks }

@@ -128,7 +128,7 @@ fn gs_main(core Core, move rx thread.PipeReceiver[ToGs], move tx thread.PipeSend
 impl Ps2 {
     mut fn gs_thread_start() {
         let (to, rx) = thread.Pipe[ToGs].new(TO_GS_COUNT, TO_GS_BYTES)
-        let (tx, from) = thread.Pipe[FromGs].new(LEAD_ROOM.usize * 2, 0)
+        let (tx, from) = thread.Pipe[FromGs].new(LEAD_ROOM * 2, 0)
         unsafe {
             let t = bitcast(*mut GsThread, calloc(1, sizeOf(GsThread)))
             self.gst = t
@@ -202,7 +202,7 @@ impl Ps2 {
                 for t->event_at != r.events {
                     let e = t->events[t->event_at & (EVENTS - 1)]
                     t->event_at += 1
-                    self.gs_hold(HELD_REGISTER, e.r.u64 | ((if r.sync { NO_LINE } else { r.line }).u64 << 32), e.v)
+                    self.gs_hold(HELD_REGISTER, e.r | ((if r.sync { NO_LINE } else { r.line }).u64 << 32), e.v)
                 }
             }
         }
@@ -239,7 +239,7 @@ impl Ps2 {
                     continue
                 }
             }
-            self.gsp.reg[P_CSR] = self.gsp.reg[P_CSR] | (1.u64 << b)
+            self.gsp.reg[P_CSR] = self.gsp.reg[P_CSR] | (1 << b)
             self.gs_interrupt()
         }
         self.gsp.held_at = 0

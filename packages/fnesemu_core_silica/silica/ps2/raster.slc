@@ -162,8 +162,8 @@ fn clip_run(e i64, d i64, mut from i64, mut to i64) bool {
 
 /// Derives the values of level `n` that the sampling reads.
 fn finish_level(c State, mut l Level, n u32) {
-    l.width = 1.i32 << l.tw
-    l.height = 1.i32 << l.th
+    l.width = 1 << l.tw
+    l.height = 1 << l.th
     l.base = (l.tbp * 64) << c.tlayout.unit_shift
     l.stride = (l.pages * 2048) << c.tlayout.unit_shift
     // the limits of the region clamp are those of level 0
@@ -385,10 +385,10 @@ impl Gs {
 
     mut fn setup_texture(mut c State, n u32) {
         let t = bitcast(Tex0, self.reg[R_TEX0 + n])
-        c.tpsm = t.psm.u32
+        c.tpsm = t.psm
         c.tcolor = color_format(c.tpsm)
         c.tcc = t.tcc != 0
-        c.tfx = t.tfx.u32
+        c.tfx = t.tfx
         c.tlayout = self.layouts[c.tpsm]
         let cl = self.reg[R_CLAMP + n]
         c.wms = field(cl, 0, 3)
@@ -418,7 +418,7 @@ impl Gs {
         let tw = if t.tw > 10 { 10 } else { t.tw.u32 }
         let th = if t.th > 10 { 10 } else { t.th.u32 }
         var l0 Level
-        l0 ..tbp = t.tbp.u32 ..pages = c.tlayout.pages_in_row(t.tbw.u32) ..tw = tw ..th = th
+        l0 ..tbp = t.tbp ..pages = c.tlayout.pages_in_row(t.tbw) ..tw = tw ..th = th
         finish_level(c, mut l0, 0)
         c.level[0] = l0
         if !c.mipmap || c.mxl == 0 { return }
@@ -430,7 +430,7 @@ impl Gs {
             l.tw = if tw > i { tw - i } else { 0 }
             l.th = if th > i { th - i } else { 0 }
             if auto_base && i <= 3 {
-                let words = ((1.u32 << (p.tw + p.th)) * storage_bits(c.tpsm)) >> 5
+                let words = ((1 << (p.tw + p.th)) * storage_bits(c.tpsm)) >> 5
                 l.tbp = (p.tbp + (words >> 6)) & 0x3fff
                 tbw = if tbw > 3 { tbw >> 1 } else { 1 }
             } else {
@@ -497,7 +497,7 @@ impl Gs {
         let y = (v.y - c.ofy) >> 4
         if x < c.sx0 || x > c.sx1 || y < c.sy0 || y > c.sy1 { return }
         let f = Frag{
-            z: v.z.i64, r: v.r, g: v.g, b: v.b, a: v.a, f: v.f,
+            z: v.z, r: v.r, g: v.g, b: v.b, a: v.a, f: v.f,
             s: float_bits(v.s), t: float_bits(v.t), q: float_bits(v.q),
             u: v.u.f64 / 16.0, v: v.v.f64 / 16.0,
         }
@@ -566,7 +566,7 @@ impl Gs {
         let ds = float_bits(b.s) - sa
         let dt = float_bits(b.t) - ta
         var f = Frag{
-            z: b.z.i64, r: b.r, g: b.g, b: b.b, a: b.a, f: b.f,
+            z: b.z, r: b.r, g: b.g, b: b.b, a: b.a, f: b.f,
             s: 0.0, t: 0.0, q: float_bits(b.q), u: 0.0, v: 0.0,
         }
         for py in py0..=py1 {
@@ -921,14 +921,14 @@ impl Gs {
         let yb = tex.y_bits(c)
         RowUnits{
             base: c.level[n].base + (v >> yb) * c.level[n].stride,
-            table: c.tlayout.table + ((v & ((1.u32 << yb) - 1)) << tex.x_bits(c)),
+            table: c.tlayout.table + ((v & ((1 << yb) - 1)) << tex.x_bits(c)),
         }
     }
 
     /// The texel `u` of the row `r` in RGBA8888.
     fn texel(c State, r RowUnits, u u32, tex Texture) u32 {
         let xb = tex.x_bits(c)
-        let unit = r.base + ((u >> xb) << (11 + tex.unit_shift(c))) + self.table[r.table + (u & ((1.u32 << xb) - 1))].u32
+        let unit = r.base + ((u >> xb) << (11 + tex.unit_shift(c))) + self.table[r.table + (u & ((1 << xb) - 1))]
         tex.fetch(self, c, unit)
     }
 }

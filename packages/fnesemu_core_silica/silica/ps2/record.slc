@@ -351,7 +351,7 @@ fn hash64(v u64) u64 {
     a ^ (a >> 29)
 }
 
-fn low_bit(w u32) u32 = 31 - (w & (0.u32 - w)).clz.u32
+fn low_bit(w u32) u32 = 31 - (w & (0 - w)).clz.u32
 
 fn min_u32(a u32, b u32) u32 = if a < b { a } else { b }
 fn max_u32(a u32, b u32) u32 = if a > b { a } else { b }
@@ -364,7 +364,7 @@ impl Pages {
     }
 
     mut fn add(page u32) {
-        self.bits[(page >> 5) & 15] |= 1.u32 << (page & 31)
+        self.bits[(page >> 5) & 15] |= 1 << (page & 31)
         self.any = true
     }
 
@@ -398,7 +398,7 @@ impl Blocks {
     }
 
     mut fn add(block u32) {
-        self.bits[(block >> 5) & 511] |= 1.u32 << (block & 31)
+        self.bits[(block >> 5) & 511] |= 1 << (block & 31)
         self.any = true
     }
 
@@ -446,7 +446,7 @@ fn empty_pages() Pages = Pages{bits: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
 fn min_i32(a i32, b i32) i32 = if a < b { a } else { b }
 fn max_i32(a i32, b i32) i32 = if a > b { a } else { b }
 
-fn rect_key(r Rect) u64 = r.x0.u64 | (r.x1.u64 << 16) | (r.y0.u64 << 32) | (r.y1.u64 << 48)
+fn rect_key(r Rect) u64 = r.x0 | (r.x1.u64 << 16) | (r.y0.u64 << 32) | (r.y1.u64 << 48)
 
 /// The pages of a rectangle that the fast path checks.
 fn cover(l Layout, r Rect) Cover =
@@ -553,7 +553,7 @@ fn mark_cols(mut words [2048]u32, mut pages Pages, m Maps, s Surface, r Rect) bo
             let x = i << cw
             let column = (m.table[row + (x & xm)].u32 >> l.unit_shift) >> 4
             let page = (base + (y >> l.y_bits) * per_row + (x >> l.x_bits)) & 511
-            words[page * 4 + ((column >> 5) & 3)] |= 1.u32 << (column & 31)
+            words[page * 4 + ((column >> 5) & 3)] |= 1 << (column & 31)
             pages.add(page)
         }
     }
@@ -636,7 +636,7 @@ fn tex_info(g Gs, ci u32) TexInfo {
 /// The buffer of level `n`, after the one of the level before.
 fn next_level(t TexInfo, n u32, prev Surface, pw u32, ph u32) Surface {
     if field(t.t1, 9, 1) != 0 && n <= 3 {
-        let words = ((1.u32 << pw) * (1.u32 << ph) * storage_bits(t.src.psm)) >> 5
+        let words = ((1 << pw) * (1 << ph) * storage_bits(t.src.psm)) >> 5
         return Surface{psm: prev.psm, bp: (prev.bp + (words >> 6)) & 0x3fff, bw: max_u32(prev.bw >> 1, 1)}
     }
     let f = (if n <= 3 { t.mip1 } else { t.mip2 }) >> (((n - 1) % 3) * 20)
@@ -658,7 +658,7 @@ fn texture_footprint(mut set Pages, m Maps, t TexInfo, x Texels) {
         s = next_level(t, n, s, lw, lh)
         lw = if lw > 0 { lw - 1 } else { 0 }
         lh = if lh > 0 { lh - 1 } else { 0 }
-        mark_rect(mut set, m, s, Rect{x0: 0, y0: 0, x1: (1.u32 << lw) - 1, y1: (1.u32 << lh) - 1})
+        mark_rect(mut set, m, s, Rect{x0: 0, y0: 0, x1: (1 << lw) - 1, y1: (1 << lh) - 1})
     }
 }
 
@@ -679,7 +679,7 @@ fn texture_covered(set Pages, m Maps, t TexInfo, x Texels) bool {
         s = next_level(t, n, s, lw, lh)
         lw = if lw > 0 { lw - 1 } else { 0 }
         lh = if lh > 0 { lh - 1 } else { 0 }
-        if !rect_covered(set, m, s, Rect{x0: 0, y0: 0, x1: (1.u32 << lw) - 1, y1: (1.u32 << lh) - 1}) { return false }
+        if !rect_covered(set, m, s, Rect{x0: 0, y0: 0, x1: (1 << lw) - 1, y1: (1 << lh) - 1}) { return false }
     }
     true
 }
@@ -716,7 +716,7 @@ fn axis_runs(a i64, b i64, start i64, size i64, p0 i64, n u32, linear bool, mode
     t.n = 0
     t.over = false
     for i in 0..<n {
-        let k = (p0 + i.i64) * 16 - start
+        let k = (p0 + i) * 16 - start
         let nu = a * size + (b - a) * k
         if k < 0 || nu < 0 || nu >= 16777216 { return out }
         var lo i64 = 0
@@ -937,7 +937,7 @@ impl Rec {
     /// Adds a step after the pending operations and returns its number. A
     /// step is kept free for the operations that are pending at a submit.
     mut fn step(kind u32, x u32, y u32) u32 {
-        if self.step_count + (if self.pre_count > 0 { 3.u32 } else { 2.u32 }) > MAX_STEPS { self.submit() }
+        if self.step_count + (if self.pre_count > 0 { 3 } else { 2 }) > MAX_STEPS { self.submit() }
         self.flush_pre()
         self.raw_step(kind, x, y)
     }
@@ -963,8 +963,8 @@ impl Rec {
         self.set_param(0, 1, prims)
         var job gpu.Job
         job ..kind = gpu.JOB_RUN ..write_count = 2 ..count = self.step_count
-        job.write[0] ..binding = BUFFER_PRIMS ..bytes = self.prim_count.u64 * sizeOf(GpuPrim).u64
-        job.write[1] ..binding = BUFFER_DATA ..bytes = self.data_length.u64 * 4
+        job.write[0] ..binding = BUFFER_PRIMS ..bytes = self.prim_count.u64 * sizeOf(GpuPrim)
+        job.write[1] ..binding = BUFFER_DATA ..bytes = self.data_length * 4
         unsafe {
             job.write[0].data = bitcast(*const u8, &self.prims[self.prim_at])
             job.write[1].data = bitcast(*const u8, &self.data[self.data_at])
@@ -1119,9 +1119,9 @@ impl Rec {
         }
         var last u32 = 0
         for k in 0..<self.tables[t].page_count { last = max_u32(last, self.page_write[self.tables[t].pages[k]]) }
-        let write = last.u64 | (self.run_salt.u64 << 32)
+        let write = last | (self.run_salt.u64 << 32)
         for k in 0..<(self.tables[t].count >> 4) {
-            let source = self.tables[t].runs[k * 2].u64 | (self.tables[t].runs[k * 2 + 1].u64 << 32)
+            let source = self.tables[t].runs[k * 2] | (self.tables[t].runs[k * 2 + 1].u64 << 32)
             self.run_ids[((start >> 4) + k) & 31] = hash64(hash64(source) ^ write)
         }
     }
@@ -1136,9 +1136,9 @@ impl Rec {
 
     /// The slot of the table for a CLUT, which it builds when it is new.
     mut fn clut_table(g Gs, cbp u32, cpsm u32, count u32, csm2 bool, pages u32, cou u32, cov u32) u32 {
-        var key = cbp.u64 | (cpsm.u64 << 14) | (pages.u64 << 22)
-        if count == 256 { key |= 1.u64 << 20 }
-        if csm2 { key |= (1.u64 << 21) | ((cou >> 4).u64 << 29) | (cov.u64 << 35) }
+        var key = cbp | (cpsm.u64 << 14) | (pages.u64 << 22)
+        if count == 256 { key |= 1 << 20 }
+        if csm2 { key |= (1 << 21) | ((cou >> 4).u64 << 29) | (cov.u64 << 35) }
         let slot = (key ^ (key >> 13) ^ (key >> 27)).u32 & 1023
         if self.tables[slot].valid && self.tables[slot].key == key { return slot }
         if self.low_table == slot { self.low_table = NONE }
@@ -1161,7 +1161,7 @@ impl Rec {
             }
         }
         for i in 0..<(count >> 4) {
-            self.tables[slot].runs[i * 2] = 0x80000000 | (if csm2 { 0x4000000.u32 } else { 0.u32 }) | (cpsm << 20) | (pages << 14) | cbp
+            self.tables[slot].runs[i * 2] = 0x80000000 | (if csm2 { 0x4000000 } else { 0 }) | (cpsm << 20) | (pages << 14) | cbp
             self.tables[slot].runs[i * 2 + 1] = if csm2 { (cou + i * 16) | (cov << 16) } else { i * 16 }
         }
         self.tables[slot] ..key = key ..valid = true ..count = count ..page_count = n ..rest = 0
@@ -1175,7 +1175,7 @@ impl Rec {
         }
         let n = self.tables[t].page_count
         for k in 0..<n {
-            if self.batch_writes.has(self.tables[t].pages[k].u32) {
+            if self.batch_writes.has(self.tables[t].pages[k]) {
                 // the load reads what the open batch writes, so the batch
                 // goes first
                 self.close(false)
@@ -1200,10 +1200,10 @@ impl Rec {
             } else {
                 self.rest_serial += 1
                 self.low_table = NONE
-                for e in 0..<(count >> 4) { self.pending_runs |= 1.u32 << (((start >> 4) + e) & 31) }
+                for e in 0..<(count >> 4) { self.pending_runs |= 1 << (((start >> 4) + e) & 31) }
             }
             self.set_runs(start, t)
-            for k in 0..<n { self.pending_reads.add(self.tables[t].pages[k].u32) }
+            for k in 0..<n { self.pending_reads.add(self.tables[t].pages[k]) }
         }
         self.skip_table = t
         self.skip_key = self.tables[t].key
@@ -1278,15 +1278,15 @@ impl Rec {
         }
         let c = frame_surface(self.batch_frame)
         let z = depth_surface(self.batch_z, c.bw)
-        let x0 = self.box.x0 & ~7.u32
-        let y0 = self.box.y0 & ~7.u32
+        let x0 = self.box.x0 & ~7
+        let y0 = self.box.y0 & ~7
         let tiles_x = ((self.box.x1 - x0) >> 3) + 1
         let tiles_y = ((self.box.y1 - y0) >> 3) + 1
         // The bins list the primitives of each tile; a batch too large for
         // them makes each tile test all primitives.
         let words = (self.batch_count + 31) >> 5
-        let size = tiles_x.u64 * tiles_y.u64 * (((words + 31) >> 5) + words).u64
-        let binned = size <= BIN_WORDS.u64
+        let size = tiles_x.u64 * tiles_y * (((words + 31) >> 5) + words).u64
+        let binned = size <= BIN_WORDS
         var bins_at u32 = 0
         if binned {
             // the bin step and the raster of the batch stay in one submit
@@ -1422,7 +1422,7 @@ impl Rec {
         let texa = g.reg[R_TEXA]
         let k = (((t.t1 >> 32).u32 << 20).i32 >> 20).f32 / 16.0
         let v [22]u32 = [
-            t.src.psm, color_format(t.src.psm), tex.tcc.u32, tex.tfx.u32,
+            t.src.psm, color_format(t.src.psm), tex.tcc, tex.tfx,
             cpsm, clut_start(tex, cpsm), t.wms, t.wmt,
             t.minu.u32, t.maxu.u32, t.minv.u32, t.maxv.u32,
             t.linear.u32, field(texa, 0, 0xff), field(texa, 32, 0xff), field(texa, 15, 1),
@@ -1434,7 +1434,7 @@ impl Rec {
         var s = t.src
         var lw = t.tw
         var lh = t.th
-        for n in 0..<(if t.mipmap { t.mxl + 1 } else { 1.u32 }) {
+        for n in 0..<(if t.mipmap { t.mxl + 1 } else { 1 }) {
             if n > 0 {
                 s = next_level(t, n, s, lw, lh)
                 lw = if lw > 0 { lw - 1 } else { 0 }
@@ -1498,15 +1498,15 @@ impl Rec {
         let cpsm = if indexed { clut_format(tex) } else { color_format(t.src.psm) }
         let offset = if indexed { clut_start(tex, cpsm) } else { 0 }
         let bits(_ 24, ta1 u8, _ 16, aem u1, _ 7, ta0 u8) = g.reg[R_TEXA]
-        let alpha = if cpsm == CT32 { 0.u32 } else { bits.concat(aem, ta1, ta0).u32 }
-        var colors = alpha.u64 | (cpsm.u64 << 26)
+        let alpha = if cpsm == CT32 { 0.u32 } else { bits.concat(aem, ta1, ta0) }
+        var colors = alpha | (cpsm.u64 << 26)
         if indexed {
-            for k in 0..<(if pixel_bits(t.src.psm) == 4 { 1.u32 } else { 16.u32 }) {
+            for k in 0..<(if pixel_bits(t.src.psm) == 4 { 1.u32 } else { 16 }) {
                 colors = hash64(colors ^ self.run_ids[((offset >> 4) + k) & 31])
             }
         }
         var h = key ^ (key >> 14) ^ (key >> 26)
-        h = h ^ (offset >> 4).u64 * 5
+        h = h ^ (offset >> 4) * 5
         let slot = h.u32 & (TEXTURES - 1)
         if !self.textures[slot].valid || self.textures[slot].key != key {
             self.textures[slot].key = key
@@ -1515,7 +1515,7 @@ impl Rec {
             self.textures[slot].area = 0
             self.textures[slot].credit = 0
             self.textures[slot].pages.clear()
-            mark_rect(mut self.textures[slot].pages, self.maps, t.src, Rect{x0: 0, y0: 0, x1: (1.u32 << t.tw) - 1, y1: (1.u32 << t.th) - 1})
+            mark_rect(mut self.textures[slot].pages, self.maps, t.src, Rect{x0: 0, y0: 0, x1: (1 << t.tw) - 1, y1: (1 << t.th) - 1})
         }
         // the open batch must not write what the decoder reads before it
         if self.textures[slot].pages.meets(self.batch_writes) || self.textures[slot].pages.meets(self.target) { return 0 }
@@ -1530,7 +1530,7 @@ impl Rec {
         self.tex_slot = slot
         self.textures[slot].credit = min_u32(self.textures[slot].credit + self.textures[slot].area, 0x1000000)
         self.textures[slot].area = 0
-        if self.textures[slot].at != NO_KEY && self.textures[slot].at + DECODED_WORDS.u64 < self.ring { self.textures[slot].at = NO_KEY }
+        if self.textures[slot].at != NO_KEY && self.textures[slot].at + DECODED_WORDS < self.ring { self.textures[slot].at = NO_KEY }
         if self.textures[slot].at == NO_KEY {
             // a decoded texel costs much less than a pixel that takes four; a
             // texture that was not drawn yet counts as one that is worth it
@@ -1538,22 +1538,22 @@ impl Rec {
             if drawn != 0 && drawn * DECODE_GAIN < size || self.decode_count >= MAX_DECODES { return 0 }
             let words = (size + DECODED_UNIT - 1) & ~(DECODED_UNIT - 1)
             var at = self.ring
-            let place = (at % DECODED_WORDS.u64).u32
+            let place = (at % DECODED_WORDS).u32
             if place + words > DECODED_WORDS { at += (DECODED_WORDS - place).u64 }
             // the batch reads all of its textures at once
-            if self.batch_ring != NO_KEY && at + words.u64 > self.batch_ring + DECODED_WORDS.u64 { return 0 }
-            self.ring = at + words.u64
+            if self.batch_ring != NO_KEY && at + words > self.batch_ring + DECODED_WORDS { return 0 }
+            self.ring = at + words
             self.textures[slot].at = at
             let p [8]u32 = [
                 t.src.psm | (cpsm << 8), t.src.bp, row_pages(t.src.psm, t.src.bw), t.tw | (t.th << 8),
-                self.version, offset, alpha, (at % DECODED_WORDS.u64).u32,
+                self.version, offset, alpha, (at % DECODED_WORDS).u32,
             ]
             for k in 0..<8 { self.decodes[self.decode_count * 8 + k] = p[k] }
             self.decode_pages[self.decode_count] = self.textures[slot].pages.clone
             self.decode_count += 1
         }
         if self.textures[slot].at < self.batch_ring { self.batch_ring = self.textures[slot].at }
-        (self.textures[slot].at % DECODED_WORDS.u64).u32 / DECODED_UNIT + 1
+        (self.textures[slot].at % DECODED_WORDS).u32 / DECODED_UNIT + 1
     }
 
     /// Whether no page of the texture was written since the last look.
@@ -1579,7 +1579,7 @@ impl Rec {
             self.part_pre(OP_DECODE, self.pre_clut || pages.meets(self.pre_writes))
             var p [8]u32
             for k in 0..<8 { p[k] = self.decodes[i * 8 + k] }
-            self.add_op(OP_DECODE, ((1.u32 << ((p[3] & 0xff) + (p[3] >> 8))) + 255) >> 8, p)
+            self.add_op(OP_DECODE, ((1 << ((p[3] & 0xff) + (p[3] >> 8))) + 255) >> 8, p)
             self.pre_reads.add_all(pages)
         }
     }
@@ -1587,7 +1587,7 @@ impl Rec {
     /// Adds the primitive to the open batch.
     mut fn record(g Gs, shape Shape, attrs u32, snap bool, r Rect) {
         let state = self.state(g, attrs)
-        let place = if attrs.bit(4) && !snap { self.texture_place(g, attrs, shape, r) } else { 0.u32 }
+        let place = if attrs.bit(4) && !snap { self.texture_place(g, attrs, shape, r) } else { 0 }
         if shape.kind == 4 || attrs.bit(4) && place == 0 { self.batch_plain = false }
         if self.prim_count >= MAX_PRIMS {
             self.failed |= FAIL_PRIMS
@@ -1597,7 +1597,7 @@ impl Rec {
         self.prim_count += 1
         unsafe {
             let p = &mut self.prims[at]
-            p->head = shape.kind | (attrs << 8) | (if snap { 0x1000000.u32 } else { 0.u32 })
+            p->head = shape.kind | (attrs << 8) | (if snap { 0x1000000 } else { 0 })
             p->state = state
             p->version = self.version | (place << 11)
             for k in 0..<shape.n {
@@ -1725,7 +1725,7 @@ impl Rec {
         for k in 0..<14 { self.key[k] = 0 }
         self.key[0] = frame
         self.key[1] = if uses_z { zbuf } else { NO_KEY }
-        self.key[2] = r.x0.u64 | (r.y0.u64 << 16) | (r.x1.u64 << 32) | (r.y1.u64 << 48)
+        self.key[2] = r.x0 | (r.y0.u64 << 16) | (r.x1.u64 << 32) | (r.y1.u64 << 48)
         var key_length u32 = 3
         if tme {
             self.key[3] = t.t0 & 0x3ffffffff
@@ -2016,9 +2016,9 @@ impl Rec {
         let nx = r.x1 - r.x0 + 1
         let ny = r.y1 - r.y0 + 1
         if nx > 64 || ny > 64 || right <= left || bottom <= top { return false }
-        let us = axis_runs((a.u & 0xffff).i64, (b.u & 0xffff).i64, left, right - left, r.x0.i64, nx, t.linear, t.wms, t.tw, t.minu, t.maxu)
+        let us = axis_runs((a.u & 0xffff).i64, (b.u & 0xffff).i64, left, right - left, r.x0, nx, t.linear, t.wms, t.tw, t.minu, t.maxu)
         if us.n == 0 { return false }
-        let vs = axis_runs((a.v & 0xffff).i64, (b.v & 0xffff).i64, top, bottom - top, r.y0.i64, ny, t.linear, t.wmt, t.th, t.minv, t.maxv)
+        let vs = axis_runs((a.v & 0xffff).i64, (b.v & 0xffff).i64, top, bottom - top, r.y0, ny, t.linear, t.wmt, t.th, t.minv, t.maxv)
         if vs.n == 0 { return false }
         // the runs are in order and apart, except for one that took them all
         var all = Rect{x0: us.lo[0].u32, y0: vs.lo[0].u32, x1: 0, y1: 0}
@@ -2076,7 +2076,7 @@ impl Rec {
         self.up_w = w
         self.up_h = h
         self.up_bits = pixel_bits(s.psm)
-        self.up_words = ((w.u64 * h.u64 * self.up_bits.u64 + 31) >> 5).u32
+        self.up_words = ((w.u64 * h * self.up_bits + 31) >> 5).u32
         self.up_received = 0
         self.up_flushed = 0
         self.uploading = self.up_words > 0
@@ -2118,7 +2118,7 @@ impl Rec {
 
     mut fn queue_upload() {
         let total = self.up_w * self.up_h
-        let n = min_u32((self.up_received.u64 * 32 / self.up_bits.u64).u32, total)
+        let n = min_u32((self.up_received.u64 * 32 / self.up_bits).u32, total)
         if n == 0 { return }
         let rows = (n + self.up_w - 1) / self.up_w
         let s = self.up
@@ -2153,8 +2153,8 @@ impl Rec {
     mut fn copy_local(blt BitBltBuf, pos u64, w u32, h u32) {
         self.flush_upload()
         if w == 0 || h == 0 { return }
-        let src = Surface{psm: blt.spsm.u32, bp: blt.sbp.u32, bw: blt.sbw.u32}
-        let dst = Surface{psm: blt.dpsm.u32, bp: blt.dbp.u32, bw: blt.dbw.u32}
+        let src = Surface{psm: blt.spsm, bp: blt.sbp, bw: blt.sbw}
+        let dst = Surface{psm: blt.dpsm, bp: blt.dbp, bw: blt.dbw}
         let sx = field(pos, 0, 0x7ff)
         let sy = field(pos, 16, 0x7ff)
         let dx = field(pos, 32, 0x7ff)
@@ -2185,7 +2185,7 @@ impl Gs {
         let h = field(self.reg[R_TRXREG], 32, 0xfff)
         unsafe {
             if direction == 0 {
-                let dst = Surface{psm: blt.dpsm.u32, bp: blt.dbp.u32, bw: blt.dbw.u32}
+                let dst = Surface{psm: blt.dpsm, bp: blt.dbp, bw: blt.dbw}
                 (*self.rec).begin_upload(dst, field(pos, 32, 0x7ff), field(pos, 48, 0x7ff), w, h)
             } else if direction == 2 {
                 (*self.rec).copy_local(blt, pos, w, h)

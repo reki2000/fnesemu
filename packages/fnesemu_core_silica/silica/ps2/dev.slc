@@ -123,7 +123,7 @@ impl Ps2 {
     // ---- the interrupt controller ----
 
     mut fn intc_raise(line u32) {
-        self.intc.stat |= 1.u32 << line
+        self.intc.stat |= 1 << line
         self.intc.dirty = true
     }
 
@@ -189,7 +189,7 @@ impl Ps2 {
     }
 
     mut fn timers_quiet() {
-        var quiet i64 = 1.i64 << 40
+        var quiet i64 = 1 << 40
         for t in 0..<4 {
             let select = self.tm.mode[t] & 3
             if !self.timer_counts(t) || select == 3 { continue }
@@ -380,27 +380,27 @@ impl Ps2 {
         if device(a) {
             .Timer => {
                 self.sync_devices()
-                self.timer_read(a).u64
+                self.timer_read(a)
             }
             .Dmac => {
                 self.sync_devices()
-                self.dma_read(a).u64
+                self.dma_read(a)
             }
             .Gif => {
                 self.sync_devices()
-                self.gif_read(a).u64
+                self.gif_read(a)
             }
             .Sif => {
                 self.sync_devices()
-                self.sif_iop_read(a & 0xff).u64
+                self.sif_iop_read(a & 0xff)
             }
             .Vif => {
                 let n = (a >= 0x10003c00).u32
                 // the thread of the GS has the rows and the columns
                 if n == 1 && a & 0x300 != 0 { self.gs_sync() }
-                self.vif[n].read(a & 0x3ff, if n == 0 { 8 } else { 16 }).u64
+                self.vif[n].read(a & 0x3ff, if n == 0 { 8 } else { 16 })
             }
-            .Intc => self.intc_read(a).u64
+            .Intc => self.intc_read(a)
             .Gs => self.gs_priv_read(a)
             .Ipu => self.ipu_read(a, size)
             .IpuFifo => self.ipu_read_fifo(a)
@@ -408,18 +408,18 @@ impl Ps2 {
                 if a >= 0x11008000 { self.gs_sync() }
                 let p = self.vu_memory(a)
                 if common.is_null(p) { return 0 }
-                if size == 8 { common.ld64(p, 0) } else { common.ld32(p, 0).u64 }
+                if size == 8 { common.ld64(p, 0) } else { common.ld32(p, 0) }
             }
             .IopRam => {
                 let o = a - 0x1c000000
                 if size {
-                    1 => common.ld8(self.iop.ram, o).u64
-                    2 => common.ld16(self.iop.ram, o).u64
-                    4 => common.ld32(self.iop.ram, o).u64
+                    1 => common.ld8(self.iop.ram, o)
+                    2 => common.ld16(self.iop.ram, o)
+                    4 => common.ld32(self.iop.ram, o)
                     _ => common.ld64(self.iop.ram, o)
                 }
             }
-            .Cdvd => self.cdvd_read(a).u64
+            .Cdvd => self.cdvd_read(a)
             .Sys => self.sys_read(a)
             .VifFifo | .None => 0
         }
@@ -442,7 +442,7 @@ impl Ps2 {
         if size < 4 && is_ee_word(a) {
             let at = a & ~3
             let shift = (a & 3) * 8
-            let mask = (if size == 1 { 0xff.u64 } else { 0xffff }) << shift
+            let mask = (if size == 1 { 0xff } else { 0xffff }) << shift
             // the bytes that a narrow write does not cover clear nothing
             let old = if device(at) == .Intc || at == 0x1000e010 { 0 } else { self.dev_get(at, 4) }
             self.dev_set(at, 4, (old & ~mask) | ((v << shift) & mask))
@@ -451,7 +451,7 @@ impl Ps2 {
         if size < 8 && device(a) == .Gs {
             let at = a & ~7
             let shift = (a & 7) * 8
-            let mask = ((1.u64 << (size * 8)) - 1) << shift
+            let mask = ((1 << (size * 8)) - 1) << shift
             let old = if at & 0x1fff == 0x1000 { 0 } else { self.gs_priv_read(at) }
             self.gs_priv_write(at, (old & ~mask) | ((v << shift) & mask))
             return

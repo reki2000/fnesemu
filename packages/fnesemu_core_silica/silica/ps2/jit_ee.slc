@@ -43,11 +43,11 @@ impl RegSet {
         if self.holds(r) { return }
         self.list[self.count] = r
         self.count += 1
-        self.has = self.has | 1.u64 << r
+        self.has = self.has | 1 << r
     }
     mut fn remove(r u32) {
         if !self.holds(r) { return }
-        self.has = self.has & ~(1.u64 << r)
+        self.has = self.has & ~(1 << r)
         var n u32 = 0
         for k in 0..<self.count {
             let v = self.list[k]
@@ -496,7 +496,7 @@ impl EeCode {
         let taken = self.b.and(enabled, some)
         self.b.exit_if(taken, leave)
         // usable by CU0, by an exception level or in kernel mode
-        let allows = self.b.andc(status, 1.u32 << 28 | ST_ERL | ST_EXL)
+        let allows = self.b.andc(status, 1 << 28 | ST_ERL | ST_EXL)
         let no_right = self.b.eq(allows, zero)
         let mode = self.b.andc(status, 0x18)
         let user = self.b.ne(mode, zero)
@@ -515,7 +515,7 @@ impl EeCode {
             // the tag has CU1 and CU2
             let old = self.b.ctx(status)
             let differ = self.b.xor(old, v)
-            let changed = self.b.andc(differ, 3.u32 << 29)
+            let changed = self.b.andc(differ, 3 << 29)
             let cond = self.b.not0(changed)
             self.b.exit_if(cond, leave)
             self.check_status(v, leave)
@@ -661,20 +661,20 @@ impl EeCode {
             }
             10 | 11 => {
                 let x = if self.is_word[s] { self.word(s) } else { self.get(s) }
-                let k = if self.is_word[s] { self.b.c(imm) } else { self.b.c64(imm.i64) }
+                let k = if self.is_word[s] { self.b.c(imm) } else { self.b.c64(imm) }
                 let v = if code == 10 { self.b.lt_s(x, k) } else { self.b.lt_u(x, k) }
                 self.put_word(t, v)
             }
             12 | 14 => {
                 let x = self.get(s)
-                let k = self.b.c64(immu.i64)
+                let k = self.b.c64(immu)
                 let v = if code == 12 { self.b.and(x, k) } else { self.b.xor(x, k) }
                 self.put(t, v)
             }
             13 => {
                 let value = self.known_v[s] | immu
                 let valued = self.known[s]
-                let k = self.b.c64(immu.i64)
+                let k = self.b.c64(immu)
                 if s == 0 {
                     self.put(t, k)
                 } else {
@@ -695,7 +695,7 @@ impl EeCode {
             18 => self.cop2(op)
             25 => {
                 let x = self.get(s)
-                let k = self.b.c64(imm.i64)
+                let k = self.b.c64(imm)
                 let v = self.b.add(x, k)
                 self.put(t, v)
             }
@@ -915,7 +915,7 @@ impl EeCode {
         self.b.splat(zero)
     }
 
-    mut fn k_of(wide bool, v i32) u32 = if wide { self.b.c64(v.i64) } else { self.b.c(v) }
+    mut fn k_of(wide bool, v i32) u32 = if wide { self.b.c64(v) } else { self.b.c(v) }
 
     /// The bits below `n`, or those that a shift to the right by `n` clears.
     mut fn part_mask(wide bool, n u32, low bool) u32 {

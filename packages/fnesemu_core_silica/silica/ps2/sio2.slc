@@ -81,13 +81,13 @@ impl Ps2 {
             self.sio2.out_at = 0
             self.sio2.out_count = n
         }
-        for i in 0..<n { self.sio2.out[self.sio2.out_at + i] = s.long(self.sio2.out[self.sio2.out_at + i].i64).u8 }
+        for i in 0..<n { self.sio2.out[self.sio2.out_at + i] = s.long(self.sio2.out[self.sio2.out_at + i]).u8 }
         let m = s.length(self.sio2.in_count - self.sio2.in_at, 8192)
         if s.load {
             self.sio2.in_at = 0
             self.sio2.in_count = m
         }
-        for i in 0..<m { self.sio2.input[self.sio2.in_at + i] = s.long(self.sio2.input[self.sio2.in_at + i].i64).u8 }
+        for i in 0..<m { self.sio2.input[self.sio2.in_at + i] = s.long(self.sio2.input[self.sio2.in_at + i]).u8 }
         self.sio2.blocks = s.i32(self.sio2.blocks.i32).u32
         if self.sio2.blocks > 256 {
             s.fail = true
@@ -97,7 +97,7 @@ impl Ps2 {
         for b in 0..<self.sio2.blocks {
             self.sio2.block_len[b] = s.length(self.sio2.block_len[b], 262144 - at)
             for i in 0..<self.sio2.block_len[b] {
-                self.sio2.block_data[at] = s.long(self.sio2.block_data[at].i64).u8
+                self.sio2.block_data[at] = s.long(self.sio2.block_data[at]).u8
                 at += 1
             }
         }
@@ -110,7 +110,7 @@ impl Ps2 {
         for b in 0..<self.sio2.replies {
             self.sio2.reply_len[b] = s.length(self.sio2.reply_len[b], 512)
             for i in 0..<self.sio2.reply_len[b] {
-                self.sio2.reply[b * 512 + i] = s.long(self.sio2.reply[b * 512 + i].i64).u8
+                self.sio2.reply[b * 512 + i] = s.long(self.sio2.reply[b * 512 + i]).u8
             }
         }
         s.count(2)
@@ -187,7 +187,7 @@ impl Ps2 {
             self.sio2.control = v & ~1
             if v & 1 != 0 { self.sio2_transfer() }
         } else {
-            self.sio2.kept.put(a, v.u64)
+            self.sio2.kept.put(a, v)
         }
     }
 
@@ -252,7 +252,7 @@ impl Ps2 {
         self.iop_raise(IRQ_SIO2)
     }
 
-    fn sent_at(i u32) u32 = if i < self.sio2.sent_len { self.sio2.sent[i].u32 } else { 0 }
+    fn sent_at(i u32) u32 = if i < self.sio2.sent_len { self.sio2.sent[i] } else { 0 }
 
     // ---- the controller ----
 
@@ -336,7 +336,7 @@ impl Ps2 {
         if !known { return }
         for i in 0..<length {
             let v = if i {
-                0 => 0xff.u32
+                0 => 0xff
                 1 => mode
                 2 => 0x5a
                 _ => if i < 21 { data[i - 3] } else { 0 }

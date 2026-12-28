@@ -160,7 +160,7 @@ impl Bus {
     mut fn translate(a u32, write bool) u32 {
         let vpn = a >> 12
         let slot = vpn & 0xfff
-        let tag = (vpn.u64 << 8) | self.asid.u64
+        let tag = (vpn.u64 << 8) | self.asid
         if self.tag[slot] == tag {
             if write && self.dirty[slot] == 0 {
                 self.raise(FAULT_MODIFIED, a, false)
@@ -257,9 +257,9 @@ impl Ps2 {
         let p = if !common.is_null(page) { unsafe { &mut page[a & 0xfff] } } else { self.ee_place(a, true) }
         if !common.is_null(p) {
             let o = bitcast(usize, p) - bitcast(usize, self.bus.ram)
-            if o < EE_RAM.usize {
+            if o < EE_RAM {
                 self.note_ee(o.u32)
-                if a & (size - 1) != 0 && o + (size - 1).usize < EE_RAM.usize { self.note_ee(o.u32 + size - 1) }
+                if a & (size - 1) != 0 && o + (size - 1).usize < EE_RAM { self.note_ee(o.u32 + size - 1) }
             }
         }
         p
@@ -286,12 +286,12 @@ impl Ps2 {
     @inline
     mut fn read[T](a u32) T {
         let p = self.ee_rptr(a)
-        if common.is_null(p) { self.ee_io_read(sizeOf(T).u32).T } else { common.load[T](p, 0) }
+        if common.is_null(p) { self.ee_io_read(sizeOf(T)).T } else { common.load[T](p, 0) }
     }
 
     @inline
     mut fn write[T](a u32, v T) {
-        let size = sizeOf(T).u32
+        let size u32 = sizeOf(T)
         let p = self.ee_wptr(a, size)
         if common.is_null(p) { self.ee_io_write(size, v.u64) } else { common.store[T](p, 0, v) }
     }

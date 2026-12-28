@@ -126,7 +126,7 @@ impl Gs {
                 self.table[at + ((y << x_bits) | x)] = page_unit(psm, x, y).u16
             }
         }
-        at + (1.u32 << (x_bits + y_bits))
+        at + (1 << (x_bits + y_bits))
     }
 
     /// Builds the page tables. The invalid formats use the 32-bit layout.
@@ -147,24 +147,24 @@ impl Gs {
     /// `pages` pages in a row.
     fn unit(l Layout, bp u32, pages u32, x u32, y u32) u32 =
         ((bp * 64 + ((y >> l.y_bits) * pages + (x >> l.x_bits)) * 2048) << l.unit_shift) +
-        self.table[l.table + (((y & ((1.u32 << l.y_bits) - 1)) << l.x_bits) |
-            (x & ((1.u32 << l.x_bits) - 1)))].u32
+        self.table[l.table + (((y & ((1 << l.y_bits) - 1)) << l.x_bits) |
+            (x & ((1 << l.x_bits) - 1)))]
 
     /// The part of a unit that depends on the row `y` only.
     fn row(l Layout, bp u32, pages u32, y u32) RowUnits =
         RowUnits{
             base: (bp * 64 + (y >> l.y_bits) * pages * 2048) << l.unit_shift,
-            table: l.table + ((y & ((1.u32 << l.y_bits) - 1)) << l.x_bits),
+            table: l.table + ((y & ((1 << l.y_bits) - 1)) << l.x_bits),
         }
 
     /// The unit of the pixel `x` of the row `r`.
     fn unit_in(l Layout, r RowUnits, x u32) u32 =
         r.base + ((x >> l.x_bits) << (11 + l.unit_shift)) +
-        self.table[r.table + (x & ((1.u32 << l.x_bits) - 1))].u32
+        self.table[r.table + (x & ((1 << l.x_bits) - 1))]
 
     /// `unit_in` for the 32-bit formats.
     fn unit32(r RowUnits, x u32) u32 =
-        r.base + ((x >> 6) << 11) + self.table[r.table + (x & 63)].u32
+        r.base + ((x >> 6) << 11) + self.table[r.table + (x & 63)]
 
     fn word(i u32) u32 = self.mem[i & 0xfffff]
 
@@ -179,14 +179,14 @@ impl Gs {
     /// The value of unit `i` of `size` bits, of which a word has `1 << shift`.
     @inline
     fn part(i u32, shift u32, size u32) u32 {
-        let at = (i & ((1.u32 << shift) - 1)) * size
-        (self.word(i >> shift) >> at) & ((1.u32 << size) - 1)
+        let at = (i & ((1 << shift) - 1)) * size
+        (self.word(i >> shift) >> at) & ((1 << size) - 1)
     }
 
     @inline
     mut fn set_part(i u32, shift u32, size u32, v u32) {
-        let at = (i & ((1.u32 << shift) - 1)) * size
-        self.merge(i >> shift, ((1.u32 << size) - 1) << at, v << at)
+        let at = (i & ((1 << shift) - 1)) * size
+        self.merge(i >> shift, ((1 << size) - 1) << at, v << at)
     }
 
     /// The raw pixel value of format `psm` at unit `i`.

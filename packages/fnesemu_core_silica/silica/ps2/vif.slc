@@ -56,7 +56,7 @@ struct Vif {
 }
 
 /// The bits of a vector of an UNPACK.
-fn unpack_bits(cmd u32) u32 = if cmd & 3 == 3 { 16 } else { (((cmd >> 2) & 3) + 1) * (32.u32 >> (cmd & 3)) }
+fn unpack_bits(cmd u32) u32 = if cmd & 3 == 3 { 16 } else { (((cmd >> 2) & 3) + 1) * (32 >> (cmd & 3)) }
 
 impl Vif {
     mut fn set_code(w u32) {
@@ -171,7 +171,7 @@ impl Vif {
     fn element(src *const u32, vector u32, j u32, bits u32) u32 {
         let pos = vector * self.bits + j * bits
         let word = unsafe { src[pos >> 5] }
-        if bits == 32 { word } else { (word >> (pos & 31)) & ((1.u32 << bits) - 1) }
+        if bits == 32 { word } else { (word >> (pos & 31)) & ((1 << bits) - 1) }
     }
 
     mut fn unpack(src *const u32, data *mut u32, quads u32, second bool) {
@@ -260,7 +260,7 @@ impl Vif {
                 return
             }
             // a constant format leaves only the loop of that format
-            let kind = format | (if plain && format > 3 { 16.u32 } else { 0 })
+            let kind = format | (if plain && format > 3 { 16 } else { 0 })
             inline if kind {
                 0..=11 | 20..=27 => self.unpack_loop(src, data, quads, addr, vectors, write, cycle, kind & 15, kind > 15, 0, true)
             }
@@ -273,7 +273,7 @@ impl Vif {
         format u32, plain bool, fields u32, simple bool) {
             let comps = (format & 3) + 1
             let size = format >> 2
-            let step = comps * (4.u32 >> size)
+            let step = comps * (4 >> size)
             var p = bitcast(*const u8, src)
             var line = addr
             var slot u32 = 0
@@ -496,8 +496,8 @@ impl Ps2 {
             if k == 3 {
                 self.vif[n].quad_count = 0
                 let q = self.vif[n].quad
-                self.gif.sent[1].quad(q[0].u64 | (q[1].u64 << 32))
-                self.path_send_quad(1, q[0].u64 | (q[1].u64 << 32), q[2].u64 | (q[3].u64 << 32))
+                self.gif.sent[1].quad(q[0] | (q[1].u64 << 32))
+                self.path_send_quad(1, q[0] | (q[1].u64 << 32), q[2] | (q[3].u64 << 32))
             }
         } else {
             self.vif[n].buf[self.vif[n].count] = w

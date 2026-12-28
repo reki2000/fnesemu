@@ -77,9 +77,9 @@ impl Ps2 {
     /// The passes of `pass` instructions up to `limit`, without the one that
     /// reaches the compare value of COP0.
     fn idle_passes(limit i64, pass u32) i64 {
-        let n = (limit - self.ee.clocks + pass.i64 - 1) / pass.i64
+        let n = (limit - self.ee.clocks + pass - 1) / pass
         let until = self.until_compare()
-        if until != 0 && n * pass.i64 >= until.i64 { return ((until - 1) / pass).i64 }
+        if until != 0 && n * pass >= until { return ((until - 1) / pass).i64 }
         n
     }
 
@@ -142,7 +142,7 @@ impl Ps2 {
                 return
             }
         } else {
-            self.idle.same = self.ee.pc == at + 4 && self.ee.clocks - self.idle.clocks == self.idle.pass.i64 &&
+            self.idle.same = self.ee.pc == at + 4 && self.ee.clocks - self.idle.clocks == self.idle.pass &&
                 self.idle_same_registers() && self.idle_same_code()
         }
         self.idle.clocks = self.ee.clocks
@@ -179,7 +179,7 @@ impl Ps2 {
         }
         var passes = self.idle_passes(limit, self.idle.pass)
         // the load of pass k runs at clocks + k * pass - 1
-        let early = (read_before - self.ee.clocks) / self.idle.pass.i64
+        let early = (read_before - self.ee.clocks) / self.idle.pass
         if early < passes { passes = early }
         if passes <= 0 { return false }
         self.ee_idle_clocks(passes.u32 * self.idle.pass)
@@ -191,9 +191,9 @@ impl Ps2 {
     mut fn idle_read() i64 {
         let raw = self.dev_read(self.idle.device, self.idle.size)
         if self.idle.size {
-            1 => if self.idle.signed_ { raw.i8.i64 } else { raw.u8.i64 }
-            2 => if self.idle.signed_ { raw.i16.i64 } else { raw.u16.i64 }
-            _ => if self.idle.signed_ { raw.i32.i64 } else { raw.u32.i64 }
+            1 => if self.idle.signed_ { raw.i8 } else { raw.u8 }
+            2 => if self.idle.signed_ { raw.i16 } else { raw.u16 }
+            _ => if self.idle.signed_ { raw.i32 } else { raw.u32 }
         }
     }
 

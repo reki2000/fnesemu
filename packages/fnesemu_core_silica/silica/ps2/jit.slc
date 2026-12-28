@@ -87,7 +87,7 @@ struct JitSet {
     vu [2]*mut VuCode
 }
 
-fn ld_ctx64(ctx *mut u32, w u32) i64 = unsafe { ctx[w].i64 | (ctx[w + 1].i64 << 32) }
+fn ld_ctx64(ctx *mut u32, w u32) i64 = unsafe { ctx[w] | (ctx[w + 1].i64 << 32) }
 
 fn st_ctx64(ctx *mut u32, w u32, v i64) {
     unsafe {
@@ -197,7 +197,7 @@ fn core_of(ctx *mut u32) *mut Ps2 = unsafe { *bitcast(*mut *mut Ps2, &mut ctx[ji
 fn help_mfc0(n u32, b u32, c u32, ctx *mut u32) u32 = unsafe {
     let m = core_of(ctx)
     let v = m->iop.cop0[n & 31]
-    if n != IOP_CAUSE { v } else { (v & ~0x400) | (if m->iop.line { 0x400.u32 } else { 0 }) }
+    if n != IOP_CAUSE { v } else { (v & ~0x400) | (if m->iop.line { 0x400 } else { 0 }) }
 }
 
 /// Divides for the IOP, with the results in its context.
@@ -327,9 +327,9 @@ impl Ps2 {
     fn jit_code_word(which u32, pc u32) u64 {
         if which >= J_VU0 { return common.ld64(bitcast(*const u8, self.vu[which - J_VU0].code), pc * 8) }
         let phys = pc & 0x1fffffff
-        if which == J_EE { return if ee_can_fetch(pc) { common.ld32(self.bus.ram, phys).u64 } else { jit.NO_WORD } }
-        if phys < 0x800000 { return common.ld32(self.iop.ram, phys & (IOP_RAM - 1)).u64 }
-        if phys >= 0x1fc00000 { return common.ld32(self.bios, (phys - 0x1fc00000) & self.bios_mask).u64 }
+        if which == J_EE { return if ee_can_fetch(pc) { common.ld32(self.bus.ram, phys) } else { jit.NO_WORD } }
+        if phys < 0x800000 { return common.ld32(self.iop.ram, phys & (IOP_RAM - 1)) }
+        if phys >= 0x1fc00000 { return common.ld32(self.bios, (phys - 0x1fc00000) & self.bios_mask) }
         jit.NO_WORD
     }
 
@@ -368,7 +368,7 @@ impl Ps2 {
         let entry = unsafe { (*j).ready(pc, tag) }
         if entry == 0 { return false }
         let until = self.c0(C0_COMPARE) - self.c0(C0_COUNT)
-        let most = if until != 0 && until.i64 < budget { until.i64 } else { budget }
+        let most = if until != 0 && until < budget { until.i64 } else { budget }
         let why = unsafe { (*j).run(entry, pc, tag, most.i32) }
         let x = self.jit_ctx(J_EE)
         let spent = unsafe { j->spent }
@@ -383,7 +383,7 @@ impl Ps2 {
             }
             return false
         }
-        self.ee.clocks += spent.i64
+        self.ee.clocks += spent
         self.set_c0(C0_COUNT, self.c0(C0_COUNT) + spent.u32)
         if until != 0 && spent.u32 >= until { self.set_c0(C0_CAUSE, self.c0(C0_CAUSE) | IP_TIMER) }
         self.ee.pc = to
@@ -427,13 +427,13 @@ impl Ps2 {
         let why = unsafe { (*j).run(entry, self.iop.pc, tag, budget.i32) }
         unsafe {
             let spent = j->spent
-            self.iop.clocks += spent.i64
+            self.iop.clocks += spent
             if spent > 0 {
                 self.iop.pc = x[jit.CTX_PC]
                 self.iop.next_pc = x[jit.CTX_PC] + 4
             }
             self.iop.next_delay_reg = x[jit.CTX_TAG]
-            self.iop.next_delay_val = x[IX_PENDING].i64
+            self.iop.next_delay_val = x[IX_PENDING]
             self.iop.hi = x[IX_HI]
             self.iop.lo = x[IX_LO]
             if why == WHY_STORE { (*j).store_exit(x[jit.CTX_FAULT]) }
@@ -457,8 +457,8 @@ impl Ps2 {
             for i in 0..<self.vu[n].words / 2 {
                 let low = code[i * 2]
                 let high = code[i * 2 + 1]
-                h = ((h * 0x1000193) ^ low.u64) & 0xffffffffffff
-                h = ((h * 0x1000193) ^ high.u64) & 0xffffffffffff
+                h = ((h * 0x1000193) ^ low) & 0xffffffffffff
+                h = ((h * 0x1000193) ^ high) & 0xffffffffffff
                 if reads_status(low, high) { status = true }
             }
             // 0 marks a free place
@@ -526,7 +526,7 @@ impl Ps2 {
         unsafe {
             let parts = [bitcast(*mut u8, self.vu[0].vf), bitcast(*mut u8, self.vu[0].acc), bitcast(*mut u8, self.vu[0].vi)]
             let at = [VX_VF, VX_ACC, VX_VI]
-            let size = [512.usize, 16.usize, 32.usize]
+            let size = [512.usize, 16, 32]
             for i in 0..<3 {
                 let there = bitcast(*mut u8, &mut x[at[i]])
                 let _ = if out { memcpy(there, parts[i], size[i]) } else { memcpy(parts[i], there, size[i]) }

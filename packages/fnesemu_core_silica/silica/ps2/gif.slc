@@ -209,8 +209,8 @@ impl Ps2 {
         self.gif.path[i].last_eop = eop != 0
         self.gs_set_q(0x3f800000)
         if loops == 0 { return }
-        if flg <= 1 && pre != 0 { self.gs_write(0, prim.u64) }
-        self.gif.path[i].open(flg.u32, if regs == 0 { 16 } else { regs.u32 }, high)
+        if flg <= 1 && pre != 0 { self.gs_write(0, prim) }
+        self.gif.path[i].open(flg.u32, if regs == 0 { 16 } else { regs }, high)
     }
 
     /// Sends the PATH1 packet from quadword `quad` of a data memory of `quads`
@@ -342,8 +342,8 @@ impl Ps2 {
             0x3020 => {
                 // a packet of PATH1 has ended with its program
                 let active = if self.gif.sent[1].left > 0 { 2.u32 } else if self.gif.sent[2].left > 0 { 3 } else { 0 }
-                (self.gif.mode & 5) | (if self.gif.vif_mask { 2.u32 } else { 0 }) | (self.gif.ctrl & 8) |
-                    (if self.gif.wait_count > 0 { 0x40.u32 } else { 0 }) | (if active != 0 { 0x200.u32 } else { 0 }) |
+                (self.gif.mode & 5) | (if self.gif.vif_mask { 2 } else { 0 }) | (self.gif.ctrl & 8) |
+                    (if self.gif.wait_count > 0 { 0x40 } else { 0 }) | (if active != 0 { 0x200 } else { 0 }) |
                     (active << 10) | (self.gif.wait_count << 24)
             }
             0x3040 => self.gif.tag_low.u32

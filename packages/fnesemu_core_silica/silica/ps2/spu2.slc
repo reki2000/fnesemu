@@ -144,7 +144,7 @@ impl Volume {
         self.reg = v
         self.cycles = 0
         if !common.on(v, 15) {
-            self.level = (v << 1).i16.i32
+            self.level = (v << 1).i16
             self.sweeping = false
         } else {
             self.sweeping = true
@@ -217,7 +217,7 @@ impl Fir {
         let first = self.at
         let last = first + 38
         var sum = 0x4000 * self.buf[first + 19].i64
-        for t in 0..<10 { sum += FIR[t].i64 * (self.buf[first + 2 * t] + self.buf[last - 2 * t]).i64 }
+        for t in 0..<10 { sum += FIR[t] * (self.buf[first + 2 * t] + self.buf[last - 2 * t]).i64 }
         (sum / 0x8000).i32
     }
 
@@ -241,8 +241,8 @@ impl Voice {
             3 => self.adsr1 = v
             4 => self.adsr2 = v
             5 => self.env = (v & 0x7fff).i32
-            6 => self.left.level = v.i16.i32
-            _ => self.right.level = v.i16.i32
+            6 => self.left.level = v.i16
+            _ => self.right.level = v.i16
         }
     }
 
@@ -373,8 +373,8 @@ impl Reverb {
     /// Whether `render` would give 0 for an input of 0 and change nothing but
     /// the buffer address. The other reverb may write to a common area.
     fn asleep(esa u32, eea u32, silent i64) bool =
-        self.eea >= self.esa && self.silent > (self.eea.i64 - self.esa.i64 + 1) * 2 + 39 &&
-        (esa > self.eea || eea < self.esa || silent > (eea.i64 - esa.i64 + 1) * 2)
+        self.eea >= self.esa && self.silent > (self.eea.i64 - self.esa + 1) * 2 + 39 &&
+        (esa > self.eea || eea < self.esa || silent > (eea.i64 - esa + 1) * 2)
 
     mut fn skip() {
         if !self.render_l && self.eea >= self.esa { self.work = self.wrap(1) }
@@ -397,11 +397,11 @@ impl Reverb {
         }
     }
 
-    fn get(ram *mut u16, offset u32) i32 = unsafe { ram[self.wrap(offset)].i16.i32 }
+    fn get(ram *mut u16, offset u32) i32 = unsafe { ram[self.wrap(offset)].i16 }
 
     mut fn put(ram *mut u16, offset u32, v i32) {
         if v != 0 { self.silent = 0 }
-        unsafe { ram[self.wrap(offset)] = clip16(v.i64).u16 }
+        unsafe { ram[self.wrap(offset)] = clip16(v).u16 }
     }
 
     mut fn render(ram *mut u16, in_l i32, in_r i32) {
@@ -435,11 +435,11 @@ impl Reverb {
 
         let same = self.addr[2 + ch]
         let m1 = self.get(ram, same - 1)
-        self.put(ram, same, ((input + (self.get(ram, self.addr[8 + ch]) * wall >> 15) - m1).i64 * iir.i64 >> 15).i32 + m1)
+        self.put(ram, same, ((input + (self.get(ram, self.addr[8 + ch]) * wall >> 15) - m1).i64 * iir >> 15).i32 + m1)
 
         let diff = self.addr[10 + ch]
         let m2 = self.get(ram, diff - 1)
-        self.put(ram, diff, ((input + (self.get(ram, self.addr[17 - ch]) * wall >> 15) - m2).i64 * iir.i64 >> 15).i32 + m2)
+        self.put(ram, diff, ((input + (self.get(ram, self.addr[17 - ch]) * wall >> 15) - m2).i64 * iir >> 15).i32 + m2)
 
         var out = (self.get(ram, self.addr[4 + ch]) * self.coef[1] >> 15) +
             (self.get(ram, self.addr[6 + ch]) * self.coef[2] >> 15) +
@@ -451,19 +451,19 @@ impl Reverb {
         let p1 = self.get(ram, a1 - self.addr[0])
         out -= p1 * v1 >> 15
         self.put(ram, a1, out)
-        out = (out.i64 * v1.i64 >> 15).i32 + p1
+        out = (out.i64 * v1 >> 15).i32 + p1
 
         let a2 = self.addr[20 + ch]
         let v2 = self.coef[7]
         let p2 = self.get(ram, a2 - self.addr[1])
         out -= p2 * v2 >> 15
         self.put(ram, a2, out)
-        (out.i64 * v2.i64 >> 15).i32 + p2
+        (out.i64 * v2 >> 15).i32 + p2
     }
 
     /// Takes the core register at `r` (0x2e0..0x33e).
     mut fn write_register(r u32, regs [512]u16) {
-        let pair = ((regs[(r >> 1) & ~1] & 15).u32 << 16) | regs[(r >> 1) | 1].u32
+        let pair = ((regs[(r >> 1) & ~1] & 15).u32 << 16) | regs[(r >> 1) | 1]
         self.silent = 0
         if r < 0x2e4 {
             // a write to ESA also sets the buffer address
@@ -511,8 +511,8 @@ impl SpuCore {
         for i in 0..<24 {
             if common.on(bits, i) {
                 self.voice[i].key_on()
-                self.active |= 1.u32 << i
-                self.endx &= ~(1.u32 << i)
+                self.active |= 1 << i
+                self.endx &= ~(1 << i)
             }
         }
     }
@@ -538,14 +538,14 @@ impl SpuCore {
         var mask u32 = 0
         for i in 0..<24 {
             self.voice[i].state(mut s)
-            if self.voice[i].phase != V_OFF { mask |= 1.u32 << i }
+            if self.voice[i].phase != V_OFF { mask |= 1 << i }
         }
         if s.load {
             self.active = mask
-            self.non = self.regs[0xc2].u32 | ((self.regs[0xc3] & 0xff).u32 << 16)
-            self.mmix = self.regs[0xcc].u32
-            self.vmixel = self.regs[0xc6].u32 | ((self.regs[0xc7] & 0xff).u32 << 16)
-            self.vmixer = self.regs[0xca].u32 | ((self.regs[0xcb] & 0xff).u32 << 16)
+            self.non = self.regs[0xc2] | ((self.regs[0xc3] & 0xff).u32 << 16)
+            self.mmix = self.regs[0xcc]
+            self.vmixel = self.regs[0xc6] | ((self.regs[0xc7] & 0xff).u32 << 16)
+            self.vmixer = self.regs[0xca] | ((self.regs[0xcb] & 0xff).u32 << 16)
             for i in 0..<48 { self.rev.write_register(0x2e0 + i * 2, self.regs) }
         }
         if s.old {
@@ -609,7 +609,7 @@ impl Ps2 {
         for i in 0..<2 {
             self.spu2.core[i].state(mut s)
             if s.load {
-                for r in 0..<20 { self.spu2_common(i, r * 2, self.spu2.common[i * 20 + r].u32) }
+                for r in 0..<20 { self.spu2_common(i, r * 2, self.spu2.common[i * 20 + r]) }
             }
         }
     }
@@ -655,7 +655,7 @@ impl Ps2 {
                 if r == 0x10 { return self.spu2.core[(o - 0x760) / 0x28].mvol_l.level.u32 & 0xffff }
                 if r == 0x12 { return self.spu2.core[(o - 0x760) / 0x28].mvol_r.level.u32 & 0xffff }
             }
-            return self.spu2.common[(o - 0x760) >> 1].u32
+            return self.spu2.common[(o - 0x760) >> 1]
         }
         let c = o >> 10
         let r = o & 0x3ff
@@ -681,7 +681,7 @@ impl Ps2 {
             0x342 => self.spu2.core[c].endx >> 16
             // STATX: bit 7 reports that the core takes data
             0x344 => 0x80
-            _ => self.spu2.core[c].regs[r >> 1].u32
+            _ => self.spu2.core[c].regs[r >> 1]
         }
     }
 
@@ -730,7 +730,7 @@ impl Ps2 {
             0x19a => {
                 self.spu2.core[c].attr = v
                 // clearing the interrupt enable acknowledges the interrupt
-                if !common.on(v, 6) { self.spu2.irq_info &= ~(4.u32 << c) }
+                if !common.on(v, 6) { self.spu2.irq_info &= ~(4 << c) }
             }
             0x19c => self.spu2.core[c].irqa = set_half(self.spu2.core[c].irqa, v, true, 15)
             0x19e => self.spu2.core[c].irqa = set_half(self.spu2.core[c].irqa, v, false, 15)
@@ -800,7 +800,7 @@ impl Ps2 {
         let at = self.spu2.core[i].tsa
         self.spu2_check_irq(at, 1)
         self.spu2.core[i].tsa = (at + 1) & SOUND_MASK
-        self.spu2.ram[at].u32
+        self.spu2.ram[at]
     }
 
     /// Raises the interrupt of a core whose address is in the range.
@@ -810,7 +810,7 @@ impl Ps2 {
         for i in 0..<2 {
             let a = self.spu2.core[i].irqa
             if common.on(self.spu2.core[i].attr, 6) && a >= at && a < at + length && !common.on(self.spu2.irq_info, 2 + i) {
-                self.spu2.irq_info |= 4.u32 << i
+                self.spu2.irq_info |= 4 << i
                 self.iop_raise(IRQ_SPU2)
             }
         }
@@ -877,7 +877,7 @@ impl Ps2 {
         let v = self.voice_at(c, n)
         unsafe {
             var step = v->pitch
-            if modulated { step = ((step.i16.i64 * (previous.i64 + 0x8000)) >> 15).u32 & 0xffff }
+            if modulated { step = ((step.i16.i64 * (previous + 0x8000)) >> 15).u32 & 0xffff }
             if step > 0x3fff { step = 0x3fff }
             v->counter += step
             v->index += v->counter >> 12
@@ -909,8 +909,8 @@ impl Ps2 {
             let c = self.core_at(ci)
             unsafe {
                 // the core input: core 1 takes the output of core 0
-                let in_l = left * c->avol_l.i64 >> 15
-                let in_r = right * c->avol_r.i64 >> 15
+                let in_l = left * c->avol_l >> 15
+                let in_r = right * c->avol_r >> 15
                 let mmix = c->mmix
                 var l = if mmix & SIN_L != 0 { in_l } else { 0 }
                 var r = if mmix & SIN_R != 0 { in_r } else { 0 }
@@ -918,8 +918,8 @@ impl Ps2 {
                 if c->mvol_r.sweeping { c->mvol_r.clock() }
                 let effect = common.on(c->attr, 7)
                 if c->active == 0 && !c->adma_active && !effect {
-                    left = l * c->mvol_l.level.i64 >> 15
-                    right = r * c->mvol_r.level.i64 >> 15
+                    left = l * c->mvol_l.level >> 15
+                    right = r * c->mvol_r.level >> 15
                     continue
                 }
                 var el i64 = 0
@@ -984,8 +984,8 @@ impl Ps2 {
                         if c->adma_free < 2 { c->adma_free += 1 }
                     }
                 }
-                left = l * c->mvol_l.level.i64 >> 15
-                right = r * c->mvol_r.level.i64 >> 15
+                left = l * c->mvol_l.level >> 15
+                right = r * c->mvol_r.level >> 15
                 if effect {
                     let o = ci ^ 1
                     let esa = self.spu2.core[o].rev.esa
@@ -995,8 +995,8 @@ impl Ps2 {
                         c->rev.skip()
                     } else {
                         c->rev.render(&mut self.spu2.ram[0], clip16(el), clip16(er))
-                        left += c->rev.out_l.i64 * c->evol_l.i64 >> 15
-                        right += c->rev.out_r.i64 * c->evol_r.i64 >> 15
+                        left += c->rev.out_l.i64 * c->evol_l >> 15
+                        right += c->rev.out_r.i64 * c->evol_r >> 15
                     }
                 }
             }

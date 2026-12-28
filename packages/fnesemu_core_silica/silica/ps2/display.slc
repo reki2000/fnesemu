@@ -89,7 +89,7 @@ impl Ps2 {
             let known = c.psm == CT32 || c.psm == CT24 || c.psm == CT16 || c.psm == CT16S || c.psm == T8 || c.psm == T4 || c.psm == T8H
             if !known {
                 let p = (*f).picture(c.width, c.height, c.width, c.height)
-                let _ = memset(bitcast(*mut u8, p), 0, c.width.usize * c.height.usize * 4)
+                let _ = memset(bitcast(*mut u8, p), 0, c.width.usize * c.height * 4)
                 return
             }
             let to = if c.interlaced { (*f).begin_field(c.width, c.height, 320, c.height) } else { (*f).picture(c.width, c.height, 320, c.height) }

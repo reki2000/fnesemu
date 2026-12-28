@@ -175,11 +175,11 @@ impl X64 {
     /// The constant `v`.
     fn k(v u32) i64 {
         let i = self.inst(v)
-        if i.ty == .I64 { i.imm.u32.i64 | (i.high.i64 << 32) } else { i.imm.i64 }
+        if i.ty == .I64 { i.imm.u32 | (i.high.i64 << 32) } else { i.imm }
     }
 
     /// Whether the constant `v` fits an instruction.
-    fn fits(v u32) bool = !self.is_wide(v) || self.k(v) == self.k(v).i32.i64
+    fn fits(v u32) bool = !self.is_wide(v) || self.k(v) == self.k(v).i32
 
     @inline(always)
     fn reg(v u32) u32 = self.r.reg[v]
@@ -498,7 +498,7 @@ impl X64 {
     mut fn take_exit(e Exit, homes u32) {
         self.exit_stores(e, homes)
         let refund = unsafe { (*self.b).refund(e) }
-        if refund != 0 { self.a.alu_mi(ALU_ADD, mem(RBX, 4 * CTX_BUDGET.i32), refund.i64) }
+        if refund != 0 { self.a.alu_mi(ALU_ADD, mem(RBX, 4 * CTX_BUDGET.i32), refund) }
         if e.link { self.link_to(e.pc, e.tag) } else { self.leave(e.why, e.pc, e.tag) }
     }
 
@@ -572,7 +572,7 @@ impl X64 {
 
     // ---- memory ----
 
-    fn page_mask() u32 = unsafe { (1.u32 << self.rt->page_shift) - 1 }
+    fn page_mask() u32 = unsafe { (1 << self.rt->page_shift) - 1 }
 
     /// The host address of the guest address `v`, which stays in rax. Goes to
     /// `slow` for an unmapped page.
@@ -590,7 +590,7 @@ impl X64 {
         self.lookup(table)
         self.a.test_rr(RDX, RDX, true)
         self.a.jcc(CC_E, slow)
-        self.a.alu_ri(ALU_AND, RCX, self.page_mask().i64, false)
+        self.a.alu_ri(ALU_AND, RCX, self.page_mask(), false)
         mem_at(RDX, RCX)
     }
 
@@ -598,7 +598,7 @@ impl X64 {
     mut fn lookup(table u32) {
         let mask = unsafe { self.rt->addr_mask }
         self.a.mov_rr(RCX, RAX, false)
-        if mask != 0xffffffff { self.a.alu_ri(ALU_AND, RCX, mask.i64, false) }
+        if mask != 0xffffffff { self.a.alu_ri(ALU_AND, RCX, mask, false) }
         self.a.mov_rr(RDX, RCX, false)
         self.a.shift_ri(SH_SHR, RDX, unsafe { self.rt->page_shift }, false)
         self.a.mov_rm(RDX, Mem{base: RBX, index: RDX, scale: 3, disp: table.i32}, true)
@@ -608,11 +608,11 @@ impl X64 {
         let base = unsafe { self.rt->local }
         let mask = unsafe { self.rt->local_mask } & ~(i.imm.u32 - 1)
         if self.is_k(i.a) {
-            self.a.mov_ri64(RDX, base + (self.k(i.a).u32 & mask).u64)
+            self.a.mov_ri64(RDX, base + (self.k(i.a).u32 & mask))
             return mem(RDX, 0)
         }
         self.load(RCX, i.a)
-        self.a.alu_ri(ALU_AND, RCX, mask.i64, false)
+        self.a.alu_ri(ALU_AND, RCX, mask, false)
         self.a.mov_ri64(RDX, base)
         mem_at(RDX, RCX)
     }
@@ -642,7 +642,7 @@ impl X64 {
         }
         self.a.mov_mr(self.scratch(0), RAX, false)
         let long = i.imm == 8
-        let size = if long { 4.u32 } else { i.imm.u32 }
+        let size = if long { 4 } else { i.imm.u32 }
         if i.op == .Store {
             self.load(RAX, i.b)
             if i.big { self.a.swap(RAX, i.imm.u32) }
@@ -731,7 +731,7 @@ impl X64 {
         self.lookup(unsafe { if write { self.rt->write_at } else { self.rt->read_at } })
         self.a.test_rr(RDX, RDX, true)
         self.a.jcc(CC_E, slow)
-        self.a.alu_ri(ALU_AND, RCX, self.page_mask().i64, false)
+        self.a.alu_ri(ALU_AND, RCX, self.page_mask(), false)
         mem_at(RDX, RCX)
     }
 
@@ -793,7 +793,7 @@ impl X64 {
         let fraction = self.all64(0x007fffff)
         self.a.vl(V_GTQ, to, 5, fraction)
         self.a.v_shift(V_SHIFTQ, 6, 5, 5, 29, false)
-        let bias = self.all64(896.u64 << 52)
+        let bias = self.all64(896 << 52)
         self.a.vl(V_ADDQ, 5, 5, bias)
         self.a.v(V_OR, 4, 4, 5)
         self.a.v(V_AND, to, to, 4)
@@ -810,7 +810,7 @@ impl X64 {
         let fraction = self.all64(0x007fffff)
         self.a.vyl(V_GTQ, to, 5, fraction)
         self.a.v_shift(V_SHIFTQ, 6, 5, 5, 29, true)
-        let bias = self.all64(896.u64 << 52)
+        let bias = self.all64(896 << 52)
         self.a.vyl(V_ADDQ, 5, 5, bias)
         self.a.vy(V_OR, 4, 4, 5)
         self.a.vy(V_AND, to, to, 4)
@@ -822,10 +822,10 @@ impl X64 {
     mut fn masks(flags bool) {
         let magnitude = self.all32(0x7fffffff)
         self.a.vl(V_AND, 1, 2, magnitude)
-        let least = self.all32(897.u32 << 20)
+        let least = self.all32(897 << 20)
         self.a.vl(V_MOVE, 4, 0, least)
         self.a.v(V_GTD, 4, 4, 1)
-        let most = self.all32((1152.u32 << 20) - 1)
+        let most = self.all32((1152 << 20) - 1)
         self.a.vl(V_GTD, 5, 1, most)
         if flags {
             self.a.v(V_XOR, 3, 3, 3)
@@ -837,7 +837,7 @@ impl X64 {
     /// Makes the images of a binary64 result in xmm0, after `masks`, from the low
     /// words of the result without its last 29 bits.
     mut fn encode() {
-        let bias = self.all32(896.u32 << 23)
+        let bias = self.all32(896 << 23)
         self.a.vl(V_SUBD, 0, 0, bias)
         self.a.v(V_OR, 1, 4, 5)
         self.a.v(V_ANDN, 0, 1, 0)
@@ -1225,7 +1225,7 @@ impl X64 {
 
     /// `xmm0 = xmm0 op xmm x`
     mut fn float_op(op u32, x u32, w bool) {
-        if self.single { self.a.v((if w { 0x3100.u32 } else { 0x2100 }) | op, 0, 0, x) } else { self.a.sse(0xf2, op, 0, x, false) }
+        if self.single { self.a.v((if w { 0x3100 } else { 0x2100 }) | op, 0, 0, x) } else { self.a.sse(0xf2, op, 0, x, false) }
     }
 
     mut fn emit_float(n u32, i Inst) {
@@ -1251,7 +1251,7 @@ impl X64 {
             .FToInt => {
                 let op = if i.imm == 1 { 0x2c.u32 } else { 0x2d }
                 self.to_float(0, RAX, w)
-                if self.single { self.a.v((if w { 0x3100.u32 } else { 0x2100 }) | op, RAX, 0, 0) } else { self.a.sse(0xf2, op, RAX, 0, false) }
+                if self.single { self.a.v((if w { 0x3100 } else { 0x2100 }) | op, RAX, 0, 0) } else { self.a.sse(0xf2, op, RAX, 0, false) }
             }
             _ => {
                 self.load(RCX, i.b)
@@ -1656,7 +1656,7 @@ impl X64 {
                 k += 4
                 continue
             }
-            self.a.alu_mi(ALU_CMP, m, word[k].i32.i64)
+            self.a.alu_mi(ALU_CMP, m, word[k].i32)
             self.a.jcc(CC_NE, invalid)
             k += 1
         }
@@ -1671,7 +1671,7 @@ impl X64 {
         let at = unsafe { self.rt->dyn_at + 16 * way }.i32
         self.a.alu_rm(ALU_CMP, RAX, Mem{base: RBX, index: RCX, scale: 0, disp: at}, false)
         self.a.jcc(CC_NE, miss)
-        self.a.alu_mi(ALU_CMP, Mem{base: RBX, index: RCX, scale: 0, disp: at + 4}, tag.i64)
+        self.a.alu_mi(ALU_CMP, Mem{base: RBX, index: RCX, scale: 0, disp: at + 4}, tag)
         self.a.jcc(CC_NE, miss)
         self.a.mov_rm(RDX, Mem{base: RBX, index: RCX, scale: 0, disp: at + 8}, true)
         self.a.test_rr(RDX, RDX, true)
@@ -1698,7 +1698,7 @@ impl X64 {
                     self.load(RAX, b->v)
                     self.a.mov_rr(RCX, RAX, false)
                     self.a.shift_ri(SH_SHR, RCX, 2, false)
-                    if b->to_tag != 0 { self.a.alu_ri(ALU_XOR, RCX, b->to_tag.i64, false) }
+                    if b->to_tag != 0 { self.a.alu_ri(ALU_XOR, RCX, b->to_tag, false) }
                     self.a.alu_ri(ALU_AND, RCX, (DYN_SETS - 1).i64, false)
                     self.a.shift_ri(SH_SHL, RCX, 5, false)
                     self.check_dyn(0, second, b->to_tag)
@@ -1739,7 +1739,7 @@ impl X64 {
             self.a.alu_mi(ALU_CMP, mem(RBX, 4 * CTX_BUDGET.i32), 0)
             self.a.jcc(CC_LE, out)
             self.check_guards()
-            self.a.alu_mi(ALU_SUB, mem(RBX, 4 * CTX_BUDGET.i32), b->cost.i64)
+            self.a.alu_mi(ALU_SUB, mem(RBX, 4 * CTX_BUDGET.i32), b->cost)
         }
         for n in 0..<count {
             if self.r.owner[n] == NO { self.emit(n) }
@@ -1776,7 +1776,7 @@ impl X64 {
             for var p = 4096.u32; p <= X64_FRAME; p += 4096 { self.a.mov_mr(mem(RSP, -p.i32), RAX, false) }
             self.a.mov_mr(mem(RSP, -X64_FRAME.i32), RAX, false)
         }
-        self.a.alu_ri(ALU_SUB, RSP, X64_FRAME.i64, true)
+        self.a.alu_ri(ALU_SUB, RSP, X64_FRAME, true)
         if win64 && single {
             for h in 0..<8 { self.vstore(mem(RSP, (X64_HOME_SAVE + 16 * h).i32), 8 + h) }
         }
@@ -1795,7 +1795,7 @@ impl X64 {
         if win64 && single {
             for h in 0..<8 { self.vload(8 + h, mem(RSP, (X64_HOME_SAVE + 16 * h).i32)) }
         }
-        self.a.alu_ri(ALU_ADD, RSP, X64_FRAME.i64, true)
+        self.a.alu_ri(ALU_ADD, RSP, X64_FRAME, true)
         for n in 0..<8 { self.a.pop(X64_SAVED[7 - n]) }
         self.a.u8(0xc3)
         end
