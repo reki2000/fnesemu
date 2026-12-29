@@ -1,0 +1,27 @@
+name: fnesemu_core_odin
+description: The PS2 core of fnesemu written in Odin, behind the functions of fnesemu_core_silica.
+version: 0.1.0
+
+publish_to: none
+
+environment:
+  sdk: ">=3.10.0 <4.0.0"
+
+dependencies:
+  code_assets: ^2.1.0
+  fnesemu_core_silica:
+    path: ../fnesemu_core_silica
+  hooks: ^2.0.2
+
+dev_dependencies:
+  archive: ^4.4.0 # tool/: what the runner of fnesemu_core takes
+  cdrom_image:
+    path: ../cdrom_image
+  fnesemu_core:
+    path: ../fnesemu_core
+  image: ^4.3.0
+  lints: ^5.0.0
+  mp_compute:
+    path: ../mp_compute
+  mp_media_decoder:
+    path: ../mp_media_decoder
