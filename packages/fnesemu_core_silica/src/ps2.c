@@ -3288,9 +3288,9 @@ extern uint8_t* wgpuCreateInstance(const gpu__WInstanceDesc* d);
 extern void wgpuInstanceProcessEvents(uint8_t* i);
 extern size_t wgpuInstanceEnumerateAdapters(uint8_t* i, const gpu__WEnumerate* o, uint8_t** list);
 extern uint32_t wgpuAdapterGetInfo(uint8_t* a, gpu__WAdapterInfo* info);
-extern void wgpuAdapterInfoFreeMembers(const gpu__WAdapterInfo* info);
+extern void wgpuAdapterInfoFreeMembers(gpu__WAdapterInfo info);
 extern uint32_t wgpuAdapterGetLimits(uint8_t* a, uint64_t* limits);
-extern gpu__WFuture wgpuAdapterRequestDevice(uint8_t* a, const gpu__WDeviceDesc* d, const gpu__WCallback* c);
+extern gpu__WFuture wgpuAdapterRequestDevice(uint8_t* a, const gpu__WDeviceDesc* d, gpu__WCallback c);
 extern void wgpuAdapterRelease(uint8_t* a);
 extern uint8_t* wgpuDeviceGetQueue(uint8_t* d);
 extern uint32_t wgpuDevicePoll(uint8_t* d, uint32_t wait, const uint64_t* index);
@@ -3315,7 +3315,7 @@ extern void wgpuComputePassEncoderSetBindGroup(uint8_t* p, uint32_t n, uint8_t* 
 extern void wgpuComputePassEncoderDispatchWorkgroups(uint8_t* p, uint32_t x, uint32_t y, uint32_t z);
 extern void wgpuComputePassEncoderEnd(uint8_t* p);
 extern void wgpuComputePassEncoderRelease(uint8_t* p);
-extern gpu__WFuture wgpuBufferMapAsync(uint8_t* b, uint64_t mode, size_t offset, size_t size, const gpu__WCallback* c);
+extern gpu__WFuture wgpuBufferMapAsync(uint8_t* b, uint64_t mode, size_t offset, size_t size, gpu__WCallback c);
 extern const uint8_t* wgpuBufferGetConstMappedRange(uint8_t* b, size_t offset, size_t size);
 extern void wgpuBufferUnmap(uint8_t* b);
 extern void wgpuBufferRelease(uint8_t* b);
@@ -11528,7 +11528,7 @@ static SLC_UNUSED void gpu__Gpu__open(gpu__Gpu* self, const uint8_t* name) {
         __cas_1441->user1 = error_1436;
         SLC_UNUSED gpu__GpuEvent got_1442 = ((gpu__GpuEvent){0});
         SLC_UNUSED gpu__WCallback call_1443 = ((gpu__WCallback){ .next = slc_fn_gpu__null(), .mode = gpu__MODE_PROCESS_EVENTS, .call = fsc_gpu_callback(((uint32_t)1ULL)), .user1 = ({ gpu__GpuEvent* __bs_1445 = (&got_1442); uint8_t* __bd_1446 = NULL; memcpy(&__bd_1446, &__bs_1445, sizeof(__bd_1446)); __bd_1446; }), .user2 = slc_fn_gpu__null() });
-        SLC_UNUSED gpu__WFuture __discard_1447 = wgpuAdapterRequestDevice(self->adapter, (&desc_1439), (&call_1443));
+        SLC_UNUSED gpu__WFuture __discard_1447 = wgpuAdapterRequestDevice(self->adapter, (&desc_1439), (*(&call_1443)));
         {
             size_t __lo_1449 = (size_t)(((size_t)0ULL));
             size_t __hi_1450 = (size_t)(((size_t)1000ULL));
@@ -11574,7 +11574,7 @@ static SLC_UNUSED void gpu__Gpu__find_adapter(gpu__Gpu* self, const uint8_t* nam
                     ({ gpu__WStr __rd_1471 = slc_fn_gpu__text(((slc_str){ .ptr = (const uint8_t*)", ", .len = 2ULL })); gpu__Line__add((&line_1468), (&__rd_1471)); });
                     ({ gpu__WStr __rd_1472 = slc_fn_gpu__text(slc_fn_gpu__adapter_name(info_1466.kind)); gpu__Line__add((&line_1468), (&__rd_1472)); });
                     ({ gpu__WStr __rd_1473 = slc_fn_gpu__text(((slc_str){ .ptr = (const uint8_t*)")", .len = 1ULL })); gpu__Line__add((&line_1468), (&__rd_1473)); });
-                    wgpuAdapterInfoFreeMembers((&info_1466));
+                    wgpuAdapterInfoFreeMembers((*(&info_1466)));
                     if (gpu__Line__contains((&line_1468), name)) {
                         self->adapter = adapter_1465;
                         continue;
@@ -11831,7 +11831,7 @@ static SLC_UNUSED void gpu__Gpu__do_copy(gpu__Gpu* self, uint64_t at) {
     SLC_UNUSED uint64_t index_1565 = gpu__Gpu__finish(self, encoder_1562);
     self->reads[slot_1557].index = index_1565;
     SLC_UNUSED gpu__WCallback call_1566 = ((gpu__WCallback){ .next = slc_fn_gpu__null(), .mode = gpu__MODE_PROCESS_EVENTS, .call = fsc_gpu_callback(((uint32_t)0ULL)), .user1 = ({ gpu__GpuEvent* __bs_1568 = (&(self->mapped[slot_1557])); uint8_t* __bd_1569 = NULL; memcpy(&__bd_1569, &__bs_1568, sizeof(__bd_1569)); __bd_1569; }), .user2 = slc_fn_gpu__null() });
-    SLC_UNUSED gpu__WFuture __discard_1570 = wgpuBufferMapAsync(to_1561, gpu__MAP_READ, ((size_t)0ULL), ((size_t)((uint64_t)(bytes_1558) & 18446744073709551615ULL)), (&call_1566));
+    SLC_UNUSED gpu__WFuture __discard_1570 = wgpuBufferMapAsync(to_1561, gpu__MAP_READ, ((size_t)0ULL), ((size_t)((uint64_t)(bytes_1558) & 18446744073709551615ULL)), (*(&call_1566)));
 }
 
 static SLC_UNUSED void gpu__Gpu__prefetch(gpu__Gpu* self, uint32_t slot, uint32_t binding, uint64_t offset, uint64_t bytes) {
