@@ -28,6 +28,8 @@ struct IopIo {
     mask u32
     ctrl u32
     ch [14]IopChan
+    /// the channels that are started, a bit for each
+    started u32
     dpcr u32
     dicr u32
     dpcr2 u32
@@ -124,6 +126,7 @@ impl Ps2 {
             s.vu32(mut iio.ch[i].bcr)
             s.vu32(mut iio.ch[i].chcr)
             s.vu32(mut iio.ch[i].tadr)
+            if s.load { idma_mark(i) }
         }
         s.count(6)
         for i in 0..<6 { s.vi(mut iio.t_count[i]) }
@@ -297,6 +300,7 @@ impl Ps2 {
                 4 => iio.ch[ch].bcr = v
                 8 => {
                     iio.ch[ch].chcr = v
+                    idma_mark(ch)
                     // a new CDVD transfer takes its size from the new BCR
                     if ch == 3 && v & IDMA_START != 0 { iio.cdvd_left = -1 }
                     if v & IDMA_START != 0 { idma_run(ch) }
@@ -363,15 +367,25 @@ impl Ps2 {
         }
         if !done { return }
         iio.ch[ch].chcr &= ~IDMA_START
+        idma_mark(ch)
         let enabled = if ch < 7 { common.on(iio.dicr, 16 + ch) } else { common.on(iio.dicr2, 9 + ch) }
         if enabled { idma_flag(ch) }
+    }
+
+    /// Follows the start bit of CHCR.
+    mut fn idma_mark(ch u32) {
+        let bit u32 = 1 << ch
+        iio.started = if iio.ch[ch].chcr & IDMA_START != 0 { iio.started | bit } else { iio.started & ~bit }
     }
 
     /// Whether a channel can advance now, leaving out those that wait for an
     /// empty FIFO or a full AutoDMA buffer.
     fn idma_runnable() bool {
-        for ch in 0..<14 {
-            if iio.ch[ch].chcr & IDMA_START == 0 || !idma_enabled(ch) { continue }
+        var left = iio.started
+        for left != 0 {
+            let ch = low_bit(left)
+            left = left & (left - 1)
+            if !idma_enabled(ch) { continue }
             if ch == 10 && sif.f1.count == 0 { continue }
             if ch == 3 && iio.cdvd_left > 0 && cdvd.data_pos >= cdvd.data_len { continue }
             if ch == 12 && !sio2.reply_ready { continue }
@@ -391,8 +405,10 @@ impl Ps2 {
 
     /// Retries the channels that are waiting, in order.
     mut fn idma_service() {
-        for ch in 0..<14 {
-            if iio.ch[ch].chcr & IDMA_START != 0 { idma_run(ch) }
+        var left = iio.started
+        for left != 0 {
+            idma_run(low_bit(left))
+            left = left & (left - 1)
         }
     }
 
