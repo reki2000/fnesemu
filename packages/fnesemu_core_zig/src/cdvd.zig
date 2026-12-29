@@ -126,11 +126,11 @@ pub const Cdvd = struct {
         const d: u32 = id.letters[3];
         const n = id.number;
         const mix = [5]u32{
-            (d & 1) << 7 | (n >> 10) & 0x7f,
-            (x & 3) << 6 | (d >> 1) & 0x3f,
-            (b & 7) << 5 | (x >> 2) & 0x1f,
-            (a & 15) << 4 | (b >> 3) & 15,
-            (n & 31) << 3 | (a >> 4) & 7,
+            ((d & 1) << 7) | ((n >> 10) & 0x7f),
+            ((x & 3) << 6) | ((d >> 1) & 0x3f),
+            ((b & 7) << 5) | ((x >> 2) & 0x1f),
+            ((a & 15) << 4) | ((b >> 3) & 15),
+            ((n & 31) << 3) | ((a >> 4) & 7),
         };
         for (c.key[0..5], mix) |*to, v| to.* = @intCast(v);
         c.key[14] = @intCast((n >> 5 & 31) << 3);

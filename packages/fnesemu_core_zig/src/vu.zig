@@ -215,7 +215,7 @@ pub const Vu = struct {
     // The flag results that are on their way, in the order of their issue.
     flag_head: u32 = 0,
     flag_count: u32 = 0,
-    flags: [16]Flags = @splat(.{}),
+    flags: [16]Flags = @splat(.{ .mac = 0, .clip = 0 }),
     /// the upper instruction that runs
     up: Upper = .{},
     /// at least the latest cycle in `ready` of each register
