@@ -17,8 +17,8 @@ impl EeCode {
     // ---- registers ----
 
     mut fn vf_get(r u32) u32 {
-        if self.vf[r] == jit.NO { self.vf[r] = self.b.ctx128(EX_VF + 4 * r) }
-        self.vf[r]
+        if vf[r] == jit.NO { vf[r] = b.ctx128(EX_VF + 4 * r) }
+        vf[r]
     }
 
     /// Writes the fields `mask` of a VF register or of the accumulator.
@@ -26,58 +26,58 @@ impl EeCode {
         if r == 0 || mask == 0 { return }
         var merged = v
         if mask != 15 {
-            let old = self.vf_get(r)
-            merged = self.b.blend(old, v, blend_of(mask))
+            let old = vf_get(r)
+            merged = b.blend(old, v, blend_of(mask))
         }
-        self.vf[r] = merged
-        self.vf_dirty.add(r)
+        vf[r] = merged
+        vf_dirty.add(r)
     }
 
     mut fn scalar_get(k u32) u32 {
-        if self.scalar[k] == jit.NO { self.scalar[k] = self.b.ctx(EX_SCALARS + k) }
-        self.scalar[k]
+        if scalar[k] == jit.NO { scalar[k] = b.ctx(EX_SCALARS + k) }
+        scalar[k]
     }
 
     mut fn scalar_set(k u32, v u32) {
-        self.scalar[k] = v
-        self.scalar_dirty.add(k)
+        scalar[k] = v
+        scalar_dirty.add(k)
     }
 
     mut fn vi_pair(n u32) u32 {
-        if self.vi_word[n >> 1] == jit.NO { self.vi_word[n >> 1] = self.b.ctx(EX_VI + (n >> 1)) }
-        self.vi_word[n >> 1]
+        if vi_word[n >> 1] == jit.NO { vi_word[n >> 1] = b.ctx(EX_VI + (n >> 1)) }
+        vi_word[n >> 1]
     }
 
     mut fn vi_get(n u32) u32 {
-        if n == 0 { return self.b.c(0) }
-        let word = self.vi_pair(n)
-        if n & 1 != 0 { self.b.shr_uc(word, 16) } else { self.b.andc(word, 0xffff) }
+        if n == 0 { return b.c(0) }
+        let word = vi_pair(n)
+        if n & 1 != 0 { b.shr_uc(word, 16) } else { b.andc(word, 0xffff) }
     }
 
     mut fn vi_set(n u32, v u32) {
         if n == 0 { return }
-        let word = self.vi_pair(n)
-        let low = self.b.andc(v, 0xffff)
-        let kept = self.b.andc(word, if n & 1 != 0 { 0xffff } else { 0xffff0000 })
-        let part = if n & 1 != 0 { self.b.shlc(low, 16) } else { low }
-        self.vi_word[n >> 1] = self.b.or(kept, part)
-        self.vi_dirty.add(n >> 1)
+        let word = vi_pair(n)
+        let low = b.andc(v, 0xffff)
+        let kept = b.andc(word, if n & 1 != 0 { 0xffff } else { 0xffff0000 })
+        let part = if n & 1 != 0 { b.shlc(low, 16) } else { low }
+        vi_word[n >> 1] = b.or(kept, part)
+        vi_dirty.add(n >> 1)
     }
 
     /// Adds the MAC flags since the last time to the status: the current flags of
     /// the last operation, and the sticky ones of all.
     mut fn vu_settle() {
-        let all = self.vu_mac
+        let all = vu_mac
         if all == jit.NO { return }
-        self.vu_mac = jit.NO
-        let mac = self.scalar_get(S_MAC)
-        let status = self.scalar_get(S_STATUS)
-        let kept = self.b.andc(status, 0xff0)
-        let now = mac_groups(mut self.b, mac, 0)
-        let sticky = if all == mac { self.b.shlc(now, 6) } else { mac_groups(mut self.b, all, 6) }
-        let both = self.b.or(now, sticky)
-        let v = self.b.or(kept, both)
-        self.scalar_set(S_STATUS, v)
+        vu_mac = jit.NO
+        let mac = scalar_get(S_MAC)
+        let status = scalar_get(S_STATUS)
+        let kept = b.andc(status, 0xff0)
+        let now = mac_groups(mut b, mac, 0)
+        let sticky = if all == mac { b.shlc(now, 6) } else { mac_groups(mut b, all, 6) }
+        let both = b.or(now, sticky)
+        let v = b.or(kept, both)
+        scalar_set(S_STATUS, v)
     }
 
     mut fn cop2(op u32) {
@@ -86,24 +86,24 @@ impl EeCode {
             1 => {
                 // QMFC2
                 if t == 0 { return }
-                let v = self.vf_get(d)
-                self.put_vector(t, v)
+                let v = vf_get(d)
+                put_vector(t, v)
             }
             5 => {
                 // QMTC2
-                if self.dirty.holds(t) { self.b.put(EX_GPR + 4 * t, self.wide[t]) }
-                let v = self.b.ctx128(EX_GPR + 4 * t)
-                self.vf_set(d, 15, v)
+                if dirty.holds(t) { b.put(EX_GPR + 4 * t, wide[t]) }
+                let v = b.ctx128(EX_GPR + 4 * t)
+                vf_set(d, 15, v)
             }
             2 => {
-                let v = self.control(d)
-                self.put_word(t, v)
+                let v = control(d)
+                put_word(t, v)
             }
             6 => {
-                let v = self.word(t)
-                self.set_control(d, v)
+                let v = word(t)
+                set_control(d, v)
             }
-            _ => self.vu_macro_code(op)
+            _ => vu_macro_code(op)
         }
     }
 
@@ -119,23 +119,23 @@ impl EeCode {
     }
 
     mut fn control(n u32) u32 {
-        if n < 16 { return self.vi_get(n) }
-        if n == 16 { self.vu_settle() }
-        let k = self.control_scalar(n)
-        if k == jit.NO { self.b.c(0) } else { self.scalar_get(k) }
+        if n < 16 { return vi_get(n) }
+        if n == 16 { vu_settle() }
+        let k = control_scalar(n)
+        if k == jit.NO { b.c(0) } else { scalar_get(k) }
     }
 
     mut fn set_control(n u32, v u32) {
         if n < 16 {
-            self.vi_set(n, v)
+            vi_set(n, v)
             return
         }
-        let k = self.control_scalar(n)
+        let k = control_scalar(n)
         if k == jit.NO { return }
-        if n == 16 { self.vu_mac = jit.NO }
-        if n == 17 { self.vu_settle() }
-        let bits = if n { 16 => self.b.andc(v, 0xfff), 17 => self.b.andc(v, 0xffff), 18 => self.b.andc(v, 0xffffff), _ => v }
-        self.scalar_set(k, bits)
+        if n == 16 { vu_mac = jit.NO }
+        if n == 17 { vu_settle() }
+        let bits = if n { 16 => b.andc(v, 0xfff), 17 => b.andc(v, 0xffff), 18 => b.andc(v, 0xffffff), _ => v }
+        scalar_set(k, bits)
     }
 
     // ---- instructions ----
@@ -143,128 +143,128 @@ impl EeCode {
     mut fn vu_macro_code(ir u32) {
         let bits (_ 7, mask 4, ft 5, fs 5, fd 5, op 6) = ir
         if op < 0x1c {
-            self.vu_fmac(op >> 2, op & 3, mask, fs, ft, fd)
+            vu_fmac(op >> 2, op & 3, mask, fs, ft, fd)
         } else if op == 0x2e {
-            let x = self.vf_get(fs)
-            let y = self.vf_get(ft)
-            let acc = self.vf_get(VREG_ACC)
-            let v = self.b.arithmetic(.VMsub, x, y, acc, OUTER_A | OUTER_B << 8)
-            self.vu_result(v, 14, fd)
+            let x = vf_get(fs)
+            let y = vf_get(ft)
+            let acc = vf_get(VREG_ACC)
+            let v = b.arithmetic(.VMsub, x, y, acc, OUTER_A | OUTER_B << 8)
+            vu_result(v, 14, fd)
         } else if op < 0x30 {
             let form = UPPER_FORMS[op - 0x1c]
-            self.vu_fmac(form >> 4, form & 15, mask, fs, ft, fd)
+            vu_fmac(form >> 4, form & 15, mask, fs, ft, fd)
         } else if op < 0x36 {
-            let x = self.vi_get(fs & 15)
+            let x = vi_get(fs & 15)
             if op == 0x32 {
-                let v = self.b.addc(x, (ir << 21).i32 >> 27)
-                self.vi_set(ft & 15, v)
+                let v = b.addc(x, (ir << 21).i32 >> 27)
+                vi_set(ft & 15, v)
                 return
             }
-            let y = self.vi_get(ft & 15)
-            let v = if op { 0x30 => self.b.add(x, y), 0x31 => self.b.sub(x, y), 0x34 => self.b.and(x, y), _ => self.b.or(x, y) }
-            self.vi_set(fd & 15, v)
+            let y = vi_get(ft & 15)
+            let v = if op { 0x30 => b.add(x, y), 0x31 => b.sub(x, y), 0x34 => b.and(x, y), _ => b.or(x, y) }
+            vi_set(fd & 15, v)
         } else {
-            self.vu_special(ir, mask, fs, ft)
+            vu_special(ir, mask, fs, ft)
         }
     }
 
     mut fn vu_special(ir u32, mask u32, fs u32, ft u32) {
         let bits (_ 21, sub 5, _ 4, col 2) = ir
         if sub < 4 || sub == 6 {
-            self.vu_fmac(sub, col, mask, fs, ft, VREG_ACC)
+            vu_fmac(sub, col, mask, fs, ft, VREG_ACC)
             return
         }
         if sub == 4 || sub == 5 {
-            let x = self.vf_get(fs)
-            let v = if sub == 4 { self.b.vitof(x, FRACTIONS[col]) } else { self.b.vftoi(x, FRACTIONS[col]) }
-            self.vf_set(ft, mask, v)
+            let x = vf_get(fs)
+            let v = if sub == 4 { b.vitof(x, FRACTIONS[col]) } else { b.vftoi(x, FRACTIONS[col]) }
+            vf_set(ft, mask, v)
             return
         }
         let form = if sub < 12 { ACC_FORMS[(sub - 7) * 4 + col] } else { 0xff }
         if form != 0xff {
-            self.vu_fmac(form >> 4, form & 15, mask, fs, ft, VREG_ACC)
+            vu_fmac(form >> 4, form & 15, mask, fs, ft, VREG_ACC)
             return
         }
         if sub << 2 | col {
             0x1d => {
                 // ABS
-                var v = self.vf_get(fs)
+                var v = vf_get(fs)
                 for c in 0..<4 {
                     if mask & (8 >> c) == 0 { continue }
-                    let lane = self.b.extract(v, c)
-                    let positive = self.b.andc(lane, 0x7fffffff)
-                    v = self.b.insert(v, positive, c)
+                    let lane = b.extract(v, c)
+                    let positive = b.andc(lane, 0x7fffffff)
+                    v = b.insert(v, positive, c)
                 }
-                self.vf_set(ft, mask, v)
+                vf_set(ft, mask, v)
             }
             0x1f => {
                 // CLIP
-                let old = self.scalar_get(S_CLIP)
-                let up = self.b.shlc(old, 6)
-                let x = self.vf_get(fs)
-                let y = self.vf_get(ft)
-                let now = self.b.vclip(x, y)
-                let both = self.b.or(up, now)
-                let v = self.b.andc(both, 0xffffff)
-                self.scalar_set(S_CLIP, v)
+                let old = scalar_get(S_CLIP)
+                let up = b.shlc(old, 6)
+                let x = vf_get(fs)
+                let y = vf_get(ft)
+                let now = b.vclip(x, y)
+                let both = b.or(up, now)
+                let v = b.andc(both, 0xffffff)
+                scalar_set(S_CLIP, v)
             }
             0x2e => {
                 // OPMULA
-                let x = self.vf_get(fs)
-                let y = self.vf_get(ft)
-                let v = self.b.arithmetic(.VMul, x, y, jit.NO, OUTER_A | OUTER_B << 8)
-                self.vu_result(v, 14, VREG_ACC)
+                let x = vf_get(fs)
+                let y = vf_get(ft)
+                let v = b.arithmetic(.VMul, x, y, jit.NO, OUTER_A | OUTER_B << 8)
+                vu_result(v, 14, VREG_ACC)
             }
             0x30 | 0x31 => {
                 // MOVE and MR32
-                var v = self.vf_get(fs)
-                if col == 1 { v = self.b.shuffle(v, 0x39) }
-                self.vf_set(ft, mask, v)
+                var v = vf_get(fs)
+                if col == 1 { v = b.shuffle(v, 0x39) }
+                vf_set(ft, mask, v)
             }
             0x3c => {
                 // MTIR
-                let v = self.vf_get(fs)
-                let lane = self.b.extract(v, (ir >> 21) & 3)
-                self.vi_set(ft & 15, lane)
+                let v = vf_get(fs)
+                let lane = b.extract(v, (ir >> 21) & 3)
+                vi_set(ft & 15, lane)
             }
             0x3d => {
                 // MFIR
-                let x = self.vi_get(fs & 15)
-                let signed = self.b.sext16(x)
-                let v = self.b.splat(signed)
-                self.vf_set(ft, mask, v)
+                let x = vi_get(fs & 15)
+                let signed = b.sext16(x)
+                let v = b.splat(signed)
+                vf_set(ft, mask, v)
             }
             _ => {} // NOP and WAITQ
         }
     }
 
     mut fn vu_result(v u32, mask u32, fd u32) {
-        var mac = self.b.c(0)
-        if mask != 0 { mac = self.b.mac(v) }
-        if mask != 0 && mask != 15 { mac = self.b.andc(mac, mask * 0x1111) }
-        self.scalar_set(S_MAC, mac)
-        self.vu_mac = if self.vu_mac == jit.NO { mac } else { self.b.or(self.vu_mac, mac) }
-        self.vf_set(fd, mask, v)
+        var mac = b.c(0)
+        if mask != 0 { mac = b.mac(v) }
+        if mask != 0 && mask != 15 { mac = b.andc(mac, mask * 0x1111) }
+        scalar_set(S_MAC, mac)
+        vu_mac = if vu_mac == jit.NO { mac } else { b.or(vu_mac, mac) }
+        vf_set(fd, mask, v)
     }
 
     /// The operation `kind` of a register with the operand `by`, as VuCode.fmac.
     mut fn vu_fmac(kind u32, by u32, mask u32, fs u32, ft u32, fd u32) {
         var y = jit.NO
         if by == BY_Q || by == BY_I {
-            let scalar = self.scalar_get(if by == BY_Q { S_Q } else { S_I })
-            y = self.b.splat(scalar)
+            let scalar = scalar_get(if by == BY_Q { S_Q } else { S_I })
+            y = b.splat(scalar)
         } else {
-            y = self.vf_get(ft)
+            y = vf_get(ft)
         }
-        let x = self.vf_get(fs)
+        let x = vf_get(fs)
         if kind == OP_MAX || kind == OP_MINI {
-            if by < 4 { y = self.b.shuffle(y, by * 0x55) }
-            let v = if kind == OP_MAX { self.b.vmax(x, y) } else { self.b.vmin(x, y) }
-            self.vf_set(fd, mask, v)
+            if by < 4 { y = b.shuffle(y, by * 0x55) }
+            let v = if kind == OP_MAX { b.vmax(x, y) } else { b.vmin(x, y) }
+            vf_set(fd, mask, v)
             return
         }
-        let acc = if kind == OP_MADD || kind == OP_MSUB { self.vf_get(VREG_ACC) } else { jit.NO }
-        let v = self.b.arithmetic(ARITHMETIC[kind], x, y, acc, 0xe4 | (if by < 4 { by * 0x55 } else { 0xe4 }) << 8)
-        self.vu_result(v, mask, fd)
+        let acc = if kind == OP_MADD || kind == OP_MSUB { vf_get(VREG_ACC) } else { jit.NO }
+        let v = b.arithmetic(ARITHMETIC[kind], x, y, acc, 0xe4 | (if by < 4 { by * 0x55 } else { 0xe4 }) << 8)
+        vu_result(v, mask, fd)
     }
 }

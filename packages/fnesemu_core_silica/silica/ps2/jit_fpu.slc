@@ -7,30 +7,30 @@ import jit
 
 impl EeCode {
     mut fn fget(r u32) u32 {
-        if self.fpr[r] == jit.NO { self.fpr[r] = self.b.ctx(EX_FPR + r) }
-        self.fpr[r]
+        if fpr[r] == jit.NO { fpr[r] = b.ctx(EX_FPR + r) }
+        fpr[r]
     }
 
     mut fn fget_splat(r u32) u32 {
-        if self.fsplat[r] == jit.NO {
-            let v = self.fget(r)
-            self.fsplat[r] = self.b.splat(v)
+        if fsplat[r] == jit.NO {
+            let v = fget(r)
+            fsplat[r] = b.splat(v)
         }
-        self.fsplat[r]
+        fsplat[r]
     }
 
     mut fn fput(r u32, v u32) {
-        self.fpr[r] = v
-        self.fsplat[r] = jit.NO
-        self.fdirty.add(r)
+        fpr[r] = v
+        fsplat[r] = jit.NO
+        fdirty.add(r)
     }
 
     mut fn acc_splat() u32 {
-        if self.facc_splat == jit.NO {
-            if self.facc == jit.NO { self.facc = self.b.ctx(EX_FACC) }
-            self.facc_splat = self.b.splat(self.facc)
+        if facc_splat == jit.NO {
+            if facc == jit.NO { facc = b.ctx(EX_FACC) }
+            facc_splat = b.splat(facc)
         }
-        self.facc_splat
+        facc_splat
     }
 
     // ---- FCR31 ----
@@ -45,64 +45,64 @@ impl EeCode {
     }
 
     mut fn fcr_begin() {
-        if self.fcr == jit.NO { self.fcr = self.b.ctx(EX_FCR31) }
-        if self.fcr_base == jit.NO { self.fcr_base = self.fcr }
+        if fcr == jit.NO { fcr = b.ctx(EX_FCR31) }
+        if fcr_base == jit.NO { fcr_base = fcr }
     }
 
     mut fn fcr_raise(cause u32) {
-        self.fcr_begin()
-        self.last_cause = cause
-        self.last_mac = jit.NO
-        self.all_cause = if self.all_cause == jit.NO { cause } else { self.b.or(self.all_cause, cause) }
+        fcr_begin()
+        last_cause = cause
+        last_mac = jit.NO
+        all_cause = if all_cause == jit.NO { cause } else { b.or(all_cause, cause) }
     }
 
     mut fn fcr_raise_mac(mac u32) {
-        self.fcr_begin()
-        self.last_mac = mac
-        self.last_cause = jit.NO
-        self.all_mac = if self.all_mac == jit.NO { mac } else { self.b.or(self.all_mac, mac) }
+        fcr_begin()
+        last_mac = mac
+        last_cause = jit.NO
+        all_mac = if all_mac == jit.NO { mac } else { b.or(all_mac, mac) }
     }
 
     /// The cause bits of the overflow and the underflow of lane 0.
     mut fn mac_cause(mac u32) u32 {
-        let over = self.b.andc(mac, CAUSE_O)
-        let low = self.b.andc(mac, CAUSE_U >> 3)
-        let under = self.b.shlc(low, 3)
-        self.b.or(over, under)
+        let over = b.andc(mac, CAUSE_O)
+        let low = b.andc(mac, CAUSE_U >> 3)
+        let under = b.shlc(low, 3)
+        b.or(over, under)
     }
 
     mut fn fcr_settle() {
-        let base = self.fcr_base
+        let base = fcr_base
         if base == jit.NO { return }
-        let cause = if self.last_mac == jit.NO { self.last_cause } else { self.mac_cause(self.last_mac) }
-        var all = self.all_cause
-        if self.all_mac != jit.NO {
-            let raised = self.mac_cause(self.all_mac)
-            all = if all == jit.NO { raised } else { self.b.or(all, raised) }
+        let cause = if last_mac == jit.NO { last_cause } else { mac_cause(last_mac) }
+        var all = all_cause
+        if all_mac != jit.NO {
+            let raised = mac_cause(all_mac)
+            all = if all == jit.NO { raised } else { b.or(all, raised) }
         }
-        let sticky = if all == jit.NO { jit.NO } else { self.b.shr_uc(all, 11) }
-        let bits = if cause == jit.NO && sticky == jit.NO { self.b.c(0) } else if cause == jit.NO { sticky } else if sticky == jit.NO { cause } else { self.b.or(cause, sticky) }
-        let kept = self.b.andc(base, ~CAUSES)
-        let cond = self.fcr_cond
-        self.fcr = self.b.or(kept, bits)
-        self.fcr_dirty = true
-        self.fcr_drop()
-        self.fcr_cond = cond
+        let sticky = if all == jit.NO { jit.NO } else { b.shr_uc(all, 11) }
+        let bits = if cause == jit.NO && sticky == jit.NO { b.c(0) } else if cause == jit.NO { sticky } else if sticky == jit.NO { cause } else { b.or(cause, sticky) }
+        let kept = b.andc(base, ~CAUSES)
+        let cond = fcr_cond
+        fcr = b.or(kept, bits)
+        fcr_dirty = true
+        fcr_drop()
+        fcr_cond = cond
     }
 
     mut fn fcr_get() u32 {
-        self.fcr_settle()
-        if self.fcr == jit.NO { self.fcr = self.b.ctx(EX_FCR31) }
-        self.fcr
+        fcr_settle()
+        if fcr == jit.NO { fcr = b.ctx(EX_FCR31) }
+        fcr
     }
 
     mut fn fcr_compare(cond u32) {
-        let old = self.fcr_get()
-        let kept = self.b.andc(old, ~FCR_CONDITION)
-        let bit = self.b.shlc(cond, 23)
-        self.fcr = self.b.or(kept, bit)
-        self.fcr_cond = cond
-        self.fcr_dirty = true
+        let old = fcr_get()
+        let kept = b.andc(old, ~FCR_CONDITION)
+        let bit = b.shlc(cond, 23)
+        fcr = b.or(kept, bit)
+        fcr_cond = cond
+        fcr_dirty = true
     }
 
     // ---- instructions ----
@@ -111,182 +111,182 @@ impl EeCode {
         let bits (_ 11, t 5, fs 5, fd 5, _ 6) = op
         if (op >> 21) & 31 {
             0 => {
-                let v = self.fget(fs)
-                self.put_word(t, v)
+                let v = fget(fs)
+                put_word(t, v)
             }
             2 => {
-                let v = if fs == 31 { self.fcr_get() } else { self.b.cu(if fs == 0 { 0x2e00 } else { 0 }) }
-                self.put_word(t, v)
+                let v = if fs == 31 { fcr_get() } else { b.cu(if fs == 0 { 0x2e00 } else { 0 }) }
+                put_word(t, v)
             }
             4 => {
-                let v = self.word(t)
-                self.fput(fs, v)
+                let v = word(t)
+                fput(fs, v)
             }
             6 => {
                 if fs != 31 { return }
-                self.fcr_drop()
-                let v = self.word(t)
-                self.fcr = self.b.andc(v, 0x0183ffff)
-                self.fcr_dirty = true
+                fcr_drop()
+                let v = word(t)
+                fcr = b.andc(v, 0x0183ffff)
+                fcr_dirty = true
             }
             20 => {
                 // CVT.S.W truncates as ITOF0 does, and raises nothing
-                let v = self.fget(fs)
-                let x = self.b.splat(v)
-                let y = self.b.vitof(x, 0)
-                let r = self.b.extract(y, 0)
-                self.fput(fd, r)
+                let v = fget(fs)
+                let x = b.splat(v)
+                let y = b.vitof(x, 0)
+                let r = b.extract(y, 0)
+                fput(fd, r)
             }
-            _ => self.cop1_single(op & 63, fs, t, fd)
+            _ => cop1_single(op & 63, fs, t, fd)
         }
     }
 
     /// An integer that orders the images as their values, without a sign.
     mut fn order_key(bits u32) u32 {
-        let is0 = image_is0(mut self.b, bits)
-        let zero = self.b.c(0)
-        let v = self.b.select(is0, zero, bits)
-        let negative = self.b.shr_uc(v, 31)
-        let turned = self.b.not(v)
-        let top = self.b.cu(0x80000000)
-        let up = self.b.or(v, top)
-        self.b.select(negative, turned, up)
+        let is0 = image_is0(mut b, bits)
+        let zero = b.c(0)
+        let v = b.select(is0, zero, bits)
+        let negative = b.shr_uc(v, 31)
+        let turned = b.not(v)
+        let top = b.cu(0x80000000)
+        let up = b.or(v, top)
+        b.select(negative, turned, up)
     }
 
     /// The cause of a square root of a negative image.
     mut fn negative_cause(bits u32) u32 {
-        let sign = self.b.shr_uc(bits, 31)
-        let e = self.b.andc(bits, 0x7f800000)
-        let some = self.b.not0(e)
-        let bad = self.b.and(sign, some)
-        let invalid = self.b.cu(CAUSE_I)
-        let zero = self.b.c(0)
-        self.b.select(bad, invalid, zero)
+        let sign = b.shr_uc(bits, 31)
+        let e = b.andc(bits, 0x7f800000)
+        let some = b.not0(e)
+        let bad = b.and(sign, some)
+        let invalid = b.cu(CAUSE_I)
+        let zero = b.c(0)
+        b.select(bad, invalid, zero)
     }
 
     /// DIV.S, or RSQRT.S with `root`
     mut fn fdivide(fs u32, ft u32, fd u32, root bool) {
-        let x = self.fget(fs)
-        let y = self.fget(ft)
-        let y0 = image_is0(mut self.b, y)
-        let x0 = image_is0(mut self.b, x)
-        let signs = if root { x } else { self.b.xor(x, y) }
-        let sign = self.b.andc(signs, 0x80000000)
-        let xm = self.b.andc(x, 0x7fffffff)
-        let ym = self.b.andc(y, 0x7fffffff)
-        let q = if root { single_divide_root(mut self.b, xm, ym) } else { single_divide(mut self.b, xm, ym) }
-        let largest = self.b.cu(0x7f7ffffe)
-        let over = self.b.lt_u(largest, q)
-        let o = self.b.cu(CAUSE_O)
-        let fine = self.b.or(q, x0)
-        let zero = self.b.c(0)
-        let u = self.b.cu(CAUSE_U)
-        let low = self.b.select(fine, zero, u)
-        var cause = self.b.select(over, o, low)
-        let i = self.b.cu(CAUSE_I)
-        let d = self.b.cu(CAUSE_D)
-        let zero_cause = self.b.select(x0, i, d)
-        cause = self.b.select(y0, zero_cause, cause)
+        let x = fget(fs)
+        let y = fget(ft)
+        let y0 = image_is0(mut b, y)
+        let x0 = image_is0(mut b, x)
+        let signs = if root { x } else { b.xor(x, y) }
+        let sign = b.andc(signs, 0x80000000)
+        let xm = b.andc(x, 0x7fffffff)
+        let ym = b.andc(y, 0x7fffffff)
+        let q = if root { single_divide_root(mut b, xm, ym) } else { single_divide(mut b, xm, ym) }
+        let largest = b.cu(0x7f7ffffe)
+        let over = b.lt_u(largest, q)
+        let o = b.cu(CAUSE_O)
+        let fine = b.or(q, x0)
+        let zero = b.c(0)
+        let u = b.cu(CAUSE_U)
+        let low = b.select(fine, zero, u)
+        var cause = b.select(over, o, low)
+        let i = b.cu(CAUSE_I)
+        let d = b.cu(CAUSE_D)
+        let zero_cause = b.select(x0, i, d)
+        cause = b.select(y0, zero_cause, cause)
         if root {
-            let negative = self.negative_cause(y)
-            cause = self.b.or(cause, negative)
+            let negative = negative_cause(y)
+            cause = b.or(cause, negative)
         }
-        self.fcr_raise(cause)
-        let top = self.b.cu(0x7fffffff)
-        let magnitude = self.b.select(y0, top, q)
-        let r = self.b.or(sign, magnitude)
-        self.fput(fd, r)
+        fcr_raise(cause)
+        let top = b.cu(0x7fffffff)
+        let magnitude = b.select(y0, top, q)
+        let r = b.or(sign, magnitude)
+        fput(fd, r)
     }
 
     mut fn cop1_single(f u32, fs u32, ft u32, fd u32) {
         if f < 3 || f >= 0x18 && f <= 0x1f {
             let op = if f { 0 | 0x18 => jit.Op.VAdd, 1 | 0x19 => jit.Op.VSub, 2 | 0x1a => jit.Op.VMul, 0x1c | 0x1e => jit.Op.VMadd, _ => jit.Op.VMsub }
-            self.fcr_begin()
-            let x = self.fget_splat(fs)
-            let y = self.fget_splat(ft)
-            let acc = if op == .VMadd || op == .VMsub { self.acc_splat() } else { jit.NO }
-            let v = self.b.arithmetic(op, x, y, acc, 0xe4 | 0xe4 << 8)
-            let mac = self.b.mac(v)
-            self.fcr_raise_mac(mac)
-            let bits = self.b.extract(v, 0)
+            fcr_begin()
+            let x = fget_splat(fs)
+            let y = fget_splat(ft)
+            let acc = if op == .VMadd || op == .VMsub { acc_splat() } else { jit.NO }
+            let v = b.arithmetic(op, x, y, acc, 0xe4 | 0xe4 << 8)
+            let mac = b.mac(v)
+            fcr_raise_mac(mac)
+            let bits = b.extract(v, 0)
             if f >= 0x18 && f != 0x1c && f != 0x1d {
                 self ..facc = bits ..facc_splat = v ..facc_dirty = true
             } else {
-                self.fput(fd, bits)
-                self.fsplat[fd] = v
+                fput(fd, bits)
+                fsplat[fd] = v
             }
             return
         }
         if f {
             0x03 | 0x16 => {
-                self.fcr_begin()
-                self.fdivide(fs, ft, fd, f == 0x16)
+                fcr_begin()
+                fdivide(fs, ft, fd, f == 0x16)
             }
             0x04 => {
-                self.fcr_begin()
-                let y = self.fget(ft)
-                let cause = self.negative_cause(y)
-                self.fcr_raise(cause)
-                let magnitude = self.b.andc(y, 0x7fffffff)
-                let v = single_sqrt(mut self.b, magnitude)
-                self.fput(fd, v)
+                fcr_begin()
+                let y = fget(ft)
+                let cause = negative_cause(y)
+                fcr_raise(cause)
+                let magnitude = b.andc(y, 0x7fffffff)
+                let v = single_sqrt(mut b, magnitude)
+                fput(fd, v)
             }
             0x05 | 0x07 => {
-                self.fcr_begin()
-                let x = self.fget(fs)
-                let sign = self.b.cu(0x80000000)
-                let v = if f == 5 { self.b.andc(x, 0x7fffffff) } else { self.b.xor(x, sign) }
-                self.fput(fd, v)
+                fcr_begin()
+                let x = fget(fs)
+                let sign = b.cu(0x80000000)
+                let v = if f == 5 { b.andc(x, 0x7fffffff) } else { b.xor(x, sign) }
+                fput(fd, v)
             }
             0x06 => {
-                let v = self.fget(fs)
-                self.fput(fd, v)
+                let v = fget(fs)
+                fput(fd, v)
             }
             0x24 => {
                 // CVT.W.S
-                let x = self.fget(fs)
-                let up = self.b.shr_uc(x, 23)
-                let e = self.b.andc(up, 0xff)
-                let sign = self.b.shr_uc(x, 31)
-                let least = self.b.cu(0x80000000)
-                let most = self.b.cu(0x7fffffff)
-                let clamped = self.b.select(sign, least, most)
-                let limit = self.b.c(158)
-                let small = self.b.lt_s(e, limit)
-                let wide = image_wide(mut self.b, x)
-                let v = self.b.ftoint(wide, true)
-                let r = self.b.select(small, v, clamped)
-                self.fput(fd, r)
+                let x = fget(fs)
+                let up = b.shr_uc(x, 23)
+                let e = b.andc(up, 0xff)
+                let sign = b.shr_uc(x, 31)
+                let least = b.cu(0x80000000)
+                let most = b.cu(0x7fffffff)
+                let clamped = b.select(sign, least, most)
+                let limit = b.c(158)
+                let small = b.lt_s(e, limit)
+                let wide = image_wide(mut b, x)
+                let v = b.ftoint(wide, true)
+                let r = b.select(small, v, clamped)
+                fput(fd, r)
             }
             0x28 | 0x29 => {
                 // MAX and MIN take fs when the values are equal
-                let x = self.fget(fs)
-                let y = self.fget(ft)
-                let kx = self.order_key(x)
-                let ky = self.order_key(y)
-                let other = if f == 0x28 { self.b.lt_u(kx, ky) } else { self.b.lt_u(ky, kx) }
-                let v = self.b.select(other, y, x)
-                self.fput(fd, v)
+                let x = fget(fs)
+                let y = fget(ft)
+                let kx = order_key(x)
+                let ky = order_key(y)
+                let other = if f == 0x28 { b.lt_u(kx, ky) } else { b.lt_u(ky, kx) }
+                let v = b.select(other, y, x)
+                fput(fd, v)
             }
             0x30 => {
-                let zero = self.b.c(0)
-                self.fcr_compare(zero)
+                let zero = b.c(0)
+                fcr_compare(zero)
             }
             _ => {
-                let x = self.fget(fs)
-                let y = self.fget(ft)
-                let kx = self.order_key(x)
-                let ky = self.order_key(y)
+                let x = fget(fs)
+                let y = fget(ft)
+                let kx = order_key(x)
+                let ky = order_key(y)
                 var cond u32 = 0
                 if f == 0x32 {
-                    cond = self.b.eq(kx, ky)
+                    cond = b.eq(kx, ky)
                 } else if f == 0x34 {
-                    cond = self.b.lt_u(kx, ky)
+                    cond = b.lt_u(kx, ky)
                 } else {
-                    let above = self.b.lt_u(ky, kx)
-                    cond = self.b.is0(above)
+                    let above = b.lt_u(ky, kx)
+                    cond = b.is0(above)
                 }
-                self.fcr_compare(cond)
+                fcr_compare(cond)
             }
         }
     }

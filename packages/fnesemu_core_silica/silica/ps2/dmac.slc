@@ -77,44 +77,44 @@ impl Ps2 {
         s.section("dmac")
         for i in 0..<10 {
             s.count(7)
-            s.vu32(mut self.dma.ch[i].chcr)
-            s.vu32(mut self.dma.ch[i].madr)
-            s.vu32(mut self.dma.ch[i].qwc)
-            s.vu32(mut self.dma.ch[i].tadr)
-            s.vu32(mut self.dma.ch[i].asr0)
-            s.vu32(mut self.dma.ch[i].asr1)
-            s.vu32(mut self.dma.ch[i].sadr)
-            s.flag(mut self.dma.ch[i].in_packet)
-            s.flag(mut self.dma.ch[i].packet_ends)
+            s.vu32(mut dma.ch[i].chcr)
+            s.vu32(mut dma.ch[i].madr)
+            s.vu32(mut dma.ch[i].qwc)
+            s.vu32(mut dma.ch[i].tadr)
+            s.vu32(mut dma.ch[i].asr0)
+            s.vu32(mut dma.ch[i].asr1)
+            s.vu32(mut dma.ch[i].sadr)
+            s.flag(mut dma.ch[i].in_packet)
+            s.flag(mut dma.ch[i].packet_ends)
         }
         s.count(10)
-        s.vu32(mut self.dma.ctrl)
-        s.vu32(mut self.dma.stat)
-        s.vu32(mut self.dma.pcr)
-        s.vu32(mut self.dma.sqwc)
-        s.vu32(mut self.dma.rbsr)
-        s.vu32(mut self.dma.rbor)
-        s.vu32(mut self.dma.stadr)
-        s.vu32(mut self.dma.enabler)
-        s.vi(mut self.dma.moved)
-        s.vi(mut self.dma.gif_left)
-        unsafe { s.typed(bitcast(*mut u8, &mut self.dma.quad[0]), 16) }
-        s.flag(mut self.dma.sif0_end)
-        s.flag(mut self.dma.sif0_irq)
-        s.flag(mut self.dma.gif_finishing)
-        self.dma.dirty = true
+        s.vu32(mut dma.ctrl)
+        s.vu32(mut dma.stat)
+        s.vu32(mut dma.pcr)
+        s.vu32(mut dma.sqwc)
+        s.vu32(mut dma.rbsr)
+        s.vu32(mut dma.rbor)
+        s.vu32(mut dma.stadr)
+        s.vu32(mut dma.enabler)
+        s.vi(mut dma.moved)
+        s.vi(mut dma.gif_left)
+        unsafe { s.typed(bitcast(*mut u8, &mut dma.quad[0]), 16) }
+        s.flag(mut dma.sif0_end)
+        s.flag(mut dma.sif0_irq)
+        s.flag(mut dma.gif_finishing)
+        dma.dirty = true
     }
 
     /// The COP0 condition: every channel selected in D_PCR has its D_STAT bit.
-    fn dma_condition() bool = (~self.dma.pcr | self.dma.stat) & 0x3ff == 0x3ff
+    fn dma_condition() bool = (~dma.pcr | dma.stat) & 0x3ff == 0x3ff
 
-    fn dma_asserted() bool = self.dma.stat & (self.dma.stat >> 16) & (0x3ff | D_STALL | D_MFIFO_EMPTY) != 0
+    fn dma_asserted() bool = dma.stat & (dma.stat >> 16) & (0x3ff | D_STALL | D_MFIFO_EMPTY) != 0
 
     @inline(always)
-    fn dma_active(i u32) bool = self.dma.ch[i].chcr & DMA_STR != 0 && self.dma.ctrl & 1 != 0
+    fn dma_active(i u32) bool = dma.ch[i].chcr & DMA_STR != 0 && dma.ctrl & 1 != 0
 
     fn dma_stall_source() u32 =
-        if (self.dma.ctrl >> 4) & 3 {
+        if (dma.ctrl >> 4) & 3 {
             1 => D_SIF0
             2 => D_FROM_SPR
             3 => D_FROM_IPU
@@ -122,7 +122,7 @@ impl Ps2 {
         }
 
     fn dma_stall_drain() u32 =
-        if (self.dma.ctrl >> 6) & 3 {
+        if (dma.ctrl >> 6) & 3 {
             1 => D_VIF1
             2 => D_GIF
             3 => D_SIF1
@@ -131,7 +131,7 @@ impl Ps2 {
 
     /// The drain channel of the MFIFO.
     fn dma_drain() u32 =
-        if (self.dma.ctrl >> 2) & 3 {
+        if (dma.ctrl >> 2) & 3 {
             2 => D_VIF1
             3 => D_GIF
             _ => D_NONE
@@ -139,66 +139,66 @@ impl Ps2 {
 
     /// Whether a channel is in a REFS packet that may not read at D_STADR yet.
     fn dma_stalled(i u32) bool {
-        let chcr = self.dma.ch[i].chcr
-        i == self.dma_stall_drain() && (chcr >> 2) & 3 == 1 && (chcr >> 28) & 7 == 4 && self.dma.ch[i].madr >= self.dma.stadr
+        let chcr = dma.ch[i].chcr
+        i == dma_stall_drain() && (chcr >> 2) & 3 == 1 && (chcr >> 28) & 7 == 4 && dma.ch[i].madr >= dma.stadr
     }
 
     mut fn dma_set_stadr(a u32) {
-        self.dma.stadr = a
-        let d = self.dma_stall_drain()
-        if d != D_NONE && self.dma_active(d) { self.dma_run(d) }
+        dma.stadr = a
+        let d = dma_stall_drain()
+        if d != D_NONE && dma_active(d) { dma_run(d) }
     }
 
-    fn dma_ring(a u32) u32 = self.dma.rbor | (a & self.dma.rbsr)
+    fn dma_ring(a u32) u32 = dma.rbor | (a & dma.rbsr)
 
-    fn dma_in_ring(i u32) bool = if i == D_FROM_SPR { self.dma_drain() != D_NONE } else { i == self.dma_drain() }
+    fn dma_in_ring(i u32) bool = if i == D_FROM_SPR { dma_drain() != D_NONE } else { i == dma_drain() }
 
     fn dma_read(a u32) u32 {
-        if a == 0x1000f520 { return self.dma.enabler }
+        if a == 0x1000f520 { return dma.enabler }
         if a >= 0x1000e000 {
             return if a & 0xff {
-                0x00 => self.dma.ctrl
-                0x10 => self.dma.stat
-                0x20 => self.dma.pcr
-                0x30 => self.dma.sqwc
-                0x40 => self.dma.rbsr
-                0x50 => self.dma.rbor
-                0x60 => self.dma.stadr
+                0x00 => dma.ctrl
+                0x10 => dma.stat
+                0x20 => dma.pcr
+                0x30 => dma.sqwc
+                0x40 => dma.rbsr
+                0x50 => dma.rbor
+                0x60 => dma.stadr
                 _ => 0
             }
         }
         let i = dma_channel(a)
         if i == D_NONE { return 0 }
         if a & 0xf0 {
-            0x00 => self.dma.ch[i].chcr
-            0x10 => self.dma.ch[i].madr
-            0x20 => self.dma.ch[i].qwc
-            0x30 => self.dma.ch[i].tadr
-            0x40 => self.dma.ch[i].asr0
-            0x50 => self.dma.ch[i].asr1
-            0x80 => self.dma.ch[i].sadr
+            0x00 => dma.ch[i].chcr
+            0x10 => dma.ch[i].madr
+            0x20 => dma.ch[i].qwc
+            0x30 => dma.ch[i].tadr
+            0x40 => dma.ch[i].asr0
+            0x50 => dma.ch[i].asr1
+            0x80 => dma.ch[i].sadr
             _ => 0
         }
     }
 
     mut fn dma_write(a u32, v u32) {
         if a == 0x1000f590 {
-            self.dma.enabler = v
+            dma.enabler = v
             return
         }
         if a >= 0x1000e000 {
             if a & 0xff {
-                0x00 => self.dma.ctrl = v
+                0x00 => dma.ctrl = v
                 0x10 => {
                     // the low half clears and the high half toggles
-                    self.dma.stat = (self.dma.stat & 0xffff & ~v) | ((self.dma.stat ^ v) & 0xffff0000)
-                    self.dma.dirty = true
+                    dma.stat = (dma.stat & 0xffff & ~v) | ((dma.stat ^ v) & 0xffff0000)
+                    dma.dirty = true
                 }
-                0x20 => self.dma.pcr = v
-                0x30 => self.dma.sqwc = v
-                0x40 => self.dma.rbsr = v
-                0x50 => self.dma.rbor = v
-                0x60 => self.dma_set_stadr(v)
+                0x20 => dma.pcr = v
+                0x30 => dma.sqwc = v
+                0x40 => dma.rbsr = v
+                0x50 => dma.rbor = v
+                0x60 => dma_set_stadr(v)
                 _ => {}
             }
             return
@@ -208,24 +208,24 @@ impl Ps2 {
         if a & 0xf0 {
             0x00 => {
                 // while a channel runs, only STR can be written
-                if self.dma.ch[i].chcr & DMA_STR != 0 {
-                    if v & DMA_STR == 0 { self.dma.ch[i].chcr = self.dma.ch[i].chcr & ~DMA_STR }
+                if dma.ch[i].chcr & DMA_STR != 0 {
+                    if v & DMA_STR == 0 { dma.ch[i].chcr = dma.ch[i].chcr & ~DMA_STR }
                     return
                 }
-                self.dma.ch[i].chcr = v
+                dma.ch[i].chcr = v
                 if i == D_SIF0 {
-                    self.dma.sif0_end = false
-                    self.dma.sif0_irq = false
+                    dma.sif0_end = false
+                    dma.sif0_irq = false
                 }
-                if v & DMA_STR != 0 { self.dma_restart(i) }
-                if self.dma_active(i) { self.dma_run(i) }
+                if v & DMA_STR != 0 { dma_restart(i) }
+                if dma_active(i) { dma_run(i) }
             }
-            0x10 => self.dma.ch[i].madr = v
-            0x20 => self.dma.ch[i].qwc = v & 0xffff
-            0x30 => self.dma.ch[i].tadr = v
-            0x40 => self.dma.ch[i].asr0 = v
-            0x50 => self.dma.ch[i].asr1 = v
-            0x80 => self.dma.ch[i].sadr = v
+            0x10 => dma.ch[i].madr = v
+            0x20 => dma.ch[i].qwc = v & 0xffff
+            0x30 => dma.ch[i].tadr = v
+            0x40 => dma.ch[i].asr0 = v
+            0x50 => dma.ch[i].asr1 = v
+            0x80 => dma.ch[i].sadr = v
             _ => {}
         }
     }
@@ -233,14 +233,14 @@ impl Ps2 {
     /// A source chain that starts with a nonzero QWC takes the TAG field of
     /// CHCR as the last tag read.
     mut fn dma_restart(i u32) {
-        let chcr = self.dma.ch[i].chcr
-        if (chcr >> 2) & 3 != 1 || self.dma.ch[i].qwc == 0 {
-            self.dma.ch[i].in_packet = false
+        let chcr = dma.ch[i].chcr
+        if (chcr >> 2) & 3 != 1 || dma.ch[i].qwc == 0 {
+            dma.ch[i].in_packet = false
             return
         }
         let id = (chcr >> 28) & 7
-        self.dma.ch[i].in_packet = true
-        self.dma.ch[i].packet_ends = id == 0 || id == 7 || common.on(chcr, 31) && chcr & DMA_TIE != 0
+        dma.ch[i].in_packet = true
+        dma.ch[i].packet_ends = id == 0 || id == 7 || common.on(chcr, 31) && chcr & DMA_TIE != 0
     }
 
     /// The physical address of a DMA address, whose bit 31 selects the
@@ -249,132 +249,132 @@ impl Ps2 {
     fn dma_place(a u32) u32 = if common.on(a, 31) { SCRATCH + (a & 0x3ff0) } else { a & 0x7ffffff0 }
 
     mut fn dma_load(a u32) {
-        let p = self.dma_place(a)
-        self.dma.quad[0] = self.phys_read64(p)
-        self.dma.quad[1] = self.phys_read64(p + 8)
+        let p = dma_place(a)
+        dma.quad[0] = phys_read64(p)
+        dma.quad[1] = phys_read64(p + 8)
     }
 
     mut fn dma_store(a u32) {
-        let p = self.dma_place(a)
-        self.phys_write64(p, self.dma.quad[0])
-        self.phys_write64(p + 8, self.dma.quad[1])
+        let p = dma_place(a)
+        phys_write64(p, dma.quad[0])
+        phys_write64(p + 8, dma.quad[1])
     }
 
     /// Resumes the channels that wait for the IOP and the IPU.
     mut fn dma_service() {
-        if self.dma_active(D_SIF0) { self.dma_run(D_SIF0) }
-        self.dma_service_ipu()
+        if dma_active(D_SIF0) { dma_run(D_SIF0) }
+        dma_service_ipu()
     }
 
     mut fn dma_service_ipu() {
-        if self.dma_active(D_TO_IPU) { self.dma_run(D_TO_IPU) }
-        if self.dma_active(D_FROM_IPU) { self.dma_run(D_FROM_IPU) }
+        if dma_active(D_TO_IPU) { dma_run(D_TO_IPU) }
+        if dma_active(D_FROM_IPU) { dma_run(D_FROM_IPU) }
     }
 
     /// Whether `dma_service` would move data.
     fn dma_needs_service() bool =
-        self.dma_active(D_SIF0) && self.sif.f0.count >= 4 || self.dma_active(D_TO_IPU) && self.ipu.can_put() ||
-        self.dma_active(D_FROM_IPU) && self.ipu.out_count > 0
+        dma_active(D_SIF0) && sif.f0.count >= 4 || dma_active(D_TO_IPU) && ipu.can_put() ||
+        dma_active(D_FROM_IPU) && ipu.out_count > 0
 
     mut fn dma_advance(clocks i64) {
-        if !self.dma.gif_finishing { return }
-        self.dma.gif_left -= clocks
-        if self.dma.gif_left > 0 { return }
-        self.dma.gif_finishing = false
-        self.dma_finish(D_GIF)
-        self.vif_resume(1)
-        self.dma_service_channel(D_VIF1)
+        if !dma.gif_finishing { return }
+        dma.gif_left -= clocks
+        if dma.gif_left > 0 { return }
+        dma.gif_finishing = false
+        dma_finish(D_GIF)
+        vif_resume(1)
+        dma_service_channel(D_VIF1)
     }
 
     mut fn dma_service_channel(i u32) {
         // the GIF chain has ended when only its completion is pending
-        if i == D_GIF && self.dma.gif_finishing { return }
-        if self.dma_active(i) { self.dma_run(i) }
+        if i == D_GIF && dma.gif_finishing { return }
+        if dma_active(i) { dma_run(i) }
     }
 
     mut fn dma_run(i u32) {
-        if i == D_GIF { self.dma.moved = 0 }
-        let drain = self.dma_drain()
-        if i == D_FROM_SPR && drain != D_NONE { self.dma.ch[i].madr = self.dma_ring(self.dma.ch[i].madr) }
-        if (self.dma.ch[i].chcr >> 2) & 3 {
-            0 => if !self.dma_normal(i) { return }
+        if i == D_GIF { dma.moved = 0 }
+        let drain = dma_drain()
+        if i == D_FROM_SPR && drain != D_NONE { dma.ch[i].madr = dma_ring(dma.ch[i].madr) }
+        if (dma.ch[i].chcr >> 2) & 3 {
+            0 => if !dma_normal(i) { return }
             1 => {
                 if i == D_SIF0 {
-                    if !self.dma_dest_chain(i) { return }
-                } else if !self.dma_chain(i) {
+                    if !dma_dest_chain(i) { return }
+                } else if !dma_chain(i) {
                     return
                 }
             }
-            2 => self.dma_interleave(i)
+            2 => dma_interleave(i)
             _ => {}
         }
-        if i == D_FROM_SPR && self.dma_drain() != D_NONE {
-            self.dma_finish(i)
-            let d = self.dma_drain()
-            if self.dma.ch[d].chcr & DMA_STR != 0 { self.dma_run(d) }
+        if i == D_FROM_SPR && dma_drain() != D_NONE {
+            dma_finish(i)
+            let d = dma_drain()
+            if dma.ch[d].chcr & DMA_STR != 0 { dma_run(d) }
             return
         }
-        if i == D_GIF && self.dma.moved > 0 {
-            self.dma.gif_left = self.dma.moved
-            self.dma.gif_finishing = true
+        if i == D_GIF && dma.moved > 0 {
+            dma.gif_left = dma.moved
+            dma.gif_finishing = true
             return
         }
-        self.dma_finish(i)
+        dma_finish(i)
     }
 
     mut fn dma_finish(i u32) {
-        self.dma.ch[i].chcr = self.dma.ch[i].chcr & ~DMA_STR
-        self.dma.stat |= 1 << i
-        self.dma.dirty = true
+        dma.ch[i].chcr = dma.ch[i].chcr & ~DMA_STR
+        dma.stat |= 1 << i
+        dma.dirty = true
     }
 
     /// Whether the channel reads memory; VIF1 can also read from the GS.
     fn dma_from_memory(i u32) bool =
-        if i == D_VIF1 { self.dma.ch[i].chcr & 1 != 0 } else { i == D_VIF0 || i == D_GIF || i == D_TO_IPU || i == D_SIF1 }
+        if i == D_VIF1 { dma.ch[i].chcr & 1 != 0 } else { i == D_VIF0 || i == D_GIF || i == D_TO_IPU || i == D_SIF1 }
 
     // ---- the devices at the other end ----
 
     mut fn dma_put(i u32) {
-        let low = self.dma.quad[0]
-        let high = self.dma.quad[1]
+        let low = dma.quad[0]
+        let high = dma.quad[1]
         if i {
-            0 | 1 => self.vif_put(i, low, high)
-            2 => self.path3_put(low, high)
-            4 => self.ipu.put(low, high)
+            0 | 1 => vif_put(i, low, high)
+            2 => path3_put(low, high)
+            4 => ipu.put(low, high)
             6 => {
-                self.sif.f1.push(low.u32)
-                self.sif.f1.push((low >> 32).u32)
-                self.sif.f1.push(high.u32)
-                self.sif.f1.push((high >> 32).u32)
+                sif.f1.push(low.u32)
+                sif.f1.push((low >> 32).u32)
+                sif.f1.push(high.u32)
+                sif.f1.push((high >> 32).u32)
             }
             _ => {}
         }
     }
 
     mut fn dma_get(i u32) {
-        self.dma.quad[0] = 0
-        self.dma.quad[1] = 0
+        dma.quad[0] = 0
+        dma.quad[1] = 0
         if i {
             1 => {
-                if self.vif[1].fdr {
-                    self.gs_sync()
+                if vif[1].fdr {
+                    gs_sync()
                     for k in 0..<2 {
-                        let low = unsafe { (*self.gs).read_word() }.u64
-                        self.dma.quad[k] = low | (unsafe { (*self.gs).read_word() }.u64 << 32)
+                        let low = unsafe { (*gs).read_word() }.u64
+                        dma.quad[k] = low | (unsafe { (*gs).read_word() }.u64 << 32)
                     }
                 }
             }
             3 => {
-                if self.ipu.out_count >= 2 {
-                    self.dma.quad[0] = self.ipu.pop()
-                    self.dma.quad[1] = self.ipu.pop()
+                if ipu.out_count >= 2 {
+                    dma.quad[0] = ipu.pop()
+                    dma.quad[1] = ipu.pop()
                 }
             }
             5 => {
-                if self.sif.f0.count >= 4 {
+                if sif.f0.count >= 4 {
                     for k in 0..<2 {
-                        let low = self.sif.f0.pop().u64
-                        self.dma.quad[k] = low | (self.sif.f0.pop().u64 << 32)
+                        let low = sif.f0.pop().u64
+                        dma.quad[k] = low | (sif.f0.pop().u64 << 32)
                     }
                 }
             }
@@ -386,80 +386,80 @@ impl Ps2 {
     @inline(always)
     fn dma_ready(i u32) bool =
         if i {
-            0 | 1 => self.vif[i].can_put()
-            2 => self.path3_can_put()
-            3 => self.ipu.out_count > 0
-            4 => self.ipu.can_put()
-            5 => self.sif.f0.count >= 4
+            0 | 1 => vif[i].can_put()
+            2 => path3_can_put()
+            3 => ipu.out_count > 0
+            4 => ipu.can_put()
+            5 => sif.f0.count >= 4
             _ => true
         }
 
     /// Moves one quadword in the direction of the channel.
     mut fn dma_move(i u32, a u32) {
         if i == D_TO_SPR {
-            self.dma_load(a)
-            self.dma_store(0x80000000 | self.dma.ch[i].sadr)
-            self.dma.ch[i].sadr = (self.dma.ch[i].sadr + 16) & 0x3ff0
+            dma_load(a)
+            dma_store(0x80000000 | dma.ch[i].sadr)
+            dma.ch[i].sadr = (dma.ch[i].sadr + 16) & 0x3ff0
         } else if i == D_FROM_SPR {
-            self.dma_load(0x80000000 | self.dma.ch[i].sadr)
-            self.dma_store(a)
-            self.dma.ch[i].sadr = (self.dma.ch[i].sadr + 16) & 0x3ff0
-        } else if self.dma_from_memory(i) {
-            self.dma_load(a)
-            self.dma_put(i)
+            dma_load(0x80000000 | dma.ch[i].sadr)
+            dma_store(a)
+            dma.ch[i].sadr = (dma.ch[i].sadr + 16) & 0x3ff0
+        } else if dma_from_memory(i) {
+            dma_load(a)
+            dma_put(i)
         } else {
-            self.dma_get(i)
-            self.dma_store(a)
+            dma_get(i)
+            dma_store(a)
         }
     }
 
     // ---- the transfers; false when they wait for a device ----
 
     mut fn dma_normal(i u32) bool {
-        let source = i == self.dma_stall_source()
-        let start = self.dma.ch[i].madr
-        let done = self.dma_move_all(i)
-        if source && self.dma.ch[i].madr != start { self.dma_set_stadr(self.dma.ch[i].madr) }
+        let source = i == dma_stall_source()
+        let start = dma.ch[i].madr
+        let done = dma_move_all(i)
+        if source && dma.ch[i].madr != start { dma_set_stadr(dma.ch[i].madr) }
         done
     }
 
     /// Gives quadwords of the main memory to the VIF or the GIF at once.
     /// Returns how many; 0 when the next must go through `dma_move`.
     mut fn dma_bulk(i u32) u32 {
-        let madr = self.dma.ch[i].madr
-        let qwc = self.dma.ch[i].qwc
-        if !self.dma_from_memory(i) || common.on(madr, 31) || self.dma_in_ring(i) || i == self.dma_stall_drain() { return 0 }
+        let madr = dma.ch[i].madr
+        let qwc = dma.ch[i].qwc
+        if !dma_from_memory(i) || common.on(madr, 31) || dma_in_ring(i) || i == dma_stall_drain() { return 0 }
         let a = madr & 0x7ffffff0
         if a >= EE_RAM || a + qwc * 16 > EE_RAM { return 0 }
-        let src = unsafe { bitcast(*const u32, &self.bus.ram[a]) }
-        if i == D_GIF { self.path3_quads(src, qwc) } else { self.vif_quads(i, src, qwc) }
+        let src = unsafe { bitcast(*const u32, &bus.ram[a]) }
+        if i == D_GIF { path3_quads(src, qwc) } else { vif_quads(i, src, qwc) }
     }
 
     mut fn dma_move_all(i u32) bool {
-        for self.dma.ch[i].qwc > 0 {
-            if !self.dma_ready(i) { return false }
-            if self.dma_stalled(i) {
-                self.dma.stat |= D_STALL
-                self.dma.dirty = true
+        for dma.ch[i].qwc > 0 {
+            if !dma_ready(i) { return false }
+            if dma_stalled(i) {
+                dma.stat |= D_STALL
+                dma.dirty = true
                 return false
             }
-            if i < 2 || i == D_GIF && self.dma.ch[i].qwc > 1 {
-                let k = self.dma_bulk(i)
+            if i < 2 || i == D_GIF && dma.ch[i].qwc > 1 {
+                let k = dma_bulk(i)
                 if k > 0 {
-                    if i == D_GIF { self.dma.moved += k }
-                    self.dma.ch[i].madr += k * 16
-                    self.dma.ch[i].qwc -= k
+                    if i == D_GIF { dma.moved += k }
+                    dma.ch[i].madr += k * 16
+                    dma.ch[i].qwc -= k
                     continue
                 }
             }
-            self.dma_move(i, self.dma.ch[i].madr)
-            if i == D_GIF { self.dma.moved += 1 }
-            self.dma.ch[i].madr += 16
+            dma_move(i, dma.ch[i].madr)
+            if i == D_GIF { dma.moved += 1 }
+            dma.ch[i].madr += 16
             // the end of the ring; a REF packet elsewhere does not reach it
-            if self.dma.ch[i].madr == self.dma.rbor + self.dma.rbsr + 16 && self.dma_in_ring(i) {
-                self.dma.ch[i].madr = self.dma.rbor
+            if dma.ch[i].madr == dma.rbor + dma.rbsr + 16 && dma_in_ring(i) {
+                dma.ch[i].madr = dma.rbor
             }
-            self.dma.ch[i].qwc -= 1
+            dma.ch[i].qwc -= 1
         }
         true
     }
@@ -467,21 +467,21 @@ impl Ps2 {
     /// SIF0: every packet starts with a tag from the source.
     mut fn dma_dest_chain(i u32) bool {
         for {
-            if self.dma.ch[i].qwc == 0 && !self.dma.sif0_end {
-                if !self.dma_ready(i) { return false }
-                self.dma_get(i)
-                let tag = self.dma.quad[0]
-                self.dma.ch[i].chcr = (self.dma.ch[i].chcr & 0xffff) | (tag.u32 & 0xffff0000)
-                self.dma.ch[i].qwc = tag.u32 & 0xffff
-                self.dma.ch[i].madr = (tag >> 32).u32 & 0x7ffffff0
-                self.dma.sif0_end = (tag.u32 >> 28) & 7 == 7
-                self.dma.sif0_irq = common.on(tag.u32, 31)
+            if dma.ch[i].qwc == 0 && !dma.sif0_end {
+                if !dma_ready(i) { return false }
+                dma_get(i)
+                let tag = dma.quad[0]
+                dma.ch[i].chcr = (dma.ch[i].chcr & 0xffff) | (tag.u32 & 0xffff0000)
+                dma.ch[i].qwc = tag.u32 & 0xffff
+                dma.ch[i].madr = (tag >> 32).u32 & 0x7ffffff0
+                dma.sif0_end = (tag.u32 >> 28) & 7 == 7
+                dma.sif0_irq = common.on(tag.u32, 31)
             }
-            if !self.dma_normal(i) { return false }
-            let done = self.dma.sif0_end || self.dma.sif0_irq && self.dma.ch[i].chcr & DMA_TIE != 0
-            self.dma.sif0_irq = false
+            if !dma_normal(i) { return false }
+            let done = dma.sif0_end || dma.sif0_irq && dma.ch[i].chcr & DMA_TIE != 0
+            dma.sif0_irq = false
             if done {
-                self.dma.sif0_end = false
+                dma.sif0_end = false
                 return true
             }
         }
@@ -489,57 +489,57 @@ impl Ps2 {
     }
 
     mut fn dma_interleave(i u32) {
-        let skip = self.dma.sqwc & 0xff
-        let size = (self.dma.sqwc >> 16) & 0xff
+        let skip = dma.sqwc & 0xff
+        let size = (dma.sqwc >> 16) & 0xff
         if size == 0 { return }
-        for self.dma.ch[i].qwc > 0 {
-            let n = if self.dma.ch[i].qwc < size { self.dma.ch[i].qwc } else { size }
+        for dma.ch[i].qwc > 0 {
+            let n = if dma.ch[i].qwc < size { dma.ch[i].qwc } else { size }
             for _ in 0..<n {
-                self.dma_move(i, self.dma.ch[i].madr)
-                self.dma.ch[i].madr += 16
+                dma_move(i, dma.ch[i].madr)
+                dma.ch[i].madr += 16
             }
-            self.dma.ch[i].qwc -= n
-            self.dma.ch[i].madr += skip * 16
+            dma.ch[i].qwc -= n
+            dma.ch[i].madr += skip * 16
         }
     }
 
     mut fn dma_chain(i u32) bool {
-        if !self.dma_from_memory(i) && i != D_FROM_SPR && i != D_TO_SPR { return true }
+        if !dma_from_memory(i) && i != D_FROM_SPR && i != D_TO_SPR { return true }
         for _ in 0..<0x100000.u32 {
-            if self.dma.ch[i].in_packet {
-                if !self.dma_normal(i) { return false }
-                self.dma.ch[i].in_packet = false
-                if self.dma.ch[i].packet_ends { return true }
+            if dma.ch[i].in_packet {
+                if !dma_normal(i) { return false }
+                dma.ch[i].in_packet = false
+                if dma.ch[i].packet_ends { return true }
                 continue
             }
-            if i == self.dma_drain() {
-                self.dma.ch[i].tadr = self.dma_ring(self.dma.ch[i].tadr)
-                if self.dma.ch[i].tadr == self.dma.ch[D_FROM_SPR].madr {
-                    self.dma.stat |= D_MFIFO_EMPTY
-                    self.dma.dirty = true
+            if i == dma_drain() {
+                dma.ch[i].tadr = dma_ring(dma.ch[i].tadr)
+                if dma.ch[i].tadr == dma.ch[D_FROM_SPR].madr {
+                    dma.stat |= D_MFIFO_EMPTY
+                    dma.dirty = true
                     return false
                 }
             }
-            let at = self.dma.ch[i].tadr
-            self.dma_load(at)
-            let tag = self.dma.quad[0]
-            if self.dma.ch[i].chcr & DMA_TTE != 0 {
+            let at = dma.ch[i].tadr
+            dma_load(at)
+            let tag = dma.quad[0]
+            if dma.ch[i].chcr & DMA_TTE != 0 {
                 if i == D_TO_SPR {
                     // the scratchpad takes the whole tag quadword
-                    self.dma_store(0x80000000 | self.dma.ch[i].sadr)
-                    self.dma.ch[i].sadr = (self.dma.ch[i].sadr + 16) & 0x3ff0
+                    dma_store(0x80000000 | dma.ch[i].sadr)
+                    dma.ch[i].sadr = (dma.ch[i].sadr + 16) & 0x3ff0
                 } else if i < 2 {
-                    self.vif_put_tag(i, self.dma.quad[1])
+                    vif_put_tag(i, dma.quad[1])
                 } else if i != D_GIF && i != D_FROM_SPR {
-                    self.dma_put(i)
+                    dma_put(i)
                 }
             }
             let qwc = tag.u32 & 0xffff
             let id = (tag.u32 >> 28) & 7
             let target = (tag >> 32).u32
-            var chcr = (self.dma.ch[i].chcr & 0xffff) | (tag.u32 & 0xffff0000)
-            self.dma.ch[i].chcr = chcr
-            self.dma.ch[i].qwc = qwc
+            var chcr = (dma.ch[i].chcr & 0xffff) | (tag.u32 & 0xffff0000)
+            dma.ch[i].chcr = chcr
+            dma.ch[i].qwc = qwc
             var madr = at + 16
             var next = at + 16
             var end = false
@@ -553,9 +553,9 @@ impl Ps2 {
                 2 => next = target
                 3 | 4 => madr = target
                 5 => {
-                    self.dma.ch[i].madr = madr
+                    dma.ch[i].madr = madr
                     if asp >= 2 { return true }
-                    if asp == 0 { self.dma.ch[i].asr0 = madr + qwc * 16 } else { self.dma.ch[i].asr1 = madr + qwc * 16 }
+                    if asp == 0 { dma.ch[i].asr0 = madr + qwc * 16 } else { dma.ch[i].asr1 = madr + qwc * 16 }
                     chcr = (chcr & ~0x30) | ((asp + 1) << 4)
                     next = target
                 }
@@ -563,21 +563,21 @@ impl Ps2 {
                     if asp == 0 {
                         end = true
                     } else {
-                        next = if asp == 1 { self.dma.ch[i].asr0 } else { self.dma.ch[i].asr1 }
+                        next = if asp == 1 { dma.ch[i].asr0 } else { dma.ch[i].asr1 }
                         chcr = (chcr & ~0x30) | ((asp - 1) << 4)
                     }
                 }
                 _ => end = true
             }
             // the data after the tag is in the ring too
-            if i == self.dma_drain() && id != 0 && id != 3 && id != 4 { madr = self.dma_ring(madr) }
-            self.dma.ch[i].chcr = chcr
-            self.dma.ch[i].madr = madr
-            self.dma.ch[i].tadr = next
+            if i == dma_drain() && id != 0 && id != 3 && id != 4 { madr = dma_ring(madr) }
+            dma.ch[i].chcr = chcr
+            dma.ch[i].madr = madr
+            dma.ch[i].tadr = next
             let stops = end || common.on(tag.u32, 31) && chcr & DMA_TIE != 0
-            if !self.dma_normal(i) {
-                self.dma.ch[i].in_packet = true
-                self.dma.ch[i].packet_ends = stops
+            if !dma_normal(i) {
+                dma.ch[i].in_packet = true
+                dma.ch[i].packet_ends = stops
                 return false
             }
             if stops { return true }

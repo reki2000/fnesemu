@@ -37,60 +37,60 @@ fn saturate(v f64) u32 {
 
 impl Ps2 {
     @inline(always)
-    fn fpr(n u32) u32 = unsafe { self.ee.fpr[n] }
+    fn fpr(n u32) u32 = unsafe { ee.fpr[n] }
 
     @inline(always)
-    mut fn set_fpr(n u32, v u32) { unsafe { self.ee.fpr[n] = v } }
+    mut fn set_fpr(n u32, v u32) { unsafe { ee.fpr[n] = v } }
 
     @inline(always)
-    fn acc() f64 = decode(unsafe { self.ee.fctl[0] })
+    fn acc() f64 = decode(unsafe { ee.fctl[0] })
 
     @inline(always)
-    mut fn set_acc(v u32) { unsafe { self.ee.fctl[0] = v } }
+    mut fn set_acc(v u32) { unsafe { ee.fctl[0] = v } }
 
     @inline(always)
-    fn fcr() u32 = unsafe { self.ee.fctl[1] }
+    fn fcr() u32 = unsafe { ee.fctl[1] }
 
     @inline(always)
-    mut fn set_fcr(v u32) { unsafe { self.ee.fctl[1] = v } }
+    mut fn set_fcr(v u32) { unsafe { ee.fctl[1] = v } }
 
     mut fn fpu_raise(cause u32) {
         if cause == 0 { return }
         // the sticky flags follow the cause bits at a distance of 11
-        self.set_fcr(self.fcr() | cause | ((cause >> 11) & 0x78))
+        set_fcr(fcr() | cause | ((cause >> 11) & 0x78))
     }
 
     mut fn fpu_encode(v f64) u32 {
         let r = encode(v)
-        self.fpu_raise((r >> 32).u32)
+        fpu_raise((r >> 32).u32)
         r.u32
     }
 
     mut fn fpu_divide(x f64, y f64, sign u32) u32 {
         if y == 0.0 {
-            self.fpu_raise(if x == 0.0 { CAUSE_I } else { CAUSE_D })
+            fpu_raise(if x == 0.0 { CAUSE_I } else { CAUSE_D })
             return sign | 0x7fffffff
         }
-        self.fpu_encode(x / y)
+        fpu_encode(x / y)
     }
 
     mut fn fpu_condition(c bool) {
-        self.set_fcr(if c { self.fcr() | FPU_C } else { self.fcr() & ~FPU_C })
+        set_fcr(if c { fcr() | FPU_C } else { fcr() & ~FPU_C })
     }
 
     /// Runs a COP1 instruction other than BC1.
     mut fn fpu_execute(ins u32) bool {
         let bits (_ 11, ft 5, fs 5, fd 5, _ 6) = ins
         if (ins >> 21) & 31 {
-            0 => self.set_reg(ft, self.fpr(fs).i32)
-            2 => self.set_reg(ft, if fs == 31 { self.fcr() } else if fs == 0 { 0x2e00 } else { 0 })
-            4 => self.set_fpr(fs, self.reg(ft).u32)
-            6 => if fs == 31 { self.set_fcr(self.reg(ft).u32 & 0x0183ffff) }
-            16 => return self.fpu_single(ins & 63, fs, ft, fd)
+            0 => set_reg(ft, fpr(fs).i32)
+            2 => set_reg(ft, if fs == 31 { fcr() } else if fs == 0 { 0x2e00 } else { 0 })
+            4 => set_fpr(fs, reg(ft).u32)
+            6 => if fs == 31 { set_fcr(reg(ft).u32 & 0x0183ffff) }
+            16 => return fpu_single(ins & 63, fs, ft, fd)
             20 => {
                 if ins & 63 != 0x20 { return false }
-                let v = self.fpu_encode(f64(self.fpr(fs).i32))
-                self.set_fpr(fd, v)
+                let v = fpu_encode(f64(fpr(fs).i32))
+                set_fpr(fd, v)
             }
             _ => return false
         }
@@ -98,77 +98,77 @@ impl Ps2 {
     }
 
     mut fn fpu_single(op u32, fs u32, ft u32, fd u32) bool {
-        let s = self.fpr(fs)
-        let t = self.fpr(ft)
+        let s = fpr(fs)
+        let t = fpr(ft)
         let a = decode(s)
         let b = decode(t)
         // the arithmetic clears the cause bits
-        if op < 0x20 && op != 6 { self.set_fcr(self.fcr() & ~(CAUSE_I | CAUSE_D | CAUSE_O | CAUSE_U)) }
+        if op < 0x20 && op != 6 { set_fcr(fcr() & ~(CAUSE_I | CAUSE_D | CAUSE_O | CAUSE_U)) }
         if op {
             0x00 => {
-                let v = self.fpu_encode(a + b)
-                self.set_fpr(fd, v)
+                let v = fpu_encode(a + b)
+                set_fpr(fd, v)
             }
             0x01 => {
-                let v = self.fpu_encode(a - b)
-                self.set_fpr(fd, v)
+                let v = fpu_encode(a - b)
+                set_fpr(fd, v)
             }
             0x02 => {
-                let v = self.fpu_encode(a * b)
-                self.set_fpr(fd, v)
+                let v = fpu_encode(a * b)
+                set_fpr(fd, v)
             }
             0x03 => {
-                let v = self.fpu_divide(a, b, (s ^ t) & 0x80000000)
-                self.set_fpr(fd, v)
+                let v = fpu_divide(a, b, (s ^ t) & 0x80000000)
+                set_fpr(fd, v)
             }
             0x04 => {
-                if b < 0.0 { self.fpu_raise(CAUSE_I) }
-                let v = self.fpu_encode(b.abs.sqrt)
-                self.set_fpr(fd, v)
+                if b < 0.0 { fpu_raise(CAUSE_I) }
+                let v = fpu_encode(b.abs.sqrt)
+                set_fpr(fd, v)
             }
-            0x05 => self.set_fpr(fd, s & 0x7fffffff)
-            0x06 => self.set_fpr(fd, s)
-            0x07 => self.set_fpr(fd, s ^ 0x80000000)
+            0x05 => set_fpr(fd, s & 0x7fffffff)
+            0x06 => set_fpr(fd, s)
+            0x07 => set_fpr(fd, s ^ 0x80000000)
             0x16 => {
-                if b < 0.0 { self.fpu_raise(CAUSE_I) }
-                let v = self.fpu_divide(a, b.abs.sqrt, s & 0x80000000)
-                self.set_fpr(fd, v)
+                if b < 0.0 { fpu_raise(CAUSE_I) }
+                let v = fpu_divide(a, b.abs.sqrt, s & 0x80000000)
+                set_fpr(fd, v)
             }
             0x18 => {
-                let v = self.fpu_encode(a + b)
-                self.set_acc(v)
+                let v = fpu_encode(a + b)
+                set_acc(v)
             }
             0x19 => {
-                let v = self.fpu_encode(a - b)
-                self.set_acc(v)
+                let v = fpu_encode(a - b)
+                set_acc(v)
             }
             0x1a => {
-                let v = self.fpu_encode(a * b)
-                self.set_acc(v)
+                let v = fpu_encode(a * b)
+                set_acc(v)
             }
             0x1c => {
-                let v = self.fpu_encode(self.acc() + a * b)
-                self.set_fpr(fd, v)
+                let v = fpu_encode(acc() + a * b)
+                set_fpr(fd, v)
             }
             0x1d => {
-                let v = self.fpu_encode(self.acc() - a * b)
-                self.set_fpr(fd, v)
+                let v = fpu_encode(acc() - a * b)
+                set_fpr(fd, v)
             }
             0x1e => {
-                let v = self.fpu_encode(self.acc() + a * b)
-                self.set_acc(v)
+                let v = fpu_encode(acc() + a * b)
+                set_acc(v)
             }
             0x1f => {
-                let v = self.fpu_encode(self.acc() - a * b)
-                self.set_acc(v)
+                let v = fpu_encode(acc() - a * b)
+                set_acc(v)
             }
-            0x24 => self.set_fpr(fd, saturate(a.trunc))
-            0x28 => self.set_fpr(fd, if a >= b { s } else { t })
-            0x29 => self.set_fpr(fd, if a <= b { s } else { t })
-            0x30 => self.fpu_condition(false)
-            0x32 => self.fpu_condition(a == b)
-            0x34 => self.fpu_condition(a < b)
-            0x36 => self.fpu_condition(a <= b)
+            0x24 => set_fpr(fd, saturate(a.trunc))
+            0x28 => set_fpr(fd, if a >= b { s } else { t })
+            0x29 => set_fpr(fd, if a <= b { s } else { t })
+            0x30 => fpu_condition(false)
+            0x32 => fpu_condition(a == b)
+            0x34 => fpu_condition(a < b)
+            0x36 => fpu_condition(a <= b)
             _ => return false
         }
         true

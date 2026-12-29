@@ -127,20 +127,20 @@ struct Line {
 impl Line {
     mut fn add(s WStr) {
         for i in 0..<s.len {
-            if self.len >= 511 { return }
-            self.byte[self.len] = unsafe { s.data[i] }
-            self.len += 1
+            if len >= 511 { return }
+            byte[len] = unsafe { s.data[i] }
+            len += 1
         }
     }
 
     /// Whether the line holds `want`, which ends with a 0.
     fn contains(want *const u8) bool {
-        for at in 0..=self.len {
+        for at in 0..=len {
             var i u32 = 0
             for {
                 let c = unsafe { want[i] }
                 if c == 0 { return true }
-                if at + i >= self.len || self.byte[at + i] != c { break }
+                if at + i >= len || byte[at + i] != c { break }
                 i += 1
             }
         }
@@ -157,14 +157,14 @@ impl Gpu {
     // ---- the device ----
 
     mut fn fail(why Str) {
-        if self.error.failed != 0 { return }
+        if error.failed != 0 { return }
         let bytes = why.asBytes
-        for i in 0..<why.len { self.error.text[i] = bytes[i] }
-        self.error.text[why.len] = 0
-        self.error.failed = 1
+        for i in 0..<why.len { error.text[i] = bytes[i] }
+        error.text[why.len] = 0
+        error.failed = 1
     }
 
-    fn failed() bool = self.error.failed != 0
+    fn failed() bool = error.failed != 0
 
     /// Opens the first adapter whose description, such as "name (Vulkan,
     /// discrete)", contains `name`, which ends with a 0.
@@ -178,45 +178,45 @@ impl Gpu {
             // with it while its threads still run.
             self.instance = wgpuCreateInstance(&instance)
             if common.is_null(self.instance) {
-                self.fail("no instance")
+                fail("no instance")
                 return
             }
-            self.find_adapter(name)
-            if common.is_null(self.adapter) {
-                self.fail("no such adapter")
+            find_adapter(name)
+            if common.is_null(adapter) {
+                fail("no such adapter")
                 return
             }
             var limits [64]u64
-            let _ = wgpuAdapterGetLimits(self.adapter, &mut limits[0])
+            let _ = wgpuAdapterGetLimits(adapter, &mut limits[0])
             limits[0] = 0
-            let error = bitcast(*mut u8, &mut self.error)
+            let error = bitcast(*mut u8, &mut error)
             var desc WDeviceDesc
             desc.limits = &limits[0]
             desc.lost ..mode = MODE_PROCESS_EVENTS ..call = fsc_gpu_callback(3) ..user1 = error
             desc.error ..call = fsc_gpu_callback(2) ..user1 = error
             var got GpuEvent
             let call = WCallback{next: null(), mode: MODE_PROCESS_EVENTS, call: fsc_gpu_callback(1), user1: bitcast(*mut u8, &mut got), user2: null()}
-            let _ = wgpuAdapterRequestDevice(self.adapter, &desc, call)
+            let _ = wgpuAdapterRequestDevice(adapter, &desc, call)
             for i in 0..<1000 {
                 if got.done != 0 { break }
                 wgpuInstanceProcessEvents(self.instance)
             }
-            self.device = got.handle
-            if common.is_null(self.device) {
-                self.fail("no device")
+            device = got.handle
+            if common.is_null(device) {
+                fail("no device")
                 return
             }
-            self.queue = wgpuDeviceGetQueue(self.device)
+            queue = wgpuDeviceGetQueue(device)
         }
     }
 
     mut fn find_adapter(name *const u8) {
         unsafe {
             let options = WEnumerate{next: null(), backends: NATIVE_BACKENDS}
-            let count = wgpuInstanceEnumerateAdapters(self.instance, &options, bitcast(*mut *mut u8, 0.usize))
+            let count = wgpuInstanceEnumerateAdapters(instance, &options, bitcast(*mut *mut u8, 0.usize))
             if count == 0 { return }
             let list = bitcast(*mut *mut u8, calloc(count, 8))
-            let found = wgpuInstanceEnumerateAdapters(self.instance, &options, list)
+            let found = wgpuInstanceEnumerateAdapters(instance, &options, list)
             for i in 0..<found {
                 let adapter = list[i]
                 if common.is_null(self.adapter) {
@@ -245,7 +245,7 @@ impl Gpu {
 
     mut fn new_buffer(size u64, usage u64) *mut u8 {
         let desc = WBufferDesc{next: null(), label: no_text(), usage: usage, size: size, mapped: 0}
-        unsafe { wgpuDeviceCreateBuffer(self.device, &desc) }
+        unsafe { wgpuDeviceCreateBuffer(device, &desc) }
     }
 
     /// Compiles `code` with the entry points `entries`, which are the names with a
@@ -253,8 +253,8 @@ impl Gpu {
     /// bindings from 0. The size of the KIND_PARAMS one is that of a block, and a
     /// run has at most `most` blocks, `stride` bytes apart.
     mut fn program(code Str, entries Str, kinds *const u32, sizes *const u64, count u32, stride u32, most u32) {
-        if self.failed() { return }
-        self.params_at = NO_BINDING
+        if failed() { return }
+        params_at = NO_BINDING
         self.stride = stride
         var layout_entry [16]WLayoutEntry
         var group_entry [16]WGroupEntry
@@ -264,48 +264,48 @@ impl Gpu {
                 let size = sizes[i]
                 layout_entry[i] ..binding = i ..visibility = STAGE_COMPUTE
                 if kind == KIND_PARAMS {
-                    self.params_at = i
+                    params_at = i
                     layout_entry[i] ..buffer_kind = BIND_UNIFORM ..dynamic = 1 ..min_size = size
-                    let b = self.new_buffer(stride.u64 * most, USE_UNIFORM | USE_COPY_DST)
-                    self.buffers[i] = b
+                    let b = new_buffer(stride.u64 * most, USE_UNIFORM | USE_COPY_DST)
+                    buffers[i] = b
                 } else {
                     layout_entry[i].buffer_kind = if kind == KIND_READ_ONLY { BIND_READ_ONLY } else { BIND_STORAGE }
-                    let b = self.new_buffer(size, USE_STORAGE | USE_COPY_SRC | USE_COPY_DST)
-                    self.buffers[i] = b
+                    let b = new_buffer(size, USE_STORAGE | USE_COPY_SRC | USE_COPY_DST)
+                    buffers[i] = b
                 }
-                group_entry[i] ..binding = i ..buffer = self.buffers[i] ..size = size
+                group_entry[i] ..binding = i ..buffer = buffers[i] ..size = size
             }
             let layout_desc = WLayoutDesc{next: null(), label: no_text(), count: count, entries: &layout_entry[0]}
-            let layout = wgpuDeviceCreateBindGroupLayout(self.device, &layout_desc)
+            let layout = wgpuDeviceCreateBindGroupLayout(device, &layout_desc)
             let pipeline_layout_desc = WPipelineLayoutDesc{next: null(), label: no_text(), count: 1, layouts: &layout, immediate: 0}
-            let pipeline_layout = wgpuDeviceCreatePipelineLayout(self.device, &pipeline_layout_desc)
+            let pipeline_layout = wgpuDeviceCreatePipelineLayout(device, &pipeline_layout_desc)
             let group_desc = WGroupDesc{next: null(), label: no_text(), layout: layout, count: count, entries: &group_entry[0]}
-            self.group = wgpuDeviceCreateBindGroup(self.device, &group_desc)
+            group = wgpuDeviceCreateBindGroup(device, &group_desc)
             var source = WShaderSource{next: null(), kind: STYPE_WGSL, code: text(code)}
             let shader_desc = WShaderDesc{next: &mut source, label: no_text()}
-            let module = wgpuDeviceCreateShaderModuleTrusted(self.device, &shader_desc, CHECK_BOUNDS)
+            let module = wgpuDeviceCreateShaderModuleTrusted(device, &shader_desc, CHECK_BOUNDS)
             let names = text(entries)
             var from usize = 0
-            for from < names.len && self.entry_count < GPU_ENTRIES {
+            for from < names.len && entry_count < GPU_ENTRIES {
                 var to = from
                 for to < names.len && names.data[to] != 32 { to += 1 }
                 var desc WPipelineDesc
                 desc ..layout = pipeline_layout ..module = module ..entry = WStr{data: &names.data[from], len: to - from}
-                self.pipes[self.entry_count] = wgpuDeviceCreateComputePipeline(self.device, &desc)
-                self.entry_count += 1
+                pipes[entry_count] = wgpuDeviceCreateComputePipeline(device, &desc)
+                entry_count += 1
                 from = to + 1
             }
             wgpuShaderModuleRelease(module)
             wgpuPipelineLayoutRelease(pipeline_layout)
             wgpuBindGroupLayoutRelease(layout)
-            let _ = wgpuDevicePoll(self.device, 1, bitcast(*const u64, 0.usize))
-            if self.failed() { return }
-            self.monitor = fsc_monitor(bitcast(usize, &gpu_worker), bitcast(*mut u8, &mut self.instance))
-            if common.is_null(self.monitor) || fsc_monitor_start(self.monitor) == 0 {
-                self.fail("no thread")
+            let _ = wgpuDevicePoll(device, 1, bitcast(*const u64, 0.usize))
+            if failed() { return }
+            monitor = fsc_monitor(bitcast(usize, &gpu_worker), bitcast(*mut u8, &mut instance))
+            if common.is_null(monitor) || fsc_monitor_start(monitor) == 0 {
+                fail("no thread")
                 return
             }
-            self.started = true
+            started = true
         }
     }
 
@@ -313,74 +313,74 @@ impl Gpu {
 
     /// Queues `job` and returns its number.
     mut fn send(job Job) u64 {
-        if !self.started { return 0 }
+        if !started { return 0 }
         unsafe {
-            fsc_lock(self.monitor)
-            for self.sent - self.finished >= GPU_JOBS { fsc_wait(self.monitor) }
-            self.jobs[self.sent & (GPU_JOBS - 1).u64] = job.clone
-            self.sent += 1
-            let n = self.sent
-            fsc_signal(self.monitor)
-            fsc_unlock(self.monitor)
+            fsc_lock(monitor)
+            for sent - finished >= GPU_JOBS { fsc_wait(monitor) }
+            jobs[sent & (GPU_JOBS - 1).u64] = job.clone
+            sent += 1
+            let n = sent
+            fsc_signal(monitor)
+            fsc_unlock(monitor)
             n
         }
     }
 
     /// Waits until the thread has done the job `n`.
     mut fn wait_job(n u64) {
-        if !self.started { return }
+        if !started { return }
         unsafe {
-            fsc_lock(self.monitor)
-            for self.finished < n { fsc_wait(self.monitor) }
-            fsc_unlock(self.monitor)
+            fsc_lock(monitor)
+            for finished < n { fsc_wait(monitor) }
+            fsc_unlock(monitor)
         }
     }
 
     /// Waits until no job points into the memory of the core.
     mut fn idle() {
-        let last = self.sent
-        self.wait_job(last)
+        let last = sent
+        wait_job(last)
     }
 
     mut fn work() {
         unsafe {
-            fsc_lock(self.monitor)
+            fsc_lock(monitor)
             for {
-                if self.finished == self.sent {
-                    if self.quit { break }
-                    fsc_wait(self.monitor)
+                if finished == sent {
+                    if quit { break }
+                    fsc_wait(monitor)
                     continue
                 }
-                let at = self.finished & (GPU_JOBS - 1).u64
-                fsc_unlock(self.monitor)
+                let at = finished & (GPU_JOBS - 1).u64
+                fsc_unlock(monitor)
                 // the slot stays as it is until the job counts as done
-                if !self.failed() {
-                    if self.jobs[at].kind == JOB_RUN { self.do_run(at) } else { self.do_copy(at) }
+                if !failed() {
+                    if jobs[at].kind == JOB_RUN { do_run(at) } else { do_copy(at) }
                 }
-                fsc_lock(self.monitor)
-                self.finished += 1
-                fsc_signal(self.monitor)
+                fsc_lock(monitor)
+                finished += 1
+                fsc_signal(monitor)
             }
-            fsc_unlock(self.monitor)
+            fsc_unlock(monitor)
         }
     }
 
     // ---- the thread ----
 
     unsafe mut fn do_run(at u64) {
-        for i in 0..<self.jobs[at].write_count {
-            let w = self.jobs[at].write[i]
-            if w.bytes != 0 { wgpuQueueWriteBuffer(self.queue, self.buffers[w.binding], w.offset, w.data, w.bytes.usize) }
+        for i in 0..<jobs[at].write_count {
+            let w = jobs[at].write[i]
+            if w.bytes != 0 { wgpuQueueWriteBuffer(queue, buffers[w.binding], w.offset, w.data, w.bytes.usize) }
         }
-        let count = self.jobs[at].count
+        let count = jobs[at].count
         if count == 0 { return }
-        let steps = self.jobs[at].steps
-        let has_params = self.params_at != NO_BINDING
+        let steps = jobs[at].steps
+        let has_params = params_at != NO_BINDING
         if has_params {
-            wgpuQueueWriteBuffer(self.queue, self.buffers[self.params_at], 0, self.jobs[at].params, count.usize * self.stride)
+            wgpuQueueWriteBuffer(queue, buffers[params_at], 0, jobs[at].params, count.usize * stride)
         }
         let nothing = bitcast(*const u8, 0.usize)
-        let encoder = wgpuDeviceCreateCommandEncoder(self.device, nothing)
+        let encoder = wgpuDeviceCreateCommandEncoder(device, nothing)
         let pass = wgpuCommandEncoderBeginComputePass(encoder, nothing)
         var last = NO_BINDING
         var bound = false
@@ -389,49 +389,49 @@ impl Gpu {
             let x = steps[k * 4 + 1]
             let y = steps[k * 4 + 2]
             let z = steps[k * 4 + 3]
-            if entry >= self.entry_count || x == 0 || y == 0 || z == 0 { continue }
+            if entry >= entry_count || x == 0 || y == 0 || z == 0 { continue }
             if entry != last {
-                wgpuComputePassEncoderSetPipeline(pass, self.pipes[entry])
+                wgpuComputePassEncoderSetPipeline(pass, pipes[entry])
                 last = entry
             }
             if has_params {
-                let offset = k * self.stride
-                wgpuComputePassEncoderSetBindGroup(pass, 0, self.group, 1, &offset)
+                let offset = k * stride
+                wgpuComputePassEncoderSetBindGroup(pass, 0, group, 1, &offset)
             } else if !bound {
-                wgpuComputePassEncoderSetBindGroup(pass, 0, self.group, 0, bitcast(*const u32, 0.usize))
+                wgpuComputePassEncoderSetBindGroup(pass, 0, group, 0, bitcast(*const u32, 0.usize))
                 bound = true
             }
             wgpuComputePassEncoderDispatchWorkgroups(pass, x, y, z)
         }
         wgpuComputePassEncoderEnd(pass)
         wgpuComputePassEncoderRelease(pass)
-        let _ = self.finish(encoder)
-        let _ = wgpuDevicePoll(self.device, 0, bitcast(*const u64, 0.usize))
+        let _ = finish(encoder)
+        let _ = wgpuDevicePoll(device, 0, bitcast(*const u64, 0.usize))
     }
 
     /// Submits the commands of `encoder` and releases it.
     unsafe mut fn finish(encoder *mut u8) u64 {
         let commands = wgpuCommandEncoderFinish(encoder, bitcast(*const u8, 0.usize))
-        let index = wgpuQueueSubmitForIndex(self.queue, 1, &commands)
+        let index = wgpuQueueSubmitForIndex(queue, 1, &commands)
         wgpuCommandBufferRelease(commands)
         wgpuCommandEncoderRelease(encoder)
         index
     }
 
     unsafe mut fn do_copy(at u64) {
-        let slot = self.jobs[at].slot
-        let bytes = self.jobs[at].bytes
-        if self.reads[slot].room < bytes {
-            if !common.is_null(self.reads[slot].buffer) { wgpuBufferRelease(self.reads[slot].buffer) }
-            let b = self.new_buffer(bytes, USE_MAP_READ | USE_COPY_DST)
-            self.reads[slot] ..buffer = b ..room = bytes
+        let slot = jobs[at].slot
+        let bytes = jobs[at].bytes
+        if reads[slot].room < bytes {
+            if !common.is_null(reads[slot].buffer) { wgpuBufferRelease(reads[slot].buffer) }
+            let b = new_buffer(bytes, USE_MAP_READ | USE_COPY_DST)
+            reads[slot] ..buffer = b ..room = bytes
         }
-        let to = self.reads[slot].buffer
-        let encoder = wgpuDeviceCreateCommandEncoder(self.device, bitcast(*const u8, 0.usize))
-        wgpuCommandEncoderCopyBufferToBuffer(encoder, self.buffers[self.jobs[at].binding], self.jobs[at].offset, to, 0, bytes)
-        let index = self.finish(encoder)
-        self.reads[slot].index = index
-        let call = WCallback{next: null(), mode: MODE_PROCESS_EVENTS, call: fsc_gpu_callback(0), user1: bitcast(*mut u8, &mut self.mapped[slot]), user2: null()}
+        let to = reads[slot].buffer
+        let encoder = wgpuDeviceCreateCommandEncoder(device, bitcast(*const u8, 0.usize))
+        wgpuCommandEncoderCopyBufferToBuffer(encoder, buffers[jobs[at].binding], jobs[at].offset, to, 0, bytes)
+        let index = finish(encoder)
+        reads[slot].index = index
+        let call = WCallback{next: null(), mode: MODE_PROCESS_EVENTS, call: fsc_gpu_callback(0), user1: bitcast(*mut u8, &mut mapped[slot]), user2: null()}
         let _ = wgpuBufferMapAsync(to, MAP_READ, 0, bytes.usize, call)
     }
 
@@ -439,67 +439,67 @@ impl Gpu {
 
     /// Queues a copy of `bytes` bytes at `offset` of `binding` after the runs so far.
     mut fn prefetch(slot u32, binding u32, offset u64, bytes u64) {
-        self.drop_read(slot)
-        if self.failed() { return }
-        self.mapped[slot] ..done = 0 ..failed = 0
+        drop_read(slot)
+        if failed() { return }
+        mapped[slot] ..done = 0 ..failed = 0
         var job Job
         job ..kind = JOB_COPY ..slot = slot ..binding = binding ..offset = offset ..bytes = bytes
-        let n = self.send(job)
-        self.reads[slot] ..job = n ..bytes = bytes ..pending = true
+        let n = send(job)
+        reads[slot] ..job = n ..bytes = bytes ..pending = true
     }
 
     /// Waits for the copy of `slot` and puts it at `to`, or drops it when `to` is
     /// null. Returns whether it came.
     mut fn read(slot u32, to *mut u8) bool {
-        if !self.reads[slot].pending { return false }
-        self.reads[slot].pending = false
-        let n = self.reads[slot].job
-        self.wait_job(n)
+        if !reads[slot].pending { return false }
+        reads[slot].pending = false
+        let n = reads[slot].job
+        wait_job(n)
         unsafe {
             for {
-                if self.failed() { return false }
+                if failed() { return false }
                 // a poll of another thread can run the callback, too
-                let done = bitcast(*const u32, &self.mapped[slot].done)
+                let done = bitcast(*const u32, &mapped[slot].done)
                 if *done != 0 { break }
-                let _ = wgpuDevicePoll(self.device, 1, &self.reads[slot].index)
-                wgpuInstanceProcessEvents(self.instance)
+                let _ = wgpuDevicePoll(device, 1, &reads[slot].index)
+                wgpuInstanceProcessEvents(instance)
             }
-            if self.mapped[slot].failed != 0 {
-                self.fail("a read of the GPU failed")
+            if mapped[slot].failed != 0 {
+                fail("a read of the GPU failed")
                 return false
             }
-            let bytes = self.reads[slot].bytes.usize
-            let from = wgpuBufferGetConstMappedRange(self.reads[slot].buffer, 0, bytes)
+            let bytes = reads[slot].bytes.usize
+            let from = wgpuBufferGetConstMappedRange(reads[slot].buffer, 0, bytes)
             if !common.is_null(to) && !common.is_null(from) { let _ = memcpy(to, from, bytes) }
-            wgpuBufferUnmap(self.reads[slot].buffer)
+            wgpuBufferUnmap(reads[slot].buffer)
         }
         true
     }
 
     mut fn drop_read(slot u32) {
-        let _ = self.read(slot, null())
+        let _ = read(slot, null())
     }
 
     // ---- the end ----
 
     mut fn close() {
         unsafe {
-            if self.started {
-                for i in 0..<GPU_READS { self.drop_read(i) }
-                fsc_lock(self.monitor)
-                self.quit = true
-                fsc_signal(self.monitor)
-                fsc_unlock(self.monitor)
-                fsc_monitor_end(self.monitor)
+            if started {
+                for i in 0..<GPU_READS { drop_read(i) }
+                fsc_lock(monitor)
+                quit = true
+                fsc_signal(monitor)
+                fsc_unlock(monitor)
+                fsc_monitor_end(monitor)
             }
-            if !common.is_null(self.device) { let _ = wgpuDevicePoll(self.device, 1, bitcast(*const u64, 0.usize)) }
-            for i in 0..<GPU_ENTRIES { if !common.is_null(self.pipes[i]) { wgpuComputePipelineRelease(self.pipes[i]) } }
-            for i in 0..<GPU_BINDINGS { if !common.is_null(self.buffers[i]) { wgpuBufferRelease(self.buffers[i]) } }
-            for i in 0..<GPU_READS { if !common.is_null(self.reads[i].buffer) { wgpuBufferRelease(self.reads[i].buffer) } }
-            if !common.is_null(self.group) { wgpuBindGroupRelease(self.group) }
-            if !common.is_null(self.queue) { wgpuQueueRelease(self.queue) }
-            if !common.is_null(self.device) { wgpuDeviceRelease(self.device) }
-            if !common.is_null(self.adapter) { wgpuAdapterRelease(self.adapter) }
+            if !common.is_null(device) { let _ = wgpuDevicePoll(device, 1, bitcast(*const u64, 0.usize)) }
+            for i in 0..<GPU_ENTRIES { if !common.is_null(pipes[i]) { wgpuComputePipelineRelease(pipes[i]) } }
+            for i in 0..<GPU_BINDINGS { if !common.is_null(buffers[i]) { wgpuBufferRelease(buffers[i]) } }
+            for i in 0..<GPU_READS { if !common.is_null(reads[i].buffer) { wgpuBufferRelease(reads[i].buffer) } }
+            if !common.is_null(group) { wgpuBindGroupRelease(group) }
+            if !common.is_null(queue) { wgpuQueueRelease(queue) }
+            if !common.is_null(device) { wgpuDeviceRelease(device) }
+            if !common.is_null(adapter) { wgpuAdapterRelease(adapter) }
         }
     }
 }

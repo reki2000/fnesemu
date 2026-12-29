@@ -263,256 +263,256 @@ impl Ir {
         self ..pc = pc ..tag = tag ..cost = 0 ..full = false
         self ..count = 0 ..exit_count = 0 ..store_count = 0 ..guard_count = 0
         self ..vectors = 0 ..exit_ids = 0
-        self.round += 1
+        round += 1
     }
 
     mut fn push(i Inst) u32 {
-        if self.count >= MAX_INSTS {
-            self.full = true
+        if count >= MAX_INSTS {
+            full = true
             return 0
         }
-        if i.ty == .V128 { self.vectors += 1 }
-        self.insts[self.count] = i
-        self.count += 1
-        self.count - 1
+        if i.ty == .V128 { vectors += 1 }
+        insts[count] = i
+        count += 1
+        count - 1
     }
 
     @inline(always)
-    fn ty(v u32) Ty = self.insts[v].ty
+    fn ty(v u32) Ty = insts[v].ty
 
     // ---- constants ----
 
     mut fn constant(ty Ty, low i32, high i32) u32 {
         var k = ((low.u32 ^ (high.u32 * 0x9e3779b1) ^ ty.u32) * 0x85ebca6b) >> 20
         for n in 0..<CONST_SLOTS {
-            if self.const_round[k] != self.round { break }
-            let v = self.const_value[k]
-            if self.insts[v].imm == low && self.insts[v].high == high && self.insts[v].ty == ty { return v }
+            if const_round[k] != round { break }
+            let v = const_value[k]
+            if insts[v].imm == low && insts[v].high == high && insts[v].ty == ty { return v }
             k = (k + 1) & (CONST_SLOTS - 1)
         }
-        let v = self.push(inst(.Const, ty) ..imm = low ..high = high)
-        self.const_round[k] = self.round
-        self.const_value[k] = v
+        let v = push(inst(.Const, ty) ..imm = low ..high = high)
+        const_round[k] = round
+        const_value[k] = v
         v
     }
 
-    mut fn c(v i32) u32 = self.constant(.I32, v, 0)
-    mut fn cu(v u32) u32 = self.constant(.I32, v.i32, 0)
-    mut fn c64(v i64) u32 = self.constant(.I64, v.i32, (v >> 32).i32)
+    mut fn c(v i32) u32 = constant(.I32, v, 0)
+    mut fn cu(v u32) u32 = constant(.I32, v.i32, 0)
+    mut fn c64(v i64) u32 = constant(.I64, v.i32, (v >> 32).i32)
 
     /// Whether `v` is the i32 constant `k`.
     fn is_const(v u32, k i32) bool =
-        self.insts[v].op == .Const && self.insts[v].ty == .I32 && self.insts[v].imm == k
+        insts[v].op == .Const && insts[v].ty == .I32 && insts[v].imm == k
 
     // ---- the context ----
 
-    mut fn ctx(word u32) u32 = self.push(inst(.CtxLoad, .I32) ..imm = word.i32)
-    mut fn ctx64(word u32) u32 = self.push(inst(.CtxLoad, .I64) ..imm = word.i32)
-    mut fn ctx128(word u32) u32 = self.push(inst(.CtxLoad, .V128) ..imm = word.i32)
+    mut fn ctx(word u32) u32 = push(inst(.CtxLoad, .I32) ..imm = word.i32)
+    mut fn ctx64(word u32) u32 = push(inst(.CtxLoad, .I64) ..imm = word.i32)
+    mut fn ctx128(word u32) u32 = push(inst(.CtxLoad, .V128) ..imm = word.i32)
 
     mut fn put(word u32, v u32) {
-        let _ = self.push(inst(.CtxStore, self.ty(v)) ..a = v ..imm = word.i32)
+        let _ = push(inst(.CtxStore, ty(v)) ..a = v ..imm = word.i32)
     }
 
     // ---- integers ----
 
-    mut fn bin(op Op, a u32, b u32) u32 = self.push(inst(op, self.ty(a)) ..a = a ..b = b)
+    mut fn bin(op Op, a u32, b u32) u32 = push(inst(op, ty(a)) ..a = a ..b = b)
 
-    mut fn add(a u32, b u32) u32 = self.bin(.Add, a, b)
-    mut fn sub(a u32, b u32) u32 = self.bin(.Sub, a, b)
-    mut fn mul(a u32, b u32) u32 = self.bin(.Mul, a, b)
-    mut fn div_s(a u32, b u32) u32 = self.bin(.DivS, a, b)
-    mut fn div_u(a u32, b u32) u32 = self.bin(.DivU, a, b)
-    mut fn rem_s(a u32, b u32) u32 = self.bin(.RemS, a, b)
-    mut fn rem_u(a u32, b u32) u32 = self.bin(.RemU, a, b)
-    mut fn mul_hi_s(a u32, b u32) u32 = self.bin(.MulHiS, a, b)
-    mut fn mul_hi_u(a u32, b u32) u32 = self.bin(.MulHiU, a, b)
-    mut fn and(a u32, b u32) u32 = self.bin(.And, a, b)
-    mut fn or(a u32, b u32) u32 = self.bin(.Or, a, b)
-    mut fn xor(a u32, b u32) u32 = self.bin(.Xor, a, b)
-    mut fn shl(a u32, b u32) u32 = self.bin(.Shl, a, b)
-    mut fn shr_u(a u32, b u32) u32 = self.bin(.ShrU, a, b)
-    mut fn shr_s(a u32, b u32) u32 = self.bin(.ShrS, a, b)
+    mut fn add(a u32, b u32) u32 = bin(.Add, a, b)
+    mut fn sub(a u32, b u32) u32 = bin(.Sub, a, b)
+    mut fn mul(a u32, b u32) u32 = bin(.Mul, a, b)
+    mut fn div_s(a u32, b u32) u32 = bin(.DivS, a, b)
+    mut fn div_u(a u32, b u32) u32 = bin(.DivU, a, b)
+    mut fn rem_s(a u32, b u32) u32 = bin(.RemS, a, b)
+    mut fn rem_u(a u32, b u32) u32 = bin(.RemU, a, b)
+    mut fn mul_hi_s(a u32, b u32) u32 = bin(.MulHiS, a, b)
+    mut fn mul_hi_u(a u32, b u32) u32 = bin(.MulHiU, a, b)
+    mut fn and(a u32, b u32) u32 = bin(.And, a, b)
+    mut fn or(a u32, b u32) u32 = bin(.Or, a, b)
+    mut fn xor(a u32, b u32) u32 = bin(.Xor, a, b)
+    mut fn shl(a u32, b u32) u32 = bin(.Shl, a, b)
+    mut fn shr_u(a u32, b u32) u32 = bin(.ShrU, a, b)
+    mut fn shr_s(a u32, b u32) u32 = bin(.ShrS, a, b)
 
     mut fn not(a u32) u32 {
-        let ones = if self.ty(a) == .I32 { self.c(-1) } else { self.c64(-1) }
-        self.xor(a, ones)
+        let ones = if ty(a) == .I32 { c(-1) } else { c64(-1) }
+        xor(a, ones)
     }
 
     // With a constant as the second operand.
     mut fn addc(a u32, k i32) u32 {
-        let v = self.c(k)
-        self.add(a, v)
+        let v = c(k)
+        add(a, v)
     }
     mut fn andc(a u32, k u32) u32 {
-        let v = self.cu(k)
-        self.and(a, v)
+        let v = cu(k)
+        and(a, v)
     }
     mut fn shlc(a u32, k u32) u32 {
-        let v = self.cu(k)
-        self.shl(a, v)
+        let v = cu(k)
+        shl(a, v)
     }
     mut fn shr_uc(a u32, k u32) u32 {
-        let v = self.cu(k)
-        self.shr_u(a, v)
+        let v = cu(k)
+        shr_u(a, v)
     }
     mut fn shr_sc(a u32, k u32) u32 {
-        let v = self.cu(k)
-        self.shr_s(a, v)
+        let v = cu(k)
+        shr_s(a, v)
     }
 
     mut fn compare(op Op, a u32, b u32) u32 {
-        let y = self.insts[b]
+        let y = insts[b]
         if (op == .Eq || op == .Ne) && y.op == .Const && y.imm == 0 && y.high == 0 {
             // a condition against zero is that condition or its inverse
-            let x = self.insts[a]
+            let x = insts[a]
             if op == .Ne && is_compare(x.op) { return a }
             if x.op == .Eq || x.op == .Ne {
-                return self.push(inst(if x.op == .Eq { Op.Ne } else { Op.Eq }, .I32) ..a = x.a ..b = x.b)
+                return push(inst(if x.op == .Eq { Op.Ne } else { Op.Eq }, .I32) ..a = x.a ..b = x.b)
             }
         }
-        self.push(inst(op, .I32) ..a = a ..b = b)
+        push(inst(op, .I32) ..a = a ..b = b)
     }
 
-    mut fn eq(a u32, b u32) u32 = self.compare(.Eq, a, b)
-    mut fn ne(a u32, b u32) u32 = self.compare(.Ne, a, b)
-    mut fn lt_s(a u32, b u32) u32 = self.compare(.LtS, a, b)
-    mut fn lt_u(a u32, b u32) u32 = self.compare(.LtU, a, b)
+    mut fn eq(a u32, b u32) u32 = compare(.Eq, a, b)
+    mut fn ne(a u32, b u32) u32 = compare(.Ne, a, b)
+    mut fn lt_s(a u32, b u32) u32 = compare(.LtS, a, b)
+    mut fn lt_u(a u32, b u32) u32 = compare(.LtU, a, b)
 
     /// Whether an i32 is 0, and whether it is not.
     mut fn is0(a u32) u32 {
-        let zero = self.c(0)
-        self.eq(a, zero)
+        let zero = c(0)
+        eq(a, zero)
     }
     mut fn not0(a u32) u32 {
-        let zero = self.c(0)
-        self.ne(a, zero)
+        let zero = c(0)
+        ne(a, zero)
     }
 
     mut fn select(cond u32, a u32, b u32) u32 =
-        self.push(inst(.Select, self.ty(a)) ..a = cond ..b = a ..c = b)
+        push(inst(.Select, ty(a)) ..a = cond ..b = a ..c = b)
 
-    mut fn unary(op Op, ty Ty, a u32) u32 = self.push(inst(op, ty) ..a = a)
+    mut fn unary(op Op, ty Ty, a u32) u32 = push(inst(op, ty) ..a = a)
 
-    mut fn sext8(a u32) u32 = self.unary(.SExt8, self.ty(a), a)
-    mut fn sext16(a u32) u32 = self.unary(.SExt16, self.ty(a), a)
-    mut fn zext8(a u32) u32 = self.unary(.ZExt8, self.ty(a), a)
-    mut fn zext16(a u32) u32 = self.unary(.ZExt16, self.ty(a), a)
-    mut fn sext32(a u32) u32 = self.unary(.SExt32, .I64, a)
-    mut fn zext32(a u32) u32 = self.unary(.ZExt32, .I64, a)
-    mut fn trunc32(a u32) u32 = self.unary(.Trunc32, .I32, a)
+    mut fn sext8(a u32) u32 = unary(.SExt8, ty(a), a)
+    mut fn sext16(a u32) u32 = unary(.SExt16, ty(a), a)
+    mut fn zext8(a u32) u32 = unary(.ZExt8, ty(a), a)
+    mut fn zext16(a u32) u32 = unary(.ZExt16, ty(a), a)
+    mut fn sext32(a u32) u32 = unary(.SExt32, .I64, a)
+    mut fn zext32(a u32) u32 = unary(.ZExt32, .I64, a)
+    mut fn trunc32(a u32) u32 = unary(.Trunc32, .I32, a)
 
     // ---- floating point ----
 
-    mut fn fadd(a u32, b u32) u32 = self.bin(.FAdd, a, b)
-    mut fn fsub(a u32, b u32) u32 = self.bin(.FSub, a, b)
-    mut fn fmul(a u32, b u32) u32 = self.bin(.FMul, a, b)
-    mut fn fdiv(a u32, b u32) u32 = self.bin(.FDiv, a, b)
-    mut fn fsqrt(a u32) u32 = self.unary(.FSqrt, self.ty(a), a)
+    mut fn fadd(a u32, b u32) u32 = bin(.FAdd, a, b)
+    mut fn fsub(a u32, b u32) u32 = bin(.FSub, a, b)
+    mut fn fmul(a u32, b u32) u32 = bin(.FMul, a, b)
+    mut fn fdiv(a u32, b u32) u32 = bin(.FDiv, a, b)
+    mut fn fsqrt(a u32) u32 = unary(.FSqrt, ty(a), a)
 
     mut fn fconv(a u32) u32 {
-        let to = if self.ty(a) == .I32 { Ty.I64 } else { Ty.I32 }
-        self.unary(.FConv, to, a)
+        let to = if ty(a) == .I32 { Ty.I64 } else { Ty.I32 }
+        unary(.FConv, to, a)
     }
 
     mut fn ftoint(a u32, truncate bool) u32 =
-        self.push(inst(.FToInt, .I32) ..a = a ..imm = truncate.i32)
+        push(inst(.FToInt, .I32) ..a = a ..imm = truncate.i32)
 
     // ---- vectors ----
 
-    mut fn splat(a u32) u32 = self.unary(.Splat, .V128, a)
-    mut fn extract(a u32, lane u32) u32 = self.push(inst(.Extract, .I32) ..a = a ..imm = lane.i32)
+    mut fn splat(a u32) u32 = unary(.Splat, .V128, a)
+    mut fn extract(a u32, lane u32) u32 = push(inst(.Extract, .I32) ..a = a ..imm = lane.i32)
     mut fn insert(a u32, v u32, lane u32) u32 =
-        self.push(inst(.Insert, .V128) ..a = a ..b = v ..imm = lane.i32)
-    mut fn shuffle(a u32, lanes u32) u32 = self.push(inst(.Shuffle, .V128) ..a = a ..imm = lanes.i32)
+        push(inst(.Insert, .V128) ..a = a ..b = v ..imm = lane.i32)
+    mut fn shuffle(a u32, lanes u32) u32 = push(inst(.Shuffle, .V128) ..a = a ..imm = lanes.i32)
     mut fn blend(a u32, b u32, mask u32) u32 =
-        self.push(inst(.Blend, .V128) ..a = a ..b = b ..imm = mask.i32)
+        push(inst(.Blend, .V128) ..a = a ..b = b ..imm = mask.i32)
 
     /// A vector operation of `a` and `b` in the lanes that the bytes of `lanes`
     /// select, with the accumulator `c` or NO.
     mut fn arithmetic(op Op, a u32, b u32, c u32, lanes u32) u32 =
-        self.push(inst(op, .V128) ..a = a ..b = b ..c = c ..imm = lanes.i32)
+        push(inst(op, .V128) ..a = a ..b = b ..c = c ..imm = lanes.i32)
 
-    mut fn mac(result u32) u32 = self.unary(.VMac, .I32, result)
-    mut fn vitof(a u32, shift u32) u32 = self.push(inst(.VItof, .V128) ..a = a ..imm = shift.i32)
-    mut fn vftoi(a u32, shift u32) u32 = self.push(inst(.VFtoi, .V128) ..a = a ..imm = shift.i32)
-    mut fn vmax(a u32, b u32) u32 = self.push(inst(.VMax, .V128) ..a = a ..b = b)
-    mut fn vmin(a u32, b u32) u32 = self.push(inst(.VMin, .V128) ..a = a ..b = b)
-    mut fn vclip(a u32, b u32) u32 = self.push(inst(.VClip, .I32) ..a = a ..b = b)
+    mut fn mac(result u32) u32 = unary(.VMac, .I32, result)
+    mut fn vitof(a u32, shift u32) u32 = push(inst(.VItof, .V128) ..a = a ..imm = shift.i32)
+    mut fn vftoi(a u32, shift u32) u32 = push(inst(.VFtoi, .V128) ..a = a ..imm = shift.i32)
+    mut fn vmax(a u32, b u32) u32 = push(inst(.VMax, .V128) ..a = a ..b = b)
+    mut fn vmin(a u32, b u32) u32 = push(inst(.VMin, .V128) ..a = a ..b = b)
+    mut fn vclip(a u32, b u32) u32 = push(inst(.VClip, .I32) ..a = a ..b = b)
 
     // ---- memory and calls ----
 
     /// Loads `size` bytes at `addr`, leaving by `out` on an unmapped page.
     mut fn load(size u32, addr u32, signed bool, ty Ty, out Exit) u32 {
-        let e = self.use_exit(out)
-        self.push(inst(.Load, ty) ..a = addr ..imm = size.i32 ..aux = signed.u32 ..exit = e)
+        let e = use_exit(out)
+        push(inst(.Load, ty) ..a = addr ..imm = size.i32 ..aux = signed.u32 ..exit = e)
     }
 
     mut fn store(size u32, addr u32, v u32, out Exit) {
-        let e = self.use_exit(out)
-        let _ = self.push(inst(.Store, self.ty(v)) ..a = addr ..b = v ..imm = size.i32 ..exit = e)
+        let e = use_exit(out)
+        let _ = push(inst(.Store, ty(v)) ..a = addr ..b = v ..imm = size.i32 ..exit = e)
     }
 
     mut fn local_load(addr u32, ty Ty) u32 =
-        self.push(inst(.Load, ty) ..a = addr ..imm = if ty == .V128 { 16 } else { 4 } ..local = true)
+        push(inst(.Load, ty) ..a = addr ..imm = if ty == .V128 { 16 } else { 4 } ..local = true)
 
     mut fn local_store(addr u32, v u32) {
-        let ty = self.ty(v)
-        let _ = self.push(inst(.Store, ty) ..a = addr ..b = v ..imm = if ty == .V128 { 16 } else { 4 } ..local = true)
+        let ty = ty(v)
+        let _ = push(inst(.Store, ty) ..a = addr ..b = v ..imm = if ty == .V128 { 16 } else { 4 } ..local = true)
     }
 
     mut fn call(function u32, a u32, b u32, c u32) u32 =
-        self.push(inst(.Call, .I32) ..a = a ..b = b ..c = c ..imm = function.i32)
+        push(inst(.Call, .I32) ..a = a ..b = b ..c = c ..imm = function.i32)
 
     // ---- exits ----
 
     /// Begins an exit; `exit_store` adds the stores of the last one.
     mut fn exit(why u32, pc u32, tag u32, spent u32) Exit {
-        self.exit_ids += 1
-        Exit{why, pc, tag, spent, link: false, defer: false, id: self.exit_ids, first: self.store_count, count: 0}
+        exit_ids += 1
+        Exit{why, pc, tag, spent, link: false, defer: false, id: exit_ids, first: store_count, count: 0}
     }
 
     mut fn exit_store(mut e Exit, word u32, v u32) {
-        if self.store_count >= MAX_STORES {
-            self.full = true
+        if store_count >= MAX_STORES {
+            full = true
             return
         }
-        self.stores[self.store_count] = ExitStore{word, v}
-        self.store_count += 1
+        stores[store_count] = ExitStore{word, v}
+        store_count += 1
         e.count += 1
     }
 
     /// The number of `e` in the block; uses in a row share it.
     mut fn use_exit(e Exit) u32 {
         if e.id == 0 { return NO }
-        let n = self.exit_count
-        if n > 0 && self.exits[n - 1].id == e.id { return n - 1 }
+        let n = exit_count
+        if n > 0 && exits[n - 1].id == e.id { return n - 1 }
         if n >= MAX_EXITS {
-            self.full = true
+            full = true
             return 0
         }
-        self.exits[n] = e
-        self.exit_count = n + 1
+        exits[n] = e
+        exit_count = n + 1
         n
     }
 
     mut fn exit_if(cond u32, e Exit) {
-        let n = self.use_exit(e)
-        let _ = self.push(inst(.ExitIf, .I32) ..a = cond ..aux = n)
+        let n = use_exit(e)
+        let _ = push(inst(.ExitIf, .I32) ..a = cond ..aux = n)
     }
 
     mut fn guard_mapped(addr u32, e Exit, write bool) {
-        let n = self.use_exit(e)
-        let _ = self.push(inst(.GuardMapped, .I32) ..a = addr ..aux = n ..imm = write.i32)
+        let n = use_exit(e)
+        let _ = push(inst(.GuardMapped, .I32) ..a = addr ..aux = n ..imm = write.i32)
     }
 
     mut fn guard(addr u32, value u32, entry bool) {
-        if self.guard_count >= MAX_GUARDS {
-            self.full = true
+        if guard_count >= MAX_GUARDS {
+            full = true
             return
         }
-        self.guards[self.guard_count] = Guard{addr, value, big: false, entry}
-        self.guard_count += 1
+        guards[guard_count] = Guard{addr, value, big: false, entry}
+        guard_count += 1
     }
 
     // ---- the end ----
@@ -534,7 +534,7 @@ impl Ir {
     }
 
     /// The clocks to give back at `e`.
-    fn refund(e Exit) u32 = if e.spent == NO { 0 } else { self.cost - e.spent }
+    fn refund(e Exit) u32 = if e.spent == NO { 0 } else { cost - e.spent }
 
     /// The exit whose values the instruction `i` uses, or NO.
     fn exit_of(i Inst) u32 = if i.op == .ExitIf || i.op == .GuardMapped { i.aux } else { i.exit }

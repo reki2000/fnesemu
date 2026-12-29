@@ -87,104 +87,104 @@ fn idma_words(c IopChan) u32 {
 
 impl Ps2 {
     mut fn iio_init() {
-        self.iio.dpcr = 0x07777777
-        self.iio.dmacen = 1
-        self.iio.dmacinten = 1
-        self.iio.cdvd_left = -1
-        self.iio.spu2_left[0] = -1
-        self.iio.spu2_left[1] = -1
-        self.ohci_reset()
+        iio.dpcr = 0x07777777
+        iio.dmacen = 1
+        iio.dmacinten = 1
+        iio.cdvd_left = -1
+        iio.spu2_left[0] = -1
+        iio.spu2_left[1] = -1
+        ohci_reset()
     }
 
     mut fn iio_state(mut s common.St) {
         s.section("iop io")
         s.count(17)
-        s.vu32(mut self.iio.stat)
-        s.vu32(mut self.iio.mask)
-        s.vu32(mut self.iio.ctrl)
-        s.vu32(mut self.iio.dpcr)
-        s.vu32(mut self.iio.dicr)
-        s.vu32(mut self.iio.dpcr2)
-        s.vu32(mut self.iio.dicr2)
-        s.vu32(mut self.iio.sif1_left)
-        s.vu32(mut self.iio.sif1_address)
-        s.vu32(mut self.iio.sif1_pad)
-        s.vi(mut self.iio.cdvd_left)
-        s.vi(mut self.iio.pending_clocks)
-        s.vi(mut self.iio.quiet_clocks)
-        s.vi(mut self.iio.spu2_left[0])
-        s.vi(mut self.iio.spu2_left[1])
-        s.vu32(mut self.iio.dmacen)
-        s.vu32(mut self.iio.dmacinten)
-        s.flag(mut self.iio.sif1_end)
-        s.flag(mut self.iio.sif1_irq)
+        s.vu32(mut iio.stat)
+        s.vu32(mut iio.mask)
+        s.vu32(mut iio.ctrl)
+        s.vu32(mut iio.dpcr)
+        s.vu32(mut iio.dicr)
+        s.vu32(mut iio.dpcr2)
+        s.vu32(mut iio.dicr2)
+        s.vu32(mut iio.sif1_left)
+        s.vu32(mut iio.sif1_address)
+        s.vu32(mut iio.sif1_pad)
+        s.vi(mut iio.cdvd_left)
+        s.vi(mut iio.pending_clocks)
+        s.vi(mut iio.quiet_clocks)
+        s.vi(mut iio.spu2_left[0])
+        s.vi(mut iio.spu2_left[1])
+        s.vu32(mut iio.dmacen)
+        s.vu32(mut iio.dmacinten)
+        s.flag(mut iio.sif1_end)
+        s.flag(mut iio.sif1_irq)
         for i in 0..<14 {
             s.count(4)
-            s.vu32(mut self.iio.ch[i].madr)
-            s.vu32(mut self.iio.ch[i].bcr)
-            s.vu32(mut self.iio.ch[i].chcr)
-            s.vu32(mut self.iio.ch[i].tadr)
+            s.vu32(mut iio.ch[i].madr)
+            s.vu32(mut iio.ch[i].bcr)
+            s.vu32(mut iio.ch[i].chcr)
+            s.vu32(mut iio.ch[i].tadr)
         }
         s.count(6)
-        for i in 0..<6 { s.vi(mut self.iio.t_count[i]) }
+        for i in 0..<6 { s.vi(mut iio.t_count[i]) }
         s.count(6)
-        for i in 0..<6 { s.vu32(mut self.iio.t_mode[i]) }
+        for i in 0..<6 { s.vu32(mut iio.t_mode[i]) }
         s.count(6)
-        for i in 0..<6 { s.vi(mut self.iio.t_target[i]) }
+        for i in 0..<6 { s.vi(mut iio.t_target[i]) }
         s.count(6)
-        for i in 0..<6 { s.vi(mut self.iio.t_fraction[i]) }
-        self.iio.kept.state(mut s)
-        self.cdvd_state(mut s)
-        self.sio2_state(mut s)
-        self.spu2_state(mut s)
+        for i in 0..<6 { s.vi(mut iio.t_fraction[i]) }
+        iio.kept.state(mut s)
+        cdvd_state(mut s)
+        sio2_state(mut s)
+        spu2_state(mut s)
         s.count(24)
-        for i in 0..<24 { s.vu32(mut self.iio.ohci[i]) }
-        if s.load { self.iio.dirty = true }
+        for i in 0..<24 { s.vu32(mut iio.ohci[i]) }
+        if s.load { iio.dirty = true }
     }
 
     mut fn iop_raise(irq u32) {
-        self.iio.stat |= 1 << irq
-        self.iio.dirty = true
+        iio.stat |= 1 << irq
+        iio.dirty = true
     }
 
-    fn iop_asserted() bool = self.iio.ctrl != 0 && self.iio.stat & self.iio.mask != 0
+    fn iop_asserted() bool = iio.ctrl != 0 && iio.stat & iio.mask != 0
 
     // ---- registers ----
 
     mut fn port_read(a u32, size u32) u32 {
         if a & 3 != 0 && size < 4 && is_word_register(a & ~3) {
-            return self.port_get(a & ~3, 4) >> ((a & 3) * 8)
+            return port_get(a & ~3, 4) >> ((a & 3) * 8)
         }
-        self.port_get(a, size)
+        port_get(a, size)
     }
 
     mut fn port_get(a u32, size u32) u32 {
-        if a >= 0x1d000000 && a < 0x1d000100 { return self.sif_iop_read(a & 0xff) }
-        if a >= 0x1f402000 && a < 0x1f402040 { return self.cdvd_read(a) }
-        if a >= 0x1f808200 && a < 0x1f808300 { return self.sio2_read(a) }
-        if a >= 0x1f900000 && a < 0x1f900800 { return self.spu2_read(a, size) }
-        if a >= 0x1f801600 && a < 0x1f801660 { return self.ohci_read(a) }
+        if a >= 0x1d000000 && a < 0x1d000100 { return sif_iop_read(a & 0xff) }
+        if a >= 0x1f402000 && a < 0x1f402040 { return cdvd_read(a) }
+        if a >= 0x1f808200 && a < 0x1f808300 { return sio2_read(a) }
+        if a >= 0x1f900000 && a < 0x1f900800 { return spu2_read(a, size) }
+        if a >= 0x1f801600 && a < 0x1f801660 { return ohci_read(a) }
         if a {
-            0x1f801070 => return self.iio.stat
-            0x1f801074 => return self.iio.mask
+            0x1f801070 => return iio.stat
+            0x1f801074 => return iio.mask
             0x1f801078 => {
                 // reading acknowledges the global enable
-                let v = self.iio.ctrl
-                self.iio.ctrl = 0
-                self.iio.dirty = true
+                let v = iio.ctrl
+                iio.ctrl = 0
+                iio.dirty = true
                 return v
             }
-            0x1f8010f0 => return self.iio.dpcr
-            0x1f8010f4 => return (self.iio.dicr & 0x7fffffff) | (if self.idma_master() { 0x80000000 } else { 0 })
-            0x1f801570 => return self.iio.dpcr2
-            0x1f801574 => return self.iio.dicr2
-            0x1f801578 => return self.iio.dmacen
-            0x1f80157c => return self.iio.dmacinten
+            0x1f8010f0 => return iio.dpcr
+            0x1f8010f4 => return (iio.dicr & 0x7fffffff) | (if idma_master() { 0x80000000 } else { 0 })
+            0x1f801570 => return iio.dpcr2
+            0x1f801574 => return iio.dicr2
+            0x1f801578 => return iio.dmacen
+            0x1f80157c => return iio.dmacinten
             _ => {}
         }
         let ch = idma_channel(a)
         if ch >= 0 {
-            let c = self.iio.ch[ch.u32]
+            let c = iio.ch[ch.u32]
             return if a & 15 {
                 0 => c.madr
                 4 => c.bcr
@@ -194,9 +194,9 @@ impl Ps2 {
             }
         }
         let t = iop_timer(a)
-        if t >= 0 { return self.iop_timer_read(t.u32, a & 15) }
+        if t >= 0 { return iop_timer_read(t.u32, a & 15) }
         var v u32 = 0
-        for i in 0..<size { v |= self.iio.kept.get(a + i).u32 << (i * 8) }
+        for i in 0..<size { v |= iio.kept.get(a + i).u32 << (i * 8) }
         v
     }
 
@@ -209,82 +209,82 @@ impl Ps2 {
             // of I_STAT and zeros for the flags of DICR
             let old = if word {
                 0x1f801070 => 0xffffffff
-                0x1f8010f4 => self.iio.dicr & 0xffffff
-                0x1f801574 => self.iio.dicr2 & 0xffffff
-                _ => self.port_get(word, 4)
+                0x1f8010f4 => iio.dicr & 0xffffff
+                0x1f801574 => iio.dicr2 & 0xffffff
+                _ => port_get(word, 4)
             }
-            self.port_set(word, 4, (old & ~mask) | ((v << shift) & mask))
+            port_set(word, 4, (old & ~mask) | ((v << shift) & mask))
             return
         }
-        self.port_set(a, size, v)
+        port_set(a, size, v)
     }
 
     mut fn port_set(a u32, size u32, v u32) {
         if a >= 0x1d000000 && a < 0x1d000100 {
-            self.sif_iop_write(a & 0xff, v)
+            sif_iop_write(a & 0xff, v)
             return
         }
         if a >= 0x1f402000 && a < 0x1f402040 {
-            self.cdvd_write(a, v & 0xff)
+            cdvd_write(a, v & 0xff)
             return
         }
         if a >= 0x1f808200 && a < 0x1f808300 {
-            self.sio2_write(a, v)
+            sio2_write(a, v)
             return
         }
         if a >= 0x1f900000 && a < 0x1f900800 {
-            self.spu2_write(a, size, v)
+            spu2_write(a, size, v)
             return
         }
         if a >= 0x1f801600 && a < 0x1f801660 {
-            self.ohci_write(a, v)
+            ohci_write(a, v)
             return
         }
-        let was = self.idma_master()
+        let was = idma_master()
         if a {
             0x1f801070 => {
-                self.iio.stat &= v
-                self.iio.dirty = true
+                iio.stat &= v
+                iio.dirty = true
                 return
             }
             0x1f801074 => {
-                self.iio.mask = v
-                self.iio.dirty = true
+                iio.mask = v
+                iio.dirty = true
                 return
             }
             0x1f801078 => {
-                self.iio.ctrl = v & 1
-                self.iio.dirty = true
+                iio.ctrl = v & 1
+                iio.dirty = true
                 return
             }
             0x1f8010f0 => {
-                self.iio.dpcr = v
-                self.idma_service()
+                iio.dpcr = v
+                idma_service()
                 return
             }
             0x1f8010f4 => {
-                self.iio.dicr = self.dicr_write(self.iio.dicr, v, 0x7f)
-                self.idma_rose(was)
+                iio.dicr = dicr_write(iio.dicr, v, 0x7f)
+                idma_rose(was)
                 return
             }
             0x1f801570 => {
-                self.iio.dpcr2 = v
-                self.idma_service()
+                iio.dpcr2 = v
+                idma_service()
                 return
             }
             0x1f801574 => {
-                self.iio.dicr2 = self.dicr_write(self.iio.dicr2, v, 0x3f)
-                self.idma_rose(was)
+                iio.dicr2 = dicr_write(iio.dicr2, v, 0x3f)
+                idma_rose(was)
                 return
             }
             0x1f801578 => {
-                self.iio.dmacen = v & 1
-                self.idma_service()
+                iio.dmacen = v & 1
+                idma_service()
                 return
             }
             0x1f80157c => {
-                self.iio.dmacinten = v & 3
-                self.idma_rose(was)
+                iio.dmacinten = v & 3
+                idma_rose(was)
                 return
             }
             _ => {}
@@ -293,90 +293,90 @@ impl Ps2 {
         if chan >= 0 {
             let ch = chan.u32
             if a & 15 {
-                0 => self.iio.ch[ch].madr = v & 0xffffff
-                4 => self.iio.ch[ch].bcr = v
+                0 => iio.ch[ch].madr = v & 0xffffff
+                4 => iio.ch[ch].bcr = v
                 8 => {
-                    self.iio.ch[ch].chcr = v
+                    iio.ch[ch].chcr = v
                     // a new CDVD transfer takes its size from the new BCR
-                    if ch == 3 && v & IDMA_START != 0 { self.iio.cdvd_left = -1 }
-                    if v & IDMA_START != 0 { self.idma_run(ch) }
+                    if ch == 3 && v & IDMA_START != 0 { iio.cdvd_left = -1 }
+                    if v & IDMA_START != 0 { idma_run(ch) }
                 }
-                12 => self.iio.ch[ch].tadr = v & 0xffffff
+                12 => iio.ch[ch].tadr = v & 0xffffff
                 _ => {}
             }
             return
         }
         let t = iop_timer(a)
         if t >= 0 {
-            self.iop_timer_write(t.u32, a & 15, v)
+            iop_timer_write(t.u32, a & 15, v)
             return
         }
-        for i in 0..<size { self.iio.kept.put(a + i, ((v >> (8 * i)) & 0xff).u64) }
+        for i in 0..<size { iio.kept.put(a + i, ((v >> (8 * i)) & 0xff).u64) }
     }
 
     // ---- DMA ----
 
     fn idma_enabled(ch u32) bool =
-        self.iio.dmacen & 1 != 0 &&
-        (if ch < 7 { common.on(self.iio.dpcr, ch * 4 + 3) } else { common.on(self.iio.dpcr2, (ch - 7) * 4 + 3) })
+        iio.dmacen & 1 != 0 &&
+        (if ch < 7 { common.on(iio.dpcr, ch * 4 + 3) } else { common.on(iio.dpcr2, (ch - 7) * 4 + 3) })
 
     /// DICR.31: the bus error flag, or the master enable with any channel
     /// flag. DMACINTEN bit 0 leaves only the bus error.
     fn idma_master() bool {
-        if common.on(self.iio.dicr, 15) { return true }
-        if self.iio.dmacinten & 1 == 0 || !common.on(self.iio.dicr, 23) { return false }
-        (self.iio.dicr >> 24) & 0x7f != 0 || (self.iio.dicr2 >> 24) & 0x3f != 0
+        if common.on(iio.dicr, 15) { return true }
+        if iio.dmacinten & 1 == 0 || !common.on(iio.dicr, 23) { return false }
+        (iio.dicr >> 24) & 0x7f != 0 || (iio.dicr2 >> 24) & 0x3f != 0
     }
 
     /// Writes DICR or DICR2: a 1 clears a flag of `flags`.
     mut fn dicr_write(old u32, v u32, flags u32) u32 {
         let left = (old >> 24) & flags & ~((v >> 24) & flags)
-        self.iio.dirty = true
+        iio.dirty = true
         (v & 0xffffff) | (left << 24)
     }
 
     /// Raises IRQ 3 when a register write set the master flag.
     mut fn idma_rose(was bool) {
-        if !was && self.idma_master() && self.iio.dmacinten & 2 == 0 { self.iop_raise(IRQ_DMA) }
+        if !was && idma_master() && iio.dmacinten & 2 == 0 { iop_raise(IRQ_DMA) }
     }
 
     mut fn idma_flag(ch u32) {
-        if ch < 7 { self.iio.dicr |= 1 << (24 + ch) } else { self.iio.dicr2 |= 1 << (17 + ch) }
-        if self.idma_master() && self.iio.dmacinten & 2 == 0 { self.iop_raise(IRQ_DMA) }
+        if ch < 7 { iio.dicr |= 1 << (24 + ch) } else { iio.dicr2 |= 1 << (17 + ch) }
+        if idma_master() && iio.dmacinten & 2 == 0 { iop_raise(IRQ_DMA) }
     }
 
     mut fn idma_tag_irq(ch u32) {
-        if common.on(self.iio.dicr2, ch) { self.idma_flag(ch) }
+        if common.on(iio.dicr2, ch) { idma_flag(ch) }
     }
 
     mut fn idma_run(ch u32) {
-        if !self.idma_enabled(ch) { return }
+        if !idma_enabled(ch) { return }
         let done = if ch {
-            3 => self.idma_cdvd()
-            4 => self.idma_spu2(0, ch)
-            7 => self.idma_spu2(1, ch)
-            9 => self.idma_sif0()
-            10 => self.idma_sif1()
-            11 => self.idma_sio2_in()
-            12 => self.idma_sio2_out()
+            3 => idma_cdvd()
+            4 => idma_spu2(0, ch)
+            7 => idma_spu2(1, ch)
+            9 => idma_sif0()
+            10 => idma_sif1()
+            11 => idma_sio2_in()
+            12 => idma_sio2_out()
             _ => true
         }
         if !done { return }
-        self.iio.ch[ch].chcr &= ~IDMA_START
-        let enabled = if ch < 7 { common.on(self.iio.dicr, 16 + ch) } else { common.on(self.iio.dicr2, 9 + ch) }
-        if enabled { self.idma_flag(ch) }
+        iio.ch[ch].chcr &= ~IDMA_START
+        let enabled = if ch < 7 { common.on(iio.dicr, 16 + ch) } else { common.on(iio.dicr2, 9 + ch) }
+        if enabled { idma_flag(ch) }
     }
 
     /// Whether a channel can advance now, leaving out those that wait for an
     /// empty FIFO or a full AutoDMA buffer.
     fn idma_runnable() bool {
         for ch in 0..<14 {
-            if self.iio.ch[ch].chcr & IDMA_START == 0 || !self.idma_enabled(ch) { continue }
-            if ch == 10 && self.sif.f1.count == 0 { continue }
-            if ch == 3 && self.iio.cdvd_left > 0 && self.cdvd.data_pos >= self.cdvd.data_len { continue }
-            if ch == 12 && !self.sio2.reply_ready { continue }
-            if ch == 4 && self.iio.spu2_left[0] >= 512 && self.spu2.core[0].adma_free <= 0 { continue }
-            if ch == 7 && self.iio.spu2_left[1] >= 512 && self.spu2.core[1].adma_free <= 0 { continue }
+            if iio.ch[ch].chcr & IDMA_START == 0 || !idma_enabled(ch) { continue }
+            if ch == 10 && sif.f1.count == 0 { continue }
+            if ch == 3 && iio.cdvd_left > 0 && cdvd.data_pos >= cdvd.data_len { continue }
+            if ch == 12 && !sio2.reply_ready { continue }
+            if ch == 4 && iio.spu2_left[0] >= 512 && spu2.core[0].adma_free <= 0 { continue }
+            if ch == 7 && iio.spu2_left[1] >= 512 && spu2.core[1].adma_free <= 0 { continue }
             return true
         }
         false
@@ -384,61 +384,61 @@ impl Ps2 {
 
     /// the IOP clocks before the next event of a timer or the SPU2
     fn iop_next_event() i64 {
-        let timer = if self.iio.quiet_clocks > self.iio.pending_clocks { self.iio.quiet_clocks - self.iio.pending_clocks } else { 1 }
-        let audio = self.spu2_next_event()
+        let timer = if iio.quiet_clocks > iio.pending_clocks { iio.quiet_clocks - iio.pending_clocks } else { 1 }
+        let audio = spu2_next_event()
         if timer < audio { timer } else { audio }
     }
 
     /// Retries the channels that are waiting, in order.
     mut fn idma_service() {
         for ch in 0..<14 {
-            if self.iio.ch[ch].chcr & IDMA_START != 0 { self.idma_run(ch) }
+            if iio.ch[ch].chcr & IDMA_START != 0 { idma_run(ch) }
         }
     }
 
     /// SIF1: EE to IOP. A packet starts with the IOP tag, address | flags and
     /// a word count, and its data is padded to quadwords.
     mut fn idma_sif1() bool {
-        if self.iio.ch[10].chcr & 0x40000400 == 0 {
-            var left = idma_words(self.iio.ch[10])
-            for left > 0 && self.sif.f1.count > 0 {
-                let w = self.sif.f1.pop()
-                self.iop_write[u32](self.iio.ch[10].madr, w)
-                self.iio.ch[10].madr += 4
+        if iio.ch[10].chcr & 0x40000400 == 0 {
+            var left = idma_words(iio.ch[10])
+            for left > 0 && sif.f1.count > 0 {
+                let w = sif.f1.pop()
+                iop_write[u32](iio.ch[10].madr, w)
+                iio.ch[10].madr += 4
                 left -= 1
             }
-            self.iio.ch[10].bcr = (self.iio.ch[10].bcr & ~0xffff) | (left & 0xffff)
+            iio.ch[10].bcr = (iio.ch[10].bcr & ~0xffff) | (left & 0xffff)
             return left == 0
         }
         for {
-            if self.iio.sif1_left == 0 && !self.iio.sif1_end {
-                if self.sif.f1.count < 4 { return false }
-                let w0 = self.sif.f1.pop()
-                let w1 = self.sif.f1.pop()
-                let _ = self.sif.f1.pop()
-                let _ = self.sif.f1.pop()
-                self.iio.sif1_address = w0 & 0xffffff
-                self.iio.sif1_end = common.on(w0, 31)
-                self.iio.sif1_irq = common.on(w0, 30)
-                self.iio.sif1_left = w1
-                self.iio.sif1_pad = (4 - (w1 & 3)) & 3
+            if iio.sif1_left == 0 && !iio.sif1_end {
+                if sif.f1.count < 4 { return false }
+                let w0 = sif.f1.pop()
+                let w1 = sif.f1.pop()
+                let _ = sif.f1.pop()
+                let _ = sif.f1.pop()
+                iio.sif1_address = w0 & 0xffffff
+                iio.sif1_end = common.on(w0, 31)
+                iio.sif1_irq = common.on(w0, 30)
+                iio.sif1_left = w1
+                iio.sif1_pad = (4 - (w1 & 3)) & 3
             }
-            for self.iio.sif1_left > 0 {
-                if self.sif.f1.count < self.iio.sif1_left.u64 + self.iio.sif1_pad { return false }
-                let w = self.sif.f1.pop()
-                self.iop_write[u32](self.iio.sif1_address, w)
-                self.iio.sif1_address += 4
-                self.iio.sif1_left -= 1
-                if self.iio.sif1_left == 0 {
-                    for i in 0..<self.iio.sif1_pad { let _ = self.sif.f1.pop() }
+            for iio.sif1_left > 0 {
+                if sif.f1.count < iio.sif1_left.u64 + iio.sif1_pad { return false }
+                let w = sif.f1.pop()
+                iop_write[u32](iio.sif1_address, w)
+                iio.sif1_address += 4
+                iio.sif1_left -= 1
+                if iio.sif1_left == 0 {
+                    for i in 0..<iio.sif1_pad { let _ = sif.f1.pop() }
                 }
             }
-            if self.iio.sif1_irq {
-                self.iio.sif1_irq = false
-                self.idma_tag_irq(10)
+            if iio.sif1_irq {
+                iio.sif1_irq = false
+                idma_tag_irq(10)
             }
-            if self.iio.sif1_end {
-                self.iio.sif1_end = false
+            if iio.sif1_end {
+                iio.sif1_end = false
                 return true
             }
         }
@@ -447,33 +447,33 @@ impl Ps2 {
 
     mut fn sif0_push(address u32, count u32) {
         for i in 0..<count {
-            let w = self.iop_read[u32](address + i * 4)
-            self.sif.f0.push(w)
+            let w = iop_read[u32](address + i * 4)
+            sif.f0.push(w)
         }
-        for i in 0..<((4 - (count & 3)) & 3) { self.sif.f0.push(0) }
+        for i in 0..<((4 - (count & 3)) & 3) { sif.f0.push(0) }
     }
 
     /// SIF0: IOP to EE. The tags of a chain are four words at TADR: address |
     /// flags, a word count, and the EE tag.
     mut fn idma_sif0() bool {
-        if self.iio.ch[9].chcr & 0x40000400 == 0 {
-            let c = self.iio.ch[9]
-            self.sif0_push(c.madr, idma_words(c))
+        if iio.ch[9].chcr & 0x40000400 == 0 {
+            let c = iio.ch[9]
+            sif0_push(c.madr, idma_words(c))
             return true
         }
         for n in 0..<0x10000.u32 {
-            let at = self.iio.ch[9].tadr
-            let w0 = self.iop_read[u32](at)
-            let w1 = self.iop_read[u32](at + 4)
-            let w2 = self.iop_read[u32](at + 8)
-            let w3 = self.iop_read[u32](at + 12)
-            self.sif.f0.push(w2)
-            self.sif.f0.push(w3)
-            self.sif.f0.push(0)
-            self.sif.f0.push(0)
-            self.sif0_push(w0 & 0xffffff, w1)
-            self.iio.ch[9].tadr += 16
-            if common.on(w0, 30) { self.idma_tag_irq(9) }
+            let at = iio.ch[9].tadr
+            let w0 = iop_read[u32](at)
+            let w1 = iop_read[u32](at + 4)
+            let w2 = iop_read[u32](at + 8)
+            let w3 = iop_read[u32](at + 12)
+            sif.f0.push(w2)
+            sif.f0.push(w3)
+            sif.f0.push(0)
+            sif.f0.push(0)
+            sif0_push(w0 & 0xffffff, w1)
+            iio.ch[9].tadr += 16
+            if common.on(w0, 30) { idma_tag_irq(9) }
             if common.on(w0, 31) { break }
         }
         true
@@ -481,56 +481,56 @@ impl Ps2 {
 
     /// Channel 3 moves the sectors read by the drive to memory.
     mut fn idma_cdvd() bool {
-        if self.iio.cdvd_left < 0 { self.iio.cdvd_left = idma_words(self.iio.ch[3]) * 4 }
-        for self.iio.cdvd_left > 0 && self.cdvd.data_pos < self.cdvd.data_len {
-            let v = self.cdvd.data[self.cdvd.data_pos].u32
-            self.iop_write[u8](self.iio.ch[3].madr, v.u8)
-            self.cdvd.data_pos += 1
-            self.iio.ch[3].madr += 1
-            self.iio.cdvd_left -= 1
+        if iio.cdvd_left < 0 { iio.cdvd_left = idma_words(iio.ch[3]) * 4 }
+        for iio.cdvd_left > 0 && cdvd.data_pos < cdvd.data_len {
+            let v = cdvd.data[cdvd.data_pos].u32
+            iop_write[u8](iio.ch[3].madr, v.u8)
+            cdvd.data_pos += 1
+            iio.ch[3].madr += 1
+            iio.cdvd_left -= 1
         }
-        if self.iio.cdvd_left > 0 { return false }
-        self.iio.cdvd_left = -1
+        if iio.cdvd_left > 0 { return false }
+        iio.cdvd_left = -1
         true
     }
 
     /// Channel 11 sends the command bytes, a command in each block.
     mut fn idma_sio2_in() bool {
-        let c = self.iio.ch[11]
+        let c = iio.ch[11]
         let size = (c.bcr & 0xffff) * 4
         let count = if c.bcr >> 16 == 0 { 1 } else { c.bcr >> 16 }
         for b in 0..<count {
             for i in 0..<size {
-                let v = self.iop_read[u8](c.madr + b * size + i).u32
-                self.sio2_block_byte(v.u8)
+                let v = iop_read[u8](c.madr + b * size + i).u32
+                sio2_block_byte(v.u8)
             }
-            self.sio2_block_end(size)
+            sio2_block_end(size)
         }
         true
     }
 
     /// Channel 12 receives the replies, each at the start of a block.
     mut fn idma_sio2_out() bool {
-        if !self.sio2.reply_ready { return false }
-        let c = self.iio.ch[12]
+        if !sio2.reply_ready { return false }
+        let c = iio.ch[12]
         let size = (c.bcr & 0xffff) * 4
         let count = c.bcr >> 16
-        if count > 1 && self.sio2.replies == count {
+        if count > 1 && sio2.replies == count {
             for b in 0..<count {
-                for i in 0..<self.sio2.reply_len[b] {
+                for i in 0..<sio2.reply_len[b] {
                     if i >= size { break }
-                    self.iop_write[u8](c.madr + b * size + i, self.sio2.reply[b * 512 + i].u8)
+                    iop_write[u8](c.madr + b * size + i, sio2.reply[b * 512 + i].u8)
                 }
             }
-            self.sio2.replies = 0
-            self.sio2.in_count = 0
-            self.sio2.reply_ready = false
+            sio2.replies = 0
+            sio2.in_count = 0
+            sio2.reply_ready = false
             return true
         }
-        self.sio2.reply_ready = false
+        sio2.reply_ready = false
         for i in 0..<(idma_words(c) * 4) {
-            let v = self.sio2_receive()
-            self.iop_write[u8](c.madr + i, v.u8)
+            let v = sio2_receive()
+            iop_write[u8](c.madr + i, v.u8)
         }
         true
     }
@@ -539,77 +539,77 @@ impl Ps2 {
     /// the blocks of 512 halfwords go to the input buffer as fast as the core
     /// plays them.
     mut fn idma_spu2(core u32, ch u32) bool {
-        if self.iio.ch[ch].chcr & 1 == 0 {
-            for i in 0..<(idma_words(self.iio.ch[ch]) * 2) {
-                let v = self.spu2_read_transfer(core)
-                self.iop_write[u16](self.iio.ch[ch].madr, v.u16)
-                self.iio.ch[ch].madr += 2
+        if iio.ch[ch].chcr & 1 == 0 {
+            for i in 0..<(idma_words(iio.ch[ch]) * 2) {
+                let v = spu2_read_transfer(core)
+                iop_write[u16](iio.ch[ch].madr, v.u16)
+                iio.ch[ch].madr += 2
             }
             return true
         }
-        if !self.spu2.core[core].adma_active {
-            for i in 0..<(idma_words(self.iio.ch[ch]) * 2) {
-                let v = self.iop_read[u16](self.iio.ch[ch].madr).u32
-                self.spu2_write_transfer(core, v)
-                self.iio.ch[ch].madr += 2
+        if !spu2.core[core].adma_active {
+            for i in 0..<(idma_words(iio.ch[ch]) * 2) {
+                let v = iop_read[u16](iio.ch[ch].madr).u32
+                spu2_write_transfer(core, v)
+                iio.ch[ch].madr += 2
             }
             return true
         }
-        if self.iio.spu2_left[core] < 0 { self.iio.spu2_left[core] = idma_words(self.iio.ch[ch]) * 2 }
-        for self.iio.spu2_left[core] >= 512 && self.spu2.core[core].adma_free > 0 {
-            self.spu2_adma_block(core, self.iio.ch[ch].madr)
-            self.iio.ch[ch].madr += 1024
-            self.iio.spu2_left[core] -= 512
+        if iio.spu2_left[core] < 0 { iio.spu2_left[core] = idma_words(iio.ch[ch]) * 2 }
+        for iio.spu2_left[core] >= 512 && spu2.core[core].adma_free > 0 {
+            spu2_adma_block(core, iio.ch[ch].madr)
+            iio.ch[ch].madr += 1024
+            iio.spu2_left[core] -= 512
         }
-        if self.iio.spu2_left[core] >= 512 { return false }
-        self.iio.spu2_left[core] = -1
+        if iio.spu2_left[core] >= 512 { return false }
+        iio.spu2_left[core] = -1
         true
     }
 
     // ---- timers ----
 
     mut fn iop_timer_read(t u32, offset u32) u32 {
-        self.iop_timers_flush()
+        iop_timers_flush()
         if offset {
-            0 => self.iio.t_count[t].u32
+            0 => iio.t_count[t].u32
             4 => {
                 // reading clears the reached flags
-                let v = self.iio.t_mode[t]
-                self.iio.t_mode[t] = v & ~0x1800
+                let v = iio.t_mode[t]
+                iio.t_mode[t] = v & ~0x1800
                 v
             }
-            8 => self.iio.t_target[t].u32
+            8 => iio.t_target[t].u32
             _ => 0
         }
     }
 
     mut fn iop_timer_write(t u32, offset u32, v u32) {
-        self.iop_timers_flush()
+        iop_timers_flush()
         let wide u32 = if t >= 3 { 0xffffffff } else { 0xffff }
         if offset {
-            0 => self.iio.t_count[t] = (v & wide)
+            0 => iio.t_count[t] = (v & wide)
             4 => {
                 // a write enables the interrupt (bit 10) and resets the count
-                self.iio.t_mode[t] = (v & (if t >= 4 { 0x63ff } else { 0x3ff })) | 0x400
-                self.iio.t_count[t] = 0
-                self.iio.t_fraction[t] = 0
+                iio.t_mode[t] = (v & (if t >= 4 { 0x63ff } else { 0x3ff })) | 0x400
+                iio.t_count[t] = 0
+                iio.t_fraction[t] = 0
             }
             8 => {
-                self.iio.t_target[t] = (v & wide)
-                if !common.on(self.iio.t_mode[t], 7) { self.iio.t_mode[t] |= 0x400 }
+                iio.t_target[t] = (v & wide)
+                if !common.on(iio.t_mode[t], 7) { iio.t_mode[t] |= 0x400 }
             }
             _ => {}
         }
-        self.iio.quiet_clocks = self.iop_timers_quiet()
+        iio.quiet_clocks = iop_timers_quiet()
     }
 
     /// whether timer `t` counts horizontal blanks instead of clocks
-    fn counts_lines(t u32) bool = (t == 1 || t == 3) && common.on(self.iio.t_mode[t], 8)
+    fn counts_lines(t u32) bool = (t == 1 || t == 3) && common.on(iio.t_mode[t], 8)
 
     /// The ticks of timer `t` per IOP clock as a fraction. Timer 0 with bit 8
     /// counts the 13.5 MHz pixel clock.
     fn timer_rate(t u32) (i64, i64) {
-        let mode = self.iio.t_mode[t]
+        let mode = iio.t_mode[t]
         if t == 0 && common.on(mode, 8) { return (1125, 3072) }
         if t == 2 && common.on(mode, 9) { return (1, 8) }
         if t >= 4 { return (1, TIMER_DIV[(mode >> 13) & 3]) }
@@ -619,98 +619,98 @@ impl Ps2 {
     /// Advances the devices and the timers by `clocks` IOP clocks. The timers
     /// take them when one could reach its target or overflow, or at an access.
     mut fn iop_advance(clocks i64) {
-        self.cdvd_advance(clocks)
-        self.spu2_advance(clocks)
-        self.iio.pending_clocks += clocks
-        if self.iio.pending_clocks >= self.iio.quiet_clocks { self.iop_timers_flush() }
+        cdvd_advance(clocks)
+        spu2_advance(clocks)
+        iio.pending_clocks += clocks
+        if iio.pending_clocks >= iio.quiet_clocks { iop_timers_flush() }
     }
 
     mut fn iop_timers_flush() {
-        let clocks = self.iio.pending_clocks
-        self.iio.pending_clocks = 0
+        let clocks = iio.pending_clocks
+        iio.pending_clocks = 0
         if clocks != 0 {
             for t in 0..<6 {
-                if self.counts_lines(t) { continue }
-                let (num, den) = self.timer_rate(t)
-                let sum = self.iio.t_fraction[t] + clocks * num
+                if counts_lines(t) { continue }
+                let (num, den) = timer_rate(t)
+                let sum = iio.t_fraction[t] + clocks * num
                 let ticks = sum / den
-                self.iio.t_fraction[t] = sum - ticks * den
-                if ticks != 0 { self.iop_tick(t, ticks) }
+                iio.t_fraction[t] = sum - ticks * den
+                if ticks != 0 { iop_tick(t, ticks) }
             }
         }
-        self.iio.quiet_clocks = self.iop_timers_quiet()
+        iio.quiet_clocks = iop_timers_quiet()
     }
 
     /// the clocks before the first timer reaches its target or overflows
     fn iop_timers_quiet() i64 {
         var quiet = 1.i64 << 40
         for t in 0..<6 {
-            if self.counts_lines(t) { continue }
-            let (num, den) = self.timer_rate(t)
-            let count = self.iio.t_count[t]
-            let target = self.iio.t_target[t]
+            if counts_lines(t) { continue }
+            let (num, den) = timer_rate(t)
+            let count = iio.t_count[t]
+            let target = iio.t_target[t]
             var ticks = (if t >= 3 { 0x100000000 } else { 0x10000 }) - count
             if count < target && target - count < ticks { ticks = target - count }
-            let clocks = (ticks * den - self.iio.t_fraction[t] + num - 1) / num
+            let clocks = (ticks * den - iio.t_fraction[t] + num - 1) / num
             if clocks < quiet { quiet = clocks }
         }
         quiet
     }
 
     mut fn iop_hblank() {
-        if self.counts_lines(1) { self.iop_tick(1, 1) }
-        if self.counts_lines(3) { self.iop_tick(3, 1) }
+        if counts_lines(1) { iop_tick(1, 1) }
+        if counts_lines(3) { iop_tick(3, 1) }
     }
 
     mut fn iop_tick(t u32, ticks i64) {
-        let mode = self.iio.t_mode[t]
+        let mode = iio.t_mode[t]
         let limit i64 = if t >= 3 { 0x100000000 } else { 0x10000 }
-        let before = self.iio.t_count[t]
-        let target = self.iio.t_target[t]
+        let before = iio.t_count[t]
+        let target = iio.t_target[t]
         var count = before + ticks
         if before < target && count >= target {
-            self.iop_timer_event(t, 0x800, common.on(mode, 4))
+            iop_timer_event(t, 0x800, common.on(mode, 4))
             if common.on(mode, 3) { count -= target }
         }
         if count >= limit {
             count = count % limit
-            self.iop_timer_event(t, 0x1000, common.on(mode, 5))
+            iop_timer_event(t, 0x1000, common.on(mode, 5))
         }
-        self.iio.t_count[t] = count
+        iio.t_count[t] = count
     }
 
     /// Sets the reached flag and interrupts when mode bit 10 allows it. Without
     /// repeat the interrupt clears bit 10; with repeat and LEVL every event
     /// toggles it.
     mut fn iop_timer_event(t u32, flag u32, enabled bool) {
-        self.iio.t_mode[t] |= flag
-        let mode = self.iio.t_mode[t]
+        iio.t_mode[t] |= flag
+        let mode = iio.t_mode[t]
         if !enabled { return }
         let open = common.on(mode, 10)
         if mode & 0xc0 == 0xc0 {
-            self.iio.t_mode[t] ^= 0x400
+            iio.t_mode[t] ^= 0x400
         } else if open && !common.on(mode, 6) {
-            self.iio.t_mode[t] &= ~0x400
+            iio.t_mode[t] &= ~0x400
         }
-        if open { self.iop_raise(TIMER_IRQ[t]) }
+        if open { iop_raise(TIMER_IRQ[t]) }
     }
 
     // ---- the USB host controller, with nothing connected ----
 
     mut fn ohci_reset() {
-        for i in 0..<24 { self.iio.ohci[i] = 0 }
-        self.iio.ohci[0] = 0x10
-        self.iio.ohci[0x34 >> 2] = 0x2edf
-        self.iio.ohci[0x44 >> 2] = 0x628
-        self.iio.ohci[0x48 >> 2] = 2
+        for i in 0..<24 { iio.ohci[i] = 0 }
+        iio.ohci[0] = 0x10
+        iio.ohci[0x34 >> 2] = 0x2edf
+        iio.ohci[0x44 >> 2] = 0x628
+        iio.ohci[0x48 >> 2] = 2
     }
 
     fn ohci_read(a u32) u32 {
         let o = (a - 0x1f801600) & ~3
         if o {
-            0x14 => self.iio.ohci[4]
+            0x14 => iio.ohci[4]
             0x38 | 0x3c | 0x50 | 0x54 | 0x58 => 0
-            _ => self.iio.ohci[o >> 2]
+            _ => iio.ohci[o >> 2]
         }
     }
 
@@ -719,13 +719,13 @@ impl Ps2 {
         if o {
             0x00 | 0x38 | 0x3c | 0x48 | 0x50 | 0x54 | 0x58 => {}
             0x08 => {
-                if v & 1 != 0 { self.ohci_reset() }
-                self.iio.ohci[2] |= v & ~1
+                if v & 1 != 0 { ohci_reset() }
+                iio.ohci[2] |= v & ~1
             }
-            0x0c => self.iio.ohci[3] &= ~v
-            0x10 => self.iio.ohci[4] |= v
-            0x14 => self.iio.ohci[4] &= ~v
-            _ => self.iio.ohci[o >> 2] = v
+            0x0c => iio.ohci[3] &= ~v
+            0x10 => iio.ohci[4] |= v
+            0x14 => iio.ohci[4] &= ~v
+            _ => iio.ohci[o >> 2] = v
         }
     }
 }

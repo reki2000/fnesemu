@@ -77,21 +77,21 @@ impl Asm {
     }
 
     @inline(always)
-    mut fn u8(v u32) {
-        unsafe { self.code[self.at] = v.u8 }
-        self.at += 1
+    mut fn emit8(v u32) {
+        unsafe { code[at] = v.u8 }
+        at += 1
     }
 
-    mut fn u32(v u32) {
-        common.st32(self.code, self.at, v)
-        self.at += 4
+    mut fn emit32(v u32) {
+        common.st32(code, at, v)
+        at += 4
     }
 
     /// Keeps room for the next instructions.
     mut fn check() {
-        if self.at > X64_CODE_MOST - 4096 {
-            self.full = true
-            self.at = 0
+        if at > X64_CODE_MOST - 4096 {
+            full = true
+            at = 0
         }
     }
 
@@ -100,166 +100,166 @@ impl Asm {
     @inline(always)
     mut fn rex(w bool, reg u32, index u32, base u32, force bool) {
         let v = 0x40 | w.u32 << 3 | reg.bit(3).u32 << 2 | index.bit(3).u32 << 1 | base.bit(3).u32
-        if v != 0x40 || force { self.u8(v) }
+        if v != 0x40 || force { emit8(v) }
     }
 
     /// An opcode; 0x0f00 marks one of two bytes.
     @inline(always)
-    mut fn op(op u32) {
-        if op >= 0x100 { self.u8(0x0f) }
-        self.u8(op)
+    mut fn opcode(op u32) {
+        if op >= 0x100 { emit8(0x0f) }
+        emit8(op)
     }
 
     @inline(always)
-    mut fn rm(reg u32, rm u32) { self.u8(0xc0 | (reg & 7) << 3 | (rm & 7)) }
+    mut fn mod_reg(reg u32, rm u32) { emit8(0xc0 | (reg & 7) << 3 | (rm & 7)) }
 
     mut fn modrm(reg u32, m Mem) {
         let base = m.base & 7
         let mode = if m.disp == 0 && base != RBP { 0.u32 } else if is_i8(m.disp) { 1 } else { 2 }
         if m.index != NO || base == RSP {
-            self.u8(mode << 6 | (reg & 7) << 3 | 4)
-            self.u8(m.scale << 6 | (if m.index == NO { 4 } else { m.index & 7 }) << 3 | base)
+            emit8(mode << 6 | (reg & 7) << 3 | 4)
+            emit8(m.scale << 6 | (if m.index == NO { 4 } else { m.index & 7 }) << 3 | base)
         } else {
-            self.u8(mode << 6 | (reg & 7) << 3 | base)
+            emit8(mode << 6 | (reg & 7) << 3 | base)
         }
-        if mode == 1 { self.u8(m.disp.u32) }
-        if mode == 2 { self.u32(m.disp.u32) }
+        if mode == 1 { emit8(m.disp.u32) }
+        if mode == 2 { emit32(m.disp.u32) }
     }
 
     mut fn op_m(op u32, reg u32, m Mem, w bool) {
-        self.rex(w, reg, if m.index == NO { 0 } else { m.index }, m.base, false)
-        self.op(op)
-        self.modrm(reg, m)
+        rex(w, reg, if m.index == NO { 0 } else { m.index }, m.base, false)
+        opcode(op)
+        modrm(reg, m)
     }
 
     mut fn op_r(op u32, reg u32, rm u32, w bool) {
-        self.rex(w, reg, 0, rm, false)
-        self.op(op)
-        self.rm(reg, rm)
+        rex(w, reg, 0, rm, false)
+        opcode(op)
+        mod_reg(reg, rm)
     }
 
     /// The same with `rm` as a byte register.
     mut fn op_r8(op u32, reg u32, rm u32, w bool) {
-        self.rex(w, reg, 0, rm, rm >= 4)
-        self.op(op)
-        self.rm(reg, rm)
+        rex(w, reg, 0, rm, rm >= 4)
+        opcode(op)
+        mod_reg(reg, rm)
     }
 
     // ---- moves ----
 
-    mut fn mov_rm(to u32, m Mem, w bool) { self.op_m(0x8b, to, m, w) }
-    mut fn mov_mr(m Mem, from u32, w bool) { self.op_m(0x89, from, m, w) }
-    mut fn mov_rr(to u32, from u32, w bool) { self.op_r(0x89, from, to, w) }
-    mut fn lea(to u32, m Mem, w bool) { self.op_m(0x8d, to, m, w) }
+    mut fn mov_rm(to u32, m Mem, w bool) { op_m(0x8b, to, m, w) }
+    mut fn mov_mr(m Mem, from u32, w bool) { op_m(0x89, from, m, w) }
+    mut fn mov_rr(to u32, from u32, w bool) { op_r(0x89, from, to, w) }
+    mut fn lea(to u32, m Mem, w bool) { op_m(0x8d, to, m, w) }
 
     mut fn mov_mi(m Mem, v u32) {
-        self.op_m(0xc7, 0, m, false)
-        self.u32(v)
+        op_m(0xc7, 0, m, false)
+        emit32(v)
     }
 
     mut fn mov_ri(to u32, v u32) {
-        self.rex(false, 0, 0, to, false)
-        self.u8(0xb8 + (to & 7))
-        self.u32(v)
+        rex(false, 0, 0, to, false)
+        emit8(0xb8 + (to & 7))
+        emit32(v)
     }
 
     mut fn mov_ri64(to u32, v u64) {
-        self.rex(true, 0, 0, to, false)
-        self.u8(0xb8 + (to & 7))
-        self.u32(v.u32)
-        self.u32((v >> 32).u32)
+        rex(true, 0, 0, to, false)
+        emit8(0xb8 + (to & 7))
+        emit32(v.u32)
+        emit32((v >> 32).u32)
     }
 
     /// The shortest move of a 64-bit value.
     mut fn mov_rv(to u32, v i64) {
         if v.u64 <= 0xffffffff {
-            self.mov_ri(to, v.u32)
+            mov_ri(to, v.u32)
         } else if v == v.i32 {
-            self.op_r(0xc7, 0, to, true)
-            self.u32(v.u32)
+            op_r(0xc7, 0, to, true)
+            emit32(v.u32)
         } else {
-            self.mov_ri64(to, v.u64)
+            mov_ri64(to, v.u64)
         }
     }
 
     mut fn mov8_mr(m Mem, from u32) {
-        self.rex(false, from, if m.index == NO { 0 } else { m.index }, m.base, from >= 4)
-        self.u8(0x88)
-        self.modrm(from, m)
+        rex(false, from, if m.index == NO { 0 } else { m.index }, m.base, from >= 4)
+        emit8(0x88)
+        modrm(from, m)
     }
 
     mut fn mov16_mr(m Mem, from u32) {
-        self.u8(0x66)
-        self.op_m(0x89, from, m, false)
+        emit8(0x66)
+        op_m(0x89, from, m, false)
     }
 
-    mut fn movsxd(to u32, from u32) { self.op_r(0x63, to, from, true) }
-    mut fn movzx8(to u32, from u32) { self.op_r8(0x0fb6, to, from, false) }
-    mut fn movzx16(to u32, from u32) { self.op_r(0x0fb7, to, from, false) }
-    mut fn movsx8(to u32, from u32, w bool) { self.op_r8(0x0fbe, to, from, w) }
-    mut fn movsx16(to u32, from u32, w bool) { self.op_r(0x0fbf, to, from, w) }
+    mut fn movsxd(to u32, from u32) { op_r(0x63, to, from, true) }
+    mut fn movzx8(to u32, from u32) { op_r8(0x0fb6, to, from, false) }
+    mut fn movzx16(to u32, from u32) { op_r(0x0fb7, to, from, false) }
+    mut fn movsx8(to u32, from u32, w bool) { op_r8(0x0fbe, to, from, w) }
+    mut fn movsx16(to u32, from u32, w bool) { op_r(0x0fbf, to, from, w) }
 
     /// Swaps the bytes of a value of `size` bytes.
     mut fn swap(reg u32, size u32) {
         if size == 1 { return }
         if size == 2 {
-            self.u8(0x66)
-            self.op_r(0xc1, 1, reg, false)
-            self.u8(8)
+            emit8(0x66)
+            op_r(0xc1, 1, reg, false)
+            emit8(8)
             return
         }
-        self.rex(size == 8, 0, 0, reg, false)
-        self.u8(0x0f)
-        self.u8(0xc8 + (reg & 7))
+        rex(size == 8, 0, 0, reg, false)
+        emit8(0x0f)
+        emit8(0xc8 + (reg & 7))
     }
 
     // ---- integers ----
 
-    mut fn alu_rm(alu u32, to u32, m Mem, w bool) { self.op_m(alu * 8 + 3, to, m, w) }
-    mut fn alu_rr(alu u32, to u32, from u32, w bool) { self.op_r(alu * 8 + 3, to, from, w) }
+    mut fn alu_rm(alu u32, to u32, m Mem, w bool) { op_m(alu * 8 + 3, to, m, w) }
+    mut fn alu_rr(alu u32, to u32, from u32, w bool) { op_r(alu * 8 + 3, to, from, w) }
 
     mut fn alu_ri(alu u32, to u32, v i64, w bool) {
         if alu == ALU_CMP && v == 0 {
-            self.test_rr(to, to, w)
+            test_rr(to, to, w)
             return
         }
-        self.rex(w, 0, 0, to, false)
-        self.u8(if is_i8(v) { 0x83 } else { 0x81 })
-        self.rm(alu, to)
-        if is_i8(v) { self.u8(v.u32) } else { self.u32(v.u32) }
+        rex(w, 0, 0, to, false)
+        emit8(if is_i8(v) { 0x83 } else { 0x81 })
+        mod_reg(alu, to)
+        if is_i8(v) { emit8(v.u32) } else { emit32(v.u32) }
     }
 
     mut fn alu_mi(alu u32, m Mem, v i64) {
-        self.op_m(if is_i8(v) { 0x83 } else { 0x81 }, alu, m, false)
-        if is_i8(v) { self.u8(v.u32) } else { self.u32(v.u32) }
+        op_m(if is_i8(v) { 0x83 } else { 0x81 }, alu, m, false)
+        if is_i8(v) { emit8(v.u32) } else { emit32(v.u32) }
     }
 
-    mut fn test_rr(a u32, b u32, w bool) { self.op_r(0x85, b, a, w) }
+    mut fn test_rr(a u32, b u32, w bool) { op_r(0x85, b, a, w) }
 
     mut fn test_ri(reg u32, v u32, w bool) {
-        self.op_r(0xf7, 0, reg, w)
-        self.u32(v)
+        op_r(0xf7, 0, reg, w)
+        emit32(v)
     }
 
-    mut fn shift_cl(kind u32, to u32, w bool) { self.op_r(0xd3, kind, to, w) }
+    mut fn shift_cl(kind u32, to u32, w bool) { op_r(0xd3, kind, to, w) }
 
     mut fn shift_ri(kind u32, to u32, n u32, w bool) {
-        self.op_r(0xc1, kind, to, w)
-        self.u8(n)
+        op_r(0xc1, kind, to, w)
+        emit8(n)
     }
 
     mut fn imul_ri(to u32, v i64, w bool) {
-        self.op_r(if is_i8(v) { 0x6b } else { 0x69 }, to, to, w)
-        if is_i8(v) { self.u8(v.u32) } else { self.u32(v.u32) }
+        op_r(if is_i8(v) { 0x6b } else { 0x69 }, to, to, w)
+        if is_i8(v) { emit8(v.u32) } else { emit32(v.u32) }
     }
 
-    mut fn setcc(cc u32, to u32) { self.op_r8(0x0f90 + cc, 0, to, false) }
+    mut fn setcc(cc u32, to u32) { op_r8(0x0f90 + cc, 0, to, false) }
 
     // ---- legacy SSE scalars ----
 
     mut fn sse(prefix u32, op u32, reg u32, rm u32, w bool) {
-        self.u8(prefix)
-        self.op_r(0x0f00 | op, reg, rm, w)
+        emit8(prefix)
+        op_r(0x0f00 | op, reg, rm, w)
     }
 
     // ---- vectors ----
@@ -270,181 +270,181 @@ impl Asm {
         let b = ((base >> 3) & 1) ^ 1
         let rest = (~v & 15) << 3 | (if wide { 4 } else { 0 }) | pp
         if map == 1 && !w && x == 1 && b == 1 {
-            self.u8(0xc5)
-            self.u8(r << 7 | rest)
+            emit8(0xc5)
+            emit8(r << 7 | rest)
             return
         }
-        self.u8(0xc4)
-        self.u8(r << 7 | x << 6 | b << 5 | map)
-        self.u8((if w { 0x80 } else { 0 }) | rest)
+        emit8(0xc4)
+        emit8(r << 7 | x << 6 | b << 5 | map)
+        emit8((if w { 0x80 } else { 0 }) | rest)
     }
 
     /// The prefixes and the opcode of a legacy form.
     mut fn legacy(op u32, reg u32, index u32, base u32, w bool) {
         if op >> 12 {
-            1 => self.u8(0x66)
-            2 => self.u8(0xf3)
-            3 => self.u8(0xf2)
+            1 => emit8(0x66)
+            2 => emit8(0xf3)
+            3 => emit8(0xf2)
             _ => {}
         }
-        self.rex(w, reg, index, base, false)
-        self.u8(0x0f)
-        if (op >> 8) & 15 == 2 { self.u8(0x38) }
-        if (op >> 8) & 15 == 3 { self.u8(0x3a) }
-        self.u8(op)
+        rex(w, reg, index, base, false)
+        emit8(0x0f)
+        if (op >> 8) & 15 == 2 { emit8(0x38) }
+        if (op >> 8) & 15 == 3 { emit8(0x3a) }
+        emit8(op)
     }
 
     /// `to = from` in a legacy form.
     mut fn legacy_move(to u32, from u32) {
         if to == from { return }
-        self.legacy(0x0128, to, 0, from, false)
-        self.rm(to, from)
+        legacy(0x0128, to, 0, from, false)
+        mod_reg(to, from)
     }
 
     /// `reg = v op rm` for the opcode 0xPMOO: the prefix, the map and the opcode.
     /// A legacy form has two operands, so `v` is moved to `reg` first.
     mut fn v(op u32, reg u32, v u32, rm u32) {
-        if self.avx {
-            self.vex(op >> 12, (op >> 8) & 15, reg, 0, rm, v, false, false)
-            self.u8(op)
-            self.rm(reg, rm)
+        if avx {
+            vex(op >> 12, (op >> 8) & 15, reg, 0, rm, v, false, false)
+            emit8(op)
+            mod_reg(reg, rm)
             return
         }
         var from = rm
         if !is_unary(op) && reg != v {
             // the general register of an insertion is no vector
             if reg == rm && op != 0x1322 {
-                self.legacy_move(X64_ASM_XMM, rm)
+                legacy_move(X64_ASM_XMM, rm)
                 from = X64_ASM_XMM
             }
-            self.legacy_move(reg, v)
+            legacy_move(reg, v)
         }
-        self.legacy(op, reg, 0, from, false)
-        self.rm(reg, from)
+        legacy(op, reg, 0, from, false)
+        mod_reg(reg, from)
     }
 
     /// `v` on eight lanes of 32 bits or four of 64 bits.
     mut fn vy(op u32, reg u32, v u32, rm u32) {
-        self.vex(op >> 12, (op >> 8) & 15, reg, 0, rm, v, true, false)
-        self.u8(op)
-        self.rm(reg, rm)
+        vex(op >> 12, (op >> 8) & 15, reg, 0, rm, v, true, false)
+        emit8(op)
+        mod_reg(reg, rm)
     }
 
     /// The same with the W bit.
     mut fn vw(op u32, reg u32, v u32, rm u32, wide bool) {
-        self.vex(op >> 12, (op >> 8) & 15, reg, 0, rm, v, wide, true)
-        self.u8(op)
-        self.rm(reg, rm)
+        vex(op >> 12, (op >> 8) & 15, reg, 0, rm, v, wide, true)
+        emit8(op)
+        mod_reg(reg, rm)
     }
 
     /// A move between the low lane of `reg` and the general register `rm`.
     mut fn vw_if(op u32, reg u32, rm u32, w bool) {
-        if !self.avx {
-            self.legacy(op, reg, 0, rm, w)
-            self.rm(reg, rm)
-        } else if w { self.vw(op, reg, 0, rm, false) } else { self.v(op, reg, 0, rm) }
+        if !avx {
+            legacy(op, reg, 0, rm, w)
+            mod_reg(reg, rm)
+        } else if w { vw(op, reg, 0, rm, false) } else { v(op, reg, 0, rm) }
     }
 
     /// A load or a store of `reg`.
     mut fn vm(op u32, reg u32, m Mem) {
         let index = if m.index == NO { 0 } else { m.index }
-        if self.avx {
-            self.vex(op >> 12, (op >> 8) & 15, reg, index, m.base, 0, false, false)
-            self.u8(op)
+        if avx {
+            vex(op >> 12, (op >> 8) & 15, reg, index, m.base, 0, false, false)
+            emit8(op)
         } else {
-            self.legacy(op, reg, index, m.base, false)
+            legacy(op, reg, index, m.base, false)
         }
-        self.modrm(reg, m)
+        modrm(reg, m)
     }
 
     /// `v` with the data at a label.
-    mut fn vl(op u32, reg u32, v u32, l u32) { self.v_label(op, reg, v, l, false) }
-    mut fn vyl(op u32, reg u32, v u32, l u32) { self.v_label(op, reg, v, l, true) }
+    mut fn vl(op u32, reg u32, v u32, l u32) { v_label(op, reg, v, l, false) }
+    mut fn vyl(op u32, reg u32, v u32, l u32) { v_label(op, reg, v, l, true) }
 
     mut fn v_label(op u32, reg u32, v u32, l u32, wide bool) {
-        if self.avx {
-            self.vex(op >> 12, (op >> 8) & 15, reg, 0, 0, v, wide, false)
-            self.u8(op)
+        if avx {
+            vex(op >> 12, (op >> 8) & 15, reg, 0, 0, v, wide, false)
+            emit8(op)
         } else {
-            if !is_unary(op) { self.legacy_move(reg, v) }
-            self.legacy(op, reg, 0, 0, false)
+            if !is_unary(op) { legacy_move(reg, v) }
+            legacy(op, reg, 0, 0, false)
         }
-        self.u8((reg & 7) << 3 | 5)
-        self.rel(l)
+        emit8((reg & 7) << 3 | 5)
+        rel(l)
     }
 
     /// A shift of the lanes by a constant, whose /digit is `kind`.
     mut fn v_shift(op u32, kind u32, to u32, from u32, n u32, wide bool) {
-        if self.avx {
-            self.vex(op >> 12, (op >> 8) & 15, kind, 0, from, to, wide, false)
-            self.u8(op)
-            self.rm(kind, from)
+        if avx {
+            vex(op >> 12, (op >> 8) & 15, kind, 0, from, to, wide, false)
+            emit8(op)
+            mod_reg(kind, from)
         } else {
-            self.legacy_move(to, from)
-            self.legacy(op, 0, 0, to, false)
-            self.rm(kind, to)
+            legacy_move(to, from)
+            legacy(op, 0, 0, to, false)
+            mod_reg(kind, to)
         }
-        self.u8(n)
+        emit8(n)
     }
 
     // ---- control flow ----
 
     mut fn label() u32 {
-        if self.label_count >= X64_LABELS {
-            self.full = true
+        if label_count >= X64_LABELS {
+            full = true
             return 0
         }
-        self.label_count += 1
-        self.label_count - 1
+        label_count += 1
+        label_count - 1
     }
 
-    mut fn bind(l u32) { self.labels[l] = self.at }
+    mut fn bind(l u32) { labels[l] = at }
 
     mut fn rel(l u32) {
-        if self.use_count >= X64_USES {
-            self.full = true
+        if use_count >= X64_USES {
+            full = true
         } else {
-            self.use_at[self.use_count] = self.at
-            self.use_label[self.use_count] = l
-            self.use_count += 1
+            use_at[use_count] = at
+            use_label[use_count] = l
+            use_count += 1
         }
-        self.u32(0)
+        emit32(0)
     }
 
     mut fn jmp(l u32) {
-        self.u8(0xe9)
-        self.rel(l)
+        emit8(0xe9)
+        rel(l)
     }
 
     mut fn jcc(cc u32, l u32) {
-        self.u8(0x0f)
-        self.u8(0x80 + cc)
-        self.rel(l)
+        emit8(0x0f)
+        emit8(0x80 + cc)
+        rel(l)
     }
 
     /// A jump to `target` in code that is placed at `base`.
     mut fn jmp_to(target u64, base u64) {
-        self.u8(0xe9)
-        self.u32((target - (base + self.at + 4)).u32)
+        emit8(0xe9)
+        emit32((target - (base + at + 4)).u32)
     }
 
-    mut fn jmp_r(r u32) { self.op_r(0xff, 4, r, false) }
-    mut fn call_r(r u32) { self.op_r(0xff, 2, r, false) }
+    mut fn jmp_r(r u32) { op_r(0xff, 4, r, false) }
+    mut fn call_r(r u32) { op_r(0xff, 2, r, false) }
 
     mut fn push(r u32) {
-        self.rex(false, 0, 0, r, false)
-        self.u8(0x50 + (r & 7))
+        rex(false, 0, 0, r, false)
+        emit8(0x50 + (r & 7))
     }
 
     mut fn pop(r u32) {
-        self.rex(false, 0, 0, r, false)
-        self.u8(0x58 + (r & 7))
+        rex(false, 0, 0, r, false)
+        emit8(0x58 + (r & 7))
     }
 
     mut fn link() {
-        for n in 0..<self.use_count {
-            let at = self.use_at[n]
-            common.st32(self.code, at, self.labels[self.use_label[n]] - (at + 4))
+        for n in 0..<use_count {
+            let at = use_at[n]
+            common.st32(code, at, labels[use_label[n]] - (at + 4))
         }
     }
 }

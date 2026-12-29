@@ -72,42 +72,42 @@ impl Registers {
     mut fn use_of(b *const Ir, v u32, at u32, owner u32) {
         if v == NO { return }
         let where = if owner != NO && self.owner[v] == NO && unsafe { b->insts[v].op } != .Const { owner } else { at }
-        if where.i32 > self.last[v] { self.last[v] = where.i32 }
+        if where.i32 > last[v] { last[v] = where.i32 }
     }
 
     mut fn count_use(v u32, by u32) {
         if v == NO { return }
-        self.uses[v] += 1
-        if by != NO { self.fused[v] = by }
+        uses[v] += 1
+        if by != NO { fused[v] = by }
     }
 
     mut fn count_exit(b *const Ir, e Exit) {
-        for n in 0..<e.count { self.count_use(unsafe { b->stores[e.first + n].v }, NO) }
+        for n in 0..<e.count { count_use(unsafe { b->stores[e.first + n].v }, NO) }
     }
 
     /// Finds the comparisons that only one branch, exit or select uses.
     mut fn fuse(b *const Ir) {
-        let n = self.count
+        let n = count
         for i in 0..<n {
-            self.uses[i] = 0
-            self.fused[i] = NO
+            uses[i] = 0
+            fused[i] = NO
         }
         unsafe {
             for k in 0..<n {
                 let i = b->insts[k]
-                self.count_use(i.a, if i.op == .ExitIf || i.op == .Select { k } else { NO })
-                self.count_use(i.b, NO)
-                self.count_use(i.c, NO)
+                count_use(i.a, if i.op == .ExitIf || i.op == .Select { k } else { NO })
+                count_use(i.b, NO)
+                count_use(i.c, NO)
                 let e = (*b).exit_of(i)
-                if e != NO { self.count_exit(b, b->exits[e]) }
+                if e != NO { count_exit(b, b->exits[e]) }
             }
-            if b->term == .Branch { self.count_use(b->v, n) }
-            if b->term == .Dyn { self.count_use(b->v, NO) }
-            if b->term == .Exit { self.count_exit(b, b->last) }
+            if b->term == .Branch { count_use(b->v, n) }
+            if b->term == .Dyn { count_use(b->v, NO) }
+            if b->term == .Exit { count_exit(b, b->last) }
             for k in 0..<n {
                 // an AND that is only a condition can branch on its zero flag
                 let op = b->insts[k].op
-                if self.uses[k] != 1 || !is_compare(op) && op != .And { self.fused[k] = NO }
+                if uses[k] != 1 || !is_compare(op) && op != .And { fused[k] = NO }
             }
         }
     }
@@ -116,48 +116,48 @@ impl Registers {
         if v == NO { return }
         // `uses` holds the exit of the uses so far, MAX_INSTS for the main path
         // and NO before the first
-        let old = self.uses[v]
-        self.uses[v] = if old == NO || old == by { by } else { MAX_INSTS }
+        let old = uses[v]
+        uses[v] = if old == NO || old == by { by } else { MAX_INSTS }
     }
 
     mut fn place_exit(b *const Ir, e Exit, by u32) {
-        for n in 0..<e.count { self.place(unsafe { b->stores[e.first + n].v }, by) }
+        for n in 0..<e.count { place(unsafe { b->stores[e.first + n].v }, by) }
     }
 
     /// Finds the values that only one exit uses, backwards, so that all uses of a
     /// value are known.
     mut fn defer_values(b *const Ir) {
-        let n = self.count
+        let n = count
         for k in 0..<n {
-            self.uses[k] = NO
-            self.first_owned[k] = NO
+            uses[k] = NO
+            first_owned[k] = NO
         }
         unsafe {
             // the writes that a load of the context must not move over
             var version u32 = 0
             for k in 0..<n {
                 let i = b->insts[k]
-                self.calls[k] = version
+                calls[k] = version
                 if i.op == .CtxStore || i.op == .Store || may_call(i) { version += 1 }
             }
-            if b->term == .Branch || b->term == .Dyn { self.place(b->v, MAX_INSTS) }
-            if b->term == .Exit { self.place_exit(b, b->last, MAX_INSTS) }
+            if b->term == .Branch || b->term == .Dyn { place(b->v, MAX_INSTS) }
+            if b->term == .Exit { place_exit(b, b->last, MAX_INSTS) }
             for back in 0..<n {
                 let k = n - 1 - back
                 let i = b->insts[k]
-                let to = self.uses[k]
+                let to = uses[k]
                 var by = MAX_INSTS
-                if to < MAX_INSTS && can_defer(i) && (i.op != .CtxLoad || self.calls[k] == self.calls[to]) {
+                if to < MAX_INSTS && can_defer(i) && (i.op != .CtxLoad || calls[k] == calls[to]) {
                     by = to
-                    self.owner[k] = to
-                    self.next_owned[k] = self.first_owned[to]
-                    self.first_owned[to] = k
+                    owner[k] = to
+                    next_owned[k] = first_owned[to]
+                    first_owned[to] = k
                 }
-                self.place(i.a, by)
-                self.place(i.b, by)
-                self.place(i.c, by)
+                place(i.a, by)
+                place(i.b, by)
+                place(i.c, by)
                 let e = (*b).exit_of(i)
-                if e != NO { self.place_exit(b, b->exits[e], if i.op == .ExitIf && b->exits[e].defer { k } else { MAX_INSTS }) }
+                if e != NO { place_exit(b, b->exits[e], if i.op == .ExitIf && b->exits[e].defer { k } else { MAX_INSTS }) }
             }
         }
     }
@@ -165,97 +165,97 @@ impl Registers {
     mut fn run(b *const Ir, win64 bool) {
         let n = unsafe { b->count }
         self.win64 = win64
-        self.count = n
-        self.fuse(b)
-        self.deferred = false
+        count = n
+        fuse(b)
+        deferred = false
         unsafe {
             for e in 0..<b->exit_count {
-                if b->exits[e].defer { self.deferred = true }
+                if b->exits[e].defer { deferred = true }
             }
         }
         for k in 0..<n {
-            self.reg[k] = NO
-            self.last[k] = -1
-            self.owner[k] = NO
+            reg[k] = NO
+            last[k] = -1
+            owner[k] = NO
         }
-        if self.deferred { self.defer_values(b) }
-        self.calls[0] = 0
+        if deferred { defer_values(b) }
+        calls[0] = 0
         unsafe {
             for k in 0..<n {
                 let i = b->insts[k]
-                let owner = self.owner[k]
-                self.use_of(b, i.a, k, owner)
-                self.use_of(b, i.b, k, owner)
-                self.use_of(b, i.c, k, owner)
+                let owner = owner[k]
+                use_of(b, i.a, k, owner)
+                use_of(b, i.b, k, owner)
+                use_of(b, i.c, k, owner)
                 let e = (*b).exit_of(i)
-                if e != NO { self.use_exit(b, b->exits[e], k, if self.deferred && i.op == .ExitIf && self.first_owned[k] != NO { k } else { NO }) }
-                self.calls[k + 1] = self.calls[k] + may_call(i).u32
+                if e != NO { use_exit(b, b->exits[e], k, if deferred && i.op == .ExitIf && first_owned[k] != NO { k } else { NO }) }
+                calls[k + 1] = calls[k] + may_call(i).u32
             }
-            if b->term == .Branch || b->term == .Dyn { self.use_of(b, b->v, n, NO) }
-            if b->term == .Exit { self.use_exit(b, b->last, n, NO) }
+            if b->term == .Branch || b->term == .Dyn { use_of(b, b->v, n, NO) }
+            if b->term == .Exit { use_exit(b, b->last, n, NO) }
             // A fused comparison reads its operands where it is used.
             for k in 0..<n {
-                let at = self.fused[k]
+                let at = fused[k]
                 if at == NO { continue }
-                let owner = if at == n { NO } else { self.owner[at] }
-                self.use_of(b, b->insts[k].a, at, owner)
-                self.use_of(b, b->insts[k].b, at, owner)
+                let owner = if at == n { NO } else { owner[at] }
+                use_of(b, b->insts[k].a, at, owner)
+                use_of(b, b->insts[k].b, at, owner)
             }
-            self.active_count = 0
+            active_count = 0
             for k in 0..<n {
-                if self.owner[k] == NO { self.assign(b, k, false) }
+                if owner[k] == NO { assign(b, k, false) }
             }
-            if !self.deferred { return }
+            if !deferred { return }
             for k in 0..<n {
-                if self.first_owned[k] == NO { continue }
-                self.reserve(b, k)
-                self.active_count = 0
-                var v = self.first_owned[k]
+                if first_owned[k] == NO { continue }
+                reserve(b, k)
+                active_count = 0
+                var v = first_owned[k]
                 for v != NO {
-                    self.assign(b, v, true)
-                    v = self.next_owned[v]
+                    assign(b, v, true)
+                    v = next_owned[v]
                 }
             }
         }
     }
 
     mut fn use_exit(b *const Ir, e Exit, at u32, owner u32) {
-        for n in 0..<e.count { self.use_of(b, unsafe { b->stores[e.first + n].v }, at, owner) }
+        for n in 0..<e.count { use_of(b, unsafe { b->stores[e.first + n].v }, at, owner) }
     }
 
     mut fn reserve_value(b *const Ir, v u32, at u32) {
-        if v == NO || self.owner[v] != NO || unsafe { b->insts[v].op } == .Const { return }
-        let r = self.reg[v]
-        if r != NO && at.i32 > self.reserved[r] { self.reserved[r] = at.i32 }
+        if v == NO || owner[v] != NO || unsafe { b->insts[v].op } == .Const { return }
+        let r = reg[v]
+        if r != NO && at.i32 > reserved[r] { reserved[r] = at.i32 }
     }
 
     /// Finds the registers that the stub of the exit at `k` reads.
     mut fn reserve(b *const Ir, k u32) {
-        for r in 0..<16 { self.reserved[r] = -1 }
+        for r in 0..<16 { reserved[r] = -1 }
         unsafe {
             let e = b->exits[b->insts[k].aux]
-            for n in 0..<e.count { self.reserve_value(b, b->stores[e.first + n].v, k) }
-            var v = self.first_owned[k]
+            for n in 0..<e.count { reserve_value(b, b->stores[e.first + n].v, k) }
+            var v = first_owned[k]
             for v != NO {
                 let i = b->insts[v]
-                let at = if self.fused[v] != NO { self.fused[v] } else { v }
-                self.reserve_value(b, i.a, at)
-                self.reserve_value(b, i.b, at)
-                self.reserve_value(b, i.c, at)
-                v = self.next_owned[v]
+                let at = if fused[v] != NO { fused[v] } else { v }
+                reserve_value(b, i.a, at)
+                reserve_value(b, i.b, at)
+                reserve_value(b, i.c, at)
+                v = next_owned[v]
             }
         }
     }
 
     mut fn deactivate(v u32) {
         var to u32 = 0
-        for n in 0..<self.active_count {
-            if self.active[n] != v {
-                self.active[to] = self.active[n]
+        for n in 0..<active_count {
+            if active[n] != v {
+                active[to] = active[n]
                 to += 1
             }
         }
-        self.active_count = to
+        active_count = to
     }
 
     /// The registers that the value `i` can take, by bits.
@@ -263,71 +263,71 @@ impl Registers {
         if stub {
             var set u32 = 0
             for r in 0..<16 {
-                if self.reserved[r] < i.i32 { set |= 1 << r }
+                if reserved[r] < i.i32 { set |= 1 << r }
             }
             return set
         }
-        if self.calls[end] != self.calls[i + 1] { return if self.win64 { X64_KEPT | X64_RSI_RDI } else { X64_KEPT } }
+        if calls[end] != calls[i + 1] { return if win64 { X64_KEPT | X64_RSI_RDI } else { X64_KEPT } }
         // the arguments of a call are written to rdi and rsi before all are read
-        if self.win64 || end >= self.count || self.calls[end + 1] == self.calls[end] { 0xffff } else { 0xffff & ~X64_RSI_RDI }
+        if win64 || end >= count || calls[end + 1] == calls[end] { 0xffff } else { 0xffff & ~X64_RSI_RDI }
     }
 
     /// Whether the value `i` can take over the register of its operand `v`.
     fn takes(i u32, v u32, set u32) bool =
-        v != NO && self.owner[v] == self.owner[i] && self.last[v] == i.i32 && self.reg[v] != NO && (set >> self.reg[v]) & 1 != 0
+        v != NO && owner[v] == owner[i] && last[v] == i.i32 && reg[v] != NO && (set >> reg[v]) & 1 != 0
 
     mut fn assign(b *const Ir, i u32, stub bool) {
         let x = unsafe { b->insts[i] }
-        let end = self.last[i]
-        if end <= i.i32 || x.ty == .V128 || x.op == .Const || !has_result(x.op) || stub && self.fused[i] != NO { return }
+        let end = last[i]
+        if end <= i.i32 || x.ty == .V128 || x.op == .Const || !has_result(x.op) || stub && fused[i] != NO { return }
         // the ends of the values that died before
         var to u32 = 0
-        for n in 0..<self.active_count {
-            let v = self.active[n]
-            if self.last[v] >= i.i32 {
-                self.active[to] = v
+        for n in 0..<active_count {
+            let v = active[n]
+            if last[v] >= i.i32 {
+                active[to] = v
                 to += 1
             }
         }
-        self.active_count = to
+        active_count = to
         var occupied u32 = 0
-        for n in 0..<to { occupied |= 1 << self.reg[self.active[n]] }
-        let set = self.allowed(i, end.u32, stub)
-        var reg = NO
+        for n in 0..<to { occupied |= 1 << reg[active[n]] }
+        let set = allowed(i, end.u32, stub)
+        var chosen = NO
         if x.op == .Select {
             // it tests its condition before it writes the result
-            let v = if self.takes(i, x.b, set) { x.b } else if self.takes(i, x.c, set) { x.c } else { NO }
+            let v = if takes(i, x.b, set) { x.b } else if takes(i, x.c, set) { x.c } else { NO }
             if v != NO {
-                reg = self.reg[v]
-                self.deactivate(v)
+                chosen = reg[v]
+                deactivate(v)
             }
         }
-        if in_place(x.op) && self.takes(i, x.a, set) {
-            reg = self.reg[x.a]
-            self.deactivate(x.a)
+        if in_place(x.op) && takes(i, x.a, set) {
+            chosen = reg[x.a]
+            deactivate(x.a)
         }
-        if reg == NO {
+        if chosen == NO {
             for r in X64_POOL {
                 if (set & ~occupied) >> r & 1 != 0 {
-                    reg = r
+                    chosen = r
                     break
                 }
             }
         }
-        if reg == NO {
+        if chosen == NO {
             // the value that is used last gives its register up
             var victim = NO
-            for n in 0..<self.active_count {
-                let v = self.active[n]
-                if (set >> self.reg[v]) & 1 != 0 && (victim == NO || self.last[v] > self.last[victim]) { victim = v }
+            for n in 0..<active_count {
+                let v = active[n]
+                if (set >> reg[v]) & 1 != 0 && (victim == NO || last[v] > last[victim]) { victim = v }
             }
-            if victim == NO || self.last[victim] <= end { return }
-            reg = self.reg[victim]
-            self.reg[victim] = NO
-            self.deactivate(victim)
+            if victim == NO || last[victim] <= end { return }
+            chosen = reg[victim]
+            reg[victim] = NO
+            deactivate(victim)
         }
-        self.reg[i] = reg
-        self.active[self.active_count] = i
-        self.active_count += 1
+        reg[i] = chosen
+        active[active_count] = i
+        active_count += 1
     }
 }

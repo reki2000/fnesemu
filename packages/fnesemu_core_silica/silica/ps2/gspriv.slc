@@ -55,12 +55,12 @@ impl Ps2 {
     mut fn gs_priv_read(a u32) u64 {
         let i = priv_index(a)
         if i < 0 { return 0 }
-        if i.u32 == P_CSR || i.u32 == P_SIGLBLID { self.gs_flags() }
-        let v = self.gsp.reg[i.u32]
+        if i.u32 == P_CSR || i.u32 == P_SIGLBLID { gs_flags() }
+        let v = gsp.reg[i.u32]
         if i.u32 != P_CSR { return v }
         // a read that ends after the vertical blank starts sees the next field
-        let early = self.upcoming_vblank() == 1 << INT_VBLANK_START
-        v | ((self.gsp.field ^ early.u32).u64 << 13) | 0x551b0000
+        let early = upcoming_vblank() == 1 << INT_VBLANK_START
+        v | ((gsp.field ^ early.u32).u64 << 13) | 0x551b0000
     }
 
     mut fn gs_priv_write(a u32, v u64) {
@@ -68,149 +68,149 @@ impl Ps2 {
         if i < 0 { return }
         if i.u32 {
             2 => {
-                if (self.gsp.reg[P_SMODE2] ^ v) & 3 != 0 {
-                    self.gs_sync()
-                    unsafe { (*self.fields).drop_fields() }
+                if (gsp.reg[P_SMODE2] ^ v) & 3 != 0 {
+                    gs_sync()
+                    unsafe { (*fields).drop_fields() }
                     // the field that the GPU still draws is of no use then
-                    if self.gpu_on() { unsafe { self.gpu->current = false } }
+                    if gpu_on() { unsafe { gpu->current = false } }
                 }
-                self.gsp.reg[P_SMODE2] = v
+                gsp.reg[P_SMODE2] = v
             }
             15 => {
-                if v & 0x200 != 0 { self.gs_reset() }
+                if v & 0x200 != 0 { gs_reset() }
                 unsafe {
                     // an event that waits behind a SIGNAL did not come yet
-                    if self.gsp.reg[P_CSR] & CSR_SIGNAL == 0 {
+                    if gsp.reg[P_CSR] & CSR_SIGNAL == 0 {
                         for b in 0..<2 {
-                            if common.on(v.u32, b) { self.gst->cleared[b] = self.gst->line }
+                            if common.on(v.u32, b) { gst->cleared[b] = gst->line }
                         }
                     }
                 }
-                self.gsp.reg[P_CSR] = self.gsp.reg[P_CSR] & ~(v & 31)
-                self.gsp.interrupts = self.gsp.interrupts & ~(v.u32 & 31)
+                gsp.reg[P_CSR] = gsp.reg[P_CSR] & ~(v & 31)
+                gsp.interrupts = gsp.interrupts & ~(v.u32 & 31)
             }
             16 => {
-                if ~v & self.gsp.reg[P_IMR] & 0x300 != 0 { self.gs_expect() }
-                self.gsp.reg[P_IMR] = v
-                self.gs_interrupt()
+                if ~v & gsp.reg[P_IMR] & 0x300 != 0 { gs_expect() }
+                gsp.reg[P_IMR] = v
+                gs_interrupt()
             }
             18 => {
-                self.gs_sync()
-                self.gsp.reg[P_SIGLBLID] = v
+                gs_sync()
+                gsp.reg[P_SIGLBLID] = v
             }
-            _ => self.gsp.reg[i.u32] = v
+            _ => gsp.reg[i.u32] = v
         }
     }
 
     mut fn gs_reset() {
-        self.gs_sync()
-        self.gsp.field = 0
-        unsafe { (*self.fields).reset() }
-        self.gpu_forget_picture()
-        self.gsp.reg[P_CSR] = 0
-        self.gsp.reg[P_IMR] = 0xff00
-        self.gsp.interrupts = 0
-        self.gsp.held_at = 0
-        self.gsp.held_end = 0
+        gs_sync()
+        gsp.field = 0
+        unsafe { (*fields).reset() }
+        gpu_forget_picture()
+        gsp.reg[P_CSR] = 0
+        gsp.reg[P_IMR] = 0xff00
+        gsp.interrupts = 0
+        gsp.held_at = 0
+        gsp.held_end = 0
         unsafe {
-            self.gs->count = 0
-            self.gs->trx_left = 0
-            self.gs->reg[R_TRXDIR] = 3
+            gs->count = 0
+            gs->trx_left = 0
+            gs->reg[R_TRXDIR] = 3
         }
-        self.gs_give()
+        gs_give()
     }
 
     mut fn gs_interrupt() {
-        let active = self.gsp.reg[P_CSR].u32 & 31 & ~((self.gsp.reg[P_IMR] >> 8).u32 & 31)
-        if active & ~self.gsp.interrupts != 0 { self.intc_raise(INT_GS) }
-        self.gsp.interrupts = active
+        let active = gsp.reg[P_CSR].u32 & 31 & ~((gsp.reg[P_IMR] >> 8).u32 & 31)
+        if active & ~gsp.interrupts != 0 { intc_raise(INT_GS) }
+        gsp.interrupts = active
     }
 
     mut fn gs_vblank() {
-        unsafe { self.gst->lost = 0 }
-        if self.gpu_on() {
+        unsafe { gst->lost = 0 }
+        if gpu_on() {
             var c Scan
-            let some = self.scan(mut c)
-            self.gs_post(.Vblank(some), unsafe { bitcast(*const u8, &c) }, sizeOf(Scan))
-            unsafe { self.gst->picture_line = self.gst->line + 1 }
-        } else if self.gsp.reg[P_SMODE2] & 1 != 0 {
-            self.gs_sync()
-            self.read_picture(true)
+            let some = scan(mut c)
+            gs_post(.Vblank(some), unsafe { bitcast(*const u8, &c) }, sizeOf(Scan))
+            unsafe { gst->picture_line = gst->line + 1 }
+        } else if gsp.reg[P_SMODE2] & 1 != 0 {
+            gs_sync()
+            read_picture(true)
         }
-        self.gsp.field = self.gsp.field ^ 1
-        self.gsp.reg[P_CSR] = self.gsp.reg[P_CSR] | CSR_VSINT
-        self.gs_interrupt()
+        gsp.field = gsp.field ^ 1
+        gsp.reg[P_CSR] = gsp.reg[P_CSR] | CSR_VSINT
+        gs_interrupt()
     }
 
     // ---- the writes of the paths ----
 
     @inline(always)
-    fn gs_q() u32 = unsafe { self.gs->cur.q }
+    fn gs_q() u32 = unsafe { gs->cur.q }
 
     mut fn gs_hold(kind u64, a u64, b u64) {
-        if self.gsp.held_end + 3 > self.gsp.held_room {
-            let room = if self.gsp.held_room == 0 { 3072 } else { self.gsp.held_room * 2 }
-            self.gsp.held = unsafe { bitcast(*mut u64, realloc(bitcast(*mut u8, self.gsp.held), room * 8)) }
-            self.gsp.held_room = room
+        if gsp.held_end + 3 > gsp.held_room {
+            let room = if gsp.held_room == 0 { 3072 } else { gsp.held_room * 2 }
+            gsp.held = unsafe { bitcast(*mut u64, realloc(bitcast(*mut u8, gsp.held), room * 8)) }
+            gsp.held_room = room
         }
-        let k = self.gsp.held_end
+        let k = gsp.held_end
         unsafe {
-            self.gsp.held[k] = kind
-            self.gsp.held[k + 1] = a
-            self.gsp.held[k + 2] = b
+            gsp.held[k] = kind
+            gsp.held[k + 1] = a
+            gsp.held[k + 2] = b
         }
-        self.gsp.held_end = k + 3
+        gsp.held_end = k + 3
     }
 
     @inline
     mut fn gs_write(r u32, v u64) {
         if r < 0x60 {
-            unsafe { (*self.gs).write_register(r, v) }
+            unsafe { (*gs).write_register(r, v) }
         } else if r <= 0x62 {
-            self.gs_event(r, v)
+            gs_event(r, v)
         }
     }
 
-    mut fn gs_set_q(bits u64) { unsafe { self.gs->cur.q = bits.u32 } }
+    mut fn gs_set_q(bits u64) { unsafe { gs->cur.q = bits.u32 } }
 
     /// Takes quadwords of a PACKED tag for which `takes_run` holds.
     mut fn gs_run(src *const u32, quads u32, regs u64, nreg u32, first u32) {
-        unsafe { (*self.gs).packed_run(src, quads, regs, nreg, first) }
+        unsafe { (*gs).packed_run(src, quads, regs, nreg, first) }
     }
 
     mut fn gs_quad(low u64, high u64) {
         let words = [low.u32, (low >> 32).u32, high.u32, (high >> 32).u32]
-        self.gs_words(&words[0], 4)
+        gs_words(&words[0], 4)
     }
 
     mut fn gs_words(src *const u32, count u32) {
-        unsafe { (*self.gs).words_in(src, count) }
+        unsafe { (*gs).words_in(src, count) }
     }
 
     /// Applies the writes of the drawing that a state holds. The events stay.
     mut fn gs_apply_held() {
-        var to = self.gsp.held_at
+        var to = gsp.held_at
         var k = to
-        for k < self.gsp.held_end {
-            let kind = unsafe { self.gsp.held[k] }
-            let a = unsafe { self.gsp.held[k + 1] }
-            let v = unsafe { self.gsp.held[k + 2] }
+        for k < gsp.held_end {
+            let kind = unsafe { gsp.held[k] }
+            let a = unsafe { gsp.held[k + 1] }
+            let v = unsafe { gsp.held[k + 2] }
             k += 3
             if kind == HELD_Q {
-                self.gs_set_q(v)
+                gs_set_q(v)
             } else if kind == HELD_QUAD {
-                self.gs_quad(a, v)
+                gs_quad(a, v)
             } else if a & 0xff < 0x60 {
-                self.gs_write(a.u32 & 0xff, v)
+                gs_write(a.u32 & 0xff, v)
             } else {
                 unsafe {
-                    self.gsp.held[to] = kind
-                    self.gsp.held[to + 1] = (a & 0xff) | (NO_LINE.u64 << 32)
-                    self.gsp.held[to + 2] = v
+                    gsp.held[to] = kind
+                    gsp.held[to + 1] = (a & 0xff) | (NO_LINE.u64 << 32)
+                    gsp.held[to + 2] = v
                 }
                 to += 3
             }
         }
-        self.gsp.held_end = to
+        gsp.held_end = to
     }
 }

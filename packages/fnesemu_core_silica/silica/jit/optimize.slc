@@ -72,15 +72,15 @@ fn fold(i Inst, a i32, b i32, c i32, known u32) i32 | None {
 }
 
 impl Optimizer {
-    fn mask_at(v u32) u32 = if v != NO && self.out.insts[v].ty == .I32 { self.mask[v] } else { 0xffffffff }
+    fn mask_at(v u32) u32 = if v != NO && out.insts[v].ty == .I32 { mask[v] } else { 0xffffffff }
 
     fn mask_of(i Inst) u32 {
         let full u32 = 0xffffffff
         if i.ty != .I32 { return full }
-        let ma = self.mask_at(i.a)
-        let mb = self.mask_at(i.b)
-        let known = i.b != NO && self.out.insts[i.b].op == .Const
-        let y = if known { self.out.insts[i.b].imm.u32 & 31 } else { 0 }
+        let ma = mask_at(i.a)
+        let mb = mask_at(i.b)
+        let known = i.b != NO && out.insts[i.b].op == .Const
+        let y = if known { out.insts[i.b].imm.u32 & 31 } else { 0 }
         if i.op {
             .Const => i.imm.u32
             .And => ma & mb
@@ -89,7 +89,7 @@ impl Optimizer {
             .ShrU => if known { ma >> y } else { full }
             .ShrS => if !known || ma >> 31 != 0 { full } else { ma >> y }
             .Eq | .Ne | .LtS | .LtU => 1
-            .Select => self.mask_at(i.b) | self.mask_at(i.c)
+            .Select => mask_at(i.b) | mask_at(i.c)
             .ZExt8 => 0xff
             .ZExt16 | .VMac => 0xffff
             .Add => if ma & mb == 0 { ma | mb } else { full }
@@ -98,85 +98,85 @@ impl Optimizer {
     }
 
     mut fn push(i Inst) u32 {
-        let m = self.mask_of(i)
-        let v = self.out.push(i)
-        self.mask[v] = m
+        let m = mask_of(i)
+        let v = out.push(i)
+        mask[v] = m
         v
     }
 
     mut fn c(k i32) u32 {
-        let v = self.out.c(k)
-        self.mask[v] = k.u32
+        let v = out.c(k)
+        mask[v] = k.u32
         v
     }
 
-    fn known(v u32) bool = v != NO && self.out.insts[v].op == .Const && self.out.insts[v].ty == .I32
+    fn known(v u32) bool = v != NO && out.insts[v].op == .Const && out.insts[v].ty == .I32
 
     /// The constant `v`, or 0.
-    fn number(v u32) i32 = if self.known(v) { self.out.insts[v].imm } else { 0 }
+    fn number(v u32) i32 = if known(v) { out.insts[v].imm } else { 0 }
 
-    fn narrow(v u32) bool = v == NO || self.out.insts[v].ty == .I32
+    fn narrow(v u32) bool = v == NO || out.insts[v].ty == .I32
 
     /// A shift by a constant, simplified when it only undoes a shift left.
     mut fn shift(op Op, x u32, amount u32) u32 {
         let k = amount & 31
         if k == 0 { return x }
-        let i = self.out.insts[x]
+        let i = out.insts[x]
         if i.op == .Const {
-            return self.c(if op == .Shl { i.imm << k.i32 } else if op == .ShrU { (i.imm.u32 >> k).i32 } else { i.imm >> k.i32 })
+            return c(if op == .Shl { i.imm << k.i32 } else if op == .ShrU { (i.imm.u32 >> k).i32 } else { i.imm >> k.i32 })
         }
-        if op == .ShrU && i.op == .Shl && i.ty == .I32 && self.known(i.b) && self.number(i.b).u32 == k &&
-            self.mask_at(i.a) >> (32 - k) == 0 { return i.a }
-        let by = self.c(k.i32)
-        self.push(inst(op, .I32) ..a = x ..b = by)
+        if op == .ShrU && i.op == .Shl && i.ty == .I32 && known(i.b) && number(i.b).u32 == k &&
+            mask_at(i.a) >> (32 - k) == 0 { return i.a }
+        let by = c(k.i32)
+        push(inst(op, .I32) ..a = x ..b = by)
     }
 
     /// A value equal to `v` on the bits of `wanted`; the other bits are arbitrary.
     mut fn extract(v u32, wanted u32) u32 {
-        if self.mask_at(v) & wanted == 0 { return self.c(0) }
-        let i = self.out.insts[v]
+        if mask_at(v) & wanted == 0 { return c(0) }
+        let i = out.insts[v]
         if i.ty != .I32 { return v }
         let h = (v * 0x9e3779b1 ^ wanted * 0x85ebca6b) >> 16
-        if self.ex_round[h] == self.out.round && self.ex_value[h] == v && self.ex_bits[h] == wanted { return self.ex_result[h] }
-        let r = self.extract_new(v, i, wanted)
-        self.ex_round[h] = self.out.round
-        self.ex_value[h] = v
-        self.ex_bits[h] = wanted
-        self.ex_result[h] = r
+        if ex_round[h] == out.round && ex_value[h] == v && ex_bits[h] == wanted { return ex_result[h] }
+        let r = extract_new(v, i, wanted)
+        ex_round[h] = out.round
+        ex_value[h] = v
+        ex_bits[h] = wanted
+        ex_result[h] = r
         r
     }
 
     mut fn extract_new(v u32, i Inst, wanted u32) u32 {
         if i.op {
             .Or => {
-                let p = self.extract(i.a, wanted)
-                let q = self.extract(i.b, wanted)
-                if self.known(p) && self.number(p) == 0 { return q }
-                if self.known(q) && self.number(q) == 0 { return p }
-                if p != i.a || q != i.b { return self.push(inst(.Or, .I32) ..a = p ..b = q) }
+                let p = extract(i.a, wanted)
+                let q = extract(i.b, wanted)
+                if known(p) && number(p) == 0 { return q }
+                if known(q) && number(q) == 0 { return p }
+                if p != i.a || q != i.b { return push(inst(.Or, .I32) ..a = p ..b = q) }
             }
             .And => {
-                if self.known(i.b) {
-                    let m = self.number(i.b).u32
-                    let inner = self.extract(i.a, wanted & m)
+                if known(i.b) {
+                    let m = number(i.b).u32
+                    let inner = extract(i.a, wanted & m)
                     if inner != i.a {
-                        if self.mask_at(inner) & wanted & ~m == 0 { return inner }
-                        return self.push(inst(.And, .I32) ..a = inner ..b = i.b)
+                        if mask_at(inner) & wanted & ~m == 0 { return inner }
+                        return push(inst(.And, .I32) ..a = inner ..b = i.b)
                     }
                 }
             }
             .ShrU | .Shl => {
-                let k = self.number(i.b).u32 & 31
+                let k = number(i.b).u32 & 31
                 if k != 0 {
-                    let inner = self.extract(i.a, if i.op == .ShrU { wanted << k } else { wanted >> k })
-                    if inner != i.a { return self.shift(i.op, inner, k) }
+                    let inner = extract(i.a, if i.op == .ShrU { wanted << k } else { wanted >> k })
+                    if inner != i.a { return shift(i.op, inner, k) }
                 }
             }
             .Select => {
-                let p = self.extract(i.b, wanted)
-                let q = self.extract(i.c, wanted)
+                let p = extract(i.b, wanted)
+                let q = extract(i.c, wanted)
                 if p == q { return p }
-                if p != i.b || q != i.c { return self.push(inst(.Select, .I32) ..a = i.a ..b = p ..c = q) }
+                if p != i.b || q != i.c { return push(inst(.Select, .I32) ..a = i.a ..b = p ..c = q) }
             }
             _ => {}
         }
@@ -185,14 +185,14 @@ impl Optimizer {
 
     /// An exit on an `or` of conditions as one for each condition.
     mut fn split_exit(i Inst, v u32) {
-        let x = self.out.insts[v]
+        let x = out.insts[v]
         if x.op == .Or && x.ty == .I32 {
-            self.split_exit(i, x.a)
-            self.split_exit(i, x.b)
-        } else if !(self.known(v) && self.number(v) == 0) {
+            split_exit(i, x.a)
+            split_exit(i, x.b)
+        } else if !(known(v) && number(v) == 0) {
             var one = i
             one.a = v
-            let _ = self.push(one)
+            let _ = push(one)
         }
     }
 
@@ -200,39 +200,39 @@ impl Optimizer {
     /// `same` is whether the first two were one value.
     mut fn rewrite(old Inst, original Inst) u32 {
         var i = old
-        let x = self.known(i.a)
-        let y = self.known(i.b)
-        let xv = self.number(i.a)
-        let yv = self.number(i.b)
+        let x = known(i.a)
+        let y = known(i.b)
+        let xv = number(i.a)
+        let yv = number(i.b)
         if i.op == .ExitIf {
             if x && xv == 0 { return NO }
-            if self.out.insts[i.a].op == .Or && self.out.insts[i.a].ty == .I32 {
-                self.split_exit(i, i.a)
+            if out.insts[i.a].op == .Or && out.insts[i.a].ty == .I32 {
+                split_exit(i, i.a)
                 return NO
             }
         }
-        let narrow = i.ty == .I32 && self.narrow(i.a) && self.narrow(i.b) && self.narrow(i.c)
+        let narrow = i.ty == .I32 && narrow(i.a) && narrow(i.b) && narrow(i.c)
         if narrow {
-            let known = x.u32 | y.u32 << 1 | self.known(i.c).u32 << 2
-            let k = fold(original, xv, yv, self.number(i.c), known)
-            if k != none { return self.c(k) }
+            let known = x.u32 | y.u32 << 1 | known(i.c).u32 << 2
+            let k = fold(original, xv, yv, number(i.c), known)
+            if k != none { return c(k) }
         }
         if i.op == .And && narrow && x != y {
             // Only the bits of the constant are read, so the operand can drop the
             // parts that cannot reach them.
             let m = if x { xv } else { yv }
             let operand = if x { i.b } else { i.a }
-            let reduced = self.extract(operand, m.u32)
-            let possible = self.mask_at(reduced)
-            if possible & m.u32 == 0 { return self.c(0) }
+            let reduced = extract(operand, m.u32)
+            let possible = mask_at(reduced)
+            if possible & m.u32 == 0 { return c(0) }
             if possible & ~m.u32 == 0 { return reduced }
             if reduced != operand {
-                let k = self.c(m)
-                return self.push(inst(.And, .I32) ..a = reduced ..b = k)
+                let k = c(m)
+                return push(inst(.And, .I32) ..a = reduced ..b = k)
             }
         }
         if i.op == .ShrU && narrow && y {
-            let shifted = self.shift(.ShrU, i.a, yv.u32)
+            let shifted = shift(.ShrU, i.a, yv.u32)
             if shifted != i.a || yv & 31 == 0 { return shifted }
         }
         if i.op {
@@ -270,71 +270,71 @@ impl Optimizer {
                 _ => {}
             }
         }
-        self.push(i)
+        push(i)
     }
 
-    fn at(v u32) u32 = if v == NO { NO } else { self.alias[v] }
+    fn at(v u32) u32 = if v == NO { NO } else { alias[v] }
 
     mut fn mark_exit(b *const Ir, e Exit) {
-        for n in 0..<e.count { self.live[unsafe { b->stores[e.first + n].v }] = true }
+        for n in 0..<e.count { live[unsafe { b->stores[e.first + n].v }] = true }
     }
 
     /// Replaces the block by a shorter one with the same effects.
     mut fn run(b *mut Ir) {
         unsafe {
-            self.out.begin(b->pc, b->tag)
+            out.begin(b->pc, b->tag)
             for n in 0..<b->count {
                 let i = b->insts[n]
-                let moved = Inst{op: i.op, ty: i.ty, big: i.big, local: i.local, a: self.at(i.a), b: self.at(i.b),
-                    c: self.at(i.c), imm: i.imm, high: i.high, aux: i.aux, exit: i.exit}
-                let v = self.rewrite(moved, i)
-                self.alias[n] = v
+                let moved = Inst{op: i.op, ty: i.ty, big: i.big, local: i.local, a: at(i.a), b: at(i.b),
+                    c: at(i.c), imm: i.imm, high: i.high, aux: i.aux, exit: i.exit}
+                let v = rewrite(moved, i)
+                alias[n] = v
             }
-            if self.out.full {
+            if out.full {
                 b->full = true
                 return
             }
-            let count = self.out.count
-            for n in 0..<b->store_count { b->stores[n].v = self.alias[b->stores[n].v] }
-            if b->term == .Branch || b->term == .Dyn { b->v = self.alias[b->v] }
-            if b->term == .Branch && self.known(b->v) {
-                if self.number(b->v) == 0 {
+            let count = out.count
+            for n in 0..<b->store_count { b->stores[n].v = alias[b->stores[n].v] }
+            if b->term == .Branch || b->term == .Dyn { b->v = alias[b->v] }
+            if b->term == .Branch && known(b->v) {
+                if number(b->v) == 0 {
                     b->to = b->to2
                     b->to_tag = b->to2_tag
                 }
                 b->term = .Jump
             }
 
-            for n in 0..<count { self.live[n] = false }
-            for n in 0..<b->exit_count { self.mark_exit(b, b->exits[n]) }
-            if b->term == .Branch || b->term == .Dyn { self.live[b->v] = true }
-            if b->term == .Exit { self.mark_exit(b, b->last) }
+            for n in 0..<count { live[n] = false }
+            for n in 0..<b->exit_count { mark_exit(b, b->exits[n]) }
+            if b->term == .Branch || b->term == .Dyn { live[b->v] = true }
+            if b->term == .Exit { mark_exit(b, b->last) }
             for back in 0..<count {
                 let n = count - 1 - back
-                let i = self.out.insts[n]
-                if !has_result(i.op) || i.op == .Load || i.op == .Call { self.live[n] = true }
-                if !self.live[n] { continue }
-                if i.a != NO { self.live[i.a] = true }
-                if i.b != NO { self.live[i.b] = true }
-                if i.c != NO { self.live[i.c] = true }
+                let i = out.insts[n]
+                if !has_result(i.op) || i.op == .Load || i.op == .Call { live[n] = true }
+                if !live[n] { continue }
+                if i.a != NO { live[i.a] = true }
+                if i.b != NO { live[i.b] = true }
+                if i.c != NO { live[i.c] = true }
             }
 
             // close the gaps
             var kept u32 = 0
             for n in 0..<count {
-                self.alias[n] = 0
-                if !self.live[n] { continue }
-                self.alias[n] = kept
-                let i = self.out.insts[n]
+                alias[n] = 0
+                if !live[n] { continue }
+                alias[n] = kept
+                let i = out.insts[n]
                 b->insts[kept] = i
-                b->insts[kept].a = self.at(i.a)
-                b->insts[kept].b = self.at(i.b)
-                b->insts[kept].c = self.at(i.c)
+                b->insts[kept].a = at(i.a)
+                b->insts[kept].b = at(i.b)
+                b->insts[kept].c = at(i.c)
                 kept += 1
             }
             b->count = kept
-            for n in 0..<b->store_count { b->stores[n].v = self.alias[b->stores[n].v] }
-            if b->term == .Branch || b->term == .Dyn { b->v = self.alias[b->v] }
+            for n in 0..<b->store_count { b->stores[n].v = alias[b->stores[n].v] }
+            if b->term == .Branch || b->term == .Dyn { b->v = alias[b->v] }
         }
     }
 }

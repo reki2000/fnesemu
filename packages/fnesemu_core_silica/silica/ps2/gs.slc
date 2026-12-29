@@ -135,50 +135,50 @@ fn field(v u64, shift u32, mask u32) u32 = (v >> shift).u32 & mask
 impl Gs {
     mut fn write_register(r u32, data u64) {
         // the registers of the vertices and of the transfers do not count
-        if r >= 0x06 && (r < 0x0a || r > 0x0f) && r < 0x50 { self.generation += 1 }
+        if r >= 0x06 && (r < 0x0a || r > 0x0f) && r < 0x50 { generation += 1 }
         if r {
             0x00 => {
-                self.reg[R_PRIM] = data & 0x7ff
-                self.count = 0
+                reg[R_PRIM] = data & 0x7ff
+                count = 0
             }
             0x01 => {
-                self.cur ..r = (data & 0xff).i32 ..g = ((data >> 8) & 0xff).i32 ..b = ((data >> 16) & 0xff).i32 ..a = ((data >> 24) & 0xff).i32 ..q = (data >> 32).u32
+                cur ..r = (data & 0xff).i32 ..g = ((data >> 8) & 0xff).i32 ..b = ((data >> 16) & 0xff).i32 ..a = ((data >> 24) & 0xff).i32 ..q = (data >> 32).u32
             }
             0x02 => {
-                self.cur ..s = data.u32 ..t = (data >> 32).u32
+                cur ..s = data.u32 ..t = (data >> 32).u32
             }
             0x03 => {
-                self.cur ..u = (data & 0x3fff).i32 ..v = ((data >> 16) & 0x3fff).i32
+                cur ..u = (data & 0x3fff).i32 ..v = ((data >> 16) & 0x3fff).i32
             }
-            0x04 => self.vertex(data, true, true)
-            0x05 => self.vertex(data, false, true)
+            0x04 => vertex(data, true, true)
+            0x05 => vertex(data, false, true)
             0x06 | 0x07 => {
-                self.reg[r] = data
-                self.load_clut(data)
+                reg[r] = data
+                load_clut(data)
             }
-            0x0a => self.cur.f = (data >> 56).i32
-            0x0c => self.vertex(data, true, false)
-            0x0d => self.vertex(data, false, false)
+            0x0a => cur.f = (data >> 56).i32
+            0x0c => vertex(data, true, false)
+            0x0d => vertex(data, false, false)
             0x16 | 0x17 => {
-                let v = (self.reg[r - 0x10] & ~TEX2_MASK) | (data & TEX2_MASK)
-                self.reg[r - 0x10] = v
-                self.load_clut(v)
+                let v = (reg[r - 0x10] & ~TEX2_MASK) | (data & TEX2_MASK)
+                reg[r - 0x10] = v
+                load_clut(v)
             }
-            0x1a | 0x45 | 0x46 | 0x49 | 0x4a | 0x4b => self.reg[r] = data & 1
-            0x1b => self.reg[r] = data & 0x7ff
-            0x53 => self.start_transfer((data & 3).u32)
+            0x1a | 0x45 | 0x46 | 0x49 | 0x4a | 0x4b => reg[r] = data & 1
+            0x1b => reg[r] = data & 0x7ff
+            0x53 => start_transfer((data & 3).u32)
             0x54 => {
-                self.host_word(data.u32)
-                self.host_word((data >> 32).u32)
+                host_word(data.u32)
+                host_word((data >> 32).u32)
             }
-            _ => self.reg[r & 0x7f] = data
+            _ => reg[r & 0x7f] = data
         }
     }
 
     /// Takes a vertex with the current attributes.
     mut fn vertex(data u64, with_fog bool, drawing bool) {
-        let slot = self.order[3]
-        var n = self.cur
+        let slot = order[3]
+        var n = cur
         n.x = (data & 0xffff).i32
         n.y = ((data >> 16) & 0xffff).i32
         if with_fog {
@@ -187,26 +187,26 @@ impl Gs {
         } else {
             n.z = (data >> 32).u32
         }
-        self.vert[slot] = n
-        self.push_vertex(drawing)
+        vert[slot] = n
+        push_vertex(drawing)
     }
 
     mut fn push_vertex(drawing bool) {
-        let kind = self.reg[R_PRIM].u32 & 7
-        let o0 = self.order[0]
-        let o1 = self.order[1]
-        let o2 = self.order[2]
-        let o3 = self.order[3]
-        self.order[1] = o2
-        self.order[2] = o3
-        if kind == PRIM_TRIANGLE_FAN && self.count >= 3 {
+        let kind = reg[R_PRIM].u32 & 7
+        let o0 = order[0]
+        let o1 = order[1]
+        let o2 = order[2]
+        let o3 = order[3]
+        order[1] = o2
+        order[2] = o3
+        if kind == PRIM_TRIANGLE_FAN && count >= 3 {
             // the first vertex of a fan stays; the newest replaces the second
-            self.order[3] = o1
-            self.count = 3
+            order[3] = o1
+            count = 3
         } else {
-            self.order[0] = o1
-            self.order[3] = o0
-            if self.count < 3 { self.count += 1 }
+            order[0] = o1
+            order[3] = o0
+            if count < 3 { count += 1 }
         }
         // the vertices that a primitive takes; a list starts again after it
         let need u32 = if kind {
@@ -215,24 +215,24 @@ impl Gs {
             3 | 4 | 5 => 3
             _ => 4
         }
-        if self.count < need { return }
+        if count < need { return }
         if !drawing {
             // a vertex without the drawing kick still completes the vertices
             // of a primitive of a list
             if kind == PRIM_POINT || kind == PRIM_LINE || kind == PRIM_SPRITE || kind == PRIM_TRIANGLE {
-                self.count = 0
+                count = 0
             }
             return
         }
-        let attrs = if self.reg[R_PRMODECONT] != 0 { self.reg[R_PRIM].u32 } else { self.reg[R_PRMODE].u32 }
-        if has(self.rec) {
-            unsafe { (*self.rec).primitive(self, kind, attrs) }
+        let attrs = if reg[R_PRMODECONT] != 0 { reg[R_PRIM].u32 } else { reg[R_PRMODE].u32 }
+        if has(rec) {
+            unsafe { (*rec).primitive(self, kind, attrs) }
         } else {
-            self.draw(kind, attrs)
+            draw(kind, attrs)
         }
         if kind {
-            0 | 1 | 3 | 6 => self.count = 0
-            4 => self.count = 2
+            0 | 1 | 3 | 6 => count = 0
+            4 => count = 2
             _ => {}
         }
     }
@@ -240,84 +240,84 @@ impl Gs {
     // ---- transfers ----
 
     mut fn start_transfer(direction u32) {
-        self.reg[R_TRXDIR] = direction
-        self.trx_x = 0
-        self.trx_y = 0
-        self.acc = 0
-        self.acc_bits = 0
-        let r = self.reg[R_TRXREG]
-        self.trx_left = field(r, 0, 0xfff) * field(r, 32, 0xfff)
-        if has(self.rec) {
-            self.record_transfer(direction)
+        reg[R_TRXDIR] = direction
+        trx_x = 0
+        trx_y = 0
+        acc = 0
+        acc_bits = 0
+        let r = reg[R_TRXREG]
+        trx_left = field(r, 0, 0xfff) * field(r, 32, 0xfff)
+        if has(rec) {
+            record_transfer(direction)
         } else if direction == 2 {
-            self.local_to_local()
+            local_to_local()
         }
-        if direction >= 2 { self.trx_left = 0 }
+        if direction >= 2 { trx_left = 0 }
     }
 
     /// Copies the rectangle in the order of DIR of TRXPOS, which matters when
     /// the source and the destination overlap.
     mut fn local_to_local() {
-        let blt = bitcast(BitBltBuf, self.reg[R_BITBLTBUF])
-        let pos = self.reg[R_TRXPOS]
+        let blt = bitcast(BitBltBuf, reg[R_BITBLTBUF])
+        let pos = reg[R_TRXPOS]
         let sx = field(pos, 0, 0x7ff)
         let sy = field(pos, 16, 0x7ff)
         let dx = field(pos, 32, 0x7ff)
         let dy = field(pos, 48, 0x7ff)
         let dir = field(pos, 59, 3)
-        let w = field(self.reg[R_TRXREG], 0, 0xfff)
-        let h = field(self.reg[R_TRXREG], 32, 0xfff)
-        let sl = self.layouts[blt.spsm]
-        let dl = self.layouts[blt.dpsm]
+        let w = field(reg[R_TRXREG], 0, 0xfff)
+        let h = field(reg[R_TRXREG], 32, 0xfff)
+        let sl = layouts[blt.spsm]
+        let dl = layouts[blt.dpsm]
         let sp = sl.pages_in_row(blt.sbw)
         let dp = dl.pages_in_row(blt.dbw)
         for j in 0..<h {
             let y = if dir & 1 != 0 { h - 1 - j } else { j }
             for i in 0..<w {
                 let x = if dir & 2 != 0 { w - 1 - i } else { i }
-                let from = self.unit(sl, blt.sbp, sp, (sx + x) & 0x7ff, (sy + y) & 0x7ff)
-                let v = self.read_at(blt.spsm, from)
-                let to = self.unit(dl, blt.dbp, dp, (dx + x) & 0x7ff, (dy + y) & 0x7ff)
-                self.write_at(blt.dpsm, to, v)
+                let from = unit(sl, blt.sbp, sp, (sx + x) & 0x7ff, (sy + y) & 0x7ff)
+                let v = read_at(blt.spsm, from)
+                let to = unit(dl, blt.dbp, dp, (dx + x) & 0x7ff, (dy + y) & 0x7ff)
+                write_at(blt.dpsm, to, v)
             }
         }
     }
 
     /// Receives 32 bits of image data for a host to local transfer.
     mut fn host_word(word u32) {
-        if self.reg[R_TRXDIR] != 0 || self.trx_left == 0 { return }
-        if has(self.rec) {
+        if reg[R_TRXDIR] != 0 || trx_left == 0 { return }
+        if has(rec) {
             let words [1]u32 = [word]
             unsafe {
-                if (*self.rec).upload(&words[0], 1) { self.trx_left = 0 }
+                if (*rec).upload(&words[0], 1) { trx_left = 0 }
             }
             return
         }
-        let blt = bitcast(BitBltBuf, self.reg[R_BITBLTBUF])
+        let blt = bitcast(BitBltBuf, reg[R_BITBLTBUF])
         let psm = blt.dpsm.u32
         let bits = pixel_bits(psm)
-        let l = self.layouts[psm]
+        let l = layouts[psm]
         let pages = l.pages_in_row(blt.dbw)
-        let pos = self.reg[R_TRXPOS]
+        let pos = reg[R_TRXPOS]
         let dx = field(pos, 32, 0x7ff)
         let dy = field(pos, 48, 0x7ff)
-        let w = field(self.reg[R_TRXREG], 0, 0xfff)
+        let w = field(reg[R_TRXREG], 0, 0xfff)
         let mask = (1 << bits) - 1
-        var acc = self.acc | (word.u64 << self.acc_bits)
-        var acc_bits = self.acc_bits + 32
-        for acc_bits >= bits && self.trx_left > 0 {
-            let at = self.unit(l, blt.dbp, pages, (dx + self.trx_x) & 0x7ff, (dy + self.trx_y) & 0x7ff)
-            self.write_at(psm, at, (acc & mask).u32)
+        var acc = acc | (word.u64 << acc_bits)
+        var acc_bits = acc_bits + 32
+        for acc_bits >= bits && trx_left > 0 {
+            let at = unit(l, blt.dbp, pages, (dx + trx_x) & 0x7ff, (dy + trx_y) & 0x7ff)
+            write_at(psm, at, (acc & mask).u32)
             acc = acc >> bits
             acc_bits -= bits
-            self.trx_left -= 1
-            self.trx_x += 1
-            if self.trx_x >= w {
-                self.trx_x = 0
-                self.trx_y += 1
+            trx_left -= 1
+            trx_x += 1
+            if trx_x >= w {
+                trx_x = 0
+                trx_y += 1
             }
         }
-        if self.trx_left == 0 {
+        if trx_left == 0 {
             acc = 0
             acc_bits = 0
         }
@@ -327,30 +327,30 @@ impl Gs {
 
     /// Supplies 32 bits of a local to host transfer.
     mut fn read_word() u32 {
-        if self.reg[R_TRXDIR] != 1 { return 0 }
-        let blt = bitcast(BitBltBuf, self.reg[R_BITBLTBUF])
+        if reg[R_TRXDIR] != 1 { return 0 }
+        let blt = bitcast(BitBltBuf, reg[R_BITBLTBUF])
         let psm = blt.spsm.u32
         let bits = pixel_bits(psm)
-        let l = self.layouts[psm]
+        let l = layouts[psm]
         let pages = l.pages_in_row(blt.sbw)
-        let pos = self.reg[R_TRXPOS]
+        let pos = reg[R_TRXPOS]
         let sx = field(pos, 0, 0x7ff)
         let sy = field(pos, 16, 0x7ff)
-        let w = field(self.reg[R_TRXREG], 0, 0xfff)
-        for self.acc_bits < 32 && self.trx_left > 0 {
-            let at = self.unit(l, blt.sbp, pages, (sx + self.trx_x) & 0x7ff, (sy + self.trx_y) & 0x7ff)
-            self.acc = self.acc | (self.read_at(psm, at).u64 << self.acc_bits)
-            self.acc_bits += bits
-            self.trx_left -= 1
-            self.trx_x += 1
-            if self.trx_x >= w {
-                self.trx_x = 0
-                self.trx_y += 1
+        let w = field(reg[R_TRXREG], 0, 0xfff)
+        for acc_bits < 32 && trx_left > 0 {
+            let at = unit(l, blt.sbp, pages, (sx + trx_x) & 0x7ff, (sy + trx_y) & 0x7ff)
+            acc = acc | (read_at(psm, at).u64 << acc_bits)
+            acc_bits += bits
+            trx_left -= 1
+            trx_x += 1
+            if trx_x >= w {
+                trx_x = 0
+                trx_y += 1
             }
         }
-        let word = self.acc.u32
-        self.acc = self.acc >> 32
-        self.acc_bits = if self.acc_bits > 32 { self.acc_bits - 32 } else { 0 }
+        let word = acc.u32
+        acc = acc >> 32
+        acc_bits = if acc_bits > 32 { acc_bits - 32 } else { 0 }
         word
     }
 
@@ -365,38 +365,38 @@ impl Gs {
         let cbp = t.cbp.u32
         if t.cld {
             1 => {}
-            2 => self.cbp0 = cbp
-            3 => self.cbp1 = cbp
+            2 => cbp0 = cbp
+            3 => cbp1 = cbp
             4 => {
-                if cbp == self.cbp0 { return }
-                self.cbp0 = cbp
+                if cbp == cbp0 { return }
+                cbp0 = cbp
             }
             5 => {
-                if cbp == self.cbp1 { return }
-                self.cbp1 = cbp
+                if cbp == cbp1 { return }
+                cbp1 = cbp
             }
             _ => return
         }
         let cpsm = clut_format(t)
         let start = clut_start(t, cpsm)
         let count u32 = if pixel_bits(psm) == 8 { 256 } else { 16 }
-        let l = self.layouts[cpsm]
-        let tc = self.reg[R_TEXCLUT]
+        let l = layouts[cpsm]
+        let tc = reg[R_TEXCLUT]
         let csm2 = t.csm != 0
         let pages = l.pages_in_row(if csm2 { field(tc, 0, 63) } else { 1 })
         let cou = field(tc, 6, 63) * 16
         let cov = field(tc, 12, 0x3ff)
-        if has(self.rec) {
-            self.record_clut(cbp, cpsm, start, count, csm2, pages, cou, cov)
+        if has(rec) {
+            record_clut(cbp, cpsm, start, count, csm2, pages, cou, cov)
             return
         }
-        self.clut_changes += 1
+        clut_changes += 1
         for i in 0..<count {
             // CSM1 swaps bits 3 and 4 in the 16x16 image, which gives the 8x2
             // image for the first 16 entries
             let x = if csm2 { cou + i } else { (i & 7) | ((i & 0x10) >> 1) }
             let y = if csm2 { cov } else { ((i & 0xe0) >> 4) | ((i >> 3) & 1) }
-            self.clut[(start + i) & 511] = self.read_at(cpsm, self.unit(l, cbp, pages, x, y))
+            clut[(start + i) & 511] = read_at(cpsm, unit(l, cbp, pages, x, y))
         }
     }
 
@@ -415,24 +415,24 @@ impl Gs {
             if index == nreg { index = 0 }
             if desc {
                 1 => {
-                    self.cur ..r = (d0 & 0xff).i32 ..g = (d1 & 0xff).i32 ..b = (d2 & 0xff).i32 ..a = (d3 & 0xff).i32
+                    cur ..r = (d0 & 0xff).i32 ..g = (d1 & 0xff).i32 ..b = (d2 & 0xff).i32 ..a = (d3 & 0xff).i32
                 }
                 2 => {
-                    self.cur ..s = d0 ..t = d1 ..q = d2
+                    cur ..s = d0 ..t = d1 ..q = d2
                 }
                 3 => {
-                    self.cur ..u = (d0 & 0x3fff).i32 ..v = (d1 & 0x3fff).i32
+                    cur ..u = (d0 & 0x3fff).i32 ..v = (d1 & 0x3fff).i32
                 }
                 15 => {}
                 4 | 12 => {
                     let z = ((d2 >> 4) & 0xffffff).u64 << 32
                     let f = ((d3 >> 4) & 0xff).u64 << 56
                     let xy = ((d0 & 0xffff) | (d1 << 16)).u64
-                    self.vertex(xy | z | f, true, desc < 6 && !d3.bit(15))
+                    vertex(xy | z | f, true, desc < 6 && !d3.bit(15))
                 }
                 _ => {
                     let xy = ((d0 & 0xffff) | (d1 << 16)).u64
-                    self.vertex(xy | (d2.u64 << 32), false, desc < 6 && !d3.bit(15))
+                    vertex(xy | (d2.u64 << 32), false, desc < 6 && !d3.bit(15))
                 }
             }
         }
@@ -480,77 +480,77 @@ const STATE_REGS [15]u32 = [0x00, 0x1b, 0x1a, 0x1c, 0x22, 0x3b, 0x3d, 0x44, 0x45
 impl Vertex {
     mut fn state(mut s common.St) {
         s.count(10)
-        s.vi32(mut self.x)
-        s.vi32(mut self.y)
-        s.vu32(mut self.z)
-        s.vi32(mut self.r)
-        s.vi32(mut self.g)
-        s.vi32(mut self.b)
-        s.vi32(mut self.a)
-        s.vi32(mut self.f)
-        s.vi32(mut self.u)
-        s.vi32(mut self.v)
+        s.vi32(mut x)
+        s.vi32(mut y)
+        s.vu32(mut z)
+        s.vi32(mut r)
+        s.vi32(mut g)
+        s.vi32(mut b)
+        s.vi32(mut a)
+        s.vi32(mut f)
+        s.vi32(mut u)
+        s.vi32(mut v)
         s.count(3)
         s.float(mut self.s)
-        s.float(mut self.t)
-        s.float(mut self.q)
+        s.float(mut t)
+        s.float(mut q)
     }
 }
 
 impl Gs {
     mut fn words_in(src *const u32, count u32) {
-        if has(self.rec) {
-            if self.reg[R_TRXDIR] == 0 && self.trx_left != 0 {
-                let done = unsafe { (*self.rec).upload(src, count) }
-                if done { self.trx_left = 0 }
+        if has(rec) {
+            if reg[R_TRXDIR] == 0 && trx_left != 0 {
+                let done = unsafe { (*rec).upload(src, count) }
+                if done { trx_left = 0 }
             }
             return
         }
-        for i in 0..<count { self.host_word(unsafe { src[i] }) }
+        for i in 0..<count { host_word(unsafe { src[i] }) }
     }
 
     /// The registers and the attributes of the next vertex.
     mut fn state_registers(mut s common.St) {
-        for i in 0..<15 { s.vu(mut self.reg[STATE_REGS[i]]) }
-        s.vi32(mut self.cur.r)
-        s.vi32(mut self.cur.g)
-        s.vi32(mut self.cur.b)
-        s.vi32(mut self.cur.a)
-        s.vi32(mut self.cur.u)
-        s.vi32(mut self.cur.v)
-        s.vi32(mut self.cur.f)
-        s.vu32(mut self.count)
-        s.vu32(mut self.trx_x)
-        s.vu32(mut self.trx_y)
-        s.vu32(mut self.trx_left)
-        s.vu(mut self.acc)
-        s.vu32(mut self.acc_bits)
+        for i in 0..<15 { s.vu(mut reg[STATE_REGS[i]]) }
+        s.vi32(mut cur.r)
+        s.vi32(mut cur.g)
+        s.vi32(mut cur.b)
+        s.vi32(mut cur.a)
+        s.vi32(mut cur.u)
+        s.vi32(mut cur.v)
+        s.vi32(mut cur.f)
+        s.vu32(mut count)
+        s.vu32(mut trx_x)
+        s.vu32(mut trx_y)
+        s.vu32(mut trx_left)
+        s.vu(mut acc)
+        s.vu32(mut acc_bits)
         s.count(3)
-        s.float(mut self.cur.q)
-        s.float(mut self.cur.s)
-        s.float(mut self.cur.t)
+        s.float(mut cur.q)
+        s.float(mut cur.s)
+        s.float(mut cur.t)
     }
 
     /// The contexts, the vertices, the local memory and the CLUT.
     mut fn state_memory(mut s common.St) {
         for n in 0..<2 {
             s.count(12)
-            for i in 0..<12 { s.vu(mut self.reg[CONTEXT_REGS[i] + n]) }
+            for i in 0..<12 { s.vu(mut reg[CONTEXT_REGS[i] + n]) }
         }
         if s.load {
-            for i in 0..<4 { self.order[i] = i }
+            for i in 0..<4 { order[i] = i }
         }
-        for i in 0..<4 { self.vert[self.order[i]].state(mut s) }
+        for i in 0..<4 { vert[order[i]].state(mut s) }
         unsafe {
-            s.typed(bitcast(*mut u8, &mut self.mem[0]), 4194304)
-            s.typed(bitcast(*mut u8, &mut self.clut[0]), 2048)
+            s.typed(bitcast(*mut u8, &mut mem[0]), 4194304)
+            s.typed(bitcast(*mut u8, &mut clut[0]), 2048)
         }
         s.count(2)
-        s.vu32(mut self.cbp0)
-        s.vu32(mut self.cbp1)
+        s.vu32(mut cbp0)
+        s.vu32(mut cbp1)
         if s.load {
-            self.clut_changes += 1
-            self.generation += 1
+            clut_changes += 1
+            generation += 1
         }
     }
 }

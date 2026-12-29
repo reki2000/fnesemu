@@ -42,78 +42,78 @@ struct Outer {
 
 impl Ps2 {
     mut fn take_input() {
-        let o = self.outer
+        let o = outer
         var held u32 = 0xffff
         unsafe {
             for i in 0..<16 {
                 if common.on(o->buttons, i) { held = held & ~(1 << BUTTON_BITS[i]) }
             }
-            for i in 0..<4 { self.sio2.stick[i] = ((o->axes >> (STICK_AXES[i] * 8)).i8.i32 + 0x80).u32 }
-            self.cdvd.host_clock = o->unix_seconds - UNIX_TO_2000 + JST
+            for i in 0..<4 { sio2.stick[i] = ((o->axes >> (STICK_AXES[i] * 8)).i8.i32 + 0x80).u32 }
+            cdvd.host_clock = o->unix_seconds - UNIX_TO_2000 + JST
         }
-        self.sio2.buttons = held
+        sio2.buttons = held
     }
 
     mut fn take_disc() {
         unsafe {
-            let o = self.outer
-            self.cdvd.ready = o->disc_ready
-            self.cdvd.sectors = o->disc_sectors
-            self.cdvd.dvd = o->disc.dvd
-            self.cdvd.layer0 = o->disc.layer0
-            self.cdvd.id_valid = o->disc.has_id
-            for i in 0..<4 { self.cdvd.id[i] = o->disc.letters[i] }
-            self.cdvd.id_number = o->disc.number
+            let o = outer
+            cdvd.ready = o->disc_ready
+            cdvd.sectors = o->disc_sectors
+            cdvd.dvd = o->disc.dvd
+            cdvd.layer0 = o->disc.layer0
+            cdvd.id_valid = o->disc.has_id
+            for i in 0..<4 { cdvd.id[i] = o->disc.letters[i] }
+            cdvd.id_number = o->disc.number
         }
     }
 
     mut fn look_up_disc() {
         unsafe {
-            let o = self.outer
+            let o = outer
             if !o->disc_pending { return }
             var d DiscInfo
-            if !disc_look(self.host, o->disc_data, o->disc_sectors, mut d) { return }
+            if !disc_look(host, o->disc_data, o->disc_sectors, mut d) { return }
             o->disc = d
             o->disc_pending = false
         }
-        self.take_disc()
+        take_disc()
     }
 
     /// Clears the machine but for the memory of the EE, and powers it on.
     mut fn power() {
-        self.gs_sync()
+        gs_sync()
         unsafe {
             var keep [26]*mut u8
-            for i in 0..<26 { keep[i] = self.memory(i) }
-            self.jit_clear()
-            let host = self.host
-            let gpu = self.gpu
-            let own = self.own
-            let jits = self.jits
-            let gst = self.gst
-            let fields = self.fields
-            let outer = self.outer
-            let mask = self.bios_mask
-            let loaded = self.bios_loaded
-            if self.gpu_on() { (*gpu->gpu).idle() }
-            free(bitcast(*mut u8, self.gs))
-            free(bitcast(*mut u8, self.gsp.held))
+            for i in 0..<26 { keep[i] = memory(i) }
+            jit_clear()
+            let host = host
+            let gpu = gpu
+            let own = own
+            let jits = jits
+            let gst = gst
+            let fields = fields
+            let outer = outer
+            let mask = bios_mask
+            let loaded = bios_loaded
+            if gpu_on() { (*gpu->gpu).idle() }
+            free(bitcast(*mut u8, gs))
+            free(bitcast(*mut u8, gsp.held))
             let _ = memset(bitcast(*mut u8, &mut self.host), 0, sizeOf(Ps2))
-            for i in 0..<26 { self.set_memory(i, keep[i]) }
+            for i in 0..<26 { set_memory(i, keep[i]) }
             // the registers and the memories but that of the EE
             for i in 1..<24 { let _ = memset(keep[i], 0, MEMORIES[i]) }
             self ..host = host ..gpu = gpu ..own = own ..jits = jits ..gst = gst ..fields = fields ..outer = outer
-            self.unmapped_pc = 1
-            self.gs = gs_create()
-            self.bios_mask = mask
-            self.bios_loaded = loaded
-            self.sio2.card = true
+            unmapped_pc = 1
+            gs = gs_create()
+            bios_mask = mask
+            bios_loaded = loaded
+            sio2.card = true
             (*fields).reset()
-            self.init()
-            self.gs_give()
-            self.gpu_take_memory()
-            self.take_disc()
-            if outer->has_entry { self.ee_jump(outer->entry) }
+            init()
+            gs_give()
+            gpu_take_memory()
+            take_disc()
+            if outer->has_entry { ee_jump(outer->entry) }
         }
     }
 
@@ -122,11 +122,11 @@ impl Ps2 {
     mut fn load_bios(from *const u8, size u64) {
         let n = if size > 0x400000 { 0x400000.usize } else { size.usize }
         unsafe {
-            let _ = memset(self.bios, 0, 0x400000)
-            let _ = memcpy(self.bios, from, n)
+            let _ = memset(bios, 0, 0x400000)
+            let _ = memcpy(bios, from, n)
         }
-        self.bios_loaded = true
-        self.power()
+        bios_loaded = true
+        power()
     }
 
     /// Loads a little-endian 32-bit MIPS executable. Returns false for anything
@@ -149,16 +149,16 @@ impl Ps2 {
                 if pass == 0 {
                     if offset.u64 + bytes > size || bytes > room || to.u64 + room > EE_RAM { return false }
                 } else {
-                    unsafe { let _ = memcpy(&mut self.bus.ram[to], &from[offset], bytes) }
+                    unsafe { let _ = memcpy(&mut bus.ram[to], &from[offset], bytes) }
                 }
             }
-            if pass == 0 { unsafe { let _ = memset(self.bus.ram, 0, EE_RAM) } }
+            if pass == 0 { unsafe { let _ = memset(bus.ram, 0, EE_RAM) } }
         }
         unsafe {
-            self.outer->has_entry = true
-            self.outer->entry = common.ld32(from, 24)
+            outer->has_entry = true
+            outer->entry = common.ld32(from, 24)
         }
-        self.power()
+        power()
         true
     }
 
@@ -167,53 +167,53 @@ impl Ps2 {
     mut fn state(mut s common.St) {
         s.section("ps2")
         s.count(7)
-        s.vi(mut self.next_line)
-        s.vi(mut self.last_device)
-        s.vi(mut self.next_device)
-        s.vi(mut self.bus_rest)
-        s.vi(mut self.iop_rest)
-        s.vu32(mut self.line)
+        s.vi(mut next_line)
+        s.vi(mut last_device)
+        s.vi(mut next_device)
+        s.vi(mut bus_rest)
+        s.vi(mut iop_rest)
+        s.vu32(mut line)
         unsafe {
-            let o = self.outer
+            let o = outer
             let entry = s.long(if o->has_entry { o->entry } else { -1 })
             o->has_entry = entry >= 0
             o->entry = entry.u32
         }
-        s.flag(mut self.bios_loaded)
-        s.typed(self.bus.ram, EE_RAM)
-        s.typed(self.bus.scratch, 0x4000)
-        s.typed(self.iop.ram, IOP_RAM)
-        self.state_head(mut s)
-        self.state_gs(mut s)
-        self.state_tail(mut s)
+        s.flag(mut bios_loaded)
+        s.typed(bus.ram, EE_RAM)
+        s.typed(bus.scratch, 0x4000)
+        s.typed(iop.ram, IOP_RAM)
+        state_head(mut s)
+        state_gs(mut s)
+        state_tail(mut s)
     }
 
     mut fn state_gs(mut s common.St) {
         s.section("gs")
         s.count(49)
-        for i in 0..<19 { s.vu(mut self.gsp.reg[i]) }
-        s.vu32(mut self.gsp.field)
-        s.vu32(mut self.gsp.interrupts)
+        for i in 0..<19 { s.vu(mut gsp.reg[i]) }
+        s.vu32(mut gsp.field)
+        s.vu32(mut gsp.interrupts)
         unsafe {
-            (*self.gs).state_registers(mut s)
-            (*self.gs).state_memory(mut s)
+            (*gs).state_registers(mut s)
+            (*gs).state_memory(mut s)
         }
-        self.state_picture(mut s)
-        let n = s.length((self.gsp.held_end - self.gsp.held_at) + 1, 0x4000000)
-        let _ = s.long(self.gs_q())
+        state_picture(mut s)
+        let n = s.length((gsp.held_end - gsp.held_at) + 1, 0x4000000)
+        let _ = s.long(gs_q())
         if s.load {
-            self.gsp.held_at = 0
-            self.gsp.held_end = 0
+            gsp.held_at = 0
+            gsp.held_end = 0
             for i in 0..<(n - 1) / 3 {
                 let kind = s.long(0).u64
                 let a = s.long(0).u64
-                self.gs_hold(kind, a, s.long(0).u64)
+                gs_hold(kind, a, s.long(0).u64)
             }
         } else {
-            for i in self.gsp.held_at..<self.gsp.held_end {
-                let v = unsafe { self.gsp.held[i] }
+            for i in gsp.held_at..<gsp.held_end {
+                let v = unsafe { gsp.held[i] }
                 // the register, without its scanline
-                let _ = s.long((if (i - self.gsp.held_at) % 3 == 1 { v & 0xff } else { v }).i64)
+                let _ = s.long((if (i - gsp.held_at) % 3 == 1 { v & 0xff } else { v }).i64)
             }
         }
     }
@@ -221,7 +221,7 @@ impl Ps2 {
     /// The woven or filtered picture of the fields, or nothing.
     mut fn state_picture(mut s common.St) {
         unsafe {
-            let f = self.fields
+            let f = fields
             let n = s.length(if f->has_planes && !f->has_still { 4 } else { 0 }, 4)
             if n == 0 {
                 if s.load { (*f).reset() }

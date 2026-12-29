@@ -29,15 +29,15 @@ fn color16(h u32) u32 = common.rgba5551(h, 0xff)
 impl Gs {
     /// Reads a row of the picture as RGBA pixels.
     fn read_row(c Scan, y u32, to *mut u32) {
-        let l = self.layouts[c.psm]
-        let r = self.row(l, c.bp, l.pages_in_row(c.bw), y)
+        let l = layouts[c.psm]
+        let r = row(l, c.bp, l.pages_in_row(c.bw), y)
         if c.psm == CT32 || c.psm == CT24 {
-            for i in 0..<c.width { unsafe { to[i] = 0xff000000 | (self.word(self.unit32(r, c.x + i)) & 0xffffff) } }
+            for i in 0..<c.width { unsafe { to[i] = 0xff000000 | (word(unit32(r, c.x + i)) & 0xffffff) } }
             return
         }
         let narrow = c.psm == CT16 || c.psm == CT16S
         for i in 0..<c.width {
-            let v = self.read_at(c.psm, self.unit_in(l, r, c.x + i))
+            let v = read_at(c.psm, unit_in(l, r, c.x + i))
             unsafe { to[i] = if narrow { color16(v) } else { 0xff000000 | (v & 0xffffff) } }
         }
     }
@@ -45,12 +45,12 @@ impl Gs {
 
 impl Ps2 {
     fn scan(mut c Scan) bool {
-        let mode = self.gsp.reg[P_PMODE]
+        let mode = gsp.reg[P_PMODE]
         if mode & 3 == 0 { return false }
         let second u32 = if mode & 2 != 0 { 2 } else { 0 }
-        let fb = self.gsp.reg[P_DISPFB1 + second]
-        let area = self.gsp.reg[P_DISPFB1 + 1 + second]
-        let smode2 = self.gsp.reg[P_SMODE2]
+        let fb = gsp.reg[P_DISPFB1 + second]
+        let area = gsp.reg[P_DISPFB1 + 1 + second]
+        let smode2 = gsp.reg[P_SMODE2]
         c.interlaced = smode2 & 1 != 0
         c.consecutive = smode2 & 2 != 0
         c.magv = field(area, 27, 3)
@@ -65,7 +65,7 @@ impl Ps2 {
         c.bw = field(fb, 9, 63)
         c.x = field(fb, 32, 0x7ff)
         c.y = field(fb, 43, 0x7ff)
-        c.parity = self.gsp.field
+        c.parity = gsp.field
         c.width != 0 && c.height != 0 && c.width <= 2048
     }
 
@@ -73,14 +73,14 @@ impl Ps2 {
     /// interlaced. A field that has not `completed` only answers a read.
     mut fn read_picture(completed bool) {
         var c Scan
-        let some = self.scan(mut c)
-        self.make_picture(c, some, completed, false)
+        let some = scan(mut c)
+        make_picture(c, some, completed, false)
     }
 
     /// Makes the picture of `c`, or an empty one without `some`, from the local
     /// memory, or from what the GPU made of it.
     mut fn make_picture(c Scan, some bool, completed bool, converted bool) {
-        let f = self.fields
+        let f = fields
         unsafe {
             if !some {
                 let _ = (*f).picture(0, 0, 0, 0)
@@ -94,9 +94,9 @@ impl Ps2 {
             }
             let to = if c.interlaced { (*f).begin_field(c.width, c.height, 320, c.height) } else { (*f).picture(c.width, c.height, 320, c.height) }
             if converted {
-                self.take_display(to)
+                take_display(to)
             } else {
-                self.read_rows(c, to)
+                read_rows(c, to)
             }
             if c.interlaced {
                 if completed { (*f).commit_field(c.parity) } else { (*f).publish_field(c.parity) }
@@ -109,19 +109,19 @@ impl Ps2 {
             // FFMD tells whether the field takes every row or every other
             let row = if c.interlaced && !c.consecutive { y * 2 + c.parity } else { y }
             let at = c.y + (if c.interlaced { row / (c.magv + 1) } else { row })
-            unsafe { (*self.gs).read_row(c, at, &mut to[y * c.width]) }
+            unsafe { (*gs).read_row(c, at, &mut to[y * c.width]) }
         }
     }
 
     /// Makes the picture for the host when no field has completed.
     mut fn show() {
-        let fields = unsafe { (*self.fields).has_planes }
-        if self.gsp.reg[P_SMODE2] & 1 != 0 && fields { return }
-        if self.gpu_on() && unsafe { self.gpu->frozen } { return }
-        self.gs_sync()
-        if self.gpu_on() {
-            unsafe { (*self.gs).read_back() }
+        let fields = unsafe { (*fields).has_planes }
+        if gsp.reg[P_SMODE2] & 1 != 0 && fields { return }
+        if gpu_on() && unsafe { gpu->frozen } { return }
+        gs_sync()
+        if gpu_on() {
+            unsafe { (*gs).read_back() }
         }
-        self.read_picture(false)
+        read_picture(false)
     }
 }

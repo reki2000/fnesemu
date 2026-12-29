@@ -97,106 +97,106 @@ fn iop_ctx(reg u32) u32 = IX_REGS + reg
 
 impl IopCode {
     mut fn get(reg u32) u32 {
-        if reg == 0 { return self.b.c(0) }
-        if self.r[reg] == jit.NO { self.r[reg] = self.b.ctx(iop_ctx(reg)) }
-        self.r[reg]
+        if reg == 0 { return b.c(0) }
+        if r[reg] == jit.NO { r[reg] = b.ctx(iop_ctx(reg)) }
+        r[reg]
     }
 
     mut fn set(reg u32, v u32) {
         if reg == 0 { return }
-        self.r[reg] = v
-        self.dirty[reg] = true
+        r[reg] = v
+        dirty[reg] = true
     }
 
     /// Writes the registers and the load in its delay to the context.
     mut fn flush() {
-        for r in 1..<34 {
-            if self.dirty[r] {
-                self.b.put(iop_ctx(r), self.r[r])
-                self.dirty[r] = false
+        for g in 1..<34 {
+            if dirty[g] {
+                b.put(iop_ctx(g), r[g])
+                dirty[g] = false
             }
         }
-        if self.pending_reg != 0 { self.b.put(IX_PENDING, self.pending) }
+        if pending_reg != 0 { b.put(IX_PENDING, pending) }
     }
 
     /// Ends an instruction: the load in its delay lands unless one of `load`
     /// replaces it, `v` goes to `reg`, and `load_v` starts its delay.
     mut fn commit_all(reg u32, v u32, load u32, load_v u32) {
-        if self.pending_reg != 0 && load != self.pending_reg { self.set(self.pending_reg, self.pending) }
-        self.set(reg, v)
-        self.pending_reg = load
-        self.pending = load_v
-        self.count += 1
+        if pending_reg != 0 && load != pending_reg { set(pending_reg, pending) }
+        set(reg, v)
+        pending_reg = load
+        pending = load_v
+        count += 1
     }
 
-    mut fn commit() { self.commit_all(0, jit.NO, 0, jit.NO) }
-    mut fn result(reg u32, v u32) { self.commit_all(reg, v, 0, jit.NO) }
-    mut fn loaded(reg u32, v u32) { self.commit_all(0, jit.NO, reg, v) }
+    mut fn commit() { commit_all(0, jit.NO, 0, jit.NO) }
+    mut fn result(reg u32, v u32) { commit_all(reg, v, 0, jit.NO) }
+    mut fn loaded(reg u32, v u32) { commit_all(0, jit.NO, reg, v) }
 
     mut fn interpret_at(addr u32) {
-        self.flush()
-        let e = self.b.exit(jit.WHY_USER, addr, self.pending_reg, jit.NO)
-        self.b.end_exit(e, self.count)
+        flush()
+        let e = b.exit(jit.WHY_USER, addr, pending_reg, jit.NO)
+        b.end_exit(e, count)
     }
 
     mut fn jump_to(addr u32) {
-        self.flush()
-        self.b.end_jump(addr, self.pending_reg, self.count)
+        flush()
+        b.end_jump(addr, pending_reg, count)
     }
 
     /// The code word at `addr`, or NO_WORD. A word of the RAM is guarded.
     mut fn fetch(addr u32) u64 {
-        let word = unsafe { (*self.core).jit_code_word(J_IOP, addr) }
+        let word = unsafe { (*core).jit_code_word(J_IOP, addr) }
         if word != jit.NO_WORD && addr & 0x1fffffff < 0x800000 {
-            let _ = unsafe { (*self.rt).protect(addr, self.pc, self.tag) }
-            self.b.guard(addr, word.u32, true)
+            let _ = unsafe { (*rt).protect(addr, pc, tag) }
+            b.guard(addr, word.u32, true)
         }
         word
     }
 
     mut fn translate(pc u32, tag u32) bool {
-        self.b.begin(pc, tag)
+        b.begin(pc, tag)
         self ..pc = pc ..tag = tag ..count = 0 ..pending_reg = tag ..pending = jit.NO
-        for r in 0..<34 {
-            self.r[r] = jit.NO
-            self.dirty[r] = false
+        for g in 0..<34 {
+            r[g] = jit.NO
+            dirty[g] = false
         }
-        if tag != 0 { self.pending = self.b.ctx(IX_PENDING) }
+        if tag != 0 { pending = b.ctx(IX_PENDING) }
         for n in 0..<IOP_MOST + 1 {
             let addr = pc + 4 * n
-            let word = self.fetch(addr)
+            let word = fetch(addr)
             if n > 0 && (word == jit.NO_WORD || n >= IOP_MOST) {
-                self.jump_to(addr)
+                jump_to(addr)
                 return true
             }
             if word == jit.NO_WORD {
-                self.interpret_at(addr)
+                interpret_at(addr)
                 return true
             }
             let ins = word.u32
             let kind = iop_kind(ins)
             if kind == .Interpret {
-                self.interpret_at(addr)
+                interpret_at(addr)
                 return true
             }
             if kind == .Branch {
-                let slot = self.fetch(addr + 4)
+                let slot = fetch(addr + 4)
                 let slot_kind = if slot == jit.NO_WORD { Kind.Interpret } else { iop_kind(slot.u32) }
                 if slot_kind == .Interpret || slot_kind == .Branch {
-                    self.interpret_at(addr)
+                    interpret_at(addr)
                     return true
                 }
-                if iop_may_leave(slot.u32) { self.begin_access(addr) }
-                self.branch(ins, addr)
-                self.exec(slot.u32, addr + 4, true)
-                self.flush()
-                self.b ..to_tag = self.pending_reg ..to2_tag = self.pending_reg ..cost = self.count
+                if iop_may_leave(slot.u32) { begin_access(addr) }
+                branch(ins, addr)
+                exec(slot.u32, addr + 4, true)
+                flush()
+                b ..to_tag = pending_reg ..to2_tag = pending_reg ..cost = count
                 return true
             }
-            self.exec(ins, addr, false)
+            exec(ins, addr, false)
             // the next block sees code that a store to a released page changed
-            if iop_stores(ins) && addr & 0x1fffffff < 0x800000 && unsafe { (*self.rt).is_released(addr) } {
-                self.jump_to(addr + 4)
+            if iop_stores(ins) && addr & 0x1fffffff < 0x800000 && unsafe { (*rt).is_released(addr) } {
+                jump_to(addr + 4)
                 return true
             }
         }
@@ -204,54 +204,54 @@ impl IopCode {
     }
 
     mut fn begin_access(addr u32) {
-        self ..at_pc = addr ..at_tag = self.pending_reg ..at_spent = self.count
+        self ..at_pc = addr ..at_tag = pending_reg ..at_spent = count
         var n u32 = 0
-        for r in 1..<34 {
-            if self.dirty[r] {
-                self.at_word[n] = iop_ctx(r)
-                self.at_v[n] = self.r[r]
+        for g in 1..<34 {
+            if dirty[g] {
+                at_word[n] = iop_ctx(g)
+                at_v[n] = r[g]
                 n += 1
             }
         }
-        if self.pending_reg != 0 {
-            self.at_word[n] = IX_PENDING
-            self.at_v[n] = self.pending
+        if pending_reg != 0 {
+            at_word[n] = IX_PENDING
+            at_v[n] = pending
             n += 1
         }
-        self.at_count = n
+        at_count = n
     }
 
     mut fn access_exit(write bool) jit.Exit {
-        var e = self.b.exit(if write { WHY_STORE } else { jit.WHY_USER }, self.at_pc, self.at_tag, self.at_spent)
-        for n in 0..<self.at_count { self.b.exit_store(mut e, self.at_word[n], self.at_v[n]) }
+        var e = b.exit(if write { WHY_STORE } else { jit.WHY_USER }, at_pc, at_tag, at_spent)
+        for n in 0..<at_count { b.exit_store(mut e, at_word[n], at_v[n]) }
         e
     }
 
     /// Leaves unless the address is aligned and in the RAM.
     mut fn guard_access(addr u32, size u32) {
-        let phys = self.b.andc(addr, 0x1fffffff)
-        let end = self.b.cu(IOP_RAM)
-        let inside = self.b.lt_u(phys, end)
-        var bad = self.b.is0(inside)
+        let phys = b.andc(addr, 0x1fffffff)
+        let end = b.cu(IOP_RAM)
+        let inside = b.lt_u(phys, end)
+        var bad = b.is0(inside)
         if size > 1 {
-            let low = self.b.andc(addr, size - 1)
-            let odd = self.b.not0(low)
-            bad = self.b.or(bad, odd)
+            let low = b.andc(addr, size - 1)
+            let odd = b.not0(low)
+            bad = b.or(bad, odd)
         }
-        let e = self.access_exit(false)
-        self.b.exit_if(bad, e)
+        let e = access_exit(false)
+        b.exit_if(bad, e)
     }
 
     mut fn load(size u32, addr u32, signed bool) u32 {
-        self.guard_access(addr, size)
-        let e = self.access_exit(false)
-        self.b.load(size, addr, signed, .I32, e)
+        guard_access(addr, size)
+        let e = access_exit(false)
+        b.load(size, addr, signed, .I32, e)
     }
 
     mut fn store(size u32, addr u32, v u32) {
-        self.guard_access(addr, size)
-        let e = self.access_exit(true)
-        self.b.store(size, addr, v, e)
+        guard_access(addr, size)
+        let e = access_exit(true)
+        b.store(size, addr, v, e)
     }
 
     mut fn branch(ins u32, addr u32) {
@@ -261,267 +261,267 @@ impl IopCode {
         let target = addr + 4 + (ins.i16.i32 << 2).u32
         if op == 0 {
             // the target is read before the link is written
-            let to = self.get(rs)
-            let link = if ins & 63 == 9 { self.b.cu(next) } else { jit.NO }
-            self.result(if ins & 63 == 9 { (ins >> 11) & 31 } else { 0 }, link)
-            self.b.end_dyn(to, 0, 0)
+            let to = get(rs)
+            let link = if ins & 63 == 9 { b.cu(next) } else { jit.NO }
+            result(if ins & 63 == 9 { (ins >> 11) & 31 } else { 0 }, link)
+            b.end_dyn(to, 0, 0)
             return
         }
         if op == 2 || op == 3 {
-            let link = if op == 3 { self.b.cu(next) } else { jit.NO }
-            self.result(if op == 3 { 31 } else { 0 }, link)
-            self.b.end_jump(((addr + 4) & 0xf0000000) | ((ins & 0x3ffffff) << 2), 0, 0)
+            let link = if op == 3 { b.cu(next) } else { jit.NO }
+            result(if op == 3 { 31 } else { 0 }, link)
+            b.end_jump(((addr + 4) & 0xf0000000) | ((ins & 0x3ffffff) << 2), 0, 0)
             return
         }
         var cond u32 = 0
         var links = false
         if op {
             1 => {
-                let v = self.get(rs)
+                let v = get(rs)
                 if rt & 1 != 0 {
-                    let k = self.b.c(-1)
-                    cond = self.b.lt_s(k, v)
+                    let k = b.c(-1)
+                    cond = b.lt_s(k, v)
                 } else {
-                    let k = self.b.c(0)
-                    cond = self.b.lt_s(v, k)
+                    let k = b.c(0)
+                    cond = b.lt_s(v, k)
                 }
                 // they link even when they are not taken
                 links = rt & 0x1e == 0x10
             }
             4 | 5 => {
-                let x = self.get(rs)
-                let y = self.get(rt)
-                cond = if op == 4 { self.b.eq(x, y) } else { self.b.ne(x, y) }
+                let x = get(rs)
+                let y = get(rt)
+                cond = if op == 4 { b.eq(x, y) } else { b.ne(x, y) }
             }
             6 => {
-                let x = self.get(rs)
-                let k = self.b.c(1)
-                cond = self.b.lt_s(x, k)
+                let x = get(rs)
+                let k = b.c(1)
+                cond = b.lt_s(x, k)
             }
             _ => {
-                let k = self.b.c(0)
-                let x = self.get(rs)
-                cond = self.b.lt_s(k, x)
+                let k = b.c(0)
+                let x = get(rs)
+                cond = b.lt_s(k, x)
             }
         }
-        let link = if links { self.b.cu(next) } else { jit.NO }
-        self.result(if links { 31 } else { 0 }, link)
-        self.b.end_branch(cond, target, next, 0, 0)
+        let link = if links { b.cu(next) } else { jit.NO }
+        result(if links { 31 } else { 0 }, link)
+        b.end_branch(cond, target, next, 0, 0)
     }
 
     mut fn exec(ins u32, addr u32, access_set bool) {
         let bits (_ 6, rs 5, rt 5, rd 5, _ 11) = ins
         let op = ins >> 26
         let f = ins & 63
-        if !access_set && iop_may_leave(ins) { self.begin_access(addr) }
+        if !access_set && iop_may_leave(ins) { begin_access(addr) }
         // a result that is dropped
         if op == 0 && rd == 0 && (f <= 7 || f == 0x10 || f == 0x12 || f == 0x21 || f >= 0x23 && f <= 0x27 || f >= 0x2a) ||
             op >= 9 && op <= 0xf && rt == 0 {
-            self.commit()
+            commit()
             return
         }
         if op == 0 {
-            self.special(ins, f, rs, rt, rd)
+            special(ins, f, rs, rt, rd)
             return
         }
         if op < 0x10 {
             if op == 0xf {
-                let v = self.b.cu(ins << 16)
-                self.result(rt, v)
+                let v = b.cu(ins << 16)
+                result(rt, v)
                 return
             }
-            let x = self.get(rs)
-            let k = if op < 0xc { self.b.c(ins.i16) } else { self.b.cu(ins & 0xffff) }
+            let x = get(rs)
+            let k = if op < 0xc { b.c(ins.i16) } else { b.cu(ins & 0xffff) }
             if op == 8 {
-                self.overflowing(rt, x, k, true)
+                overflowing(rt, x, k, true)
                 return
             }
             let v = if op {
-                0x9 => self.b.add(x, k)
-                0xa => self.b.lt_s(x, k)
-                0xb => self.b.lt_u(x, k)
-                0xc => self.b.and(x, k)
-                0xd => self.b.or(x, k)
-                _ => self.b.xor(x, k)
+                0x9 => b.add(x, k)
+                0xa => b.lt_s(x, k)
+                0xb => b.lt_u(x, k)
+                0xc => b.and(x, k)
+                0xd => b.or(x, k)
+                _ => b.xor(x, k)
             }
-            self.result(rt, v)
+            result(rt, v)
             return
         }
         if op == 0x10 {
-            let n = self.b.cu(rd)
-            let v = self.b.call(HELP_MFC0, n, jit.NO, jit.NO)
-            self.loaded(rt, v)
+            let n = b.cu(rd)
+            let v = b.call(HELP_MFC0, n, jit.NO, jit.NO)
+            loaded(rt, v)
             return
         }
-        let base = self.get(rs)
-        let offset = self.b.c(ins.i16)
-        let ea = self.b.add(base, offset)
+        let base = get(rs)
+        let offset = b.c(ins.i16)
+        let ea = b.add(base, offset)
         if op {
             0x20 => {
-                let v = self.load(1, ea, true)
-                self.loaded(rt, v)
+                let v = load(1, ea, true)
+                loaded(rt, v)
             }
             0x21 => {
-                let v = self.load(2, ea, true)
-                self.loaded(rt, v)
+                let v = load(2, ea, true)
+                loaded(rt, v)
             }
             0x23 => {
-                let v = self.load(4, ea, false)
-                self.loaded(rt, v)
+                let v = load(4, ea, false)
+                loaded(rt, v)
             }
             0x24 => {
-                let v = self.load(1, ea, false)
-                self.loaded(rt, v)
+                let v = load(1, ea, false)
+                loaded(rt, v)
             }
             0x25 => {
-                let v = self.load(2, ea, false)
-                self.loaded(rt, v)
+                let v = load(2, ea, false)
+                loaded(rt, v)
             }
             0x22 | 0x26 => {
                 // they merge with a load in its delay to the same register
-                let old = if self.pending_reg == rt && rt != 0 { self.pending } else { self.get(rt) }
-                let v = self.load_part(ea, old, op == 0x22)
-                self.loaded(rt, v)
+                let old = if pending_reg == rt && rt != 0 { pending } else { get(rt) }
+                let v = load_part(ea, old, op == 0x22)
+                loaded(rt, v)
             }
             0x28 | 0x29 | 0x2b => {
-                let v = self.get(rt)
-                self.store(if op == 0x2b { 4 } else { op - 0x27 }, ea, v)
-                self.commit()
+                let v = get(rt)
+                store(if op == 0x2b { 4 } else { op - 0x27 }, ea, v)
+                commit()
             }
             _ => {
-                let v = self.get(rt)
-                self.store_part(ea, v, op == 0x2a)
-                self.commit()
+                let v = get(rt)
+                store_part(ea, v, op == 0x2a)
+                commit()
             }
         }
     }
 
     mut fn special(ins u32, f u32, rs u32, rt u32, rd u32) {
-        let sa = self.b.cu((ins >> 6) & 31)
+        let sa = b.cu((ins >> 6) & 31)
         if f {
             0x00 | 0x02 | 0x03 => {
-                let y = self.get(rt)
-                self.shift(rd, f, y, sa)
+                let y = get(rt)
+                shift(rd, f, y, sa)
             }
             0x04 | 0x06 | 0x07 => {
-                let y = self.get(rt)
-                let x = self.get(rs)
-                let n = self.b.andc(x, 31)
-                self.shift(rd, f & 3, y, n)
+                let y = get(rt)
+                let x = get(rs)
+                let n = b.andc(x, 31)
+                shift(rd, f & 3, y, n)
             }
             0x10 | 0x12 => {
-                let v = self.get(if f == 0x10 { R_HI } else { R_LO })
-                self.result(rd, v)
+                let v = get(if f == 0x10 { R_HI } else { R_LO })
+                result(rd, v)
             }
             0x11 | 0x13 => {
-                let v = self.get(rs)
-                self.set(if f == 0x11 { R_HI } else { R_LO }, v)
-                self.commit()
+                let v = get(rs)
+                set(if f == 0x11 { R_HI } else { R_LO }, v)
+                commit()
             }
             0x18 | 0x19 => {
-                let x = self.get(rs)
-                let y = self.get(rt)
-                let lo = self.b.mul(x, y)
-                self.set(R_LO, lo)
-                let hi = if f == 0x18 { self.b.mul_hi_s(x, y) } else { self.b.mul_hi_u(x, y) }
-                self.set(R_HI, hi)
-                self.commit()
+                let x = get(rs)
+                let y = get(rt)
+                let lo = b.mul(x, y)
+                set(R_LO, lo)
+                let hi = if f == 0x18 { b.mul_hi_s(x, y) } else { b.mul_hi_u(x, y) }
+                set(R_HI, hi)
+                commit()
             }
             0x1a | 0x1b => {
-                let x = self.get(rs)
-                let y = self.get(rt)
-                let signed = self.b.c((f == 0x1a).i32)
+                let x = get(rs)
+                let y = get(rt)
+                let signed = b.c((f == 0x1a).i32)
                 // the result is in the context
-                let _ = self.b.call(HELP_DIV, x, y, signed)
-                for r in 32..<34 {
-                    self.r[r] = jit.NO
-                    self.dirty[r] = false
+                let _ = b.call(HELP_DIV, x, y, signed)
+                for g in 32..<34 {
+                    r[g] = jit.NO
+                    dirty[g] = false
                 }
-                self.commit()
+                commit()
             }
             0x20 | 0x22 => {
-                let x = self.get(rs)
-                let y = self.get(rt)
-                self.overflowing(rd, x, y, f == 0x20)
+                let x = get(rs)
+                let y = get(rt)
+                overflowing(rd, x, y, f == 0x20)
             }
             _ => {
-                let x = self.get(rs)
-                let y = self.get(rt)
+                let x = get(rs)
+                let y = get(rt)
                 var v = if f {
-                    0x21 => self.b.add(x, y)
-                    0x23 => self.b.sub(x, y)
-                    0x24 => self.b.and(x, y)
-                    0x25 | 0x27 => self.b.or(x, y)
-                    0x26 => self.b.xor(x, y)
-                    0x2a => self.b.lt_s(x, y)
-                    _ => self.b.lt_u(x, y)
+                    0x21 => b.add(x, y)
+                    0x23 => b.sub(x, y)
+                    0x24 => b.and(x, y)
+                    0x25 | 0x27 => b.or(x, y)
+                    0x26 => b.xor(x, y)
+                    0x2a => b.lt_s(x, y)
+                    _ => b.lt_u(x, y)
                 }
-                if f == 0x27 { v = self.b.not(v) }
-                self.result(rd, v)
+                if f == 0x27 { v = b.not(v) }
+                result(rd, v)
             }
         }
     }
 
     mut fn shift(rd u32, f u32, v u32, n u32) {
-        let r = if f { 0 => self.b.shl(v, n), 2 => self.b.shr_u(v, n), _ => self.b.shr_s(v, n) }
-        self.result(rd, r)
+        let r = if f { 0 => b.shl(v, n), 2 => b.shr_u(v, n), _ => b.shr_s(v, n) }
+        result(rd, r)
     }
 
     /// An addition or a subtraction that leaves on an overflow.
     mut fn overflowing(reg u32, x u32, y u32, plus bool) {
-        let r = if plus { self.b.add(x, y) } else { self.b.sub(x, y) }
-        var differ = self.b.xor(x, y)
-        if plus { differ = self.b.not(differ) }
-        let turned = self.b.xor(r, x)
-        let sign = self.b.and(differ, turned)
-        let over = self.b.shr_uc(sign, 31)
-        let e = self.access_exit(false)
-        self.b.exit_if(over, e)
-        self.result(reg, r)
+        let r = if plus { b.add(x, y) } else { b.sub(x, y) }
+        var differ = b.xor(x, y)
+        if plus { differ = b.not(differ) }
+        let turned = b.xor(r, x)
+        let sign = b.and(differ, turned)
+        let over = b.shr_uc(sign, 31)
+        let e = access_exit(false)
+        b.exit_if(over, e)
+        result(reg, r)
     }
 
     /// The bits to shift the word of an unaligned access.
     mut fn part_shift(ea u32, left bool) u32 {
-        var n = self.b.andc(ea, 3)
+        var n = b.andc(ea, 3)
         if left {
-            let k = self.b.c(3)
-            n = self.b.xor(n, k)
+            let k = b.c(3)
+            n = b.xor(n, k)
         }
-        self.b.shlc(n, 3)
+        b.shlc(n, 3)
     }
 
     /// LWL and LWR
     mut fn load_part(ea u32, old u32, left bool) u32 {
-        let at = self.b.andc(ea, 0xfffffffc)
-        let word = self.load(4, at, false)
-        let n = self.part_shift(ea, left)
-        let keep = self.keep_mask(n, left)
-        let part = if left { self.b.shl(word, n) } else { self.b.shr_u(word, n) }
-        let rest = self.b.and(old, keep)
-        self.b.or(part, rest)
+        let at = b.andc(ea, 0xfffffffc)
+        let word = load(4, at, false)
+        let n = part_shift(ea, left)
+        let keep = keep_mask(n, left)
+        let part = if left { b.shl(word, n) } else { b.shr_u(word, n) }
+        let rest = b.and(old, keep)
+        b.or(part, rest)
     }
 
     /// The bits below `n`, or those that a shift to the right by `n` clears.
     mut fn keep_mask(n u32, low bool) u32 {
         if low {
-            let one = self.b.c(1)
-            let top = self.b.shl(one, n)
-            return self.b.sub(top, one)
+            let one = b.c(1)
+            let top = b.shl(one, n)
+            return b.sub(top, one)
         }
-        let ones = self.b.c(-1)
-        let rest = self.b.shr_u(ones, n)
-        self.b.not(rest)
+        let ones = b.c(-1)
+        let rest = b.shr_u(ones, n)
+        b.not(rest)
     }
 
     /// SWL and SWR
     mut fn store_part(ea u32, v u32, left bool) {
-        let at = self.b.andc(ea, 0xfffffffc)
-        let old = self.load(4, at, false)
-        let n = self.part_shift(ea, left)
-        let keep = self.keep_mask(n, !left)
-        let part = if left { self.b.shr_u(v, n) } else { self.b.shl(v, n) }
-        let rest = self.b.and(old, keep)
-        let merged = self.b.or(part, rest)
-        self.store(4, at, merged)
+        let at = b.andc(ea, 0xfffffffc)
+        let old = load(4, at, false)
+        let n = part_shift(ea, left)
+        let keep = keep_mask(n, !left)
+        let part = if left { b.shr_u(v, n) } else { b.shl(v, n) }
+        let rest = b.and(old, keep)
+        let merged = b.or(part, rest)
+        store(4, at, merged)
     }
 }

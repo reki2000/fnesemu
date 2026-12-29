@@ -100,36 +100,36 @@ impl Vu {
     /// Writes the pipeline state that compiled code keeps in its context,
     /// before compiled code runs.
     mut fn give(x *mut u32) {
-        st_ctx64(x, VX_CYCLES, self.cycles)
-        st_ctx64(x, VX_Q_READY, self.q_ready)
-        st_ctx64(x, VX_P_READY, self.p_ready)
-        self.commit_flags(self.cycles)
+        st_ctx64(x, VX_CYCLES, cycles)
+        st_ctx64(x, VX_Q_READY, q_ready)
+        st_ctx64(x, VX_P_READY, p_ready)
+        commit_flags(cycles)
         unsafe {
-            x[VX_Q] = self.s(S_Q)
-            x[VX_Q_VALUE] = self.q_value
-            x[VX_Q_BUSY] = self.q_busy.u32
-            x[VX_P] = self.p
-            x[VX_P_VALUE] = self.p_value
-            x[VX_P_BUSY] = self.p_busy.u32
-            x[VX_R] = self.s(S_R)
-            x[VX_I] = self.s(S_I)
+            x[VX_Q] = s(S_Q)
+            x[VX_Q_VALUE] = q_value
+            x[VX_Q_BUSY] = q_busy.u32
+            x[VX_P] = p
+            x[VX_P_VALUE] = p_value
+            x[VX_P_BUSY] = p_busy.u32
+            x[VX_R] = s(S_R)
+            x[VX_I] = s(S_I)
             x[VX_KICK] = 0xffffffff
-            x[VX_MAC] = self.s(S_MAC)
-            x[VX_STATUS] = self.s(S_STATUS)
+            x[VX_MAC] = s(S_MAC)
+            x[VX_STATUS] = s(S_STATUS)
             x[VX_MAC_OR] = 0
             x[VX_STATUS_DIRTY] = 0
-            x[VX_CLIP] = self.s(S_CLIP)
+            x[VX_CLIP] = s(S_CLIP)
             for k in 0..<VX_FLAGS {
                 st_ctx64(x, VX_FLAG_READY + 2 * k, VX_FLAG_NONE)
                 x[VX_FLAG_MAC + k] = 0xffffffff
                 x[VX_FLAG_CLIP + k] = 0xffffffff
             }
-            for n in 0..<self.flag_count {
-                let e = (self.flag_head + n) & 15
-                let k = (self.cycles + 3 - self.flag_ready[e]).u32
-                st_ctx64(x, VX_FLAG_READY + 2 * k, self.flag_ready[e])
-                x[VX_FLAG_MAC + k] = self.flag_mac[e].u32
-                x[VX_FLAG_CLIP + k] = self.flag_clip[e].u32
+            for n in 0..<flag_count {
+                let e = (flag_head + n) & 15
+                let k = (cycles + 3 - flag_ready[e]).u32
+                st_ctx64(x, VX_FLAG_READY + 2 * k, flag_ready[e])
+                x[VX_FLAG_MAC + k] = flag_mac[e].u32
+                x[VX_FLAG_CLIP + k] = flag_clip[e].u32
             }
         }
     }
@@ -137,40 +137,40 @@ impl Vu {
     /// Reads it back after compiled code ran up to pair `pc`.
     mut fn take(x *mut u32, pc u32) {
         self.pc = pc
-        self.cycles = ld_ctx64(x, VX_CYCLES)
-        self.q_ready = ld_ctx64(x, VX_Q_READY)
-        self.p_ready = ld_ctx64(x, VX_P_READY)
+        cycles = ld_ctx64(x, VX_CYCLES)
+        q_ready = ld_ctx64(x, VX_Q_READY)
+        p_ready = ld_ctx64(x, VX_P_READY)
         unsafe {
-            self.set_s(S_Q, x[VX_Q])
-            self.q_value = x[VX_Q_VALUE]
-            self.q_busy = x[VX_Q_BUSY] != 0
-            self.p = x[VX_P]
-            self.p_value = x[VX_P_VALUE]
-            self.p_busy = x[VX_P_BUSY] != 0
-            self.set_s(S_R, x[VX_R])
-            self.set_s(S_I, x[VX_I])
-            self.set_s(S_MAC, x[VX_MAC])
+            set_s(S_Q, x[VX_Q])
+            q_value = x[VX_Q_VALUE]
+            q_busy = x[VX_Q_BUSY] != 0
+            p = x[VX_P]
+            p_value = x[VX_P_VALUE]
+            p_busy = x[VX_P_BUSY] != 0
+            set_s(S_R, x[VX_R])
+            set_s(S_I, x[VX_I])
+            set_s(S_MAC, x[VX_MAC])
             let status = x[VX_STATUS]
-            self.set_s(S_STATUS, if x[VX_STATUS_DIRTY] != 0 { status_of(status, x[VX_MAC], x[VX_MAC_OR]) } else { status })
-            self.set_s(S_CLIP, x[VX_CLIP])
-            self.flag_head = 0
-            self.flag_count = 0
+            set_s(S_STATUS, if x[VX_STATUS_DIRTY] != 0 { status_of(status, x[VX_MAC], x[VX_MAC_OR]) } else { status })
+            set_s(S_CLIP, x[VX_CLIP])
+            flag_head = 0
+            flag_count = 0
             for n in 0..<VX_FLAGS {
                 let k = VX_FLAGS - 1 - n
                 let at = ld_ctx64(x, VX_FLAG_READY + 2 * k)
                 if at == VX_FLAG_NONE { continue }
-                let c = self.flag_count
-                self.flag_ready[c] = at
-                self.flag_mac[c] = x[VX_FLAG_MAC + k].i32
-                self.flag_clip[c] = x[VX_FLAG_CLIP + k].i32
-                self.flag_count = c + 1
+                let c = flag_count
+                flag_ready[c] = at
+                flag_mac[c] = x[VX_FLAG_MAC + k].i32
+                flag_clip[c] = x[VX_FLAG_CLIP + k].i32
+                flag_count = c + 1
             }
-            self.kick = x[VX_KICK].i32
+            kick = x[VX_KICK].i32
         }
-        self.pending = -1
-        self.ending = false
+        pending = -1
+        ending = false
         // compiled code writes no field later than four cycles ahead
-        for i in 0..<32 { self.reg_ready[i] = self.cycles + FMAC_LATENCY }
+        for i in 0..<32 { reg_ready[i] = cycles + FMAC_LATENCY }
     }
 }
 
@@ -229,8 +229,8 @@ impl Ps2 {
     mut fn jit_create() {
         if !jit.supported() { return }
         unsafe {
-            let j = self.jits
-            let me = bitcast(*mut u8, &mut self.host)
+            let j = jits
+            let me = bitcast(*mut u8, &mut host)
             let code = jit.Host{translate: &jit_translate, word: &jit_word}
             j->ee = bitcast(*mut EeCode, calloc(1, sizeOf(EeCode)))
             j->iop = bitcast(*mut IopCode, calloc(1, sizeOf(IopCode)))
@@ -239,34 +239,34 @@ impl Ps2 {
             let e = jit.runtime_create(code, me, J_EE, EX_WORDS, 0xffffffff, CODE_SHIFT, true)
             j->rt[J_EE] = e
             if !common.is_null(bitcast(*mut u8, e)) {
-                e->flags = &mut self.bus.code[0]
-                e->flag_base = bitcast(u64, self.bus.ram)
+                e->flags = &mut bus.code[0]
+                e->flag_base = bitcast(u64, bus.ram)
                 // the user segment with its uncached and UCAB views, and the kernel
                 // segments
                 let views = [0.u32, 0x20000000, 0x30000000, 0x80000000, 0xa0000000]
-                for n in 0..<5 { (*e).map_code(views[n], EE_RAM, self.bus.ram) }
-                (*e).map(SCRATCH, 0x4000, self.bus.scratch, true)
+                for n in 0..<5 { (*e).map_code(views[n], EE_RAM, bus.ram) }
+                (*e).map(SCRATCH, 0x4000, bus.scratch, true)
                 j->ee->core = bitcast(*mut Ps2, me)
                 j->ee->rt = e
                 j->ee->vectors = e->vectors
                 let parts = [EX_GPR, EX_HI, EX_COP0, EX_FPR, EX_FACC, EX_SA]
-                for n in 0..<6 { self.set_memory(4 + n, bitcast(*mut u8, &mut e->ctx[parts[n]])) }
-                self.set_memory(12, bitcast(*mut u8, &mut e->ctx[EX_VF]))
-                self.set_memory(13, bitcast(*mut u8, &mut e->ctx[EX_VF + 128]))
-                self.set_memory(14, bitcast(*mut u8, &mut e->ctx[EX_VI]))
-                self.set_memory(15, bitcast(*mut u8, &mut e->ctx[EX_SCALARS]))
+                for n in 0..<6 { set_memory(4 + n, bitcast(*mut u8, &mut e->ctx[parts[n]])) }
+                set_memory(12, bitcast(*mut u8, &mut e->ctx[EX_VF]))
+                set_memory(13, bitcast(*mut u8, &mut e->ctx[EX_VF + 128]))
+                set_memory(14, bitcast(*mut u8, &mut e->ctx[EX_VI]))
+                set_memory(15, bitcast(*mut u8, &mut e->ctx[EX_SCALARS]))
             }
 
             let i = jit.runtime_create(code, me, J_IOP, IX_WORDS, 0x1fffffff, 12, false)
             j->rt[J_IOP] = i
             if !common.is_null(bitcast(*mut u8, i)) {
                 i->eager = true
-                (*i).map_code(0, IOP_RAM, self.iop.ram)
+                (*i).map_code(0, IOP_RAM, iop.ram)
                 i->functions[HELP_MFC0] = bitcast(u64, &help_mfc0)
                 i->functions[HELP_DIV] = bitcast(u64, &help_div)
                 j->iop->core = bitcast(*mut Ps2, me)
                 j->iop->rt = i
-                self.set_memory(3, bitcast(*mut u8, &mut i->ctx[IX_REGS]))
+                set_memory(3, bitcast(*mut u8, &mut i->ctx[IX_REGS]))
             }
 
             // the translator of the VUs needs the vectors
@@ -279,14 +279,14 @@ impl Ps2 {
                 v->functions[HELP_KICK] = bitcast(u64, &help_kick)
                 v->functions[HELP_TOP] = bitcast(u64, &help_top)
                 v->functions[HELP_ITOP] = if n == 0 { bitcast(u64, &help_itop0) } else { bitcast(u64, &help_itop1) }
-                v->local = bitcast(u64, self.vu[n].data)
+                v->local = bitcast(u64, vu[n].data)
                 v->local_mask = MEMORIES[11 + 7 * n] - 1
-                (*v).map(VU_CODE, MEMORIES[10 + 7 * n], bitcast(*mut u8, self.vu[n].code), false)
-                self.set_memory(16 + 7 * n, bitcast(*mut u8, &mut v->ctx[VX_READY]))
+                (*v).map(VU_CODE, MEMORIES[10 + 7 * n], bitcast(*mut u8, vu[n].code), false)
+                set_memory(16 + 7 * n, bitcast(*mut u8, &mut v->ctx[VX_READY]))
                 if n == 1 {
-                    self.set_memory(19, bitcast(*mut u8, &mut v->ctx[VX_VF]))
-                    self.set_memory(20, bitcast(*mut u8, &mut v->ctx[VX_ACC]))
-                    self.set_memory(21, bitcast(*mut u8, &mut v->ctx[VX_VI]))
+                    set_memory(19, bitcast(*mut u8, &mut v->ctx[VX_VF]))
+                    set_memory(20, bitcast(*mut u8, &mut v->ctx[VX_ACC]))
+                    set_memory(21, bitcast(*mut u8, &mut v->ctx[VX_VI]))
                 }
             }
         }
@@ -294,7 +294,7 @@ impl Ps2 {
 
     mut fn jit_free() {
         unsafe {
-            let j = self.jits
+            let j = jits
             for n in 0..<4 { jit.runtime_free(j->rt[n]) }
             free(bitcast(*mut u8, j->ee))
             free(bitcast(*mut u8, j->iop))
@@ -307,29 +307,29 @@ impl Ps2 {
     mut fn jit_clear() {
         unsafe {
             for n in 0..<4 {
-                if self.jit_on(n) { (*self.jit(n)).clear() }
+                if jit_on(n) { (*jit(n)).clear() }
             }
         }
-        self.unmapped_pc = 1
-        for n in 0..<2 { self.vu[n].changed = true }
+        unmapped_pc = 1
+        for n in 0..<2 { vu[n].changed = true }
     }
 
     @inline(always)
-    fn jit(which u32) *mut jit.Runtime = unsafe { self.jits->rt[which] }
+    fn jit(which u32) *mut jit.Runtime = unsafe { jits->rt[which] }
 
     @inline(always)
-    fn jit_on(which u32) bool = !common.is_null(bitcast(*mut u8, self.jit(which)))
+    fn jit_on(which u32) bool = !common.is_null(bitcast(*mut u8, jit(which)))
 
     @inline(always)
-    fn jit_ctx(which u32) *mut u32 = unsafe { self.jit(which)->ctx }
+    fn jit_ctx(which u32) *mut u32 = unsafe { jit(which)->ctx }
 
     /// The code word at `pc`, or NO_WORD.
     fn jit_code_word(which u32, pc u32) u64 {
-        if which >= J_VU0 { return common.ld64(bitcast(*const u8, self.vu[which - J_VU0].code), pc * 8) }
+        if which >= J_VU0 { return common.ld64(bitcast(*const u8, vu[which - J_VU0].code), pc * 8) }
         let phys = pc & 0x1fffffff
-        if which == J_EE { return if ee_can_fetch(pc) { common.ld32(self.bus.ram, phys) } else { jit.NO_WORD } }
-        if phys < 0x800000 { return common.ld32(self.iop.ram, phys & (IOP_RAM - 1)) }
-        if phys >= 0x1fc00000 { return common.ld32(self.bios, (phys - 0x1fc00000) & self.bios_mask) }
+        if which == J_EE { return if ee_can_fetch(pc) { common.ld32(bus.ram, phys) } else { jit.NO_WORD } }
+        if phys < 0x800000 { return common.ld32(iop.ram, phys & (IOP_RAM - 1)) }
+        if phys >= 0x1fc00000 { return common.ld32(bios, (phys - 0x1fc00000) & bios_mask) }
         jit.NO_WORD
     }
 
@@ -338,56 +338,56 @@ impl Ps2 {
     /// Compiled code of the page of the main memory at `o` is out of date.
     @inline(never)
     mut fn ee_code_write(o u32) {
-        unsafe { (*self.jit(J_EE)).note_write(o) }
+        unsafe { (*jit(J_EE)).note_write(o) }
     }
 
     /// Whether a load at an address leaves compiled code.
     fn ee_outside(base u32, offset u32) bool {
-        var a = self.reg(base).u32 + offset
-        if a >> 28 == 3 && self.bus.ucab_identity { a = a & 0x0fffffff }
+        var a = reg(base).u32 + offset
+        if a >> 28 == 3 && bus.ucab_identity { a = a & 0x0fffffff }
         a & ~0x3fff != SCRATCH && ((0x33.u32 >> (a >> 29)) & 1 == 0 || a & 0x1fffffff >= EE_RAM)
     }
 
     /// Runs compiled code for about `budget` clocks. Returns false when the
     /// next instruction is left to the interpreter.
     mut fn ee_jit(budget i64) bool {
-        if !self.jit_on(J_EE) { return false }
-        let pc = self.ee.pc
+        if !jit_on(J_EE) { return false }
+        let pc = ee.pc
         if !ee_can_fetch(pc) { return false }
-        if !self.bus.user_identity { return false }
+        if !bus.user_identity { return false }
         // which coprocessors are usable
-        let status = self.c0(C0_STATUS)
+        let status = c0(C0_STATUS)
         var tag = (status >> 29) & 3
-        if self.bus.ucab_identity { tag |= 4 }
+        if bus.ucab_identity { tag |= 4 }
         if common.on(status, 28) || status & 6 != 0 || status & 0x18 == 0 { tag |= 8 }
-        let word = common.ld32(self.bus.ram, pc & 0x1fffffff)
-        if pc == self.unmapped_pc && word == self.unmapped_word &&
-            self.ee_outside((word >> 21) & 31, word.i16.i32.u32) { return false }
-        if self.ee.branch_pending || self.ee.next_pc != pc + 4 || self.ee_interrupt_ready() { return false }
-        let j = self.jit(J_EE)
+        let word = common.ld32(bus.ram, pc & 0x1fffffff)
+        if pc == unmapped_pc && word == unmapped_word &&
+            ee_outside((word >> 21) & 31, word.i16.i32.u32) { return false }
+        if ee.branch_pending || ee.next_pc != pc + 4 || ee_interrupt_ready() { return false }
+        let j = jit(J_EE)
         let entry = unsafe { (*j).ready(pc, tag) }
         if entry == 0 { return false }
-        let until = self.c0(C0_COMPARE) - self.c0(C0_COUNT)
+        let until = c0(C0_COMPARE) - c0(C0_COUNT)
         let most = if until != 0 && until < budget { until.i64 } else { budget }
         let why = unsafe { (*j).run(entry, pc, tag, most.i32) }
-        let x = self.jit_ctx(J_EE)
+        let x = jit_ctx(J_EE)
         let spent = unsafe { j->spent }
         let to = unsafe { x[jit.CTX_PC] }
         if why == WHY_STORE { unsafe { (*j).store_exit(x[jit.CTX_FAULT]) } }
         if spent == 0 {
             // remember a LW that left for its address
             if why == jit.WHY_USER && to == pc && word >> 26 == 35 &&
-                self.ee_outside((word >> 21) & 31, word.i16.i32.u32) {
-                self.unmapped_pc = pc
-                self.unmapped_word = word
+                ee_outside((word >> 21) & 31, word.i16.i32.u32) {
+                unmapped_pc = pc
+                unmapped_word = word
             }
             return false
         }
-        self.ee.clocks += spent
-        self.set_c0(C0_COUNT, self.c0(C0_COUNT) + spent.u32)
-        if until != 0 && spent.u32 >= until { self.set_c0(C0_CAUSE, self.c0(C0_CAUSE) | IP_TIMER) }
-        self.ee.pc = to
-        self.ee.next_pc = to + 4
+        ee.clocks += spent
+        set_c0(C0_COUNT, c0(C0_COUNT) + spent.u32)
+        if until != 0 && spent.u32 >= until { set_c0(C0_CAUSE, c0(C0_CAUSE) | IP_TIMER) }
+        ee.pc = to
+        ee.next_pc = to + 4
         true
     }
 
@@ -399,10 +399,10 @@ impl Ps2 {
     mut fn iop_run(steps u32) u32 {
         var left = steps
         for left > 0 {
-            let ran = if self.jit_on(J_IOP) { self.iop_jit(left) } else { 0 }
+            let ran = if jit_on(J_IOP) { iop_jit(left) } else { 0 }
             if ran == 0 {
                 if left < steps { return steps - left }
-                self.iop_step()
+                iop_step()
                 return 1
             }
             left = if ran < left { left - ran } else { 0 }
@@ -413,29 +413,29 @@ impl Ps2 {
     /// Runs compiled code for up to `budget` instructions and returns how many
     /// ran; zero leaves the next one to the interpreter.
     mut fn iop_jit(budget u32) u32 {
-        let tag = self.iop.next_delay_reg
-        if !self.iop_prepare() { return 0 }
-        let j = self.jit(J_IOP)
-        let entry = unsafe { (*j).ready(self.iop.pc, tag) }
+        let tag = iop.next_delay_reg
+        if !iop_prepare() { return 0 }
+        let j = jit(J_IOP)
+        let entry = unsafe { (*j).ready(iop.pc, tag) }
         if entry == 0 { return 0 }
-        let x = self.jit_ctx(J_IOP)
+        let x = jit_ctx(J_IOP)
         unsafe {
-            x[IX_PENDING] = self.iop.next_delay_val.u32
-            x[IX_HI] = self.iop.hi
-            x[IX_LO] = self.iop.lo
+            x[IX_PENDING] = iop.next_delay_val.u32
+            x[IX_HI] = iop.hi
+            x[IX_LO] = iop.lo
         }
-        let why = unsafe { (*j).run(entry, self.iop.pc, tag, budget.i32) }
+        let why = unsafe { (*j).run(entry, iop.pc, tag, budget.i32) }
         unsafe {
             let spent = j->spent
-            self.iop.clocks += spent
+            iop.clocks += spent
             if spent > 0 {
-                self.iop.pc = x[jit.CTX_PC]
-                self.iop.next_pc = x[jit.CTX_PC] + 4
+                iop.pc = x[jit.CTX_PC]
+                iop.next_pc = x[jit.CTX_PC] + 4
             }
-            self.iop.next_delay_reg = x[jit.CTX_TAG]
-            self.iop.next_delay_val = x[IX_PENDING]
-            self.iop.hi = x[IX_HI]
-            self.iop.lo = x[IX_LO]
+            iop.next_delay_reg = x[jit.CTX_TAG]
+            iop.next_delay_val = x[IX_PENDING]
+            iop.hi = x[IX_HI]
+            iop.lo = x[IX_LO]
             if why == WHY_STORE { (*j).store_exit(x[jit.CTX_FAULT]) }
             spent.u32
         }
@@ -448,13 +448,13 @@ impl Ps2 {
     /// that come back after they left the table take a new tag.
     mut fn vu_tag(n u32) u32 {
         unsafe {
-            let j = &mut self.jits->tags[n]
-            if !self.vu[n].changed { return j->current }
-            self.vu[n].changed = false
-            let code = self.vu[n].code
+            let j = &mut jits->tags[n]
+            if !vu[n].changed { return j->current }
+            vu[n].changed = false
+            let code = vu[n].code
             var h u64 = 0
             var status = n == 0
-            for i in 0..<self.vu[n].words / 2 {
+            for i in 0..<vu[n].words / 2 {
                 let low = code[i * 2]
                 let high = code[i * 2 + 1]
                 h = ((h * 0x1000193) ^ low) & 0xffffffffffff
@@ -486,45 +486,45 @@ impl Ps2 {
     mut fn vu_run(n u32, most u32) {
         var left = most.i32
         let which = J_VU0 + n
-        if !self.jit_on(which) {
-            for self.vu[n].running && left > 0 {
-                self.vu_step(n)
+        if !jit_on(which) {
+            for vu[n].running && left > 0 {
+                vu_step(n)
                 left -= 1
             }
             return
         }
-        let tag = self.vu_tag(n)
-        let j = self.jit(which)
-        let x = self.jit_ctx(which)
-        for self.vu[n].running && left > 0 {
+        let tag = vu_tag(n)
+        let j = jit(which)
+        let x = jit_ctx(which)
+        for vu[n].running && left > 0 {
             // the pairs that a block can take past the budget
             let budget = left - (VU_BLOCK_PAIRS - 1).i32
-            let entry = if budget > 0 && self.vu[n].pending < 0 && !self.vu[n].ending && self.vu[n].kick < 0 {
-                unsafe { (*j).ready(self.vu[n].pc, tag) }
+            let entry = if budget > 0 && vu[n].pending < 0 && !vu[n].ending && vu[n].kick < 0 {
+                unsafe { (*j).ready(vu[n].pc, tag) }
             } else { 0 }
             if entry != 0 {
-                self.vu[n].give(x)
+                vu[n].give(x)
                 // the registers of VU0 are in the context of the EE
-                if n == 0 { self.vu0_copy(x, true) }
-                let why = unsafe { (*j).run(entry, self.vu[n].pc, tag, budget) }
-                if n == 0 { self.vu0_copy(x, false) }
-                self.vu[n].take(x, unsafe { x[jit.CTX_PC] })
+                if n == 0 { vu0_copy(x, true) }
+                let why = unsafe { (*j).run(entry, vu[n].pc, tag, budget) }
+                if n == 0 { vu0_copy(x, false) }
+                vu[n].take(x, unsafe { x[jit.CTX_PC] })
                 let spent = unsafe { j->spent }
                 left -= spent
                 if why == jit.WHY_USER {
-                    self.vu[n].running = false
+                    vu[n].running = false
                     return
                 }
                 if spent > 0 { continue }
             }
-            self.vu_step(n)
+            vu_step(n)
             left -= 1
         }
     }
 
     mut fn vu0_copy(x *mut u32, out bool) {
         unsafe {
-            let parts = [bitcast(*mut u8, self.vu[0].vf), bitcast(*mut u8, self.vu[0].acc), bitcast(*mut u8, self.vu[0].vi)]
+            let parts = [bitcast(*mut u8, vu[0].vf), bitcast(*mut u8, vu[0].acc), bitcast(*mut u8, vu[0].vi)]
             let at = [VX_VF, VX_ACC, VX_VI]
             let size = [512.usize, 16, 32]
             for i in 0..<3 {

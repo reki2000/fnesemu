@@ -46,14 +46,14 @@ impl Sent {
     mut fn follow(src *const u32, quads u32, one bool) u32 {
         var n u32 = 0
         for n < quads {
-            if self.left > 0 {
-                let run = min_u32(self.left, quads - n)
-                self.left -= run
+            if left > 0 {
+                let run = min_u32(left, quads - n)
+                left -= run
                 n += run
                 continue
             }
-            if one && self.last { break }
-            self.tag(common.ld64(unsafe { bitcast(*const u8, &src[n * 4]) }, 0))
+            if one && last { break }
+            tag(common.ld64(unsafe { bitcast(*const u8, &src[n * 4]) }, 0))
             n += 1
         }
         n
@@ -63,11 +63,11 @@ impl Sent {
         let loops = low.u32 & 0x7fff
         let flg = (low >> 58).u32 & 3
         let nreg = if low >> 60 == 0 { 16 } else { (low >> 60).u32 }
-        self.last = low & 0x8000 != 0
-        self.left = if flg == 0 { loops * nreg } else if flg == 1 { (loops * nreg + 1) / 2 } else { loops }
+        last = low & 0x8000 != 0
+        left = if flg == 0 { loops * nreg } else if flg == 1 { (loops * nreg + 1) / 2 } else { loops }
     }
 
-    mut fn quad(low u64) { if self.left > 0 { self.left -= 1 } else { self.tag(low) } }
+    mut fn quad(low u64) { if left > 0 { left -= 1 } else { tag(low) } }
 }
 
 /// Whether every register of a PACKED tag is RGBAQ, ST, UV, a vertex or NOP.
@@ -82,41 +82,41 @@ fn run_taken(regs u64, nreg u32) bool {
 impl Path {
     mut fn state(mut s common.St) {
         s.count(6)
-        s.vu32(mut self.loops)
-        s.vu32(mut self.flg)
-        s.vu32(mut self.nreg)
-        s.vu(mut self.regs)
-        s.vu32(mut self.index)
-        s.vu32(mut self.left)
-        s.flag(mut self.last_eop)
-        if s.load { self.takes_run = run_taken(self.regs, self.nreg) }
+        s.vu32(mut loops)
+        s.vu32(mut flg)
+        s.vu32(mut nreg)
+        s.vu(mut regs)
+        s.vu32(mut index)
+        s.vu32(mut left)
+        s.flag(mut last_eop)
+        if s.load { takes_run = run_taken(regs, nreg) }
     }
 
-    fn loops_left() u32 = if self.left == 0 { 0 } else if self.flg <= 1 { (self.left + self.nreg - 1) / self.nreg } else { self.left }
+    fn loops_left() u32 = if left == 0 { 0 } else if flg <= 1 { (left + nreg - 1) / nreg } else { left }
 
     /// Whether `gs_run` takes what the packet still has.
-    fn runs() bool = self.left > 0 && self.takes_run
+    fn runs() bool = left > 0 && takes_run
 
     /// Starts a packet of `loops` loops, which is not 0.
     mut fn open(flg u32, nreg u32, regs u64) {
         self ..flg = flg ..nreg = nreg ..regs = regs ..index = 0
-        self.takes_run = flg == 0 && run_taken(regs, nreg)
-        self.left = if flg <= 1 { self.loops * nreg } else { self.loops }
+        takes_run = flg == 0 && run_taken(regs, nreg)
+        left = if flg <= 1 { loops * nreg } else { loops }
     }
 
     /// Goes on by `run` registers.
     mut fn advance(run u32) {
-        self.index = (self.index + run) % self.nreg
-        self.left -= run
+        index = (index + run) % nreg
+        left -= run
     }
 
     /// The descriptor of the next register.
     @inline(always)
     mut fn next() u32 {
-        let d = (self.regs >> (self.index * 4)).u32 & 15
-        self.index += 1
-        if self.index == self.nreg { self.index = 0 }
-        self.left -= 1
+        let d = (regs >> (index * 4)).u32 & 15
+        index += 1
+        if index == nreg { index = 0 }
+        left -= 1
         d
     }
 }
@@ -124,31 +124,31 @@ impl Path {
 impl Ps2 {
     mut fn gif_init() {
         for i in 0..<3 {
-            self.gif.path[i].last_eop = true
-            self.gif.sent[i].last = true
+            gif.path[i].last_eop = true
+            gif.sent[i].last = true
         }
     }
 
     mut fn gif_state(mut s common.St) {
         s.section("gif")
         s.count(6)
-        s.vu32(mut self.gif.ctrl)
-        s.vu32(mut self.gif.mode)
-        s.vb(mut self.gif.vif_mask)
-        s.vu(mut self.gif.tag_low)
-        s.vu(mut self.gif.tag_high)
-        s.vu32(mut self.gif.last_path)
-        for i in 0..<3 { self.gif.path[i].state(mut s) }
-        let n = s.length(self.gif.wait_count * 2, 32)
-        for i in 0..<n { s.vu(mut self.gif.wait[(self.gif.wait_at * 2 + i) & 31]) }
-        self.gif.wait_count = n / 2
-        self.gif.fifo.state(mut s)
+        s.vu32(mut gif.ctrl)
+        s.vu32(mut gif.mode)
+        s.vb(mut gif.vif_mask)
+        s.vu(mut gif.tag_low)
+        s.vu(mut gif.tag_high)
+        s.vu32(mut gif.last_path)
+        for i in 0..<3 { gif.path[i].state(mut s) }
+        let n = s.length(gif.wait_count * 2, 32)
+        for i in 0..<n { s.vu(mut gif.wait[(gif.wait_at * 2 + i) & 31]) }
+        gif.wait_count = n / 2
+        gif.fifo.state(mut s)
     }
 
     mut fn path_reset(i u32) {
-        self.gif.path[i].left = 0
-        self.gif.path[i].last_eop = true
-        if i == 2 { self.gif.wait_count = 0 }
+        gif.path[i].left = 0
+        gif.path[i].last_eop = true
+        if i == 2 { gif.wait_count = 0 }
     }
 
     /// Takes quadwords of a path that VIF1 or the GIF sent.
@@ -156,16 +156,16 @@ impl Ps2 {
         var n u32 = 0
         for n < quads {
             let at = unsafe { &src[n * 4] }
-            let left = self.gif.path[i].left
-            if left > 0 && self.gif.path[i].flg == 2 {
-                n += self.path_image(i, at, quads - n)
-            } else if self.gif.path[i].runs() {
+            let left = gif.path[i].left
+            if left > 0 && gif.path[i].flg == 2 {
+                n += path_image(i, at, quads - n)
+            } else if gif.path[i].runs() {
                 let run = min_u32(left, quads - n)
-                self.path_run(i, at, run)
+                path_run(i, at, run)
                 n += run
             } else {
                 let p = bitcast(*const u8, at)
-                self.path_put(i, common.ld64(p, 0), common.ld64(p, 8))
+                path_put(i, common.ld64(p, 0), common.ld64(p, 8))
                 n += 1
             }
         }
@@ -173,19 +173,19 @@ impl Ps2 {
 
     /// Takes a quadword on a path, without the FIFO of PATH3.
     mut fn path_put(i u32, low u64, high u64) {
-        if self.gif.path[i].left == 0 {
-            self.path_tag(i, low, high)
+        if gif.path[i].left == 0 {
+            path_tag(i, low, high)
             return
         }
-        if self.gif.path[i].flg {
-            0 => self.path_packed(i, low, high)
+        if gif.path[i].flg {
+            0 => path_packed(i, low, high)
             1 => {
-                self.path_value(i, low)
-                if self.gif.path[i].left > 0 { self.path_value(i, high) }
+                path_value(i, low)
+                if gif.path[i].left > 0 { path_value(i, high) }
             }
             _ => {
-                self.gs_quad(low, high)
-                self.gif.path[i].left -= 1
+                gs_quad(low, high)
+                gif.path[i].left -= 1
             }
         }
     }
@@ -193,24 +193,24 @@ impl Ps2 {
     /// Takes up to `quads` quadwords of image data at once. Returns how many;
     /// 0 when each must go through `path_put`.
     mut fn path_image(i u32, src *const u32, quads u32) u32 {
-        if self.gif.path[i].left == 0 || self.gif.path[i].flg != 2 { return 0 }
-        let n = min_u32(quads, self.gif.path[i].left)
-        self.gs_words(src, n * 4)
-        self.gif.path[i].left -= n
+        if gif.path[i].left == 0 || gif.path[i].flg != 2 { return 0 }
+        let n = min_u32(quads, gif.path[i].left)
+        gs_words(src, n * 4)
+        gif.path[i].left -= n
         n
     }
 
     mut fn path_tag(i u32, low u64, high u64) {
-        self.gif.tag_low = low
-        self.gif.tag_high = high
-        self.gif.last_path = i + 1
+        gif.tag_low = low
+        gif.tag_high = high
+        gif.last_path = i + 1
         let bits(regs u4, flg 2, prim u11, pre u1, _ 30, eop u1, loops 15) = low
-        self.gif.path[i].loops = loops.u32
-        self.gif.path[i].last_eop = eop != 0
-        self.gs_set_q(0x3f800000)
+        gif.path[i].loops = loops.u32
+        gif.path[i].last_eop = eop != 0
+        gs_set_q(0x3f800000)
         if loops == 0 { return }
-        if flg <= 1 && pre != 0 { self.gs_write(0, prim) }
-        self.gif.path[i].open(flg.u32, if regs == 0 { 16 } else { regs }, high)
+        if flg <= 1 && pre != 0 { gs_write(0, prim) }
+        gif.path[i].open(flg.u32, if regs == 0 { 16 } else { regs }, high)
     }
 
     /// Sends the PATH1 packet from quadword `quad` of a data memory of `quads`
@@ -219,172 +219,172 @@ impl Ps2 {
         var q = quad
         var n u32 = 0
         for n < quads {
-            if self.gif.path[i].runs() {
-                var run = self.gif.path[i].left
+            if gif.path[i].runs() {
+                var run = gif.path[i].left
                 if run > quads - n { run = quads - n }
                 if run > quads - q { run = quads - q }
-                self.path_run(i, unsafe { &data[q * 4] }, run)
+                path_run(i, unsafe { &data[q * 4] }, run)
                 n += run
                 q = (q + run) & (quads - 1)
             } else {
                 let p = unsafe { bitcast(*const u8, &data[q * 4]) }
-                self.path_put(i, common.ld64(p, 0), common.ld64(p, 8))
+                path_put(i, common.ld64(p, 0), common.ld64(p, 8))
                 n += 1
                 q = (q + 1) & (quads - 1)
             }
-            if self.gif.path[i].left == 0 && self.gif.path[i].last_eop { break }
+            if gif.path[i].left == 0 && gif.path[i].last_eop { break }
         }
     }
 
     mut fn path_run(i u32, src *const u32, run u32) {
-        let p = self.gif.path[i]
-        self.gs_run(src, run, p.regs, p.nreg, p.index)
-        self.gif.path[i].advance(run)
+        let p = gif.path[i]
+        gs_run(src, run, p.regs, p.nreg, p.index)
+        gif.path[i].advance(run)
     }
 
     mut fn path_packed(i u32, low u64, high u64) {
-        let d = self.gif.path[i].next()
+        let d = gif.path[i].next()
         // a register has x or red in its lowest bits
         let bits(_ 16, y u16, _ 16, x u16) = low
         let bits(_ 16, adc u1, _ 3, fog u8, _ 8, z u24, _ 4) = high
         if d {
-            0 => self.gs_write(0, low & 0x7ff)
+            0 => gs_write(0, low & 0x7ff)
             1 => {
                 let bits(_ 24, g u8, _ 24, r u8) = low
                 let bits(_ 24, a u8, _ 24, b u8) = high
-                self.gs_write(1, bits.concat(self.gs_q(), a, b, g, r).u64)
+                gs_write(1, bits.concat(gs_q(), a, b, g, r).u64)
             }
             2 => {
-                self.gs_write(2, low)
-                self.gs_set_q(high)
+                gs_write(2, low)
+                gs_set_q(high)
             }
             3 => {
                 let bits(_ 18, v u14, _ 18, u u14) = low
-                self.gs_write(3, bits.concat(0.u34, v, 0.u2, u).u64)
+                gs_write(3, bits.concat(0.u34, v, 0.u2, u).u64)
             }
-            4 | 12 => self.gs_write(if adc != 0 { 12 } else { d }, bits.concat(fog, z, y, x).u64)
-            5 | 13 => self.gs_write(if adc != 0 { 13 } else { d }, bits.concat(high.u32, y, x).u64)
-            6..=9 => self.gs_write(d, low)
-            10 => self.gs_write(10, bits.concat(fog, 0.u56).u64)
-            14 => self.gs_write(high.u32 & 0xff, low)
+            4 | 12 => gs_write(if adc != 0 { 12 } else { d }, bits.concat(fog, z, y, x).u64)
+            5 | 13 => gs_write(if adc != 0 { 13 } else { d }, bits.concat(high.u32, y, x).u64)
+            6..=9 => gs_write(d, low)
+            10 => gs_write(10, bits.concat(fog, 0.u56).u64)
+            14 => gs_write(high.u32 & 0xff, low)
             _ => {}
         }
     }
 
     mut fn path_value(i u32, v u64) {
-        let d = self.gif.path[i].next()
-        if d <= 0x0d && d != 0x0b { self.gs_write(d, v) }
+        let d = gif.path[i].next()
+        if d <= 0x0d && d != 0x0b { gs_write(d, v) }
     }
 
     // ---- PATH3 ----
 
     /// Whether PATH3 is masked or stopped, which takes effect between packets.
     fn path3_holds() bool =
-        (self.gif.mode & 1 != 0 || self.gif.vif_mask || self.gif.ctrl & 8 != 0) &&
-        self.gif.sent[2].left == 0 && self.gif.sent[2].last
+        (gif.mode & 1 != 0 || gif.vif_mask || gif.ctrl & 8 != 0) &&
+        gif.sent[2].left == 0 && gif.sent[2].last
 
-    fn path3_can_put() bool = self.gif.wait_count < 16
+    fn path3_can_put() bool = gif.wait_count < 16
 
     mut fn path3_put(low u64, high u64) {
-        if self.gif.wait_count == 0 && !self.path3_holds() {
-            self.gif.sent[2].quad(low)
-            self.path_send_quad(2, low, high)
+        if gif.wait_count == 0 && !path3_holds() {
+            gif.sent[2].quad(low)
+            path_send_quad(2, low, high)
             return
         }
-        if self.gif.wait_count < 16 {
-            let k = (self.gif.wait_at + self.gif.wait_count) & 15
-            self.gif.wait[k * 2] = low
-            self.gif.wait[k * 2 + 1] = high
-            self.gif.wait_count += 1
+        if gif.wait_count < 16 {
+            let k = (gif.wait_at + gif.wait_count) & 15
+            gif.wait[k * 2] = low
+            gif.wait[k * 2 + 1] = high
+            gif.wait_count += 1
         }
     }
 
     /// Takes the places in the packets from the paths themselves, after `gs_sync`.
     mut fn paths_follow() {
         for i in 0..<3 {
-            let left = self.gif.path[i].left
-            self.gif.sent[i].left = if self.gif.path[i].flg == 1 { (left + 1) / 2 } else { left }
-            self.gif.sent[i].last = self.gif.path[i].last_eop
+            let left = gif.path[i].left
+            gif.sent[i].left = if gif.path[i].flg == 1 { (left + 1) / 2 } else { left }
+            gif.sent[i].last = gif.path[i].last_eop
         }
     }
 
     /// Takes up to `quads` quadwords from memory. Returns how many; 0 when the next
     /// must go through `path3_put`.
     mut fn path3_quads(src *const u32, quads u32) u32 {
-        if self.gif.wait_count > 0 || self.path3_holds() { return 0 }
-        let masked = self.gif.mode & 1 != 0 || self.gif.vif_mask || self.gif.ctrl & 8 != 0
-        let n = self.gif.sent[2].follow(src, quads, masked)
-        self.path_send(2, src, n)
+        if gif.wait_count > 0 || path3_holds() { return 0 }
+        let masked = gif.mode & 1 != 0 || gif.vif_mask || gif.ctrl & 8 != 0
+        let n = gif.sent[2].follow(src, quads, masked)
+        path_send(2, src, n)
         n
     }
 
     /// Sends the queued data on once the mask is lifted, and lets the DMA
     /// continue.
     mut fn path3_resume() {
-        for self.gif.wait_count > 0 && !self.path3_holds() {
-            let k = self.gif.wait_at
-            self.gif.wait_at = (k + 1) & 15
-            self.gif.wait_count -= 1
-            self.gif.sent[2].quad(self.gif.wait[k * 2])
-            self.path_send_quad(2, self.gif.wait[k * 2], self.gif.wait[k * 2 + 1])
+        for gif.wait_count > 0 && !path3_holds() {
+            let k = gif.wait_at
+            gif.wait_at = (k + 1) & 15
+            gif.wait_count -= 1
+            gif.sent[2].quad(gif.wait[k * 2])
+            path_send_quad(2, gif.wait[k * 2], gif.wait[k * 2 + 1])
         }
-        if self.path3_can_put() { self.dma_service_channel(D_GIF) }
+        if path3_can_put() { dma_service_channel(D_GIF) }
     }
 
     // ---- registers ----
 
     mut fn gif_read(a u32) u32 {
         // the thread of the GS has the paths
-        if a & 0xfff0 >= 0x3040 { self.gs_sync() }
-        let last = self.gif.last_path
+        if a & 0xfff0 >= 0x3040 { gs_sync() }
+        let last = gif.last_path
         if a & 0xfff0 {
-            0x3010 => self.gif.mode
+            0x3010 => gif.mode
             0x3020 => {
                 // a packet of PATH1 has ended with its program
-                let active = if self.gif.sent[1].left > 0 { 2.u32 } else if self.gif.sent[2].left > 0 { 3 } else { 0 }
-                (self.gif.mode & 5) | (if self.gif.vif_mask { 2 } else { 0 }) | (self.gif.ctrl & 8) |
-                    (if self.gif.wait_count > 0 { 0x40 } else { 0 }) | (if active != 0 { 0x200 } else { 0 }) |
-                    (active << 10) | (self.gif.wait_count << 24)
+                let active = if gif.sent[1].left > 0 { 2.u32 } else if gif.sent[2].left > 0 { 3 } else { 0 }
+                (gif.mode & 5) | (if gif.vif_mask { 2 } else { 0 }) | (gif.ctrl & 8) |
+                    (if gif.wait_count > 0 { 0x40 } else { 0 }) | (if active != 0 { 0x200 } else { 0 }) |
+                    (active << 10) | (gif.wait_count << 24)
             }
-            0x3040 => self.gif.tag_low.u32
-            0x3050 => (self.gif.tag_low >> 32).u32
-            0x3060 => self.gif.tag_high.u32
-            0x3070 => (self.gif.tag_high >> 32).u32
+            0x3040 => gif.tag_low.u32
+            0x3050 => (gif.tag_low >> 32).u32
+            0x3060 => gif.tag_high.u32
+            0x3070 => (gif.tag_high >> 32).u32
             0x3080 => {
                 if last == 0 {
                     0
                 } else {
-                    (self.gif.path[last - 1].loops_left() & 0x7fff) | (self.gif.path[last - 1].index << 16)
+                    (gif.path[last - 1].loops_left() & 0x7fff) | (gif.path[last - 1].index << 16)
                 }
             }
-            0x3090 => self.gif.path[2].loops_left() & 0x7fff
-            0x30a0 => if last == 3 { self.gif.tag_low.u32 } else { 0 }
+            0x3090 => gif.path[2].loops_left() & 0x7fff
+            0x30a0 => if last == 3 { gif.tag_low.u32 } else { 0 }
             _ => 0
         }
     }
 
     mut fn gif_write(a u32, size u32, v u64) {
         if a >= 0x10006000 {
-            if self.gif.fifo.write(a, size, v) { self.path3_put(self.gif.fifo.q[0], self.gif.fifo.q[1]) }
+            if gif.fifo.write(a, size, v) { path3_put(gif.fifo.q[0], gif.fifo.q[1]) }
             return
         }
         if a & 0xfff0 {
             0x3000 => {
-                self.gif.ctrl = v.u32 & 8
+                gif.ctrl = v.u32 & 8
                 if v & 1 != 0 {
-                    self.gs_sync()
-                    self.path_reset(0)
-                    self.path_reset(1)
-                    self.path_reset(2)
-                    self.paths_follow()
-                    self.gif.vif_mask = false
-                    self.gif.mode = 0
+                    gs_sync()
+                    path_reset(0)
+                    path_reset(1)
+                    path_reset(2)
+                    paths_follow()
+                    gif.vif_mask = false
+                    gif.mode = 0
                 }
-                self.path3_resume()
+                path3_resume()
             }
             0x3010 => {
-                self.gif.mode = v.u32 & 5
-                self.path3_resume()
+                gif.mode = v.u32 & 5
+                path3_resume()
             }
             _ => {}
         }

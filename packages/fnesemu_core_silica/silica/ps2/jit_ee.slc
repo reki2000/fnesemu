@@ -30,32 +30,32 @@ const FCR_CONDITION u32 = 0x800000
 struct RegSet {
     list [40]u32
     count u32
-    has u64
+    members u64
 }
 
 impl RegSet {
     mut fn clear() {
-        self.count = 0
-        self.has = 0
+        count = 0
+        members = 0
     }
-    fn holds(r u32) bool = (self.has >> r) & 1 != 0
+    fn holds(r u32) bool = (members >> r) & 1 != 0
     mut fn add(r u32) {
-        if self.holds(r) { return }
-        self.list[self.count] = r
-        self.count += 1
-        self.has = self.has | 1 << r
+        if holds(r) { return }
+        list[count] = r
+        count += 1
+        members |= 1 << r
     }
     mut fn remove(r u32) {
-        if !self.holds(r) { return }
-        self.has = self.has & ~(1 << r)
+        if !holds(r) { return }
+        members &= ~(1 << r)
         var n u32 = 0
-        for k in 0..<self.count {
-            let v = self.list[k]
+        for k in 0..<count {
+            let v = list[k]
             if v == r { continue }
-            self.list[n] = v
+            list[n] = v
             n += 1
         }
-        self.count = n
+        count = n
     }
 }
 
@@ -159,10 +159,10 @@ fn mmi_supported(op u32) bool {
 }
 
 impl EeCode {
-    fn cop(bit u32) bool = self.tag & bit != 0 && (bit & (TAG_COP1 | TAG_COP2) == 0 || self.vectors)
+    fn cop(bit u32) bool = tag & bit != 0 && (bit & (TAG_COP1 | TAG_COP2) == 0 || vectors)
 
-    fn is_bc1(op u32) bool = self.cop(TAG_COP1) && op >> 26 == 17 && (op >> 21) & 31 == 8
-    fn is_eret(op u32) bool = self.cop(TAG_COP0) && op >> 26 == 16 && (op >> 21) & 31 == 16 && op & 63 == 0x18
+    fn is_bc1(op u32) bool = cop(TAG_COP1) && op >> 26 == 17 && (op >> 21) & 31 == 8
+    fn is_eret(op u32) bool = cop(TAG_COP0) && op >> 26 == 16 && (op >> 21) & 31 == 16 && op & 63 == 0x18
 
     fn supported(op u32) bool {
         let code = op >> 26
@@ -173,20 +173,20 @@ impl EeCode {
             16 => {
                 // MFC0 but of the registers that depend on the clocks, MTC0 of Status and
                 // of plain registers, EI and DI
-                if !self.cop(TAG_COP0) { return false }
+                if !cop(TAG_COP0) { return false }
                 rs == 0 && rd != 1 && rd != 9 || rs == 4 && (rd == 12 || rd == 14 || rd == 28 || rd == 30) || rs == 16 && f >> 1 == 0x1c
             }
             17 => {
-                if !self.cop(TAG_COP1) { return false }
+                if !cop(TAG_COP1) { return false }
                 rs < 8 && rs & 1 == 0 || rs == 20 && f == 0x20 || rs == 16 && bit_of(COP1_FUNCTIONS, f)
             }
             18 => {
-                if !self.cop(TAG_COP2) { return false }
+                if !cop(TAG_COP2) { return false }
                 rs == 1 || rs == 5 || rs == 2 && rd != 27 || rs == 6 && rd != 27 && rd != 28 && rd != 31 || rs >= 16 && macro_supported(op)
             }
             28 => mmi_supported(op)
-            49 | 57 => self.cop(TAG_COP1)
-            54 | 62 => self.cop(TAG_COP2)
+            49 | 57 => cop(TAG_COP1)
+            54 | 62 => cop(TAG_COP2)
             _ => bit_of(IMMEDIATES, code) || ee_loads(op) || ee_stores(op)
         }
     }
@@ -194,238 +194,238 @@ impl EeCode {
     // ---- registers ----
 
     mut fn get(r u32) u32 {
-        if r == 0 { return self.b.c64(0) }
-        if self.wide[r] == jit.NO { self.wide[r] = self.b.ctx64(EX_GPR + 4 * r) }
-        self.wide[r]
+        if r == 0 { return b.c64(0) }
+        if wide[r] == jit.NO { wide[r] = b.ctx64(EX_GPR + 4 * r) }
+        wide[r]
     }
 
     mut fn word(r u32) u32 {
-        if r == 0 { return self.b.c(0) }
-        if self.low[r] == jit.NO {
-            let v = self.get(r)
-            self.low[r] = self.b.trunc32(v)
+        if r == 0 { return b.c(0) }
+        if low[r] == jit.NO {
+            let v = get(r)
+            low[r] = b.trunc32(v)
         }
-        self.low[r]
+        low[r]
     }
 
     /// Forgets what is known of a register.
     mut fn forget(r u32) {
-        self.wide[r] = jit.NO
-        self.low[r] = jit.NO
-        self.is_word[r] = false
-        self.known[r] = false
-        self.align[r] = 0
+        wide[r] = jit.NO
+        low[r] = jit.NO
+        is_word[r] = false
+        known[r] = false
+        align[r] = 0
     }
 
     mut fn put(r u32, v u32) {
         if r == 0 { return }
-        self.forget(r)
-        self.wide[r] = v
-        self.dirty.add(r)
+        forget(r)
+        wide[r] = v
+        dirty.add(r)
     }
 
     /// Writes a word with its sign extended.
     mut fn put_word(r u32, v u32) {
         if r == 0 { return }
-        let v64 = self.b.sext32(v)
-        self.put(r, v64)
-        self.low[r] = v
-        self.is_word[r] = true
+        let v64 = b.sext32(v)
+        put(r, v64)
+        low[r] = v
+        is_word[r] = true
     }
 
     mut fn put_known(r u32, v u32) {
-        let k = self.b.cu(v)
-        self.put_word(r, k)
+        let k = b.cu(v)
+        put_word(r, k)
         if r != 0 {
-            self.known[r] = true
-            self.known_v[r] = v
+            known[r] = true
+            known_v[r] = v
         }
     }
 
-    mut fn high(r u32) u32 = if r == 0 { self.b.c64(0) } else { self.b.ctx64(EX_GPR + 4 * r + 2) }
+    mut fn high(r u32) u32 = if r == 0 { b.c64(0) } else { b.ctx64(EX_GPR + 4 * r + 2) }
 
     mut fn put_both(r u32, low u32, high u32) {
         if r == 0 { return }
-        self.put(r, low)
-        self.b.put(EX_GPR + 4 * r + 2, high)
+        put(r, low)
+        b.put(EX_GPR + 4 * r + 2, high)
     }
 
     /// Writes all 128 bits to the context.
     mut fn put_vector(r u32, v u32) {
         if r == 0 { return }
-        self.b.put(EX_GPR + 4 * r, v)
-        self.forget(r)
-        self.dirty.remove(r)
+        b.put(EX_GPR + 4 * r, v)
+        forget(r)
+        dirty.remove(r)
     }
 
     /// HI, LO, HI1 or LO1 for `n` from 0 to 3.
     mut fn mul_get(n u32) u32 {
-        if self.mul[n] == jit.NO { self.mul[n] = self.b.ctx64(EX_HI + 2 * n) }
-        self.mul[n]
+        if mul[n] == jit.NO { mul[n] = b.ctx64(EX_HI + 2 * n) }
+        mul[n]
     }
 
     mut fn mul_set(n u32, v u32) {
-        self.mul[n] = v
-        self.mul_dirty.add(n)
+        mul[n] = v
+        mul_dirty.add(n)
     }
 
     // ---- exits ----
 
     mut fn snapshot(pc u32, spent u32, why u32) jit.Exit {
-        self.fcr_settle()
-        self.vu_settle()
-        var e = self.b.exit(why, pc, self.tag, spent)
-        for k in 0..<self.dirty.count {
-            let r = self.dirty.list[k]
-            self.b.exit_store(mut e, EX_GPR + 4 * r, self.wide[r])
+        fcr_settle()
+        vu_settle()
+        var e = b.exit(why, pc, tag, spent)
+        for k in 0..<dirty.count {
+            let r = dirty.list[k]
+            b.exit_store(mut e, EX_GPR + 4 * r, wide[r])
         }
-        for k in 0..<self.fdirty.count {
-            let r = self.fdirty.list[k]
-            self.b.exit_store(mut e, EX_FPR + r, self.fpr[r])
+        for k in 0..<fdirty.count {
+            let r = fdirty.list[k]
+            b.exit_store(mut e, EX_FPR + r, fpr[r])
         }
-        if self.facc_dirty { self.b.exit_store(mut e, EX_FACC, self.facc) }
-        if self.fcr_dirty { self.b.exit_store(mut e, EX_FCR31, self.fcr) }
-        for k in 0..<self.mul_dirty.count {
-            let r = self.mul_dirty.list[k]
-            self.b.exit_store(mut e, EX_HI + 2 * r, self.mul[r])
+        if facc_dirty { b.exit_store(mut e, EX_FACC, facc) }
+        if fcr_dirty { b.exit_store(mut e, EX_FCR31, fcr) }
+        for k in 0..<mul_dirty.count {
+            let r = mul_dirty.list[k]
+            b.exit_store(mut e, EX_HI + 2 * r, mul[r])
         }
-        for k in 0..<self.vf_dirty.count {
-            let r = self.vf_dirty.list[k]
-            self.b.exit_store(mut e, EX_VF + 4 * r, self.vf[r])
+        for k in 0..<vf_dirty.count {
+            let r = vf_dirty.list[k]
+            b.exit_store(mut e, EX_VF + 4 * r, vf[r])
         }
-        for k in 0..<self.scalar_dirty.count {
-            let r = self.scalar_dirty.list[k]
-            self.b.exit_store(mut e, EX_SCALARS + r, self.scalar[r])
+        for k in 0..<scalar_dirty.count {
+            let r = scalar_dirty.list[k]
+            b.exit_store(mut e, EX_SCALARS + r, scalar[r])
         }
-        for k in 0..<self.vi_dirty.count {
-            let r = self.vi_dirty.list[k]
-            self.b.exit_store(mut e, EX_VI + r, self.vi_word[r])
+        for k in 0..<vi_dirty.count {
+            let r = vi_dirty.list[k]
+            b.exit_store(mut e, EX_VI + r, vi_word[r])
         }
         e
     }
 
     /// Writes the state back at the end of the block.
     mut fn flush() {
-        let e = self.snapshot(0, 0, 0)
+        let e = snapshot(0, 0, 0)
         // the stores of the exit, which nothing uses, are done here
-        for k in e.first..<e.first + e.count { self.b.put(self.b.stores[k].word, self.b.stores[k].v) }
+        for k in e.first..<e.first + e.count { b.put(b.stores[k].word, b.stores[k].v) }
     }
 
     // ---- the block ----
 
     mut fn begin(pc u32, tag u32) {
-        self.b.begin(pc, tag)
+        b.begin(pc, tag)
         self.tag = tag
         for r in 0..<32 {
-            self.forget(r)
-            self.fpr[r] = jit.NO
-            self.fsplat[r] = jit.NO
-            self.vf[r] = jit.NO
+            forget(r)
+            fpr[r] = jit.NO
+            fsplat[r] = jit.NO
+            vf[r] = jit.NO
         }
-        self.is_word[0] = true
-        self.known[0] = true
-        self.known_v[0] = 0
-        self.vf[32] = jit.NO
-        for n in 0..<4 { self.mul[n] = jit.NO }
-        for n in 0..<6 { self.scalar[n] = jit.NO }
-        for n in 0..<8 { self.vi_word[n] = jit.NO }
-        self.dirty.clear()
-        self.mul_dirty.clear()
-        self.fdirty.clear()
-        self.vf_dirty.clear()
-        self.scalar_dirty.clear()
-        self.vi_dirty.clear()
+        is_word[0] = true
+        known[0] = true
+        known_v[0] = 0
+        vf[32] = jit.NO
+        for n in 0..<4 { mul[n] = jit.NO }
+        for n in 0..<6 { scalar[n] = jit.NO }
+        for n in 0..<8 { vi_word[n] = jit.NO }
+        dirty.clear()
+        mul_dirty.clear()
+        fdirty.clear()
+        vf_dirty.clear()
+        scalar_dirty.clear()
+        vi_dirty.clear()
         self ..facc = jit.NO ..facc_splat = jit.NO ..facc_dirty = false ..fcr = jit.NO ..fcr_dirty = false ..vu_mac = jit.NO
-        self.fcr_drop()
+        fcr_drop()
     }
 
-    fn released(at u32) bool = unsafe { (*self.rt).is_released(at) }
+    fn released(at u32) bool = unsafe { (*rt).is_released(at) }
 
     /// Guards a code word. While its page is protected the bus tells of each write
     /// to it, so the entry of the block does not compare it.
     mut fn guard(at u32, op u32) {
-        let held = unsafe { (*self.rt).protect(at, self.b.pc, self.tag) }
-        self.b.guard(at, op, !held)
+        let held = unsafe { (*rt).protect(at, b.pc, tag) }
+        b.guard(at, op, !held)
     }
 
     mut fn jump_to(at u32, spent u32) bool {
-        self.flush()
-        self.b.end_jump(at, self.tag, spent)
+        flush()
+        b.end_jump(at, tag, spent)
         true
     }
 
     /// Leaves the instruction at `at` to the interpreter.
     mut fn stop_at(at u32, spent u32) bool {
         if spent == 0 { return false }
-        let e = self.snapshot(at, spent, jit.WHY_USER)
-        self.b.end_exit(e, spent)
+        let e = snapshot(at, spent, jit.WHY_USER)
+        b.end_exit(e, spent)
         true
     }
 
     /// Makes a block, or returns false when its first instruction is left to the
     /// interpreter.
     mut fn translate(pc u32, tag u32) bool {
-        self.begin(pc, tag)
+        begin(pc, tag)
         var spent u32 = 0
         var at = pc
         var stored = false
         for spent < EE_MOST {
-            if stored && self.released(at) { return self.jump_to(at, spent) }
-            let word = unsafe { (*self.core).jit_code_word(J_EE, at) }
-            if word == jit.NO_WORD { return self.stop_at(at, spent) }
+            if stored && released(at) { return jump_to(at, spent) }
+            let word = unsafe { (*core).jit_code_word(J_EE, at) }
+            if word == jit.NO_WORD { return stop_at(at, spent) }
             let op = word.u32
-            if ee_is_branch(op) || self.is_bc1(op) {
-                if stored && self.released(at + 4) { return self.jump_to(at, spent) }
-                let slot_word = unsafe { (*self.core).jit_code_word(J_EE, at + 4) }
+            if ee_is_branch(op) || is_bc1(op) {
+                if stored && released(at + 4) { return jump_to(at, spent) }
+                let slot_word = unsafe { (*core).jit_code_word(J_EE, at + 4) }
                 let slot = slot_word.u32
                 let code = op >> 26
                 let likely = code >= 20 && code <= 23 || (code == 1 || code == 17) && common.on(op, 17)
                 if slot_word != jit.NO_WORD && likely && slot >> 26 == 0 && slot & 63 == 13 && !(code == 1 && common.on(op, 20)) {
                     // A compiler puts a BREAK in the slot to catch a division by zero. The
                     // branch is not taken and skips it.
-                    self.guard(at, op)
-                    let taken = self.snapshot(at, spent, jit.WHY_USER)
-                    self.branch(op, at)
-                    self.b.exit_if(self.b.v, taken)
+                    guard(at, op)
+                    let taken = snapshot(at, spent, jit.WHY_USER)
+                    branch(op, at)
+                    b.exit_if(b.v, taken)
                     spent += 1
                     at += 8
                     continue
                 }
-                if slot_word == jit.NO_WORD || !self.supported(slot) || ee_is_branch(slot) || self.is_bc1(slot) { return self.stop_at(at, spent) }
-                self.guard(at, op)
-                self.guard(at + 4, slot)
-                let leave = if ee_may_exit(slot) { self.snapshot(at, spent, jit.WHY_USER) } else { NO_EXIT }
-                let on_store = if ee_stores(slot) { self.snapshot(at, spent, WHY_STORE) } else { NO_EXIT }
-                self.branch(op, at)
+                if slot_word == jit.NO_WORD || !supported(slot) || ee_is_branch(slot) || is_bc1(slot) { return stop_at(at, spent) }
+                guard(at, op)
+                guard(at + 4, slot)
+                let leave = if ee_may_exit(slot) { snapshot(at, spent, jit.WHY_USER) } else { NO_EXIT }
+                let on_store = if ee_stores(slot) { snapshot(at, spent, WHY_STORE) } else { NO_EXIT }
+                branch(op, at)
                 if likely {
-                    let skip = self.b.is0(self.b.v)
-                    var e = self.snapshot(at + 8, spent + 1, jit.WHY_MISS)
+                    let skip = b.is0(b.v)
+                    var e = snapshot(at + 8, spent + 1, jit.WHY_MISS)
                     e.link = true
-                    self.b.exit_if(skip, e)
+                    b.exit_if(skip, e)
                 }
-                self.execute(slot, leave, on_store)
-                self.flush()
-                self.b.cost = spent + 2
+                execute(slot, leave, on_store)
+                flush()
+                b.cost = spent + 2
                 return true
             }
-            if self.is_eret(op) {
-                self.guard(at, op)
-                let e = self.snapshot(at, spent, jit.WHY_USER)
-                self.eret(e)
-                self.flush()
-                self.b.cost = spent + 1
+            if is_eret(op) {
+                guard(at, op)
+                let e = snapshot(at, spent, jit.WHY_USER)
+                eret(e)
+                flush()
+                b.cost = spent + 1
                 return true
             }
-            if !self.supported(op) { return self.stop_at(at, spent) }
-            self.guard(at, op)
-            let leave = if ee_may_exit(op) { self.snapshot(at, spent, jit.WHY_USER) } else { NO_EXIT }
-            let on_store = if ee_stores(op) { self.snapshot(at, spent, WHY_STORE) } else { NO_EXIT }
-            self.execute(op, leave, on_store)
+            if !supported(op) { return stop_at(at, spent) }
+            guard(at, op)
+            let leave = if ee_may_exit(op) { snapshot(at, spent, jit.WHY_USER) } else { NO_EXIT }
+            let on_store = if ee_stores(op) { snapshot(at, spent, WHY_STORE) } else { NO_EXIT }
+            execute(op, leave, on_store)
             if ee_stores(op) { stored = true }
             spent += 1
             at += 4
         }
-        self.jump_to(at, spent)
+        jump_to(at, spent)
     }
 
     /// Makes a branch the end of the block, and writes its link.
@@ -435,48 +435,48 @@ impl EeCode {
         let next = at + 8
         let target = at + 4 + (op.i16.i32 << 2).u32
         if code == 0 {
-            let to = self.word(s)
-            if op & 63 == 9 { self.put_link((op >> 11) & 31, next) }
-            self.b.end_dyn(to, self.tag, 0)
+            let to = word(s)
+            if op & 63 == 9 { put_link((op >> 11) & 31, next) }
+            b.end_dyn(to, tag, 0)
             return
         }
         if code == 2 || code == 3 {
-            if code == 3 { self.put_link(31, next) }
-            self.b.end_jump((at & 0xf0000000) | (op & 0x3ffffff) << 2, self.tag, 0)
+            if code == 3 { put_link(31, next) }
+            b.end_jump((at & 0xf0000000) | (op & 0x3ffffff) << 2, tag, 0)
             return
         }
         var cond u32 = 0
         if code == 17 {
             // the condition bit, set for BC1T and BC1TL
-            var v = self.fcr_cond
+            var v = fcr_cond
             if v == jit.NO {
-                let fcr = self.fcr_get()
-                v = self.b.andc(fcr, FCR_CONDITION)
+                let fcr = fcr_get()
+                v = b.andc(fcr, FCR_CONDITION)
             }
-            cond = if t & 1 == 0 { self.b.is0(v) } else if self.fcr_cond != jit.NO { v } else { self.b.not0(v) }
-            self.b.end_branch(cond, target, next, self.tag, 0)
+            cond = if t & 1 == 0 { b.is0(v) } else if fcr_cond != jit.NO { v } else { b.not0(v) }
+            b.end_branch(cond, target, next, tag, 0)
             return
         }
         if code >= 20 { code -= 16 }
         let two = code == 4 || code == 5
-        let words = self.is_word[s] && (!two || self.is_word[t])
-        let x = if words { self.word(s) } else { self.get(s) }
+        let words = is_word[s] && (!two || is_word[t])
+        let x = if words { word(s) } else { get(s) }
         if two {
-            let y = if words { self.word(t) } else { self.get(t) }
-            cond = if code == 4 { self.b.eq(x, y) } else { self.b.ne(x, y) }
+            let y = if words { word(t) } else { get(t) }
+            cond = if code == 4 { b.eq(x, y) } else { b.ne(x, y) }
         } else {
             // against 0, 1 or -1, whichever takes one comparison
             let k i64 = if code == 6 { 1 } else if code == 1 && t & 1 != 0 { -1 } else { 0 }
-            let y = if words { self.b.c(k.i32) } else { self.b.c64(k) }
-            cond = if code == 6 || code == 1 && t & 1 == 0 { self.b.lt_s(x, y) } else { self.b.lt_s(y, x) }
+            let y = if words { b.c(k.i32) } else { b.c64(k) }
+            cond = if code == 6 || code == 1 && t & 1 == 0 { b.lt_s(x, y) } else { b.lt_s(y, x) }
         }
-        if code == 1 && t >= 16 { self.put_link(31, next) }
-        self.b.end_branch(cond, target, next, self.tag, 0)
+        if code == 1 && t >= 16 { put_link(31, next) }
+        b.end_branch(cond, target, next, tag, 0)
     }
 
     mut fn put_link(r u32, next u32) {
-        let v = self.b.cu(next)
-        self.put_word(r, v)
+        let v = b.cu(next)
+        put_word(r, v)
     }
 
     // ---- COP0 ----
@@ -485,136 +485,136 @@ impl EeCode {
     /// would be taken after it, or COP0 would not be usable. The code can then go on
     /// with the same tag.
     mut fn check_status(status u32, leave jit.Exit) {
-        let zero = self.b.c(0)
-        let cause = self.b.ctx(EX_COP0 + 13)
-        let both = self.b.and(cause, status)
-        let waiting = self.b.andc(both, 0xff00)
-        let enables = self.b.andc(status, ST_EIE | ST_ERL | ST_EXL | 1)
-        let k = self.b.cu(ST_EIE | 1)
-        let enabled = self.b.eq(enables, k)
-        let some = self.b.ne(waiting, zero)
-        let taken = self.b.and(enabled, some)
-        self.b.exit_if(taken, leave)
+        let zero = b.c(0)
+        let cause = b.ctx(EX_COP0 + 13)
+        let both = b.and(cause, status)
+        let waiting = b.andc(both, 0xff00)
+        let enables = b.andc(status, ST_EIE | ST_ERL | ST_EXL | 1)
+        let k = b.cu(ST_EIE | 1)
+        let enabled = b.eq(enables, k)
+        let some = b.ne(waiting, zero)
+        let taken = b.and(enabled, some)
+        b.exit_if(taken, leave)
         // usable by CU0, by an exception level or in kernel mode
-        let allows = self.b.andc(status, 1 << 28 | ST_ERL | ST_EXL)
-        let no_right = self.b.eq(allows, zero)
-        let mode = self.b.andc(status, 0x18)
-        let user = self.b.ne(mode, zero)
-        let lost = self.b.and(no_right, user)
-        self.b.exit_if(lost, leave)
+        let allows = b.andc(status, 1 << 28 | ST_ERL | ST_EXL)
+        let no_right = b.eq(allows, zero)
+        let mode = b.andc(status, 0x18)
+        let user = b.ne(mode, zero)
+        let lost = b.and(no_right, user)
+        b.exit_if(lost, leave)
     }
 
     mut fn cop0(op u32, t u32, d u32, leave jit.Exit) {
         let status = EX_COP0 + 12
         let rs = (op >> 21) & 31
         if rs == 0 {
-            let v = self.b.ctx(EX_COP0 + d)
-            self.put_word(t, v)
+            let v = b.ctx(EX_COP0 + d)
+            put_word(t, v)
         } else if rs == 4 && d == 12 {
-            let v = self.word(t)
+            let v = word(t)
             // the tag has CU1 and CU2
-            let old = self.b.ctx(status)
-            let differ = self.b.xor(old, v)
-            let changed = self.b.andc(differ, 3 << 29)
-            let cond = self.b.not0(changed)
-            self.b.exit_if(cond, leave)
-            self.check_status(v, leave)
-            self.b.put(status, v)
+            let old = b.ctx(status)
+            let differ = b.xor(old, v)
+            let changed = b.andc(differ, 3 << 29)
+            let cond = b.not0(changed)
+            b.exit_if(cond, leave)
+            check_status(v, leave)
+            b.put(status, v)
         } else if rs == 4 {
-            let v = self.word(t)
-            self.b.put(EX_COP0 + d, v)
+            let v = word(t)
+            b.put(EX_COP0 + d, v)
         } else {
-            let old = self.b.ctx(status)
+            let old = b.ctx(status)
             if op & 63 == 0x39 {
-                let v = self.b.andc(old, ~ST_EIE)
-                self.b.put(status, v)
+                let v = b.andc(old, ~ST_EIE)
+                b.put(status, v)
                 return
             }
-            let k = self.b.cu(ST_EIE)
-            let v = self.b.or(old, k)
-            self.check_status(v, leave)
-            self.b.put(status, v)
+            let k = b.cu(ST_EIE)
+            let v = b.or(old, k)
+            check_status(v, leave)
+            b.put(status, v)
         }
     }
 
     /// ERET from an exception. That from an error level is left to the interpreter.
     mut fn eret(leave jit.Exit) {
-        let old = self.b.ctx(EX_COP0 + 12)
-        let level = self.b.andc(old, ST_ERL)
-        let cond = self.b.not0(level)
-        self.b.exit_if(cond, leave)
-        let v = self.b.andc(old, ~ST_EXL)
-        self.check_status(v, leave)
-        self.b.put(EX_COP0 + 12, v)
-        let to = self.b.ctx(EX_COP0 + 14)
-        self.b.end_dyn(to, self.tag, 0)
+        let old = b.ctx(EX_COP0 + 12)
+        let level = b.andc(old, ST_ERL)
+        let cond = b.not0(level)
+        b.exit_if(cond, leave)
+        let v = b.andc(old, ~ST_EXL)
+        check_status(v, leave)
+        b.put(EX_COP0 + 12, v)
+        let to = b.ctx(EX_COP0 + 14)
+        b.end_dyn(to, tag, 0)
     }
 
     // ---- integers ----
 
     mut fn checked(x u32, y u32, plus bool, leave jit.Exit) u32 {
-        let r = if plus { self.b.add(x, y) } else { self.b.sub(x, y) }
-        let turned = self.b.xor(x, r)
-        let differ = self.b.xor(if plus { r } else { x }, y)
-        let over = self.b.and(turned, differ)
-        let zero = self.b.c(0)
-        let cond = self.b.lt_s(over, zero)
-        self.b.exit_if(cond, leave)
+        let r = if plus { b.add(x, y) } else { b.sub(x, y) }
+        let turned = b.xor(x, r)
+        let differ = b.xor(if plus { r } else { x }, y)
+        let over = b.and(turned, differ)
+        let zero = b.c(0)
+        let cond = b.lt_s(over, zero)
+        b.exit_if(cond, leave)
         r
     }
 
-    mut fn divide(s u32, t u32, signed bool, pipe u32) {
-        let x = self.word(s)
-        let y = self.word(t)
-        let zero = self.b.c(0)
-        let by0 = self.b.eq(y, zero)
-        let q = if signed { self.b.div_s(x, y) } else { self.b.div_u(x, y) }
-        let r = if signed { self.b.rem_s(x, y) } else { self.b.rem_u(x, y) }
-        let ones = self.b.c(-1)
+    mut fn emit_divide(s u32, t u32, signed bool, pipe u32) {
+        let x = word(s)
+        let y = word(t)
+        let zero = b.c(0)
+        let by0 = b.eq(y, zero)
+        let q = if signed { b.div_s(x, y) } else { b.div_u(x, y) }
+        let r = if signed { b.rem_s(x, y) } else { b.rem_u(x, y) }
+        let ones = b.c(-1)
         var q0 = ones
         if signed {
-            let below = self.b.lt_s(x, zero)
-            let one = self.b.c(1)
-            q0 = self.b.select(below, one, ones)
+            let below = b.lt_s(x, zero)
+            let one = b.c(1)
+            q0 = b.select(below, one, ones)
         }
-        let lo = self.b.select(by0, q0, q)
-        let lo64 = self.b.sext32(lo)
-        self.mul_set(pipe + 1, lo64)
-        let hi = self.b.select(by0, x, r)
-        let hi64 = self.b.sext32(hi)
-        self.mul_set(pipe, hi64)
+        let lo = b.select(by0, q0, q)
+        let lo64 = b.sext32(lo)
+        mul_set(pipe + 1, lo64)
+        let hi = b.select(by0, x, r)
+        let hi64 = b.sext32(hi)
+        mul_set(pipe, hi64)
     }
 
     /// The product, added to HI and LO with `add`, goes to them as sign-extended
     /// words, and its low word to `d`.
     mut fn multiply(s u32, t u32, d u32, signed bool, pipe u32, add bool) {
-        let xw = self.word(s)
-        let x = if signed { self.b.sext32(xw) } else { self.b.zext32(xw) }
-        let yw = self.word(t)
-        let y = if signed { self.b.sext32(yw) } else { self.b.zext32(yw) }
-        var product = self.b.mul(x, y)
+        let xw = word(s)
+        let x = if signed { b.sext32(xw) } else { b.zext32(xw) }
+        let yw = word(t)
+        let y = if signed { b.sext32(yw) } else { b.zext32(yw) }
+        var product = b.mul(x, y)
         if add {
-            let before = self.pair_of(pipe)
-            product = self.b.add(before, product)
+            let before = pair_of(pipe)
+            product = b.add(before, product)
         }
-        let low = self.b.trunc32(product)
-        let lo = self.b.sext32(low)
-        self.mul_set(pipe + 1, lo)
-        let up = self.b.shr_sc(product, 32)
-        let high = self.b.trunc32(up)
-        let hi = self.b.sext32(high)
-        self.mul_set(pipe, hi)
-        self.put(d, lo)
+        let low = b.trunc32(product)
+        let lo = b.sext32(low)
+        mul_set(pipe + 1, lo)
+        let up = b.shr_sc(product, 32)
+        let high = b.trunc32(up)
+        let hi = b.sext32(high)
+        mul_set(pipe, hi)
+        put(d, lo)
     }
 
     /// The low words of HI and LO as one value.
     mut fn pair_of(pipe u32) u32 {
-        let hi = self.mul_get(pipe)
-        let up = self.b.shlc(hi, 32)
-        let lo = self.mul_get(pipe + 1)
-        let word = self.b.trunc32(lo)
-        let low = self.b.zext32(word)
-        self.b.or(up, low)
+        let hi = mul_get(pipe)
+        let up = b.shlc(hi, 32)
+        let lo = mul_get(pipe + 1)
+        let word = b.trunc32(lo)
+        let low = b.zext32(word)
+        b.or(up, low)
     }
 
     mut fn execute(op u32, leave jit.Exit, on_store jit.Exit) {
@@ -623,107 +623,107 @@ impl EeCode {
         let imm = op.i16.i32
         let immu = op & 0xffff
         if code {
-            0 => self.special(op, s, t, d, n, leave)
+            0 => special(op, s, t, d, n, leave)
             1 => {
                 // MTSAB and MTSAH
-                let x = self.word(s)
-                let k = self.b.cu(immu)
-                let amount = self.b.xor(x, k)
+                let x = word(s)
+                let k = b.cu(immu)
+                let amount = b.xor(x, k)
                 var v u32 = 0
                 if t == 24 {
-                    v = self.b.andc(amount, 15)
+                    v = b.andc(amount, 15)
                 } else {
-                    let halves = self.b.andc(amount, 7)
-                    v = self.b.shlc(halves, 1)
+                    let halves = b.andc(amount, 7)
+                    v = b.shlc(halves, 1)
                 }
-                self.b.put(EX_SA, v)
+                b.put(EX_SA, v)
             }
             8 => {
-                let x = self.word(s)
-                let k = self.b.c(imm)
-                let v = self.checked(x, k, true, leave)
-                self.put_word(t, v)
+                let x = word(s)
+                let k = b.c(imm)
+                let v = checked(x, k, true, leave)
+                put_word(t, v)
             }
             9 => {
-                if self.known[s] {
-                    self.put_known(t, self.known_v[s] + imm.u32)
+                if known[s] {
+                    put_known(t, known_v[s] + imm.u32)
                     return
                 }
-                let at = self.align_at[s]
-                let size = if s == t { self.align[s] } else { 0 }
-                let x = self.word(s)
-                let v = self.b.addc(x, imm)
-                self.put_word(t, v)
+                let at = align_at[s]
+                let size = if s == t { align[s] } else { 0 }
+                let x = word(s)
+                let v = b.addc(x, imm)
+                put_word(t, v)
                 if size != 0 {
-                    self.align[s] = size
-                    self.align_at[s] = at - imm.u32
+                    align[s] = size
+                    align_at[s] = at - imm.u32
                 }
             }
             10 | 11 => {
-                let x = if self.is_word[s] { self.word(s) } else { self.get(s) }
-                let k = if self.is_word[s] { self.b.c(imm) } else { self.b.c64(imm) }
-                let v = if code == 10 { self.b.lt_s(x, k) } else { self.b.lt_u(x, k) }
-                self.put_word(t, v)
+                let x = if is_word[s] { word(s) } else { get(s) }
+                let k = if is_word[s] { b.c(imm) } else { b.c64(imm) }
+                let v = if code == 10 { b.lt_s(x, k) } else { b.lt_u(x, k) }
+                put_word(t, v)
             }
             12 | 14 => {
-                let x = self.get(s)
-                let k = self.b.c64(immu)
-                let v = if code == 12 { self.b.and(x, k) } else { self.b.xor(x, k) }
-                self.put(t, v)
+                let x = get(s)
+                let k = b.c64(immu)
+                let v = if code == 12 { b.and(x, k) } else { b.xor(x, k) }
+                put(t, v)
             }
             13 => {
-                let value = self.known_v[s] | immu
-                let valued = self.known[s]
-                let k = self.b.c64(immu)
+                let value = known_v[s] | immu
+                let valued = known[s]
+                let k = b.c64(immu)
                 if s == 0 {
-                    self.put(t, k)
+                    put(t, k)
                 } else {
-                    let x = self.get(s)
-                    let v = self.b.or(x, k)
-                    self.put(t, v)
+                    let x = get(s)
+                    let v = b.or(x, k)
+                    put(t, v)
                 }
                 if valued && t != 0 {
-                    self.low[t] = self.b.cu(value)
-                    self.known[t] = true
-                    self.known_v[t] = value
-                    if s == 0 { self.is_word[t] = true }
+                    low[t] = b.cu(value)
+                    known[t] = true
+                    known_v[t] = value
+                    if s == 0 { is_word[t] = true }
                 }
             }
-            15 => self.put_known(t, immu << 16)
-            16 => self.cop0(op, t, d, leave)
-            17 => self.cop1(op)
-            18 => self.cop2(op)
+            15 => put_known(t, immu << 16)
+            16 => cop0(op, t, d, leave)
+            17 => cop1(op)
+            18 => cop2(op)
             25 => {
-                let x = self.get(s)
-                let k = self.b.c64(imm)
-                let v = self.b.add(x, k)
-                self.put(t, v)
+                let x = get(s)
+                let k = b.c64(imm)
+                let v = b.add(x, k)
+                put(t, v)
             }
-            26 | 27 | 34 | 38 | 42 | 44 | 45 | 46 => self.access_part(code, s, t, imm.u32, leave, on_store)
-            28 => self.mmi(op, s, t, d, n)
-            30 | 31 => self.quad(code == 31, s, t, imm.u32, leave, on_store)
+            26 | 27 | 34 | 38 | 42 | 44 | 45 | 46 => access_part(code, s, t, imm.u32, leave, on_store)
+            28 => mmi(op, s, t, d, n)
+            30 | 31 => quad(code == 31, s, t, imm.u32, leave, on_store)
             47 | 51 => {} // CACHE and PREF have no effect
             49 | 57 => {
-                let at = self.address(s, imm.u32, 4, false, leave)
+                let at = address(s, imm.u32, 4, false, leave)
                 if code == 57 {
-                    let v = self.fget(t)
-                    self.b.store(4, at, v, on_store)
+                    let v = fget(t)
+                    b.store(4, at, v, on_store)
                 } else {
-                    let v = self.b.load(4, at, false, .I32, leave)
-                    self.fput(t, v)
+                    let v = b.load(4, at, false, .I32, leave)
+                    fput(t, v)
                 }
             }
             54 | 62 => {
-                let at = self.address(s, imm.u32, 16, false, leave)
+                let at = address(s, imm.u32, 16, false, leave)
                 if code == 62 {
-                    let v = self.vf_get(t)
-                    self.b.store(16, at, v, on_store)
+                    let v = vf_get(t)
+                    b.store(16, at, v, on_store)
                 } else if t != 0 {
-                    let v = self.b.load(16, at, false, .V128, leave)
-                    self.vf_set(t, 15, v)
+                    let v = b.load(16, at, false, .V128, leave)
+                    vf_set(t, 15, v)
                 }
             }
-            _ => self.access(code, s, t, imm.u32, leave, on_store)
+            _ => access(code, s, t, imm.u32, leave, on_store)
         }
     }
 
@@ -733,96 +733,96 @@ impl EeCode {
         if f == 15 || op == 0 { return }
         if f {
             0 | 2 | 3 | 4 | 6 | 7 => {
-                let v = self.word(t)
+                let v = word(t)
                 var k u32 = 0
                 if f < 4 {
-                    k = self.b.cu(n)
+                    k = b.cu(n)
                 } else {
-                    let x = self.word(s)
-                    k = self.b.andc(x, 31)
+                    let x = word(s)
+                    k = b.andc(x, 31)
                 }
-                let r = if f & 3 == 0 { self.b.shl(v, k) } else if f & 3 == 2 { self.b.shr_u(v, k) } else { self.b.shr_s(v, k) }
-                self.put_word(d, r)
+                let r = if f & 3 == 0 { b.shl(v, k) } else if f & 3 == 2 { b.shr_u(v, k) } else { b.shr_s(v, k) }
+                put_word(d, r)
             }
             10 | 11 => {
                 // MOVZ and MOVN
-                let y = self.get(t)
-                let zero = self.b.c64(0)
-                let is0 = self.b.eq(y, zero)
-                let first = self.get(if f == 10 { s } else { d })
-                let second = self.get(if f == 10 { d } else { s })
-                let v = self.b.select(is0, first, second)
-                self.put(d, v)
+                let y = get(t)
+                let zero = b.c64(0)
+                let is0 = b.eq(y, zero)
+                let first = get(if f == 10 { s } else { d })
+                let second = get(if f == 10 { d } else { s })
+                let v = b.select(is0, first, second)
+                put(d, v)
             }
             16 | 18 => {
-                let v = self.mul_get((f != 16).u32)
-                self.put(d, v)
+                let v = mul_get((f != 16).u32)
+                put(d, v)
             }
             17 | 19 => {
-                let v = self.get(s)
-                self.mul_set((f != 17).u32, v)
+                let v = get(s)
+                mul_set((f != 17).u32, v)
             }
             20 | 22 | 23 => {
-                let x = self.word(s)
-                let k = self.b.andc(x, 63)
-                let v = self.get(t)
-                self.shift64(d, f & 3, v, k)
+                let x = word(s)
+                let k = b.andc(x, 63)
+                let v = get(t)
+                shift64(d, f & 3, v, k)
             }
-            24 | 25 => self.multiply(s, t, d, f == 24, 0, false)
-            26 | 27 => self.divide(s, t, f == 26, 0)
+            24 | 25 => multiply(s, t, d, f == 24, 0, false)
+            26 | 27 => emit_divide(s, t, f == 26, 0)
             32 | 34 => {
-                let x = self.word(s)
-                let y = self.word(t)
-                let v = self.checked(x, y, f == 32, leave)
-                self.put_word(d, v)
+                let x = word(s)
+                let y = word(t)
+                let v = checked(x, y, f == 32, leave)
+                put_word(d, v)
             }
             33 | 35 => {
-                let x = self.word(s)
-                let y = self.word(t)
-                let v = if f == 33 { self.b.add(x, y) } else { self.b.sub(x, y) }
-                self.put_word(d, v)
+                let x = word(s)
+                let y = word(t)
+                let v = if f == 33 { b.add(x, y) } else { b.sub(x, y) }
+                put_word(d, v)
             }
             40 => {
-                let v = self.b.ctx(EX_SA)
-                self.put_word(d, v)
+                let v = b.ctx(EX_SA)
+                put_word(d, v)
             }
             41 => {
-                let x = self.word(s)
-                let v = self.b.andc(x, 15)
-                self.b.put(EX_SA, v)
+                let x = word(s)
+                let v = b.andc(x, 15)
+                b.put(EX_SA, v)
             }
             42 | 43 => {
-                let words = self.is_word[s] && self.is_word[t]
-                let x = if words { self.word(s) } else { self.get(s) }
-                let y = if words { self.word(t) } else { self.get(t) }
-                let v = if f == 42 { self.b.lt_s(x, y) } else { self.b.lt_u(x, y) }
-                self.put_word(d, v)
+                let words = is_word[s] && is_word[t]
+                let x = if words { word(s) } else { get(s) }
+                let y = if words { word(t) } else { get(t) }
+                let v = if f == 42 { b.lt_s(x, y) } else { b.lt_u(x, y) }
+                put_word(d, v)
             }
             36 | 37 | 38 | 39 | 45 | 47 => {
-                let x = self.get(s)
-                let y = self.get(t)
+                let x = get(s)
+                let y = get(t)
                 var v = if f {
-                    36 => self.b.and(x, y)
-                    37 | 39 => self.b.or(x, y)
-                    38 => self.b.xor(x, y)
-                    45 => self.b.add(x, y)
-                    _ => self.b.sub(x, y)
+                    36 => b.and(x, y)
+                    37 | 39 => b.or(x, y)
+                    38 => b.xor(x, y)
+                    45 => b.add(x, y)
+                    _ => b.sub(x, y)
                 }
-                if f == 39 { v = self.b.not(v) }
-                self.put(d, v)
+                if f == 39 { v = b.not(v) }
+                put(d, v)
             }
             _ => {
                 // from DSLL to DSRA32
-                let k = self.b.cu(n + (if f >= 60 { 32 } else { 0 }))
-                let v = self.get(t)
-                self.shift64(d, f & 3, v, k)
+                let k = b.cu(n + (if f >= 60 { 32 } else { 0 }))
+                let v = get(t)
+                shift64(d, f & 3, v, k)
             }
         }
     }
 
     mut fn shift64(d u32, f u32, v u32, k u32) {
-        let r = if f == 0 { self.b.shl(v, k) } else if f == 2 { self.b.shr_u(v, k) } else { self.b.shr_s(v, k) }
-        self.put(d, r)
+        let r = if f == 0 { b.shl(v, k) } else if f == 2 { b.shr_u(v, k) } else { b.shr_s(v, k) }
+        put(d, r)
     }
 
     // ---- memory ----
@@ -831,35 +831,35 @@ impl EeCode {
     /// tables have the main memory in every segment, so that an access to anything
     /// else leaves by itself.
     mut fn check_segment(at u32, leave jit.Exit) {
-        if self.tag & TAG_UCAB != 0 { return }
-        let segment = self.b.shr_uc(at, 28)
-        let k = self.b.c(3)
-        let cond = self.b.eq(segment, k)
-        self.b.exit_if(cond, leave)
+        if tag & TAG_UCAB != 0 { return }
+        let segment = b.shr_uc(at, 28)
+        let k = b.c(3)
+        let cond = b.eq(segment, k)
+        b.exit_if(cond, leave)
     }
 
     /// The address `imm` after register `s`, or the one of its quadword. Leaves
     /// unless it is aligned to `size`. A test of the same register covers the
     /// offsets that keep its alignment.
     mut fn address(s u32, imm u32, size u32, quad bool, leave jit.Exit) u32 {
-        if self.known[s] {
-            var at = self.known_v[s] + imm
+        if known[s] {
+            var at = known_v[s] + imm
             if quad { at = at & ~15 }
-            if at & (size - 1) == 0 && (self.tag & TAG_UCAB != 0 || at >> 28 != 3) { return self.b.cu(at) }
+            if at & (size - 1) == 0 && (tag & TAG_UCAB != 0 || at >> 28 != 3) { return b.cu(at) }
         }
-        var at = self.word(s)
-        if imm != 0 { at = self.b.addc(at, imm.i32) }
-        if quad { at = self.b.andc(at, ~15) }
-        self.check_segment(at, leave)
+        var at = word(s)
+        if imm != 0 { at = b.addc(at, imm.i32) }
+        if quad { at = b.andc(at, ~15) }
+        check_segment(at, leave)
         if size > 1 {
-            let tested = self.align[s] >= size
-            if !tested || (imm - self.align_at[s]) & (size - 1) != 0 {
-                let low = self.b.andc(at, size - 1)
-                let cond = self.b.not0(low)
-                self.b.exit_if(cond, leave)
+            let tested = align[s] >= size
+            if !tested || (imm - align_at[s]) & (size - 1) != 0 {
+                let low = b.andc(at, size - 1)
+                let cond = b.not0(low)
+                b.exit_if(cond, leave)
                 if !tested {
-                    self.align[s] = size
-                    self.align_at[s] = imm
+                    align[s] = size
+                    align_at[s] = imm
                 }
             }
         }
@@ -868,65 +868,65 @@ impl EeCode {
 
     mut fn access(code u32, s u32, t u32, imm u32, leave jit.Exit, on_store jit.Exit) {
         let size u32 = if code { 32 | 36 | 40 => 1, 33 | 37 | 41 => 2, 55 | 63 => 8, _ => 4 }
-        let at = self.address(s, imm, size, false, leave)
+        let at = address(s, imm, size, false, leave)
         if bit_of(STORES, code) {
-            let v = if size == 8 { self.get(t) } else { self.word(t) }
-            self.b.store(size, at, v, on_store)
+            let v = if size == 8 { get(t) } else { word(t) }
+            b.store(size, at, v, on_store)
             return
         }
         let signed = code == 32 || code == 33 || code == 35
-        let v = self.b.load(size, at, signed, .I64, leave)
-        self.put(t, v)
-        if t != 0 && (signed || code == 36 || code == 37) { self.is_word[t] = true }
+        let v = b.load(size, at, signed, .I64, leave)
+        put(t, v)
+        if t != 0 && (signed || code == 36 || code == 37) { is_word[t] = true }
     }
 
     /// LQ and SQ, which ignore the low four bits of the address.
     mut fn quad(store bool, s u32, t u32, imm u32, leave jit.Exit, on_store jit.Exit) {
-        let at = self.address(s, imm, 1, true, leave)
-        if self.vectors {
+        let at = address(s, imm, 1, true, leave)
+        if vectors {
             if !store {
-                let v = self.b.load(16, at, false, .V128, leave)
-                self.put_vector(t, v)
+                let v = b.load(16, at, false, .V128, leave)
+                put_vector(t, v)
                 return
             }
-            if t == 0 || !self.dirty.holds(t) {
-                let v = self.vector_of(t)
-                self.b.store(16, at, v, on_store)
+            if t == 0 || !dirty.holds(t) {
+                let v = vector_of(t)
+                b.store(16, at, v, on_store)
                 return
             }
         }
-        let up = self.b.addc(at, 8)
+        let up = b.addc(at, 8)
         if store {
-            let low = self.get(t)
-            self.b.store(8, at, low, on_store)
-            let high = self.high(t)
-            self.b.store(8, up, high, on_store)
+            let low = get(t)
+            b.store(8, at, low, on_store)
+            let high = high(t)
+            b.store(8, up, high, on_store)
             return
         }
-        let low = self.b.load(8, at, false, .I64, leave)
-        let high = self.b.load(8, up, false, .I64, leave)
-        self.put_both(t, low, high)
+        let low = b.load(8, at, false, .I64, leave)
+        let high = b.load(8, up, false, .I64, leave)
+        put_both(t, low, high)
     }
 
     /// The 128 bits of a register that the context has.
     mut fn vector_of(r u32) u32 {
-        if r != 0 { return self.b.ctx128(EX_GPR + 4 * r) }
-        let zero = self.b.c(0)
-        self.b.splat(zero)
+        if r != 0 { return b.ctx128(EX_GPR + 4 * r) }
+        let zero = b.c(0)
+        b.splat(zero)
     }
 
-    mut fn k_of(wide bool, v i32) u32 = if wide { self.b.c64(v) } else { self.b.c(v) }
+    mut fn k_of(wide bool, v i32) u32 = if wide { b.c64(v) } else { b.c(v) }
 
     /// The bits below `n`, or those that a shift to the right by `n` clears.
     mut fn part_mask(wide bool, n u32, low bool) u32 {
         if low {
-            let one = self.k_of(wide, 1)
-            let top = self.b.shl(one, n)
-            return self.b.sub(top, one)
+            let one = k_of(wide, 1)
+            let top = b.shl(one, n)
+            return b.sub(top, one)
         }
-        let ones = self.k_of(wide, -1)
-        let rest = self.b.shr_u(ones, n)
-        self.b.xor(rest, ones)
+        let ones = k_of(wide, -1)
+        let rest = b.shr_u(ones, n)
+        b.xor(rest, ones)
     }
 
     /// LDL, LDR, LWL, LWR and their stores: the aligned unit that holds the address
@@ -935,41 +935,41 @@ impl EeCode {
         let wide = code == 26 || code == 27 || code == 44 || code == 45
         let left = code == 26 || code == 34 || code == 42 || code == 44
         let size u32 = if wide { 8 } else { 4 }
-        let base = self.word(s)
-        let ea = self.b.addc(base, imm.i32)
-        let at = self.b.andc(ea, ~(size - 1))
-        self.check_segment(at, leave)
-        let offset = self.b.andc(ea, size - 1)
-        var n = self.b.shlc(offset, 3)
+        let base = word(s)
+        let ea = b.addc(base, imm.i32)
+        let at = b.andc(ea, ~(size - 1))
+        check_segment(at, leave)
+        let offset = b.andc(ea, size - 1)
+        var n = b.shlc(offset, 3)
         if left {
-            let most = self.b.cu(size * 8 - 8)
-            n = self.b.sub(most, n)
+            let most = b.cu(size * 8 - 8)
+            n = b.sub(most, n)
         }
-        let memory = self.b.load(size, at, false, if wide { jit.Ty.I64 } else { jit.Ty.I32 }, leave)
-        let v = if wide { self.get(t) } else { self.word(t) }
+        let memory = b.load(size, at, false, if wide { jit.Ty.I64 } else { jit.Ty.I32 }, leave)
+        let v = if wide { get(t) } else { word(t) }
         let store = code >= 40
-        let mask = self.part_mask(wide, n, left != store)
-        let kept = self.b.and(if store { memory } else { v }, mask)
-        let moved = if left != store { self.b.shl(if store { v } else { memory }, n) } else { self.b.shr_u(if store { v } else { memory }, n) }
-        let merged = self.b.or(kept, moved)
+        let mask = part_mask(wide, n, left != store)
+        let kept = b.and(if store { memory } else { v }, mask)
+        let moved = if left != store { b.shl(if store { v } else { memory }, n) } else { b.shr_u(if store { v } else { memory }, n) }
+        let merged = b.or(kept, moved)
         if store {
-            self.b.store(size, at, merged, on_store)
+            b.store(size, at, merged, on_store)
         } else if wide {
-            self.put(t, merged)
+            put(t, merged)
         } else if left {
-            let r = self.b.sext32(merged)
-            self.put(t, r)
+            let r = b.sext32(merged)
+            put(t, r)
         } else {
             // LWR extends the sign of a whole word only, and else keeps the upper word
-            let whole = self.b.is0(offset)
-            let word = self.b.sext32(merged)
-            let old = self.get(t)
-            let top = self.b.c64(-0x100000000)
-            let upper = self.b.and(old, top)
-            let low = self.b.zext32(merged)
-            let part = self.b.or(upper, low)
-            let r = self.b.select(whole, word, part)
-            self.put(t, r)
+            let whole = b.is0(offset)
+            let word = b.sext32(merged)
+            let old = get(t)
+            let top = b.c64(-0x100000000)
+            let upper = b.and(old, top)
+            let low = b.zext32(merged)
+            let part = b.or(upper, low)
+            let r = b.select(whole, word, part)
+            put(t, r)
         }
     }
 }

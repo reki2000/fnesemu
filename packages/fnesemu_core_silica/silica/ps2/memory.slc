@@ -114,16 +114,16 @@ fn is_indexed(psm u32) bool =
 
 impl Layout {
     /// The pages in a row of a buffer `bw` units of 64 pixels wide.
-    fn pages_in_row(bw u32) u32 = if self.x_bits == 7 { (bw + 1) >> 1 } else { bw }
+    fn pages_in_row(bw u32) u32 = if x_bits == 7 { (bw + 1) >> 1 } else { bw }
 }
 
 impl Gs {
     mut fn add_layout(psm u32, at u32, x_bits u32, y_bits u32, unit_shift u32) u32 {
         let l = Layout{table: at, x_bits: x_bits, y_bits: y_bits, unit_shift: unit_shift}
-        self.layouts[psm] = l
+        layouts[psm] = l
         for y in 0..<(1.u32 << y_bits) {
             for x in 0..<(1.u32 << x_bits) {
-                self.table[at + ((y << x_bits) | x)] = page_unit(psm, x, y).u16
+                table[at + ((y << x_bits) | x)] = page_unit(psm, x, y).u16
             }
         }
         at + (1 << (x_bits + y_bits))
@@ -131,23 +131,23 @@ impl Gs {
 
     /// Builds the page tables. The invalid formats use the 32-bit layout.
     mut fn init_layouts() {
-        var at = self.add_layout(CT32, 0, 6, 5, 0)
-        for i in 1..<64 { self.layouts[i] = self.layouts[0] }
-        at = self.add_layout(Z32, at, 6, 5, 0)
-        self.layouts[Z24] = self.layouts[Z32]
-        at = self.add_layout(CT16, at, 6, 6, 1)
-        at = self.add_layout(CT16S, at, 6, 6, 1)
-        at = self.add_layout(Z16, at, 6, 6, 1)
-        at = self.add_layout(Z16S, at, 6, 6, 1)
-        at = self.add_layout(T8, at, 7, 6, 2)
-        at = self.add_layout(T4, at, 7, 7, 3)
+        var at = add_layout(CT32, 0, 6, 5, 0)
+        for i in 1..<64 { layouts[i] = layouts[0] }
+        at = add_layout(Z32, at, 6, 5, 0)
+        layouts[Z24] = layouts[Z32]
+        at = add_layout(CT16, at, 6, 6, 1)
+        at = add_layout(CT16S, at, 6, 6, 1)
+        at = add_layout(Z16, at, 6, 6, 1)
+        at = add_layout(Z16S, at, 6, 6, 1)
+        at = add_layout(T8, at, 7, 6, 2)
+        at = add_layout(T4, at, 7, 7, 3)
     }
 
     /// The storage unit of pixel (x, y) of the buffer at block `bp` with
     /// `pages` pages in a row.
     fn unit(l Layout, bp u32, pages u32, x u32, y u32) u32 =
         ((bp * 64 + ((y >> l.y_bits) * pages + (x >> l.x_bits)) * 2048) << l.unit_shift) +
-        self.table[l.table + (((y & ((1 << l.y_bits) - 1)) << l.x_bits) |
+        table[l.table + (((y & ((1 << l.y_bits) - 1)) << l.x_bits) |
             (x & ((1 << l.x_bits) - 1)))]
 
     /// The part of a unit that depends on the row `y` only.
@@ -160,59 +160,59 @@ impl Gs {
     /// The unit of the pixel `x` of the row `r`.
     fn unit_in(l Layout, r RowUnits, x u32) u32 =
         r.base + ((x >> l.x_bits) << (11 + l.unit_shift)) +
-        self.table[r.table + (x & ((1 << l.x_bits) - 1))]
+        table[r.table + (x & ((1 << l.x_bits) - 1))]
 
     /// `unit_in` for the 32-bit formats.
     fn unit32(r RowUnits, x u32) u32 =
-        r.base + ((x >> 6) << 11) + self.table[r.table + (x & 63)]
+        r.base + ((x >> 6) << 11) + table[r.table + (x & 63)]
 
-    fn word(i u32) u32 = self.mem[i & 0xfffff]
+    fn word(i u32) u32 = mem[i & 0xfffff]
 
-    mut fn set_word(i u32, v u32) { self.mem[i & 0xfffff] = v }
+    mut fn set_word(i u32, v u32) { mem[i & 0xfffff] = v }
 
     /// Replaces the bits of `mask` in the word of unit `i`.
     mut fn merge(i u32, mask u32, v u32) {
         let at = i & 0xfffff
-        self.mem[at] = (self.mem[at] & ~mask) | (v & mask)
+        mem[at] = (mem[at] & ~mask) | (v & mask)
     }
 
     /// The value of unit `i` of `size` bits, of which a word has `1 << shift`.
     @inline
     fn part(i u32, shift u32, size u32) u32 {
         let at = (i & ((1 << shift) - 1)) * size
-        (self.word(i >> shift) >> at) & ((1 << size) - 1)
+        (word(i >> shift) >> at) & ((1 << size) - 1)
     }
 
     @inline
     mut fn set_part(i u32, shift u32, size u32, v u32) {
         let at = (i & ((1 << shift) - 1)) * size
-        self.merge(i >> shift, ((1 << size) - 1) << at, v << at)
+        merge(i >> shift, ((1 << size) - 1) << at, v << at)
     }
 
     /// The raw pixel value of format `psm` at unit `i`.
     fn read_at(psm u32, i u32) u32 =
         if psm {
-            CT32 | Z32 => self.word(i)
-            CT24 | Z24 => self.word(i) & 0xffffff
-            T8H => self.word(i) >> 24
-            T4HL => (self.word(i) >> 24) & 15
-            T4HH => self.word(i) >> 28
-            T8 => self.part(i, 2, 8)
-            T4 => self.part(i, 3, 4)
-            _ => self.part(i, 1, 16)
+            CT32 | Z32 => word(i)
+            CT24 | Z24 => word(i) & 0xffffff
+            T8H => word(i) >> 24
+            T4HL => (word(i) >> 24) & 15
+            T4HH => word(i) >> 28
+            T8 => part(i, 2, 8)
+            T4 => part(i, 3, 4)
+            _ => part(i, 1, 16)
         }
 
     /// Writes the pixel at unit `i`.
     mut fn write_at(psm u32, i u32, v u32) {
         if psm {
-            CT32 | Z32 => self.set_word(i, v)
-            CT24 | Z24 => self.merge(i, 0xffffff, v)
-            T8H => self.merge(i, 0xff000000, v << 24)
-            T4HL => self.merge(i, 0x0f000000, v << 24)
-            T4HH => self.merge(i, 0xf0000000, v << 28)
-            T8 => self.set_part(i, 2, 8, v)
-            T4 => self.set_part(i, 3, 4, v)
-            _ => self.set_part(i, 1, 16, v)
+            CT32 | Z32 => set_word(i, v)
+            CT24 | Z24 => merge(i, 0xffffff, v)
+            T8H => merge(i, 0xff000000, v << 24)
+            T4HL => merge(i, 0x0f000000, v << 24)
+            T4HH => merge(i, 0xf0000000, v << 28)
+            T8 => set_part(i, 2, 8, v)
+            T4 => set_part(i, 3, 4, v)
+            _ => set_part(i, 1, 16, v)
         }
     }
 }

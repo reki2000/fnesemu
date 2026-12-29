@@ -17,37 +17,37 @@ pub struct St {
 
 impl St {
     mut fn raw(p *mut u8, n u64) {
-        if self.fail { return }
-        if self.at + n > self.cap {
-            self.fail = true
+        if fail { return }
+        if at + n > cap {
+            fail = true
             return
         }
         unsafe {
-            if self.load {
-                let _ = memcpy(p, &self.buf[self.at], n.usize)
+            if load {
+                let _ = memcpy(p, &buf[at], n.usize)
             } else {
-                let _ = memcpy(&mut self.buf[self.at], p, n.usize)
+                let _ = memcpy(&mut buf[at], p, n.usize)
             }
         }
-        self.at += n
+        at += n
     }
 
     mut fn i32(v i32) i32 {
         var x = v
-        unsafe { self.raw(bitcast(*mut u8, &mut x), 4) }
+        unsafe { raw(bitcast(*mut u8, &mut x), 4) }
         x
     }
 
     /// The number of values or bytes that follow; a loaded one must agree.
     mut fn count(n u32) {
-        if self.i32(n.i32) != n.i32 { self.fail = true }
+        if self.i32(n.i32) != n.i32 { fail = true }
     }
 
     /// The number of values or bytes that follow, of at most `most`.
     mut fn length(n u32, most u32) u32 {
         let v = self.i32(n.i32).u32
         if v > most {
-            self.fail = true
+            fail = true
             return 0
         }
         v
@@ -55,40 +55,40 @@ impl St {
 
     mut fn long(v i64) i64 {
         var x = v
-        unsafe { self.raw(bitcast(*mut u8, &mut x), 8) }
+        unsafe { raw(bitcast(*mut u8, &mut x), 8) }
         x
     }
 
-    mut fn vi(mut v i64) { v = self.long(v) }
-    mut fn vu(mut v u64) { v = self.long(v.i64).u64 }
-    mut fn vu32(mut v u32) { v = self.long(v).u32 }
-    mut fn vi32(mut v i32) { v = self.long(v).i32 }
-    mut fn vb(mut v bool) { v = self.long(v.i64) != 0 }
+    mut fn vi(mut v i64) { v = long(v) }
+    mut fn vu(mut v u64) { v = long(v.i64).u64 }
+    mut fn vu32(mut v u32) { v = long(v).u32 }
+    mut fn vi32(mut v i32) { v = long(v).i32 }
+    mut fn vb(mut v bool) { v = long(v.i64) != 0 }
 
     /// a boolean, which takes 32 bits
     mut fn flag(mut v bool) { v = self.i32(v.i32) != 0 }
 
     /// an array of numbers in their memory layout
     mut fn typed(p *mut u8, n u32) {
-        self.count(n)
-        self.raw(p, n)
+        count(n)
+        raw(p, n)
     }
 
     mut fn float(mut bits u32) {
         var d = f64(bitcast(f32, bits))
-        unsafe { self.raw(bitcast(*mut u8, &mut d), 8) }
-        if self.load { bits = bitcast(u32, f32(d)) }
+        unsafe { raw(bitcast(*mut u8, &mut d), 8) }
+        if load { bits = bitcast(u32, f32(d)) }
     }
 
     /// The tag of a part.
     mut fn section(name Str) {
         let n = name.len.u32
-        self.count(n)
+        count(n)
         for i in 0..<n {
             let want = name.byteAt(i).u8
             var c = want
-            unsafe { self.raw(&mut c, 1) }
-            if c != want { self.fail = true }
+            unsafe { raw(&mut c, 1) }
+            if c != want { fail = true }
         }
     }
 }
@@ -103,30 +103,30 @@ pub struct Kept {
 
 impl Kept {
     fn get(k u32) u64 {
-        for i in 0..<self.count {
-            if self.key[i] == k { return self.val[i] }
+        for i in 0..<count {
+            if key[i] == k { return val[i] }
         }
         0
     }
 
     mut fn put(k u32, v u64) {
-        for i in 0..<self.count {
-            if self.key[i] == k {
-                self.val[i] = v
+        for i in 0..<count {
+            if key[i] == k {
+                val[i] = v
                 return
             }
         }
-        if self.count == 1024 { return }
-        self.key[self.count] = k
-        self.val[self.count] = v
-        self.count += 1
+        if count == 1024 { return }
+        key[count] = k
+        val[count] = v
+        count += 1
     }
 
     mut fn state(mut s St) {
-        self.count = s.length(self.count * 2, 2048) / 2
-        for i in 0..<self.count {
-            s.vu32(mut self.key[i])
-            s.vu(mut self.val[i])
+        count = s.length(count * 2, 2048) / 2
+        for i in 0..<count {
+            s.vu32(mut key[i])
+            s.vu(mut val[i])
         }
     }
 }

@@ -2125,7 +2125,7 @@ struct IopCode {
 struct RegSet {
     uint32_t list[40];
     uint32_t count;
-    uint64_t has;
+    uint64_t members;
 };
 
 struct EeCode {
@@ -2949,12 +2949,12 @@ static SLC_UNUSED jit__Mem slc_fn_jit__mem_at(uint32_t base, uint32_t index);
 static SLC_UNUSED bool slc_fn_jit__is_i8(int64_t v);
 static SLC_UNUSED bool slc_fn_jit__is_unary(uint32_t op);
 static SLC_UNUSED void jit__Asm__begin(jit__Asm* self);
-static SLC_UNUSED SLC_ALWAYS_INLINE void jit__Asm__u8(jit__Asm* self, uint32_t v);
-static SLC_UNUSED void jit__Asm__u32(jit__Asm* self, uint32_t v);
+static SLC_UNUSED SLC_ALWAYS_INLINE void jit__Asm__emit8(jit__Asm* self, uint32_t v);
+static SLC_UNUSED void jit__Asm__emit32(jit__Asm* self, uint32_t v);
 static SLC_UNUSED void jit__Asm__check(jit__Asm* self);
 static SLC_UNUSED SLC_ALWAYS_INLINE void jit__Asm__rex(jit__Asm* self, bool w, uint32_t reg, uint32_t index, uint32_t base, bool force);
-static SLC_UNUSED SLC_ALWAYS_INLINE void jit__Asm__op(jit__Asm* self, uint32_t op);
-static SLC_UNUSED SLC_ALWAYS_INLINE void jit__Asm__rm(jit__Asm* self, uint32_t reg, uint32_t rm);
+static SLC_UNUSED SLC_ALWAYS_INLINE void jit__Asm__opcode(jit__Asm* self, uint32_t op);
+static SLC_UNUSED SLC_ALWAYS_INLINE void jit__Asm__mod_reg(jit__Asm* self, uint32_t reg, uint32_t rm);
 static SLC_UNUSED void jit__Asm__modrm(jit__Asm* self, uint32_t reg, const jit__Mem* m);
 static SLC_UNUSED void jit__Asm__op_m(jit__Asm* self, uint32_t op, uint32_t reg, const jit__Mem* m, bool w);
 static SLC_UNUSED void jit__Asm__op_r(jit__Asm* self, uint32_t op, uint32_t reg, uint32_t rm, bool w);
@@ -3027,7 +3027,7 @@ static SLC_UNUSED void jit__Registers__deactivate(jit__Registers* self, uint32_t
 static SLC_UNUSED uint32_t jit__Registers__allowed(const jit__Registers* self, uint32_t i, uint32_t end, bool stub);
 static SLC_UNUSED bool jit__Registers__takes(const jit__Registers* self, uint32_t i, uint32_t v, uint32_t set);
 static SLC_UNUSED void jit__Registers__assign(jit__Registers* self, const jit__Ir* b, uint32_t i, bool stub);
-static SLC_UNUSED SLC_ALWAYS_INLINE jit__Inst jit__X64__inst(const jit__X64* self, uint32_t v);
+static SLC_UNUSED SLC_ALWAYS_INLINE jit__Inst jit__X64__inst_of(const jit__X64* self, uint32_t v);
 static SLC_UNUSED SLC_ALWAYS_INLINE bool jit__X64__is_wide(const jit__X64* self, uint32_t v);
 static SLC_UNUSED SLC_ALWAYS_INLINE bool jit__X64__is_k(const jit__X64* self, uint32_t v);
 static SLC_UNUSED int64_t jit__X64__k(const jit__X64* self, uint32_t v);
@@ -3480,7 +3480,7 @@ static SLC_UNUSED uint32_t Vif__vectors(const Vif* self);
 static SLC_UNUSED uint32_t Vif__data_vectors(const Vif* self);
 static SLC_UNUSED void Vif__begin_unpack(Vif* self);
 static SLC_UNUSED uint32_t Vif__num_left(const Vif* self);
-static SLC_UNUSED uint32_t Vif__element(const Vif* self, const uint32_t* src, uint32_t vector, uint32_t j, uint32_t bits);
+static SLC_UNUSED uint32_t Vif__element(const Vif* self, const uint32_t* src, uint32_t vector, uint32_t j, uint32_t width);
 static SLC_UNUSED void Vif__unpack(Vif* self, const uint32_t* src, uint32_t* data, uint32_t quads, bool second);
 static SLC_UNUSED void Vif__unpack_vectors(Vif* self, const uint32_t* src, uint32_t* data, uint32_t quads, uint32_t addr, uint32_t vectors, uint32_t write, uint32_t cycle, uint32_t format, bool plain, uint32_t fields);
 static SLC_UNUSED SLC_ALWAYS_INLINE void Vif__unpack_loop(Vif* self, const uint32_t* src, uint32_t* data, uint32_t quads, uint32_t addr, uint32_t vectors, uint32_t write, uint32_t cycle, uint32_t format, bool plain, uint32_t fields, bool simple);
@@ -3517,7 +3517,7 @@ static SLC_UNUSED void Voice__state(Voice* self, common__St* s);
 static SLC_UNUSED void Voice__end_block(Voice* self);
 static SLC_UNUSED void Voice__envelope(Voice* self);
 static SLC_UNUSED void Voice__env_step(Voice* self, uint32_t rate, bool decrease, bool exponential);
-static SLC_UNUSED uint32_t Reverb__wrap(const Reverb* self, uint32_t offset);
+static SLC_UNUSED uint32_t Reverb__ring_at(const Reverb* self, uint32_t offset);
 static SLC_UNUSED bool Reverb__asleep(const Reverb* self, uint32_t esa, uint32_t eea, int64_t silent);
 static SLC_UNUSED void Reverb__skip(Reverb* self);
 static SLC_UNUSED void Reverb__wake_for(Reverb* self, uint32_t from, uint32_t to);
@@ -3823,15 +3823,15 @@ static SLC_UNUSED int64_t VuCode__plus_of(const VuCode* self, uint32_t v);
 static SLC_UNUSED uint32_t VuCode__plus(VuCode* self, uint32_t t, int64_t n);
 static SLC_UNUSED uint32_t VuCode__before(const VuCode* self, uint32_t x, uint32_t y);
 static SLC_UNUSED uint32_t VuCode__later(VuCode* self, uint32_t x, uint32_t y);
-static SLC_UNUSED SLC_ALWAYS_INLINE uint32_t VuCode__low(const VuCode* self, uint32_t pc);
-static SLC_UNUSED SLC_ALWAYS_INLINE uint32_t VuCode__high(const VuCode* self, uint32_t pc);
+static SLC_UNUSED SLC_ALWAYS_INLINE uint32_t VuCode__low_word(const VuCode* self, uint32_t pc);
+static SLC_UNUSED SLC_ALWAYS_INLINE uint32_t VuCode__high_word(const VuCode* self, uint32_t pc);
 static SLC_UNUSED bool VuCode__is_full(const VuCode* self);
 static SLC_UNUSED void VuCode__begin(VuCode* self, uint32_t unit, uint32_t pc, uint32_t tag);
 static SLC_UNUSED void VuCode__guard(VuCode* self, uint32_t pc);
 static SLC_UNUSED bool VuCode__translate(VuCode* self, uint32_t unit, uint32_t pc, uint32_t tag);
 static SLC_UNUSED void VuCode__leave_other(VuCode* self, uint32_t start, uint32_t follow);
 static SLC_UNUSED uint32_t VuCode__follow(VuCode* self, uint32_t start, uint32_t at, uint32_t low);
-static SLC_UNUSED void VuCode__pair(VuCode* self, uint32_t pc);
+static SLC_UNUSED void VuCode__emit_pair(VuCode* self, uint32_t pc);
 static SLC_UNUSED uint32_t VuCode__lane(VuCode* self, uint32_t reg, uint32_t c);
 static SLC_UNUSED void VuCode__set_lane(VuCode* self, uint32_t reg, uint32_t c, uint32_t bits);
 static SLC_UNUSED uint32_t VuCode__vector(VuCode* self, uint32_t reg);
@@ -3858,7 +3858,7 @@ static SLC_UNUSED void VuCode__upper_special(VuCode* self, uint32_t ir, uint32_t
 static SLC_UNUSED void VuCode__fmac(VuCode* self, uint32_t kind, uint32_t by, uint32_t mask, uint32_t fs, uint32_t ft, uint32_t fd);
 static SLC_UNUSED void VuCode__fmac_result(VuCode* self, uint32_t v, uint32_t mask, uint32_t fd);
 static SLC_UNUSED uint32_t VuCode__key(VuCode* self, uint32_t bits);
-static SLC_UNUSED void VuCode__branch(VuCode* self, uint32_t pc, uint32_t ir);
+static SLC_UNUSED void VuCode__emit_branch(VuCode* self, uint32_t pc, uint32_t ir);
 static SLC_UNUSED uint32_t VuCode__lane_address(VuCode* self, uint32_t quad, uint32_t c);
 static SLC_UNUSED void VuCode__load_quad(VuCode* self, uint32_t reg, uint32_t mask, uint32_t quad);
 static SLC_UNUSED void VuCode__store_quad(VuCode* self, uint32_t reg, uint32_t mask, uint32_t quad);
@@ -3868,7 +3868,7 @@ static SLC_UNUSED void VuCode__lower(VuCode* self, uint32_t ir);
 static SLC_UNUSED void VuCode__lower_special(VuCode* self, uint32_t ir, uint32_t mask, uint32_t it, uint32_t fs);
 static SLC_UNUSED void VuCode__set_r(VuCode* self, uint32_t v);
 static SLC_UNUSED void VuCode__write_scalar(VuCode* self, uint32_t reg, uint32_t mask, uint32_t v);
-static SLC_UNUSED void VuCode__divide(VuCode* self, uint32_t fs, uint32_t fsf, uint32_t ft, uint32_t ftf, bool root);
+static SLC_UNUSED void VuCode__emit_divide(VuCode* self, uint32_t fs, uint32_t fsf, uint32_t ft, uint32_t ftf, bool root);
 static SLC_UNUSED void VuCode__division_status(VuCode* self, uint32_t bits);
 static SLC_UNUSED uint32_t VuCode__wide(VuCode* self, uint32_t reg, uint32_t c);
 static SLC_UNUSED uint32_t VuCode__image_of(VuCode* self, uint32_t raw);
@@ -3889,7 +3889,7 @@ static SLC_UNUSED void VuCode__commit_aged(VuCode* self);
 static SLC_UNUSED void VuCode__commit_flags(VuCode* self);
 static SLC_UNUSED void VuCode__apply_ready(VuCode* self, const FlagResult* f);
 static SLC_UNUSED uint32_t VuCode__with_slot(VuCode* self, const FlagResult* f, uint32_t v, uint32_t when);
-static SLC_UNUSED void VuCode__apply(VuCode* self, const FlagResult* f, uint32_t when);
+static SLC_UNUSED void VuCode__apply(VuCode* self, const FlagResult* res, uint32_t when);
 static SLC_UNUSED void VuCode__flush_flags(VuCode* self, bool mac_needed);
 static SLC_UNUSED bool VuCode__reads_mac(VuCode* self, uint32_t pc);
 static SLC_UNUSED bool VuCode__mac_read(VuCode* self, uint32_t pc, int32_t from);
@@ -3905,10 +3905,10 @@ static SLC_UNUSED uint32_t slc_fn_mac_groups(jit__Ir* b, uint32_t mac, uint32_t 
 static SLC_UNUSED uint32_t EeCode__mask64(EeCode* self, uint32_t v, int64_t k);
 static SLC_UNUSED uint32_t EeCode__low_words(EeCode* self, uint32_t x, uint32_t y);
 static SLC_UNUSED uint32_t EeCode__high_words(EeCode* self, uint32_t x, uint32_t y);
-static SLC_UNUSED uint32_t EeCode__leading_signs(EeCode* self, uint32_t word);
+static SLC_UNUSED uint32_t EeCode__emit_leading_signs(EeCode* self, uint32_t word);
 static SLC_UNUSED uint32_t EeCode__spread(EeCode* self, uint32_t value, uint32_t size);
 static SLC_UNUSED uint32_t EeCode__gather(EeCode* self, uint32_t value, uint32_t size);
-static SLC_UNUSED uint32_t EeCode__mix(EeCode* self, uint32_t x, uint32_t y, uint32_t size);
+static SLC_UNUSED uint32_t EeCode__mix_sizes(EeCode* self, uint32_t x, uint32_t y, uint32_t size);
 static SLC_UNUSED void EeCode__interleave(EeCode* self, uint32_t d, uint32_t x, uint32_t y, uint32_t size);
 static SLC_UNUSED uint32_t EeCode__pack(EeCode* self, uint32_t low, uint32_t high, uint32_t size);
 static SLC_UNUSED uint32_t EeCode__packed_shift(EeCode* self, uint32_t f, uint32_t v, uint32_t amount);
@@ -4006,7 +4006,7 @@ static SLC_UNUSED void EeCode__check_status(EeCode* self, uint32_t status, const
 static SLC_UNUSED void EeCode__cop0(EeCode* self, uint32_t op, uint32_t t, uint32_t d, const jit__Exit* leave);
 static SLC_UNUSED void EeCode__eret(EeCode* self, const jit__Exit* leave);
 static SLC_UNUSED uint32_t EeCode__checked(EeCode* self, uint32_t x, uint32_t y, bool plus, const jit__Exit* leave);
-static SLC_UNUSED void EeCode__divide(EeCode* self, uint32_t s, uint32_t t, bool slc_v_signed, uint32_t pipe);
+static SLC_UNUSED void EeCode__emit_divide(EeCode* self, uint32_t s, uint32_t t, bool slc_v_signed, uint32_t pipe);
 static SLC_UNUSED void EeCode__multiply(EeCode* self, uint32_t s, uint32_t t, uint32_t d, bool slc_v_signed, uint32_t pipe, bool add);
 static SLC_UNUSED uint32_t EeCode__pair_of(EeCode* self, uint32_t pipe);
 static SLC_UNUSED void EeCode__execute(EeCode* self, uint32_t op, const jit__Exit* leave, const jit__Exit* on_store);
@@ -5361,14 +5361,14 @@ static SLC_UNUSED void jit__Asm__begin(jit__Asm* self) {
     __cas_33->use_count = ((uint32_t)0ULL);
 }
 
-static SLC_UNUSED SLC_ALWAYS_INLINE void jit__Asm__u8(jit__Asm* self, uint32_t v) {
+static SLC_UNUSED SLC_ALWAYS_INLINE void jit__Asm__emit8(jit__Asm* self, uint32_t v) {
     {
         self->code[self->at] = ((uint8_t)((uint64_t)(v) & 255ULL));
     }
     self->at = ((uint32_t)(((uint64_t)(self->at) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
 }
 
-static SLC_UNUSED void jit__Asm__u32(jit__Asm* self, uint32_t v) {
+static SLC_UNUSED void jit__Asm__emit32(jit__Asm* self, uint32_t v) {
     slc_fn_common__st32(self->code, self->at, v);
     self->at = ((uint32_t)(((uint64_t)(self->at) + (uint64_t)(((uint32_t)4ULL))) & 4294967295ULL));
 }
@@ -5383,19 +5383,19 @@ static SLC_UNUSED void jit__Asm__check(jit__Asm* self) {
 static SLC_UNUSED SLC_ALWAYS_INLINE void jit__Asm__rex(jit__Asm* self, bool w, uint32_t reg, uint32_t index, uint32_t base, bool force) {
     SLC_UNUSED uint32_t v_34 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)64ULL)) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(w) & 4294967295ULL))) << ((uint64_t)(((uint32_t)3ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((((uint64_t)(reg) >> ((uint64_t)(((uint32_t)3ULL)) & 31ULL)) & 1ULL) != 0)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)2ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)((uint64_t)(((((uint64_t)(index) >> ((uint64_t)(((uint32_t)3ULL)) & 31ULL)) & 1ULL) != 0)) & 4294967295ULL))) << ((uint64_t)(((uint32_t)1ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)((uint64_t)(((((uint64_t)(base) >> ((uint64_t)(((uint32_t)3ULL)) & 31ULL)) & 1ULL) != 0)) & 4294967295ULL)))) & 4294967295ULL));
     if ((((v_34) != (((uint32_t)64ULL))) || (force))) {
-        jit__Asm__u8(self, v_34);
+        jit__Asm__emit8(self, v_34);
     }
 }
 
-static SLC_UNUSED SLC_ALWAYS_INLINE void jit__Asm__op(jit__Asm* self, uint32_t op) {
+static SLC_UNUSED SLC_ALWAYS_INLINE void jit__Asm__opcode(jit__Asm* self, uint32_t op) {
     if ((op) >= (((uint32_t)256ULL))) {
-        jit__Asm__u8(self, ((uint32_t)15ULL));
+        jit__Asm__emit8(self, ((uint32_t)15ULL));
     }
-    jit__Asm__u8(self, op);
+    jit__Asm__emit8(self, op);
 }
 
-static SLC_UNUSED SLC_ALWAYS_INLINE void jit__Asm__rm(jit__Asm* self, uint32_t reg, uint32_t rm) {
-    jit__Asm__u8(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)192ULL)) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(reg) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL))) << ((uint64_t)(((uint32_t)3ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(rm) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL)));
+static SLC_UNUSED SLC_ALWAYS_INLINE void jit__Asm__mod_reg(jit__Asm* self, uint32_t reg, uint32_t rm) {
+    jit__Asm__emit8(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)192ULL)) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(reg) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL))) << ((uint64_t)(((uint32_t)3ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(rm) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL)));
 }
 
 static SLC_UNUSED void jit__Asm__modrm(jit__Asm* self, uint32_t reg, const jit__Mem* m) {
@@ -5409,8 +5409,8 @@ static SLC_UNUSED void jit__Asm__modrm(jit__Asm* self, uint32_t reg, const jit__
         mode_36 = ((uint32_t)2ULL);
     }
     if ((((m->index) != (jit__NO)) || ((base_35) == (jit__RSP)))) {
-        jit__Asm__u8(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(mode_36) << ((uint64_t)(((uint32_t)6ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(reg) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL))) << ((uint64_t)(((uint32_t)3ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)4ULL))) & 4294967295ULL)));
-        ({ __auto_type __op_37 = self; jit__Asm__u8(__op_37, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(m->scale) << ((uint64_t)(((uint32_t)6ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(({
+        jit__Asm__emit8(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(mode_36) << ((uint64_t)(((uint32_t)6ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(reg) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL))) << ((uint64_t)(((uint32_t)3ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)4ULL))) & 4294967295ULL)));
+        ({ __auto_type __op_37 = self; jit__Asm__emit8(__op_37, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(m->scale) << ((uint64_t)(((uint32_t)6ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(({
     SLC_UNUSED uint32_t __if_38 = ((uint32_t)0);
     if ((m->index) == (jit__NO)) {
         __if_38 = ((uint32_t)4ULL);
@@ -5420,13 +5420,13 @@ static SLC_UNUSED void jit__Asm__modrm(jit__Asm* self, uint32_t reg, const jit__
     __if_38;
 })) << ((uint64_t)(((uint32_t)3ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(base_35)) & 4294967295ULL))); });
     } else {
-        jit__Asm__u8(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(mode_36) << ((uint64_t)(((uint32_t)6ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(reg) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL))) << ((uint64_t)(((uint32_t)3ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(base_35)) & 4294967295ULL)));
+        jit__Asm__emit8(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(mode_36) << ((uint64_t)(((uint32_t)6ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(reg) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL))) << ((uint64_t)(((uint32_t)3ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(base_35)) & 4294967295ULL)));
     }
     if ((mode_36) == (((uint32_t)1ULL))) {
-        jit__Asm__u8(self, ((uint32_t)((uint64_t)(m->disp) & 4294967295ULL)));
+        jit__Asm__emit8(self, ((uint32_t)((uint64_t)(m->disp) & 4294967295ULL)));
     }
     if ((mode_36) == (((uint32_t)2ULL))) {
-        jit__Asm__u32(self, ((uint32_t)((uint64_t)(m->disp) & 4294967295ULL)));
+        jit__Asm__emit32(self, ((uint32_t)((uint64_t)(m->disp) & 4294967295ULL)));
     }
 }
 
@@ -5440,20 +5440,20 @@ static SLC_UNUSED void jit__Asm__op_m(jit__Asm* self, uint32_t op, uint32_t reg,
     }
     __if_42;
 }); jit__Asm__rex(__op_39, __op_40, __op_41, __op_43, m->base, false); });
-    jit__Asm__op(self, op);
+    jit__Asm__opcode(self, op);
     jit__Asm__modrm(self, reg, m);
 }
 
 static SLC_UNUSED void jit__Asm__op_r(jit__Asm* self, uint32_t op, uint32_t reg, uint32_t rm, bool w) {
     jit__Asm__rex(self, w, reg, ((uint32_t)0ULL), rm, false);
-    jit__Asm__op(self, op);
-    jit__Asm__rm(self, reg, rm);
+    jit__Asm__opcode(self, op);
+    jit__Asm__mod_reg(self, reg, rm);
 }
 
 static SLC_UNUSED void jit__Asm__op_r8(jit__Asm* self, uint32_t op, uint32_t reg, uint32_t rm, bool w) {
     jit__Asm__rex(self, w, reg, ((uint32_t)0ULL), rm, (rm) >= (((uint32_t)4ULL)));
-    jit__Asm__op(self, op);
-    jit__Asm__rm(self, reg, rm);
+    jit__Asm__opcode(self, op);
+    jit__Asm__mod_reg(self, reg, rm);
 }
 
 static SLC_UNUSED void jit__Asm__mov_rm(jit__Asm* self, uint32_t to, const jit__Mem* m, bool w) {
@@ -5474,20 +5474,20 @@ static SLC_UNUSED void jit__Asm__lea(jit__Asm* self, uint32_t to, const jit__Mem
 
 static SLC_UNUSED void jit__Asm__mov_mi(jit__Asm* self, const jit__Mem* m, uint32_t v) {
     jit__Asm__op_m(self, ((uint32_t)199ULL), ((uint32_t)0ULL), m, false);
-    jit__Asm__u32(self, v);
+    jit__Asm__emit32(self, v);
 }
 
 static SLC_UNUSED void jit__Asm__mov_ri(jit__Asm* self, uint32_t to, uint32_t v) {
     jit__Asm__rex(self, false, ((uint32_t)0ULL), ((uint32_t)0ULL), to, false);
-    jit__Asm__u8(self, ((uint32_t)(((uint64_t)(((uint32_t)184ULL)) + (uint64_t)(((uint32_t)(((uint64_t)(to) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL)));
-    jit__Asm__u32(self, v);
+    jit__Asm__emit8(self, ((uint32_t)(((uint64_t)(((uint32_t)184ULL)) + (uint64_t)(((uint32_t)(((uint64_t)(to) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL)));
+    jit__Asm__emit32(self, v);
 }
 
 static SLC_UNUSED void jit__Asm__mov_ri64(jit__Asm* self, uint32_t to, uint64_t v) {
     jit__Asm__rex(self, true, ((uint32_t)0ULL), ((uint32_t)0ULL), to, false);
-    jit__Asm__u8(self, ((uint32_t)(((uint64_t)(((uint32_t)184ULL)) + (uint64_t)(((uint32_t)(((uint64_t)(to) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL)));
-    jit__Asm__u32(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
-    jit__Asm__u32(self, ((uint32_t)((uint64_t)(((uint64_t)(((uint64_t)(v) & 18446744073709551615ULL) >> ((uint64_t)(((uint64_t)32ULL)) & 63ULL)))) & 4294967295ULL)));
+    jit__Asm__emit8(self, ((uint32_t)(((uint64_t)(((uint32_t)184ULL)) + (uint64_t)(((uint32_t)(((uint64_t)(to) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL)));
+    jit__Asm__emit32(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
+    jit__Asm__emit32(self, ((uint32_t)((uint64_t)(((uint64_t)(((uint64_t)(v) & 18446744073709551615ULL) >> ((uint64_t)(((uint64_t)32ULL)) & 63ULL)))) & 4294967295ULL)));
 }
 
 static SLC_UNUSED void jit__Asm__mov_rv(jit__Asm* self, uint32_t to, int64_t v) {
@@ -5495,7 +5495,7 @@ static SLC_UNUSED void jit__Asm__mov_rv(jit__Asm* self, uint32_t to, int64_t v) 
         jit__Asm__mov_ri(self, to, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
     } else if ((v) == (((int64_t)slc_sx((uint64_t)(((int32_t)slc_sx((uint64_t)(v) & 4294967295ULL, 32U))), 32U)))) {
         jit__Asm__op_r(self, ((uint32_t)199ULL), ((uint32_t)0ULL), to, true);
-        jit__Asm__u32(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
+        jit__Asm__emit32(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
     } else {
         jit__Asm__mov_ri64(self, to, ((uint64_t)((uint64_t)(v) & 18446744073709551615ULL)));
     }
@@ -5511,12 +5511,12 @@ static SLC_UNUSED void jit__Asm__mov8_mr(jit__Asm* self, const jit__Mem* m, uint
     }
     __if_46;
 }); __auto_type __op_48 = m->base; jit__Asm__rex(__op_44, false, __op_45, __op_47, __op_48, (from) >= (((uint32_t)4ULL))); });
-    jit__Asm__u8(self, ((uint32_t)136ULL));
+    jit__Asm__emit8(self, ((uint32_t)136ULL));
     jit__Asm__modrm(self, from, m);
 }
 
 static SLC_UNUSED void jit__Asm__mov16_mr(jit__Asm* self, const jit__Mem* m, uint32_t from) {
-    jit__Asm__u8(self, ((uint32_t)102ULL));
+    jit__Asm__emit8(self, ((uint32_t)102ULL));
     jit__Asm__op_m(self, ((uint32_t)137ULL), from, m, false);
 }
 
@@ -5545,14 +5545,14 @@ static SLC_UNUSED void jit__Asm__swap(jit__Asm* self, uint32_t reg, uint32_t siz
         return;
     }
     if ((size) == (((uint32_t)2ULL))) {
-        jit__Asm__u8(self, ((uint32_t)102ULL));
+        jit__Asm__emit8(self, ((uint32_t)102ULL));
         jit__Asm__op_r(self, ((uint32_t)193ULL), ((uint32_t)1ULL), reg, false);
-        jit__Asm__u8(self, ((uint32_t)8ULL));
+        jit__Asm__emit8(self, ((uint32_t)8ULL));
         return;
     }
     jit__Asm__rex(self, (size) == (((uint32_t)8ULL)), ((uint32_t)0ULL), ((uint32_t)0ULL), reg, false);
-    jit__Asm__u8(self, ((uint32_t)15ULL));
-    jit__Asm__u8(self, ((uint32_t)(((uint64_t)(((uint32_t)200ULL)) + (uint64_t)(((uint32_t)(((uint64_t)(reg) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL)));
+    jit__Asm__emit8(self, ((uint32_t)15ULL));
+    jit__Asm__emit8(self, ((uint32_t)(((uint64_t)(((uint32_t)200ULL)) + (uint64_t)(((uint32_t)(((uint64_t)(reg) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL)));
 }
 
 static SLC_UNUSED void jit__Asm__alu_rm(jit__Asm* self, uint32_t alu, uint32_t to, const jit__Mem* m, bool w) {
@@ -5569,7 +5569,7 @@ static SLC_UNUSED void jit__Asm__alu_ri(jit__Asm* self, uint32_t alu, uint32_t t
         return;
     }
     jit__Asm__rex(self, w, ((uint32_t)0ULL), ((uint32_t)0ULL), to, false);
-    ({ __auto_type __op_49 = self; jit__Asm__u8(__op_49, ({
+    ({ __auto_type __op_49 = self; jit__Asm__emit8(__op_49, ({
     SLC_UNUSED uint32_t __if_50 = ((uint32_t)0);
     if (slc_fn_jit__is_i8(v)) {
         __if_50 = ((uint32_t)131ULL);
@@ -5578,11 +5578,11 @@ static SLC_UNUSED void jit__Asm__alu_ri(jit__Asm* self, uint32_t alu, uint32_t t
     }
     __if_50;
 })); });
-    jit__Asm__rm(self, alu, to);
+    jit__Asm__mod_reg(self, alu, to);
     if (slc_fn_jit__is_i8(v)) {
-        jit__Asm__u8(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
+        jit__Asm__emit8(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
     } else {
-        jit__Asm__u32(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
+        jit__Asm__emit32(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
     }
 }
 
@@ -5597,9 +5597,9 @@ static SLC_UNUSED void jit__Asm__alu_mi(jit__Asm* self, uint32_t alu, const jit_
     __if_52;
 }); __auto_type __op_54 = alu; jit__Asm__op_m(__op_51, __op_53, __op_54, m, false); });
     if (slc_fn_jit__is_i8(v)) {
-        jit__Asm__u8(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
+        jit__Asm__emit8(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
     } else {
-        jit__Asm__u32(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
+        jit__Asm__emit32(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
     }
 }
 
@@ -5609,7 +5609,7 @@ static SLC_UNUSED void jit__Asm__test_rr(jit__Asm* self, uint32_t a, uint32_t b,
 
 static SLC_UNUSED void jit__Asm__test_ri(jit__Asm* self, uint32_t reg, uint32_t v, bool w) {
     jit__Asm__op_r(self, ((uint32_t)247ULL), ((uint32_t)0ULL), reg, w);
-    jit__Asm__u32(self, v);
+    jit__Asm__emit32(self, v);
 }
 
 static SLC_UNUSED void jit__Asm__shift_cl(jit__Asm* self, uint32_t kind, uint32_t to, bool w) {
@@ -5618,7 +5618,7 @@ static SLC_UNUSED void jit__Asm__shift_cl(jit__Asm* self, uint32_t kind, uint32_
 
 static SLC_UNUSED void jit__Asm__shift_ri(jit__Asm* self, uint32_t kind, uint32_t to, uint32_t n, bool w) {
     jit__Asm__op_r(self, ((uint32_t)193ULL), kind, to, w);
-    jit__Asm__u8(self, n);
+    jit__Asm__emit8(self, n);
 }
 
 static SLC_UNUSED void jit__Asm__imul_ri(jit__Asm* self, uint32_t to, int64_t v, bool w) {
@@ -5632,9 +5632,9 @@ static SLC_UNUSED void jit__Asm__imul_ri(jit__Asm* self, uint32_t to, int64_t v,
     __if_56;
 }); __auto_type __op_58 = to; __auto_type __op_59 = to; jit__Asm__op_r(__op_55, __op_57, __op_58, __op_59, w); });
     if (slc_fn_jit__is_i8(v)) {
-        jit__Asm__u8(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
+        jit__Asm__emit8(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
     } else {
-        jit__Asm__u32(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
+        jit__Asm__emit32(self, ((uint32_t)((uint64_t)(v) & 4294967295ULL)));
     }
 }
 
@@ -5643,7 +5643,7 @@ static SLC_UNUSED void jit__Asm__setcc(jit__Asm* self, uint32_t cc, uint32_t to)
 }
 
 static SLC_UNUSED void jit__Asm__sse(jit__Asm* self, uint32_t prefix, uint32_t op, uint32_t reg, uint32_t rm, bool w) {
-    jit__Asm__u8(self, prefix);
+    jit__Asm__emit8(self, prefix);
     jit__Asm__op_r(self, ((uint32_t)(((uint64_t)(((uint32_t)3840ULL)) | (uint64_t)(op)) & 4294967295ULL)), reg, rm, w);
 }
 
@@ -5661,13 +5661,13 @@ static SLC_UNUSED void jit__Asm__vex(jit__Asm* self, uint32_t pp, uint32_t map, 
     __if_64;
 }))) & 4294967295ULL))) | (uint64_t)(pp)) & 4294967295ULL));
     if ((((((((map) == (((uint32_t)1ULL))) && ((!(w))))) && ((x_61) == (((uint32_t)1ULL))))) && ((b_62) == (((uint32_t)1ULL))))) {
-        jit__Asm__u8(self, ((uint32_t)197ULL));
-        jit__Asm__u8(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r_60) << ((uint64_t)(((uint32_t)7ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(rest_63)) & 4294967295ULL)));
+        jit__Asm__emit8(self, ((uint32_t)197ULL));
+        jit__Asm__emit8(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r_60) << ((uint64_t)(((uint32_t)7ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(rest_63)) & 4294967295ULL)));
         return;
     }
-    jit__Asm__u8(self, ((uint32_t)196ULL));
-    jit__Asm__u8(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r_60) << ((uint64_t)(((uint32_t)7ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(x_61) << ((uint64_t)(((uint32_t)6ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(b_62) << ((uint64_t)(((uint32_t)5ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(map)) & 4294967295ULL)));
-    ({ __auto_type __op_65 = self; jit__Asm__u8(__op_65, ((uint32_t)(((uint64_t)(({
+    jit__Asm__emit8(self, ((uint32_t)196ULL));
+    jit__Asm__emit8(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(r_60) << ((uint64_t)(((uint32_t)7ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(x_61) << ((uint64_t)(((uint32_t)6ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(((uint32_t)(((uint64_t)(b_62) << ((uint64_t)(((uint32_t)5ULL)) & 31ULL)) & 4294967295ULL)))) & 4294967295ULL))) | (uint64_t)(map)) & 4294967295ULL)));
+    ({ __auto_type __op_65 = self; jit__Asm__emit8(__op_65, ((uint32_t)(((uint64_t)(({
     SLC_UNUSED uint32_t __if_66 = ((uint32_t)0);
     if (w) {
         __if_66 = ((uint32_t)128ULL);
@@ -5683,17 +5683,17 @@ static SLC_UNUSED void jit__Asm__legacy(jit__Asm* self, uint32_t op, uint32_t re
     switch (__sc_67) {
     case 1ULL:
     {
-        jit__Asm__u8(self, ((uint32_t)102ULL));
+        jit__Asm__emit8(self, ((uint32_t)102ULL));
         break;
     }
     case 2ULL:
     {
-        jit__Asm__u8(self, ((uint32_t)243ULL));
+        jit__Asm__emit8(self, ((uint32_t)243ULL));
         break;
     }
     case 3ULL:
     {
-        jit__Asm__u8(self, ((uint32_t)242ULL));
+        jit__Asm__emit8(self, ((uint32_t)242ULL));
         break;
     }
     default: {
@@ -5701,14 +5701,14 @@ static SLC_UNUSED void jit__Asm__legacy(jit__Asm* self, uint32_t op, uint32_t re
     }
     }
     jit__Asm__rex(self, w, reg, index, base, false);
-    jit__Asm__u8(self, ((uint32_t)15ULL));
+    jit__Asm__emit8(self, ((uint32_t)15ULL));
     if ((((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(op) & 4294967295ULL) >> ((uint64_t)(((uint32_t)8ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)15ULL))) & 4294967295ULL))) == (((uint32_t)2ULL))) {
-        jit__Asm__u8(self, ((uint32_t)56ULL));
+        jit__Asm__emit8(self, ((uint32_t)56ULL));
     }
     if ((((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(op) & 4294967295ULL) >> ((uint64_t)(((uint32_t)8ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)15ULL))) & 4294967295ULL))) == (((uint32_t)3ULL))) {
-        jit__Asm__u8(self, ((uint32_t)58ULL));
+        jit__Asm__emit8(self, ((uint32_t)58ULL));
     }
-    jit__Asm__u8(self, op);
+    jit__Asm__emit8(self, op);
 }
 
 static SLC_UNUSED void jit__Asm__legacy_move(jit__Asm* self, uint32_t to, uint32_t from) {
@@ -5716,14 +5716,14 @@ static SLC_UNUSED void jit__Asm__legacy_move(jit__Asm* self, uint32_t to, uint32
         return;
     }
     jit__Asm__legacy(self, ((uint32_t)296ULL), to, ((uint32_t)0ULL), from, false);
-    jit__Asm__rm(self, to, from);
+    jit__Asm__mod_reg(self, to, from);
 }
 
 static SLC_UNUSED void jit__Asm__v(jit__Asm* self, uint32_t op, uint32_t reg, uint32_t v, uint32_t rm) {
     if (self->avx) {
         jit__Asm__vex(self, ((uint32_t)(((uint64_t)(op) & 4294967295ULL) >> ((uint64_t)(((uint32_t)12ULL)) & 31ULL))), ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(op) & 4294967295ULL) >> ((uint64_t)(((uint32_t)8ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)15ULL))) & 4294967295ULL)), reg, ((uint32_t)0ULL), rm, v, false, false);
-        jit__Asm__u8(self, op);
-        jit__Asm__rm(self, reg, rm);
+        jit__Asm__emit8(self, op);
+        jit__Asm__mod_reg(self, reg, rm);
         return;
     }
     SLC_UNUSED uint32_t from_68 = rm;
@@ -5735,25 +5735,25 @@ static SLC_UNUSED void jit__Asm__v(jit__Asm* self, uint32_t op, uint32_t reg, ui
         jit__Asm__legacy_move(self, reg, v);
     }
     jit__Asm__legacy(self, op, reg, ((uint32_t)0ULL), from_68, false);
-    jit__Asm__rm(self, reg, from_68);
+    jit__Asm__mod_reg(self, reg, from_68);
 }
 
 static SLC_UNUSED void jit__Asm__vy(jit__Asm* self, uint32_t op, uint32_t reg, uint32_t v, uint32_t rm) {
     jit__Asm__vex(self, ((uint32_t)(((uint64_t)(op) & 4294967295ULL) >> ((uint64_t)(((uint32_t)12ULL)) & 31ULL))), ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(op) & 4294967295ULL) >> ((uint64_t)(((uint32_t)8ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)15ULL))) & 4294967295ULL)), reg, ((uint32_t)0ULL), rm, v, true, false);
-    jit__Asm__u8(self, op);
-    jit__Asm__rm(self, reg, rm);
+    jit__Asm__emit8(self, op);
+    jit__Asm__mod_reg(self, reg, rm);
 }
 
 static SLC_UNUSED void jit__Asm__vw(jit__Asm* self, uint32_t op, uint32_t reg, uint32_t v, uint32_t rm, bool wide) {
     jit__Asm__vex(self, ((uint32_t)(((uint64_t)(op) & 4294967295ULL) >> ((uint64_t)(((uint32_t)12ULL)) & 31ULL))), ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(op) & 4294967295ULL) >> ((uint64_t)(((uint32_t)8ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)15ULL))) & 4294967295ULL)), reg, ((uint32_t)0ULL), rm, v, wide, true);
-    jit__Asm__u8(self, op);
-    jit__Asm__rm(self, reg, rm);
+    jit__Asm__emit8(self, op);
+    jit__Asm__mod_reg(self, reg, rm);
 }
 
 static SLC_UNUSED void jit__Asm__vw_if(jit__Asm* self, uint32_t op, uint32_t reg, uint32_t rm, bool w) {
     if ((!(self->avx))) {
         jit__Asm__legacy(self, op, reg, ((uint32_t)0ULL), rm, w);
-        jit__Asm__rm(self, reg, rm);
+        jit__Asm__mod_reg(self, reg, rm);
     } else if (w) {
         jit__Asm__vw(self, op, reg, ((uint32_t)0ULL), rm, false);
     } else {
@@ -5770,7 +5770,7 @@ static SLC_UNUSED void jit__Asm__vm(jit__Asm* self, uint32_t op, uint32_t reg, c
     }
     if (self->avx) {
         jit__Asm__vex(self, ((uint32_t)(((uint64_t)(op) & 4294967295ULL) >> ((uint64_t)(((uint32_t)12ULL)) & 31ULL))), ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(op) & 4294967295ULL) >> ((uint64_t)(((uint32_t)8ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)15ULL))) & 4294967295ULL)), reg, index_69, m->base, ((uint32_t)0ULL), false, false);
-        jit__Asm__u8(self, op);
+        jit__Asm__emit8(self, op);
     } else {
         jit__Asm__legacy(self, op, reg, index_69, m->base, false);
     }
@@ -5788,28 +5788,28 @@ static SLC_UNUSED void jit__Asm__vyl(jit__Asm* self, uint32_t op, uint32_t reg, 
 static SLC_UNUSED void jit__Asm__v_label(jit__Asm* self, uint32_t op, uint32_t reg, uint32_t v, uint32_t l, bool wide) {
     if (self->avx) {
         jit__Asm__vex(self, ((uint32_t)(((uint64_t)(op) & 4294967295ULL) >> ((uint64_t)(((uint32_t)12ULL)) & 31ULL))), ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(op) & 4294967295ULL) >> ((uint64_t)(((uint32_t)8ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)15ULL))) & 4294967295ULL)), reg, ((uint32_t)0ULL), ((uint32_t)0ULL), v, wide, false);
-        jit__Asm__u8(self, op);
+        jit__Asm__emit8(self, op);
     } else {
         if ((!(slc_fn_jit__is_unary(op)))) {
             jit__Asm__legacy_move(self, reg, v);
         }
         jit__Asm__legacy(self, op, reg, ((uint32_t)0ULL), ((uint32_t)0ULL), false);
     }
-    jit__Asm__u8(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(reg) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL))) << ((uint64_t)(((uint32_t)3ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)5ULL))) & 4294967295ULL)));
+    jit__Asm__emit8(self, ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(reg) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL))) << ((uint64_t)(((uint32_t)3ULL)) & 31ULL)) & 4294967295ULL))) | (uint64_t)(((uint32_t)5ULL))) & 4294967295ULL)));
     jit__Asm__rel(self, l);
 }
 
 static SLC_UNUSED void jit__Asm__v_shift(jit__Asm* self, uint32_t op, uint32_t kind, uint32_t to, uint32_t from, uint32_t n, bool wide) {
     if (self->avx) {
         jit__Asm__vex(self, ((uint32_t)(((uint64_t)(op) & 4294967295ULL) >> ((uint64_t)(((uint32_t)12ULL)) & 31ULL))), ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(op) & 4294967295ULL) >> ((uint64_t)(((uint32_t)8ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)15ULL))) & 4294967295ULL)), kind, ((uint32_t)0ULL), from, to, wide, false);
-        jit__Asm__u8(self, op);
-        jit__Asm__rm(self, kind, from);
+        jit__Asm__emit8(self, op);
+        jit__Asm__mod_reg(self, kind, from);
     } else {
         jit__Asm__legacy_move(self, to, from);
         jit__Asm__legacy(self, op, ((uint32_t)0ULL), ((uint32_t)0ULL), to, false);
-        jit__Asm__rm(self, kind, to);
+        jit__Asm__mod_reg(self, kind, to);
     }
-    jit__Asm__u8(self, n);
+    jit__Asm__emit8(self, n);
 }
 
 static SLC_UNUSED uint32_t jit__Asm__label(jit__Asm* self) {
@@ -5833,23 +5833,23 @@ static SLC_UNUSED void jit__Asm__rel(jit__Asm* self, uint32_t l) {
         self->use_label[self->use_count] = l;
         self->use_count = ((uint32_t)(((uint64_t)(self->use_count) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
     }
-    jit__Asm__u32(self, ((uint32_t)0ULL));
+    jit__Asm__emit32(self, ((uint32_t)0ULL));
 }
 
 static SLC_UNUSED void jit__Asm__jmp(jit__Asm* self, uint32_t l) {
-    jit__Asm__u8(self, ((uint32_t)233ULL));
+    jit__Asm__emit8(self, ((uint32_t)233ULL));
     jit__Asm__rel(self, l);
 }
 
 static SLC_UNUSED void jit__Asm__jcc(jit__Asm* self, uint32_t cc, uint32_t l) {
-    jit__Asm__u8(self, ((uint32_t)15ULL));
-    jit__Asm__u8(self, ((uint32_t)(((uint64_t)(((uint32_t)128ULL)) + (uint64_t)(cc)) & 4294967295ULL)));
+    jit__Asm__emit8(self, ((uint32_t)15ULL));
+    jit__Asm__emit8(self, ((uint32_t)(((uint64_t)(((uint32_t)128ULL)) + (uint64_t)(cc)) & 4294967295ULL)));
     jit__Asm__rel(self, l);
 }
 
 static SLC_UNUSED void jit__Asm__jmp_to(jit__Asm* self, uint64_t target, uint64_t base) {
-    jit__Asm__u8(self, ((uint32_t)233ULL));
-    jit__Asm__u32(self, ((uint32_t)((uint64_t)(((uint64_t)(((uint64_t)(target) - (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(base) + (uint64_t)(((uint64_t)((uint64_t)(self->at) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) + (uint64_t)(((uint64_t)4ULL))) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) & 4294967295ULL)));
+    jit__Asm__emit8(self, ((uint32_t)233ULL));
+    jit__Asm__emit32(self, ((uint32_t)((uint64_t)(((uint64_t)(((uint64_t)(target) - (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(base) + (uint64_t)(((uint64_t)((uint64_t)(self->at) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) + (uint64_t)(((uint64_t)4ULL))) & 18446744073709551615ULL)))) & 18446744073709551615ULL))) & 4294967295ULL)));
 }
 
 static SLC_UNUSED void jit__Asm__jmp_r(jit__Asm* self, uint32_t r) {
@@ -5862,12 +5862,12 @@ static SLC_UNUSED void jit__Asm__call_r(jit__Asm* self, uint32_t r) {
 
 static SLC_UNUSED void jit__Asm__push(jit__Asm* self, uint32_t r) {
     jit__Asm__rex(self, false, ((uint32_t)0ULL), ((uint32_t)0ULL), r, false);
-    jit__Asm__u8(self, ((uint32_t)(((uint64_t)(((uint32_t)80ULL)) + (uint64_t)(((uint32_t)(((uint64_t)(r) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL)));
+    jit__Asm__emit8(self, ((uint32_t)(((uint64_t)(((uint32_t)80ULL)) + (uint64_t)(((uint32_t)(((uint64_t)(r) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL)));
 }
 
 static SLC_UNUSED void jit__Asm__pop(jit__Asm* self, uint32_t r) {
     jit__Asm__rex(self, false, ((uint32_t)0ULL), ((uint32_t)0ULL), r, false);
-    jit__Asm__u8(self, ((uint32_t)(((uint64_t)(((uint32_t)88ULL)) + (uint64_t)(((uint32_t)(((uint64_t)(r) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL)));
+    jit__Asm__emit8(self, ((uint32_t)(((uint64_t)(((uint32_t)88ULL)) + (uint64_t)(((uint32_t)(((uint64_t)(r) & (uint64_t)(((uint32_t)7ULL))) & 4294967295ULL)))) & 4294967295ULL)));
 }
 
 static SLC_UNUSED void jit__Asm__link(jit__Asm* self) {
@@ -6379,7 +6379,7 @@ static SLC_UNUSED void jit__Registers__assign(jit__Registers* self, const jit__I
         }
     }
     SLC_UNUSED uint32_t set_216 = jit__Registers__allowed(self, i, ((uint32_t)((uint64_t)(end_204) & 4294967295ULL)), stub);
-    SLC_UNUSED uint32_t reg_217 = jit__NO;
+    SLC_UNUSED uint32_t chosen_217 = jit__NO;
     if ((x_203.op) == (jit__Op_Select)) {
         SLC_UNUSED uint32_t v_218 = ((uint32_t)0);
         if (jit__Registers__takes(self, i, x_203.b, set_216)) {
@@ -6390,28 +6390,28 @@ static SLC_UNUSED void jit__Registers__assign(jit__Registers* self, const jit__I
             v_218 = jit__NO;
         }
         if ((v_218) != (jit__NO)) {
-            reg_217 = self->reg[v_218];
+            chosen_217 = self->reg[v_218];
             jit__Registers__deactivate(self, v_218);
         }
     }
     if (((slc_fn_jit__in_place(x_203.op)) && (jit__Registers__takes(self, i, x_203.a, set_216)))) {
-        reg_217 = self->reg[x_203.a];
+        chosen_217 = self->reg[x_203.a];
         jit__Registers__deactivate(self, x_203.a);
     }
-    if ((reg_217) == (jit__NO)) {
+    if ((chosen_217) == (jit__NO)) {
         {
             const uint32_t* __ptr_222 = jit__X64_POOL;
             size_t __len_220 = 11ULL;
             for (size_t __idx_221 = 0; __idx_221 < __len_220; __idx_221++) {
                 SLC_UNUSED uint32_t r_219 = __ptr_222[__idx_221];
                 if ((((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(set_216) & (uint64_t)(((uint32_t)((~(uint64_t)(occupied_211)) & 4294967295ULL)))) & 4294967295ULL))) & 4294967295ULL) >> ((uint64_t)(r_219) & 31ULL)))) & (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
-                    reg_217 = r_219;
+                    chosen_217 = r_219;
                     break;
                 }
             }
         }
     }
-    if ((reg_217) == (jit__NO)) {
+    if ((chosen_217) == (jit__NO)) {
         SLC_UNUSED uint32_t victim_223 = jit__NO;
         {
             uint32_t __lo_225 = (uint32_t)(((uint32_t)0ULL));
@@ -6427,31 +6427,31 @@ static SLC_UNUSED void jit__Registers__assign(jit__Registers* self, const jit__I
         if ((((victim_223) == (jit__NO)) || ((self->last[victim_223]) <= (end_204)))) {
             return;
         }
-        reg_217 = self->reg[victim_223];
+        chosen_217 = self->reg[victim_223];
         self->reg[victim_223] = jit__NO;
         jit__Registers__deactivate(self, victim_223);
     }
-    self->reg[i] = reg_217;
+    self->reg[i] = chosen_217;
     self->active[self->active_count] = i;
     self->active_count = ((uint32_t)(((uint64_t)(self->active_count) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
 }
 
-static SLC_UNUSED SLC_ALWAYS_INLINE jit__Inst jit__X64__inst(const jit__X64* self, uint32_t v) {
+static SLC_UNUSED SLC_ALWAYS_INLINE jit__Inst jit__X64__inst_of(const jit__X64* self, uint32_t v) {
     {
         return ((self->b)->insts)[v];
     }
 }
 
 static SLC_UNUSED SLC_ALWAYS_INLINE bool jit__X64__is_wide(const jit__X64* self, uint32_t v) {
-    return (jit__X64__inst(self, v).ty) == (jit__Ty_I64);
+    return (jit__X64__inst_of(self, v).ty) == (jit__Ty_I64);
 }
 
 static SLC_UNUSED SLC_ALWAYS_INLINE bool jit__X64__is_k(const jit__X64* self, uint32_t v) {
-    return (jit__X64__inst(self, v).op) == (jit__Op_Const);
+    return (jit__X64__inst_of(self, v).op) == (jit__Op_Const);
 }
 
 static SLC_UNUSED int64_t jit__X64__k(const jit__X64* self, uint32_t v) {
-    SLC_UNUSED jit__Inst i_229 = jit__X64__inst(self, v);
+    SLC_UNUSED jit__Inst i_229 = jit__X64__inst_of(self, v);
     if ((i_229.ty) == (jit__Ty_I64)) {
         return ((int64_t)(((uint64_t)(((int64_t)((uint64_t)(((uint32_t)((uint64_t)(i_229.imm) & 4294967295ULL))) & 18446744073709551615ULL))) | (uint64_t)(((int64_t)(((uint64_t)(((int64_t)slc_sx((uint64_t)(i_229.high), 32U))) << ((uint64_t)(((int64_t)32ULL)) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
     } else {
@@ -6568,7 +6568,7 @@ static SLC_UNUSED uint32_t jit__X64__condition(jit__X64* self, uint32_t v) {
         }
         return jit__CC_NE;
     }
-    SLC_UNUSED jit__Inst i_247 = jit__X64__inst(self, v);
+    SLC_UNUSED jit__Inst i_247 = jit__X64__inst_of(self, v);
     SLC_UNUSED bool w_248 = jit__X64__is_wide(self, i_247.a);
     if ((((((((i_247.op) == (jit__Op_LtU)) && (jit__X64__is_k(self, i_247.a)))) && ((!(jit__X64__is_k(self, i_247.b)))))) && ((!(w_248))))) {
         SLC_UNUSED uint32_t x_249 = jit__X64__operand(self, i_247.b);
@@ -6857,7 +6857,7 @@ static SLC_UNUSED uint32_t jit__X64__exit_homes(jit__X64* self, const jit__Exit*
             }
             ({ __auto_type __op_319 = self; __auto_type __op_321 = ({
     SLC_UNUSED uint32_t __if_320 = ((uint32_t)0);
-    if ((jit__X64__inst(self, v_318).ty) == (jit__Ty_V128)) {
+    if ((jit__X64__inst_of(self, v_318).ty) == (jit__Ty_V128)) {
         __if_320 = self->home_of[v_318];
     } else {
         __if_320 = jit__NO;
@@ -6880,7 +6880,7 @@ static SLC_UNUSED void jit__X64__exit_stores(jit__X64* self, const jit__Exit* e,
                 s_326 = ((self->b)->stores)[((uint32_t)(((uint64_t)(e->first) + (uint64_t)(n_322)) & 4294967295ULL))];
             }
             SLC_UNUSED jit__Mem to_327 = jit__X64__ctx(self, s_326.word);
-            if ((jit__X64__inst(self, s_326.v).ty) == (jit__Ty_V128)) {
+            if ((jit__X64__inst_of(self, s_326.v).ty) == (jit__Ty_V128)) {
                 SLC_UNUSED uint32_t h_328 = self->homes_at[((uint32_t)(((uint64_t)(homes) + (uint64_t)(n_322)) & 4294967295ULL))].home;
                 if ((h_328) == (jit__NO)) {
                     SLC_UNUSED jit__Mem m_329 = jit__X64__vector_slot(self, s_326.v);
@@ -6957,7 +6957,7 @@ static SLC_UNUSED void jit__X64__emit_stub(jit__X64* self, const jit__Stub* s) {
         if (s->fault) {
             ({ jit__Mem __rd_354 = slc_fn_jit__mem(jit__RBX, ((int32_t)(slc_sx(((uint64_t)(((int32_t)4ULL)) * (uint64_t)(((int32_t)slc_sx((uint64_t)(jit__CTX_FAULT) & 4294967295ULL, 32U)))) & 4294967295ULL, 32U)))); jit__Asm__mov_mr((&self->a), (&__rd_354), jit__RAX, false); });
         }
-        if ((jit__X64__inst(self, s->i).op) == (jit__Op_ExitIf)) {
+        if ((jit__X64__inst_of(self, s->i).op) == (jit__Op_ExitIf)) {
             SLC_UNUSED uint32_t v_355 = jit__X64__owned(self, s->i);
             while ((v_355) != (jit__NO)) {
                 jit__X64__emit(self, v_355);
@@ -7154,7 +7154,7 @@ static SLC_UNUSED bool jit__X64__direct(const jit__X64* self, uint32_t n, const 
 }
 
 static SLC_UNUSED void jit__X64__slow_access(jit__X64* self, const jit__Stub* s) {
-    SLC_UNUSED jit__Inst i_395 = jit__X64__inst(self, s->i);
+    SLC_UNUSED jit__Inst i_395 = jit__X64__inst_of(self, s->i);
     {
         uint32_t __lo_397 = (uint32_t)(((uint32_t)0ULL));
         uint32_t __hi_398 = (uint32_t)(s->count);
@@ -7400,9 +7400,9 @@ static SLC_UNUSED void jit__X64__emit_store(jit__X64* self, uint32_t n, const ji
 
 static SLC_UNUSED void jit__X64__gather(jit__X64* self, uint32_t to, uint32_t x, uint32_t temp, uint32_t words) {
     jit__Asm__vy((&self->a), jit__V_EXTRACT_HIGH, x, ((uint32_t)0ULL), temp);
-    jit__Asm__u8((&self->a), ((uint32_t)1ULL));
+    jit__Asm__emit8((&self->a), ((uint32_t)1ULL));
     jit__Asm__v((&self->a), jit__V_SHUFPS, to, x, temp);
-    jit__Asm__u8((&self->a), words);
+    jit__Asm__emit8((&self->a), words);
 }
 
 static SLC_UNUSED void jit__X64__decode_half(jit__X64* self, uint32_t to, const jit__Mem* m) {
@@ -7470,7 +7470,7 @@ static SLC_UNUSED void jit__X64__reverse_flags(jit__X64* self, uint32_t x) {
 }
 
 static SLC_UNUSED void jit__X64__special(jit__X64* self, const jit__Stub* s) {
-    SLC_UNUSED jit__Inst i_473 = jit__X64__inst(self, s->i);
+    SLC_UNUSED jit__Inst i_473 = jit__X64__inst_of(self, s->i);
     SLC_UNUSED bool flags_474 = (self->last_flags[s->i]) >= (((int32_t)0ULL));
     if (flags_474) {
         jit__X64__exact_zeros(self, (&i_473), s);
@@ -7489,9 +7489,9 @@ static SLC_UNUSED void jit__X64__special(jit__X64* self, const jit__Stub* s) {
         jit__X64__reverse_flags(self, ((uint32_t)4ULL));
     }
     if (self->avx) {
-        jit__Asm__u8((&self->a), ((uint32_t)197ULL));
-        jit__Asm__u8((&self->a), ((uint32_t)248ULL));
-        jit__Asm__u8((&self->a), ((uint32_t)119ULL));
+        jit__Asm__emit8((&self->a), ((uint32_t)197ULL));
+        jit__Asm__emit8((&self->a), ((uint32_t)248ULL));
+        jit__Asm__emit8((&self->a), ((uint32_t)119ULL));
     }
     jit__Asm__jmp((&self->a), s->back);
 }
@@ -7598,11 +7598,11 @@ static SLC_UNUSED void jit__X64__wide_result_by_halves(jit__X64* self, const jit
     jit__X64__vmove(self, ((uint32_t)1ULL), ((uint32_t)0ULL));
     ({ __auto_type __op_493 = self; jit__Mem __rd_494 = jit__X64__vector_scratch(self, ((uint32_t)3ULL)); jit__X64__vload(__op_493, ((uint32_t)0ULL), (&__rd_494)); });
     jit__Asm__v((&self->a), jit__V_SHUFPS, ((uint32_t)2ULL), ((uint32_t)0ULL), ((uint32_t)1ULL));
-    jit__Asm__u8((&self->a), ((uint32_t)221ULL));
+    jit__Asm__emit8((&self->a), ((uint32_t)221ULL));
     jit__Asm__v_shift((&self->a), jit__V_SHIFTQ, ((uint32_t)2ULL), ((uint32_t)0ULL), ((uint32_t)0ULL), ((uint32_t)29ULL), false);
     jit__Asm__v_shift((&self->a), jit__V_SHIFTQ, ((uint32_t)2ULL), ((uint32_t)1ULL), ((uint32_t)1ULL), ((uint32_t)29ULL), false);
     jit__Asm__v((&self->a), jit__V_SHUFPS, ((uint32_t)0ULL), ((uint32_t)0ULL), ((uint32_t)1ULL));
-    jit__Asm__u8((&self->a), ((uint32_t)136ULL));
+    jit__Asm__emit8((&self->a), ((uint32_t)136ULL));
 }
 
 static SLC_UNUSED void jit__X64__exact_zeros(jit__X64* self, const jit__Inst* i, const jit__Stub* s) {
@@ -7649,12 +7649,12 @@ static SLC_UNUSED void jit__X64__exact_zeros(jit__X64* self, const jit__Inst* i,
 
 static SLC_UNUSED void jit__X64__equal(jit__X64* self, uint32_t to, uint32_t x, uint32_t y) {
     jit__Asm__v((&self->a), jit__V_CMPPS, to, x, y);
-    jit__Asm__u8((&self->a), ((uint32_t)0ULL));
+    jit__Asm__emit8((&self->a), ((uint32_t)0ULL));
 }
 
 static SLC_UNUSED uint32_t jit__X64__lanes_of(jit__X64* self, uint32_t v, uint32_t x, uint32_t lanes) {
     SLC_UNUSED uint32_t from_498 = jit__X64__source(self, v, x);
-    if ((((lanes) == (((uint32_t)228ULL))) || ((jit__X64__inst(self, v).op) == (jit__Op_Splat)))) {
+    if ((((lanes) == (((uint32_t)228ULL))) || ((jit__X64__inst_of(self, v).op) == (jit__Op_Splat)))) {
         return from_498;
     }
     jit__X64__shuffle(self, x, from_498, lanes);
@@ -7663,7 +7663,7 @@ static SLC_UNUSED uint32_t jit__X64__lanes_of(jit__X64* self, uint32_t v, uint32
 
 static SLC_UNUSED void jit__X64__shuffle(jit__X64* self, uint32_t to, uint32_t from, uint32_t lanes) {
     jit__Asm__v((&self->a), jit__V_SHUFD, to, ((uint32_t)0ULL), from);
-    jit__Asm__u8((&self->a), lanes);
+    jit__Asm__emit8((&self->a), lanes);
 }
 
 static SLC_UNUSED void jit__X64__fuse(jit__X64* self, bool add, uint32_t x, uint32_t y, uint32_t c) {
@@ -7864,7 +7864,7 @@ static SLC_UNUSED void jit__X64__emit_vector(jit__X64* self, uint32_t n, const j
         jit__X64__fetch(self, to_537, i->a, false);
         jit__X64__load(self, jit__RAX, i->b);
         jit__Asm__v((&self->a), ((uint32_t)4898ULL), to_537, to_537, jit__RAX);
-        jit__Asm__u8((&self->a), ((uint32_t)((uint64_t)(i->imm) & 4294967295ULL)));
+        jit__Asm__emit8((&self->a), ((uint32_t)((uint64_t)(i->imm) & 4294967295ULL)));
         break;
     }
     case jit__Op_Shuffle:
@@ -7894,7 +7894,7 @@ static SLC_UNUSED void jit__X64__emit_vector(jit__X64* self, uint32_t n, const j
     }
     __if_543;
 }); __auto_type __op_545 = to_540; __auto_type __op_546 = left_541; jit__Asm__v((&self->a), __op_544, __op_545, __op_546, right_542); });
-        jit__Asm__u8((&self->a), ((uint32_t)((uint64_t)(i->imm) & 4294967295ULL)));
+        jit__Asm__emit8((&self->a), ((uint32_t)((uint64_t)(i->imm) & 4294967295ULL)));
         break;
     }
     case jit__Op_VMac:
@@ -7951,7 +7951,7 @@ static SLC_UNUSED void jit__X64__emit_vector(jit__X64* self, uint32_t n, const j
         }
         if (self->avx) {
             jit__Asm__v((&self->a), ((uint32_t)4940ULL), ((uint32_t)0ULL), x_555, y_556);
-            jit__Asm__u8((&self->a), ((uint32_t)(((uint64_t)(((uint32_t)2ULL)) << ((uint64_t)(((uint32_t)4ULL)) & 31ULL)) & 4294967295ULL)));
+            jit__Asm__emit8((&self->a), ((uint32_t)(((uint64_t)(((uint32_t)2ULL)) << ((uint64_t)(((uint32_t)4ULL)) & 31ULL)) & 4294967295ULL)));
         } else {
             jit__Asm__v((&self->a), jit__V_AND, ((uint32_t)3ULL), y_556, ((uint32_t)2ULL));
             jit__Asm__v((&self->a), jit__V_ANDN, ((uint32_t)2ULL), ((uint32_t)2ULL), x_555);
@@ -8176,9 +8176,9 @@ static SLC_UNUSED void jit__X64__emit_divide(jit__X64* self, uint32_t n, const j
     jit__Asm__bind((&self->a), normal_583);
     if (slc_v_signed_581) {
         if (w_580) {
-            jit__Asm__u8((&self->a), ((uint32_t)72ULL));
+            jit__Asm__emit8((&self->a), ((uint32_t)72ULL));
         }
-        jit__Asm__u8((&self->a), ((uint32_t)153ULL));
+        jit__Asm__emit8((&self->a), ((uint32_t)153ULL));
     } else {
         jit__Asm__mov_ri((&self->a), jit__RDX, ((uint32_t)0ULL));
     }
@@ -8313,7 +8313,7 @@ static SLC_UNUSED void jit__X64__emit_ctx_store(jit__X64* self, const jit__Inst*
 }
 
 static SLC_UNUSED void jit__X64__emit(jit__X64* self, uint32_t n) {
-    SLC_UNUSED jit__Inst i_626 = jit__X64__inst(self, n);
+    SLC_UNUSED jit__Inst i_626 = jit__X64__inst_of(self, n);
     SLC_UNUSED bool w_627 = (i_626.ty) == (jit__Ty_I64);
     self->i = n;
     jit__Asm__check((&self->a));
@@ -8573,7 +8573,7 @@ static SLC_UNUSED bool jit__X64__exit_has_vectors(const jit__X64* self, uint32_t
             uint32_t __hi_654 = (uint32_t)(e_651.count);
             for (uint32_t __cur_655 = __lo_653; __cur_655 < __hi_654; __cur_655++) {
                 SLC_UNUSED uint32_t n_652 = __cur_655;
-                if ((jit__X64__inst(self, ((self->b)->stores)[((uint32_t)(((uint64_t)(e_651.first) + (uint64_t)(n_652)) & 4294967295ULL))].v).ty) == (jit__Ty_V128)) {
+                if ((jit__X64__inst_of(self, ((self->b)->stores)[((uint32_t)(((uint64_t)(e_651.first) + (uint64_t)(n_652)) & 4294967295ULL))].v).ty) == (jit__Ty_V128)) {
                     return true;
                 }
             }
@@ -8598,7 +8598,7 @@ static SLC_UNUSED void jit__X64__use_exit_lanes(jit__X64* self, const jit__Exit*
             {
                 v_660 = ((self->b)->stores)[((uint32_t)(((uint64_t)(e->first) + (uint64_t)(n_656)) & 4294967295ULL))].v;
             }
-            if ((jit__X64__inst(self, v_660).ty) == (jit__Ty_V128)) {
+            if ((jit__X64__inst_of(self, v_660).ty) == (jit__Ty_V128)) {
                 jit__X64__use_lanes(self, v_660, at);
             }
         }
@@ -8616,7 +8616,7 @@ static SLC_UNUSED bool jit__X64__prepare(jit__X64* self, uint32_t count) {
             self->last_lanes[v_663] = ((int32_t)(0ULL - 1ULL));
             self->last_flags[v_663] = ((int32_t)(0ULL - 1ULL));
             self->home_of[v_663] = jit__NO;
-            SLC_UNUSED jit__Inst i_667 = jit__X64__inst(self, v_663);
+            SLC_UNUSED jit__Inst i_667 = jit__X64__inst_of(self, v_663);
             if ((i_667.op) == (jit__Op_Const)) {
                 continue;
             }
@@ -8642,7 +8642,7 @@ static SLC_UNUSED bool jit__X64__prepare(jit__X64* self, uint32_t count) {
             for (uint32_t __cur_671 = __lo_669; __cur_671 < __hi_670; __cur_671++) {
                 SLC_UNUSED uint32_t back_668 = __cur_671;
                 SLC_UNUSED uint32_t n_672 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(count) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) - (uint64_t)(back_668)) & 4294967295ULL));
-                SLC_UNUSED jit__Inst i_673 = jit__X64__inst(self, n_672);
+                SLC_UNUSED jit__Inst i_673 = jit__X64__inst_of(self, n_672);
                 SLC_UNUSED uint32_t e_674 = jit__Ir__exit_of(self->b, (&i_673));
                 if ((e_674) != (jit__NO)) {
                     jit__X64__use_exit_lanes(self, (&(((self->b)->exits)[e_674])), n_672);
@@ -8946,7 +8946,7 @@ static SLC_UNUSED uint32_t jit__X64__compile(jit__X64* self, jit__Ir* b, jit__Ru
     }
     if ((self->pool_count) > (((uint32_t)0ULL))) {
         while ((((uint32_t)(((uint64_t)(self->a.at) & (uint64_t)(((uint32_t)15ULL))) & 4294967295ULL))) != (((uint32_t)0ULL))) {
-            jit__Asm__u8((&self->a), ((uint32_t)204ULL));
+            jit__Asm__emit8((&self->a), ((uint32_t)204ULL));
         }
         {
             uint32_t __lo_750 = (uint32_t)(((uint32_t)0ULL));
@@ -8959,7 +8959,7 @@ static SLC_UNUSED uint32_t jit__X64__compile(jit__X64* self, jit__Ir* b, jit__Ru
                     uint32_t __hi_755 = (uint32_t)(self->pool[n_749].size);
                     for (uint32_t __cur_756 = __lo_754; __cur_756 < __hi_755; __cur_756++) {
                         SLC_UNUSED uint32_t k_753 = __cur_756;
-                        jit__Asm__u32((&self->a), self->pool[n_749].words[k_753]);
+                        jit__Asm__emit32((&self->a), self->pool[n_749].words[k_753]);
                     }
                 }
                 jit__Asm__check((&self->a));
@@ -9049,7 +9049,7 @@ static SLC_UNUSED uint32_t jit__X64__trampoline(jit__X64* self, uint64_t ctx, bo
             jit__Asm__pop((&self->a), jit__X64_SAVED[((size_t)(((uint64_t)(((size_t)7ULL)) - (uint64_t)(n_787)) & 18446744073709551615ULL))]);
         }
     }
-    jit__Asm__u8((&self->a), ((uint32_t)195ULL));
+    jit__Asm__emit8((&self->a), ((uint32_t)195ULL));
     return end_775;
 }
 
@@ -14645,16 +14645,16 @@ static SLC_UNUSED uint32_t Vif__num_left(const Vif* self) {
     return ((uint32_t)(((uint64_t)(((uint32_t)((uint32_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(self->left) * (uint64_t)(((uint32_t)32ULL))) & 4294967295ULL))) + (uint64_t)(self->bits)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) / (uint32_t)(self->bits)))) & (uint64_t)(((uint32_t)255ULL))) & 4294967295ULL));
 }
 
-static SLC_UNUSED uint32_t Vif__element(const Vif* self, const uint32_t* src, uint32_t vector, uint32_t j, uint32_t bits) {
-    SLC_UNUSED uint32_t pos_2175 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(vector) * (uint64_t)(self->bits)) & 4294967295ULL))) + (uint64_t)(((uint32_t)(((uint64_t)(j) * (uint64_t)(bits)) & 4294967295ULL)))) & 4294967295ULL));
+static SLC_UNUSED uint32_t Vif__element(const Vif* self, const uint32_t* src, uint32_t vector, uint32_t j, uint32_t width) {
+    SLC_UNUSED uint32_t pos_2175 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(vector) * (uint64_t)(self->bits)) & 4294967295ULL))) + (uint64_t)(((uint32_t)(((uint64_t)(j) * (uint64_t)(width)) & 4294967295ULL)))) & 4294967295ULL));
     SLC_UNUSED uint32_t word_2176 = ((uint32_t)0);
     {
         word_2176 = src[((uint32_t)(((uint64_t)(pos_2175) & 4294967295ULL) >> ((uint64_t)(((uint32_t)5ULL)) & 31ULL)))];
     }
-    if ((bits) == (((uint32_t)32ULL))) {
+    if ((width) == (((uint32_t)32ULL))) {
         return word_2176;
     } else {
-        return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(word_2176) & 4294967295ULL) >> ((uint64_t)(((uint32_t)(((uint64_t)(pos_2175) & (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) & 31ULL)))) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(bits) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL));
+        return ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(word_2176) & 4294967295ULL) >> ((uint64_t)(((uint32_t)(((uint64_t)(pos_2175) & (uint64_t)(((uint32_t)31ULL))) & 4294967295ULL))) & 31ULL)))) & (uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)1ULL)) << ((uint64_t)(width) & 31ULL)) & 4294967295ULL))) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL));
     }
 }
 
@@ -15742,13 +15742,13 @@ static SLC_UNUSED void Volume__clock(Volume* self) {
     SLC_UNUSED bool decrease_2352 = slc_fn_common__on(v_2349, ((uint32_t)13ULL));
     SLC_UNUSED bool negative_2353 = slc_fn_common__on(v_2349, ((uint32_t)12ULL));
     SLC_UNUSED uint32_t shift_2354 = ((uint32_t)(((uint64_t)(rate_2350) & 4294967295ULL) >> ((uint64_t)(((uint32_t)2ULL)) & 31ULL)));
-    SLC_UNUSED int32_t cycles_2355 = slc_fn_env_cycles_of(shift_2354);
+    SLC_UNUSED int32_t period_2355 = slc_fn_env_cycles_of(shift_2354);
     SLC_UNUSED int32_t l_2356 = self->level;
     if (((((exponential_2351) && ((!(decrease_2352))))) && ((((l_2356) > (((int32_t)24576ULL))) || ((l_2356) < (((int32_t)(0ULL - 24576ULL)))))))) {
-        cycles_2355 = ((int32_t)(((uint64_t)(cycles_2355) << ((uint64_t)(((int32_t)2ULL)) & 31ULL)) & 4294967295ULL));
+        period_2355 = ((int32_t)(((uint64_t)(period_2355) << ((uint64_t)(((int32_t)2ULL)) & 31ULL)) & 4294967295ULL));
     }
     self->cycles = ((int32_t)(slc_sx(((uint64_t)(self->cycles) + (uint64_t)(((int32_t)1ULL))) & 4294967295ULL, 32U)));
-    if ((self->cycles) < (cycles_2355)) {
+    if ((self->cycles) < (period_2355)) {
         return;
     }
     self->cycles = ((int32_t)0ULL);
@@ -16069,7 +16069,7 @@ static SLC_UNUSED void Voice__env_step(Voice* self, uint32_t rate, bool decrease
     self->env = v_2391;
 }
 
-static SLC_UNUSED uint32_t Reverb__wrap(const Reverb* self, uint32_t offset) {
+static SLC_UNUSED uint32_t Reverb__ring_at(const Reverb* self, uint32_t offset) {
     SLC_UNUSED int32_t size_2392 = ((int32_t)(slc_sx(((uint64_t)(((int32_t)(slc_sx(((uint64_t)(((int32_t)slc_sx((uint64_t)(self->eea) & 4294967295ULL, 32U))) - (uint64_t)(((int32_t)slc_sx((uint64_t)(self->esa) & 4294967295ULL, 32U)))) & 4294967295ULL, 32U)))) + (uint64_t)(((int32_t)1ULL))) & 4294967295ULL, 32U)));
     SLC_UNUSED int32_t at_2393 = ((int32_t)(slc_sx(((uint64_t)(((int32_t)(slc_sx(((uint64_t)(((int32_t)slc_sx((uint64_t)(self->work) & 4294967295ULL, 32U))) + (uint64_t)(((int32_t)slc_sx((uint64_t)(offset) & 4294967295ULL, 32U)))) & 4294967295ULL, 32U)))) - (uint64_t)(((int32_t)slc_sx((uint64_t)(self->esa) & 4294967295ULL, 32U)))) & 4294967295ULL, 32U)));
     if ((at_2393) >= (size_2392)) {
@@ -16090,7 +16090,7 @@ static SLC_UNUSED bool Reverb__asleep(const Reverb* self, uint32_t esa, uint32_t
 
 static SLC_UNUSED void Reverb__skip(Reverb* self) {
     if ((((!(self->render_l))) && ((self->eea) >= (self->esa)))) {
-        self->work = Reverb__wrap(self, ((uint32_t)1ULL));
+        self->work = Reverb__ring_at(self, ((uint32_t)1ULL));
     }
     self->render_l = (!(self->render_l));
 }
@@ -16126,7 +16126,7 @@ static SLC_UNUSED void Reverb__clear_history(Reverb* self) {
 
 static SLC_UNUSED int32_t Reverb__get(const Reverb* self, uint16_t* ram, uint32_t offset) {
     {
-        return ((int32_t)slc_sx((uint64_t)(((int16_t)slc_sx((uint64_t)(ram[Reverb__wrap(self, offset)]) & 65535ULL, 16U))), 16U));
+        return ((int32_t)slc_sx((uint64_t)(((int16_t)slc_sx((uint64_t)(ram[Reverb__ring_at(self, offset)]) & 65535ULL, 16U))), 16U));
     }
 }
 
@@ -16137,7 +16137,7 @@ static SLC_UNUSED void Reverb__put(Reverb* self, uint16_t* ram, uint32_t offset,
     {
         uint16_t __val_2402 = ((uint16_t)0);
         __val_2402 = ((uint16_t)((uint64_t)(slc_fn_clip16(((int64_t)slc_sx((uint64_t)(v), 32U)))) & 65535ULL));
-        ram[Reverb__wrap(self, offset)] = __val_2402;
+        ram[Reverb__ring_at(self, offset)] = __val_2402;
     }
 }
 
@@ -16157,7 +16157,7 @@ static SLC_UNUSED void Reverb__render(Reverb* self, uint16_t* ram, int32_t in_l,
             l_2404 = ({ __auto_type __op_2406 = self; __auto_type __op_2407 = ram; int32_t __tr_2408 = Reverb__side(__op_2406, __op_2407, ((uint32_t)0ULL), Fir__apply((&(self->fir[((size_t)0ULL)])))); __tr_2408; });
         } else {
             r_2405 = ({ __auto_type __op_2409 = self; __auto_type __op_2410 = ram; int32_t __tr_2411 = Reverb__side(__op_2409, __op_2410, ((uint32_t)1ULL), Fir__apply((&(self->fir[((size_t)1ULL)])))); __tr_2411; });
-            self->work = Reverb__wrap(self, ((uint32_t)1ULL));
+            self->work = Reverb__ring_at(self, ((uint32_t)1ULL));
         }
     }
     self->render_l = (!(left_2403));
@@ -19306,16 +19306,16 @@ static SLC_UNUSED void Rec__materialize(Rec* self) {
     if ((self->pending_runs) == (((uint32_t)0ULL))) {
         return;
     }
-    SLC_UNUSED uint32_t version_3189 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(self->last_version) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) & (uint64_t)(((uint32_t)(((uint64_t)(VERSIONS) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL));
-    if ((((self->group_count) > (((uint32_t)0ULL))) && ((version_3189) == (self->group_base)))) {
+    SLC_UNUSED uint32_t next_3189 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(self->last_version) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) & (uint64_t)(((uint32_t)(((uint64_t)(VERSIONS) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL));
+    if ((((self->group_count) > (((uint32_t)0ULL))) && ((next_3189) == (self->group_base)))) {
         Rec__close(self, false);
     }
     if ((self->group_count) == (((uint32_t)0ULL))) {
         self->group_base = self->version;
-        if ((version_3189) == (self->version)) {
-            version_3189 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(version_3189) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) & (uint64_t)(((uint32_t)(((uint64_t)(VERSIONS) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL));
+        if ((next_3189) == (self->version)) {
+            next_3189 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(next_3189) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) & (uint64_t)(((uint32_t)(((uint64_t)(VERSIONS) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL));
         }
-        self->group_first = version_3189;
+        self->group_first = next_3189;
     }
     SLC_UNUSED uint32_t at_3190 = ((uint32_t)(((uint64_t)(self->group_count) * (uint64_t)(RUN_WORDS)) & 4294967295ULL));
     {
@@ -19327,10 +19327,10 @@ static SLC_UNUSED void Rec__materialize(Rec* self) {
         }
     }
     self->group_count = ((uint32_t)(((uint64_t)(self->group_count) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
-    self->version = version_3189;
-    self->last_version = version_3189;
+    self->version = next_3189;
+    self->last_version = next_3189;
     if ((self->low_table) != (NONE)) {
-        self->tables[self->low_table].version = version_3189;
+        self->tables[self->low_table].version = next_3189;
         self->tables[self->low_table].rest = self->rest_serial;
     }
     self->pending_runs = ((uint32_t)0ULL);
@@ -20111,9 +20111,9 @@ static SLC_UNUSED void Rec__primitive(Rec* self, const Gs* g, uint32_t kind, uin
     if (uses_z_3436) {
         slc_fn_mark_rect((&self->target), (&self->maps), (&depth_3438), (&r_3430));
     }
-    SLC_UNUSED Pages target_3451 = slc_fn_empty_pages();
-    Pages__add_all((&target_3451), (&self->target));
-    Rec__stamp(self, (&target_3451));
+    SLC_UNUSED Pages reach_3451 = slc_fn_empty_pages();
+    Pages__add_all((&reach_3451), (&self->target));
+    Rec__stamp(self, (&reach_3451));
     Pages__clear((&self->tex));
     if (tme_3439) {
         slc_fn_texture_footprint((&self->tex), (&self->maps), (&t_3440), (&self->texels));
@@ -24054,13 +24054,13 @@ static SLC_UNUSED uint32_t VuCode__later(VuCode* self, uint32_t x, uint32_t y) {
     return jit__Ir__select((&self->b), less_4375, y, x);
 }
 
-static SLC_UNUSED SLC_ALWAYS_INLINE uint32_t VuCode__low(const VuCode* self, uint32_t pc) {
+static SLC_UNUSED SLC_ALWAYS_INLINE uint32_t VuCode__low_word(const VuCode* self, uint32_t pc) {
     {
         return self->code[((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(pc) & (uint64_t)(((uint32_t)(((uint64_t)(self->pairs) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) * (uint64_t)(((uint32_t)2ULL))) & 4294967295ULL))];
     }
 }
 
-static SLC_UNUSED SLC_ALWAYS_INLINE uint32_t VuCode__high(const VuCode* self, uint32_t pc) {
+static SLC_UNUSED SLC_ALWAYS_INLINE uint32_t VuCode__high_word(const VuCode* self, uint32_t pc) {
     {
         return self->code[((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(pc) & (uint64_t)(((uint32_t)(((uint64_t)(self->pairs) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL))) * (uint64_t)(((uint32_t)2ULL))) & 4294967295ULL))) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))];
     }
@@ -24156,8 +24156,8 @@ static SLC_UNUSED void VuCode__guard(VuCode* self, uint32_t pc) {
         return;
     }
     self->guarded[pc] = self->round;
-    ({ __auto_type __op_4405 = ((uint32_t)(((uint64_t)(VU_CODE) + (uint64_t)(((uint32_t)(((uint64_t)(pc) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL)))) & 4294967295ULL)); jit__Ir__guard((&self->b), __op_4405, VuCode__low(self, pc), false); });
-    ({ __auto_type __op_4406 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(VU_CODE) + (uint64_t)(((uint32_t)(((uint64_t)(pc) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)4ULL))) & 4294967295ULL)); jit__Ir__guard((&self->b), __op_4406, VuCode__high(self, pc), false); });
+    ({ __auto_type __op_4405 = ((uint32_t)(((uint64_t)(VU_CODE) + (uint64_t)(((uint32_t)(((uint64_t)(pc) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL)))) & 4294967295ULL)); jit__Ir__guard((&self->b), __op_4405, VuCode__low_word(self, pc), false); });
+    ({ __auto_type __op_4406 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(VU_CODE) + (uint64_t)(((uint32_t)(((uint64_t)(pc) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL)))) & 4294967295ULL))) + (uint64_t)(((uint32_t)4ULL))) & 4294967295ULL)); jit__Ir__guard((&self->b), __op_4406, VuCode__high_word(self, pc), false); });
 }
 
 static SLC_UNUSED bool VuCode__translate(VuCode* self, uint32_t unit, uint32_t pc, uint32_t tag) {
@@ -24167,14 +24167,14 @@ static SLC_UNUSED bool VuCode__translate(VuCode* self, uint32_t unit, uint32_t p
         if ((((self->kick_before) == (jit__NO)) && ((((((uint32_t)((uint64_t)(self->p) & 4294967295ULL))) >= (VU_BLOCK_PAIRS)) || (VuCode__is_full(self)))))) {
             break;
         }
-        SLC_UNUSED uint32_t low_4408 = VuCode__low(self, at_4407);
-        SLC_UNUSED uint32_t high_4409 = VuCode__high(self, at_4407);
+        SLC_UNUSED uint32_t low_4408 = VuCode__low_word(self, at_4407);
+        SLC_UNUSED uint32_t high_4409 = VuCode__high_word(self, at_4407);
         if ((!(slc_fn_vu_supported(low_4408, high_4409)))) {
             break;
         }
         SLC_UNUSED uint32_t next_4410 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(at_4407) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) & (uint64_t)(((uint32_t)(((uint64_t)(self->pairs) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL));
-        SLC_UNUSED uint32_t low2_4411 = VuCode__low(self, next_4410);
-        SLC_UNUSED uint32_t high2_4412 = VuCode__high(self, next_4410);
+        SLC_UNUSED uint32_t low2_4411 = VuCode__low_word(self, next_4410);
+        SLC_UNUSED uint32_t high2_4412 = VuCode__high_word(self, next_4410);
         SLC_UNUSED bool branch_4413 = slc_fn_vu_is_branch(low_4408, high_4409);
         SLC_UNUSED bool ending_4414 = slc_fn_common__on(high_4409, ((uint32_t)30ULL));
         if (((((branch_4413) || (ending_4414))) || (slc_fn_vu_is_kick(low_4408, high_4409)))) {
@@ -24191,9 +24191,9 @@ static SLC_UNUSED bool VuCode__translate(VuCode* self, uint32_t unit, uint32_t p
         VuCode__guard(self, at_4407);
         if (branch_4413) {
             SLC_UNUSED bool kicked_4415 = (self->kick_before) != (jit__NO);
-            VuCode__branch(self, at_4407, low_4408);
+            VuCode__emit_branch(self, at_4407, low_4408);
             VuCode__guard(self, next_4410);
-            VuCode__pair(self, next_4410);
+            VuCode__emit_pair(self, next_4410);
             SLC_UNUSED uint32_t follow_4416 = ((uint32_t)0);
             if (kicked_4415) {
                 follow_4416 = jit__NO;
@@ -24211,10 +24211,10 @@ static SLC_UNUSED bool VuCode__translate(VuCode* self, uint32_t unit, uint32_t p
             at_4407 = follow_4416;
             continue;
         }
-        VuCode__pair(self, at_4407);
+        VuCode__emit_pair(self, at_4407);
         if (ending_4414) {
             VuCode__guard(self, next_4410);
-            VuCode__pair(self, next_4410);
+            VuCode__emit_pair(self, next_4410);
             VuCode__no_waits(self);
             VuCode__mark_all(self, VU_AGE);
             VuCode__flush(self, true);
@@ -24294,16 +24294,16 @@ static SLC_UNUSED uint32_t VuCode__follow(VuCode* self, uint32_t start, uint32_t
     } else {
         return jit__NO;
     }
-    if (({ __auto_type __op_4427 = VuCode__low(self, next_4425); bool __tr_4428 = slc_fn_vu_supported(__op_4427, VuCode__high(self, next_4425)); __tr_4428; })) {
+    if (({ __auto_type __op_4427 = VuCode__low_word(self, next_4425); bool __tr_4428 = slc_fn_vu_supported(__op_4427, VuCode__high_word(self, next_4425)); __tr_4428; })) {
         return next_4425;
     } else {
         return jit__NO;
     }
 }
 
-static SLC_UNUSED void VuCode__pair(VuCode* self, uint32_t pc) {
-    SLC_UNUSED uint32_t low_4429 = VuCode__low(self, pc);
-    SLC_UNUSED uint32_t high_4430 = VuCode__high(self, pc);
+static SLC_UNUSED void VuCode__emit_pair(VuCode* self, uint32_t pc) {
+    SLC_UNUSED uint32_t low_4429 = VuCode__low_word(self, pc);
+    SLC_UNUSED uint32_t high_4430 = VuCode__high_word(self, pc);
     SLC_UNUSED uint64_t stall_4431 = slc_fn_decode_stall(high_4430, low_4429);
     SLC_UNUSED uint32_t t_4432 = self->cycles;
     {
@@ -24911,7 +24911,7 @@ static SLC_UNUSED uint32_t VuCode__key(VuCode* self, uint32_t bits) {
     return jit__Ir__select((&self->b), is_zero_4573, zero_4569, v_4572);
 }
 
-static SLC_UNUSED void VuCode__branch(VuCode* self, uint32_t pc, uint32_t ir) {
+static SLC_UNUSED void VuCode__emit_branch(VuCode* self, uint32_t pc, uint32_t ir) {
     SLC_UNUSED uint32_t op_4574 = ((uint32_t)(((uint64_t)(ir) & 4294967295ULL) >> ((uint64_t)(((uint32_t)25ULL)) & 31ULL)));
     SLC_UNUSED uint32_t it_4575 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(ir) & 4294967295ULL) >> ((uint64_t)(((uint32_t)16ULL)) & 31ULL)))) & (uint64_t)(((uint32_t)15ULL))) & 4294967295ULL));
     SLC_UNUSED uint32_t target_4576 = ((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(((uint32_t)(((uint64_t)(pc) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL))) + (uint64_t)(((uint32_t)((uint64_t)(slc_fn_vu_rel11(ir)) & 4294967295ULL)))) & 4294967295ULL))) & (uint64_t)(((uint32_t)(((uint64_t)(self->pairs) - (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)))) & 4294967295ULL));
@@ -24970,7 +24970,7 @@ static SLC_UNUSED void VuCode__branch(VuCode* self, uint32_t pc, uint32_t ir) {
         self->link = ((uint32_t)0ULL);
     }
     self->link_v = jit__Ir__cu((&self->b), ((uint32_t)(((uint64_t)(pc) + (uint64_t)(((uint32_t)2ULL))) & 4294967295ULL)));
-    VuCode__pair(self, pc);
+    VuCode__emit_pair(self, pc);
     self->link = jit__NO;
 }
 
@@ -25316,7 +25316,7 @@ static SLC_UNUSED void VuCode__lower_special(VuCode* self, uint32_t ir, uint32_t
     }
     case 56ULL:
     {
-        VuCode__divide(self, fs, fsf_4661, it, ftf_4660, false);
+        VuCode__emit_divide(self, fs, fsf_4661, it, ftf_4660, false);
         break;
     }
     case 57ULL:
@@ -25337,7 +25337,7 @@ static SLC_UNUSED void VuCode__lower_special(VuCode* self, uint32_t ir, uint32_t
     }
     case 58ULL:
     {
-        VuCode__divide(self, fs, fsf_4661, it, ftf_4660, true);
+        VuCode__emit_divide(self, fs, fsf_4661, it, ftf_4660, true);
         break;
     }
     case 60ULL:
@@ -25468,7 +25468,7 @@ static SLC_UNUSED void VuCode__write_scalar(VuCode* self, uint32_t reg, uint32_t
     }
 }
 
-static SLC_UNUSED void VuCode__divide(VuCode* self, uint32_t fs, uint32_t fsf, uint32_t ft, uint32_t ftf, bool root) {
+static SLC_UNUSED void VuCode__emit_divide(VuCode* self, uint32_t fs, uint32_t fsf, uint32_t ft, uint32_t ftf, bool root) {
     SLC_UNUSED uint32_t x_4726 = VuCode__lane(self, fs, fsf);
     SLC_UNUSED uint32_t y_4727 = VuCode__lane(self, ft, ftf);
     SLC_UNUSED uint32_t x0_4728 = slc_fn_image_is0((&self->b), x_4726);
@@ -25794,34 +25794,34 @@ static SLC_UNUSED uint32_t VuCode__with_slot(VuCode* self, const FlagResult* f, 
     }
 }
 
-static SLC_UNUSED void VuCode__apply(VuCode* self, const FlagResult* f, uint32_t when) {
+static SLC_UNUSED void VuCode__apply(VuCode* self, const FlagResult* res, uint32_t when) {
     self->f.dirty = true;
-    if ((f->mac) != (jit__NO)) {
-        SLC_UNUSED uint32_t cond_4840 = VuCode__with_slot(self, f, f->mac, when);
+    if ((res->mac) != (jit__NO)) {
+        SLC_UNUSED uint32_t cond_4840 = VuCode__with_slot(self, res, res->mac, when);
         if ((cond_4840) == (jit__NO)) {
-            self->f.mac = f->mac;
+            self->f.mac = res->mac;
             if (VuCode__keeps_status(self)) {
                 SLC_UNUSED uint32_t all_4841 = VuCode__mac_or_value(self);
-                self->f.mac_or = jit__Ir__or((&self->b), all_4841, f->mac);
+                self->f.mac_or = jit__Ir__or((&self->b), all_4841, res->mac);
             }
             self->f.status_dirty = jit__Ir__c((&self->b), ((int32_t)1ULL));
         } else {
             SLC_UNUSED uint32_t mac_4842 = VuCode__mac_value(self);
-            self->f.mac = jit__Ir__select((&self->b), cond_4840, f->mac, mac_4842);
+            self->f.mac = jit__Ir__select((&self->b), cond_4840, res->mac, mac_4842);
             if (VuCode__keeps_status(self)) {
                 SLC_UNUSED uint32_t all_4843 = VuCode__mac_or_value(self);
-                SLC_UNUSED uint32_t more_4844 = jit__Ir__or((&self->b), all_4843, f->mac);
+                SLC_UNUSED uint32_t more_4844 = jit__Ir__or((&self->b), all_4843, res->mac);
                 self->f.mac_or = jit__Ir__select((&self->b), cond_4840, more_4844, all_4843);
             }
             SLC_UNUSED uint32_t changed_4845 = VuCode__status_dirty_value(self);
             self->f.status_dirty = jit__Ir__or((&self->b), changed_4845, cond_4840);
         }
     }
-    if ((f->clip) != (jit__NO)) {
-        SLC_UNUSED uint32_t cond_4846 = VuCode__with_slot(self, f, f->clip, when);
+    if ((res->clip) != (jit__NO)) {
+        SLC_UNUSED uint32_t cond_4846 = VuCode__with_slot(self, res, res->clip, when);
         SLC_UNUSED uint32_t old_4847 = VuCode__clip_value(self);
         SLC_UNUSED uint32_t up_4848 = jit__Ir__shlc((&self->b), old_4847, ((uint32_t)6ULL));
-        SLC_UNUSED uint32_t both_4849 = jit__Ir__or((&self->b), up_4848, f->clip);
+        SLC_UNUSED uint32_t both_4849 = jit__Ir__or((&self->b), up_4848, res->clip);
         SLC_UNUSED uint32_t v_4850 = jit__Ir__andc((&self->b), both_4849, ((uint32_t)16777215ULL));
         if ((cond_4846) == (jit__NO)) {
             self->f.clip = v_4850;
@@ -25935,8 +25935,8 @@ static SLC_UNUSED bool VuCode__mac_read(VuCode* self, uint32_t pc, int32_t from)
         if ((self->budget) < (((int32_t)0ULL))) {
             return true;
         }
-        SLC_UNUSED uint32_t low_4878 = VuCode__low(self, at_4875);
-        SLC_UNUSED uint32_t high_4879 = VuCode__high(self, at_4875);
+        SLC_UNUSED uint32_t low_4878 = VuCode__low_word(self, at_4875);
+        SLC_UNUSED uint32_t high_4879 = VuCode__high_word(self, at_4875);
         SLC_UNUSED uint32_t op_4880 = ((uint32_t)0);
         if ((((uint32_t)(((uint64_t)(high_4879) & 4294967295ULL) >> ((uint64_t)(((uint32_t)31ULL)) & 31ULL)))) == (((uint32_t)0ULL))) {
             op_4880 = ((uint32_t)(((uint64_t)(low_4878) & 4294967295ULL) >> ((uint64_t)(((uint32_t)25ULL)) & 31ULL)));
@@ -25958,8 +25958,8 @@ static SLC_UNUSED bool VuCode__mac_read(VuCode* self, uint32_t pc, int32_t from)
         if ((!(slc_fn_vu_has_target(low_4878)))) {
             return true;
         }
-        SLC_UNUSED uint32_t low2_4881 = VuCode__low(self, ((uint32_t)(((uint64_t)(at_4875) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)));
-        SLC_UNUSED uint32_t high2_4882 = VuCode__high(self, ((uint32_t)(((uint64_t)(at_4875) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)));
+        SLC_UNUSED uint32_t low2_4881 = VuCode__low_word(self, ((uint32_t)(((uint64_t)(at_4875) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)));
+        SLC_UNUSED uint32_t high2_4882 = VuCode__high_word(self, ((uint32_t)(((uint64_t)(at_4875) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)));
         SLC_UNUSED uint32_t op2_4883 = ((uint32_t)0);
         if ((((uint32_t)(((uint64_t)(high2_4882) & 4294967295ULL) >> ((uint64_t)(((uint32_t)31ULL)) & 31ULL)))) == (((uint32_t)0ULL))) {
             op2_4883 = ((uint32_t)(((uint64_t)(low2_4881) & 4294967295ULL) >> ((uint64_t)(((uint32_t)25ULL)) & 31ULL)));
@@ -25994,8 +25994,8 @@ static SLC_UNUSED void VuCode__mark_waits(VuCode* self, uint32_t pc, int32_t age
     if ((age) <= (((int32_t)0ULL))) {
         return;
     }
-    SLC_UNUSED uint32_t low_4884 = VuCode__low(self, pc);
-    SLC_UNUSED uint32_t high_4885 = VuCode__high(self, pc);
+    SLC_UNUSED uint32_t low_4884 = VuCode__low_word(self, pc);
+    SLC_UNUSED uint32_t high_4885 = VuCode__high_word(self, pc);
     VuCode__mark_pair(self, low_4884, high_4885, age);
     if (slc_fn_common__on(high_4885, ((uint32_t)30ULL))) {
         VuCode__mark_all(self, ((int32_t)(slc_sx(((uint64_t)(age) - (uint64_t)(((int32_t)1ULL))) & 4294967295ULL, 32U))));
@@ -26005,8 +26005,8 @@ static SLC_UNUSED void VuCode__mark_waits(VuCode* self, uint32_t pc, int32_t age
         VuCode__mark_waits(self, ((uint32_t)(((uint64_t)(pc) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)), ((int32_t)(slc_sx(((uint64_t)(age) - (uint64_t)(((int32_t)1ULL))) & 4294967295ULL, 32U))));
         return;
     }
-    SLC_UNUSED uint32_t low2_4886 = VuCode__low(self, ((uint32_t)(((uint64_t)(pc) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)));
-    SLC_UNUSED uint32_t high2_4887 = VuCode__high(self, ((uint32_t)(((uint64_t)(pc) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)));
+    SLC_UNUSED uint32_t low2_4886 = VuCode__low_word(self, ((uint32_t)(((uint64_t)(pc) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)));
+    SLC_UNUSED uint32_t high2_4887 = VuCode__high_word(self, ((uint32_t)(((uint64_t)(pc) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL)));
     if ((((((!(slc_fn_vu_has_target(low_4884)))) || (slc_fn_common__on(high2_4887, ((uint32_t)30ULL))))) || (slc_fn_vu_is_branch(low2_4886, high2_4887)))) {
         VuCode__mark_all(self, ((int32_t)(slc_sx(((uint64_t)(age) - (uint64_t)(((int32_t)1ULL))) & 4294967295ULL, 32U))));
         return;
@@ -26196,7 +26196,7 @@ static SLC_UNUSED uint32_t EeCode__high_words(EeCode* self, uint32_t x, uint32_t
     return jit__Ir__or((&self->b), low_4947, high_4948);
 }
 
-static SLC_UNUSED uint32_t EeCode__leading_signs(EeCode* self, uint32_t word) {
+static SLC_UNUSED uint32_t EeCode__emit_leading_signs(EeCode* self, uint32_t word) {
     SLC_UNUSED uint32_t sign_4949 = jit__Ir__shr_sc((&self->b), word, ((uint32_t)31ULL));
     SLC_UNUSED uint32_t same_4950 = jit__Ir__xor((&self->b), word, sign_4949);
     SLC_UNUSED uint32_t up_4951 = jit__Ir__shlc((&self->b), same_4950, ((uint32_t)1ULL));
@@ -26248,7 +26248,7 @@ static SLC_UNUSED uint32_t EeCode__gather(EeCode* self, uint32_t value, uint32_t
     return jit__Ir__zext32((&self->b), word_4975);
 }
 
-static SLC_UNUSED uint32_t EeCode__mix(EeCode* self, uint32_t x, uint32_t y, uint32_t size) {
+static SLC_UNUSED uint32_t EeCode__mix_sizes(EeCode* self, uint32_t x, uint32_t y, uint32_t size) {
     SLC_UNUSED uint32_t low_4976 = EeCode__spread(self, y, size);
     SLC_UNUSED uint32_t other_4977 = EeCode__spread(self, x, size);
     SLC_UNUSED uint32_t high_4978 = jit__Ir__shlc((&self->b), other_4977, ((uint32_t)(((uint64_t)(size) * (uint64_t)(((uint32_t)8ULL))) & 4294967295ULL)));
@@ -26256,10 +26256,10 @@ static SLC_UNUSED uint32_t EeCode__mix(EeCode* self, uint32_t x, uint32_t y, uin
 }
 
 static SLC_UNUSED void EeCode__interleave(EeCode* self, uint32_t d, uint32_t x, uint32_t y, uint32_t size) {
-    SLC_UNUSED uint32_t low_4979 = EeCode__mix(self, x, y, size);
+    SLC_UNUSED uint32_t low_4979 = EeCode__mix_sizes(self, x, y, size);
     SLC_UNUSED uint32_t x2_4980 = jit__Ir__shr_uc((&self->b), x, ((uint32_t)32ULL));
     SLC_UNUSED uint32_t y2_4981 = jit__Ir__shr_uc((&self->b), y, ((uint32_t)32ULL));
-    SLC_UNUSED uint32_t high_4982 = EeCode__mix(self, x2_4980, y2_4981, size);
+    SLC_UNUSED uint32_t high_4982 = EeCode__mix_sizes(self, x2_4980, y2_4981, size);
     EeCode__put_both(self, d, low_4979, high_4982);
 }
 
@@ -26408,9 +26408,9 @@ static SLC_UNUSED void EeCode__mmi(EeCode* self, uint32_t op, uint32_t s, uint32
         SLC_UNUSED uint32_t v_5047 = EeCode__get(self, s);
         SLC_UNUSED uint32_t up_5048 = jit__Ir__shr_uc((&self->b), v_5047, ((uint32_t)32ULL));
         SLC_UNUSED uint32_t high_5049 = jit__Ir__trunc32((&self->b), up_5048);
-        SLC_UNUSED uint32_t high_count_5050 = EeCode__leading_signs(self, high_5049);
+        SLC_UNUSED uint32_t high_count_5050 = EeCode__emit_leading_signs(self, high_5049);
         SLC_UNUSED uint32_t low_5051 = jit__Ir__trunc32((&self->b), v_5047);
-        SLC_UNUSED uint32_t low_count_5052 = EeCode__leading_signs(self, low_5051);
+        SLC_UNUSED uint32_t low_count_5052 = EeCode__emit_leading_signs(self, low_5051);
         SLC_UNUSED uint32_t low64_5053 = jit__Ir__zext32((&self->b), low_count_5052);
         SLC_UNUSED uint32_t high64_5054 = jit__Ir__zext32((&self->b), high_count_5050);
         SLC_UNUSED uint32_t moved_5055 = jit__Ir__shlc((&self->b), high64_5054, ((uint32_t)32ULL));
@@ -26489,7 +26489,7 @@ static SLC_UNUSED void EeCode__mmi(EeCode* self, uint32_t op, uint32_t s, uint32
     case 26ULL:
     case 27ULL:
     {
-        EeCode__divide(self, s, t, (f_5045) == (((uint32_t)26ULL)), ((uint32_t)2ULL));
+        EeCode__emit_divide(self, s, t, (f_5045) == (((uint32_t)26ULL)), ((uint32_t)2ULL));
         break;
     }
     case 8ULL:
@@ -26770,10 +26770,10 @@ static SLC_UNUSED void IopCode__flush(IopCode* self) {
         uint32_t __lo_5131 = (uint32_t)(((uint32_t)1ULL));
         uint32_t __hi_5132 = (uint32_t)(((uint32_t)34ULL));
         for (uint32_t __cur_5133 = __lo_5131; __cur_5133 < __hi_5132; __cur_5133++) {
-            SLC_UNUSED uint32_t r_5130 = __cur_5133;
-            if (self->dirty[r_5130]) {
-                ({ __auto_type __op_5134 = slc_fn_iop_ctx(r_5130); jit__Ir__put((&self->b), __op_5134, self->r[r_5130]); });
-                self->dirty[r_5130] = false;
+            SLC_UNUSED uint32_t g_5130 = __cur_5133;
+            if (self->dirty[g_5130]) {
+                ({ __auto_type __op_5134 = slc_fn_iop_ctx(g_5130); jit__Ir__put((&self->b), __op_5134, self->r[g_5130]); });
+                self->dirty[g_5130] = false;
             }
         }
     }
@@ -26842,9 +26842,9 @@ static SLC_UNUSED bool IopCode__translate(IopCode* self, uint32_t pc, uint32_t t
         size_t __lo_5140 = (size_t)(((size_t)0ULL));
         size_t __hi_5141 = (size_t)(((size_t)34ULL));
         for (size_t __cur_5142 = __lo_5140; __cur_5142 < __hi_5141; __cur_5142++) {
-            SLC_UNUSED size_t r_5139 = __cur_5142;
-            self->r[r_5139] = jit__NO;
-            self->dirty[r_5139] = false;
+            SLC_UNUSED size_t g_5139 = __cur_5142;
+            self->r[g_5139] = jit__NO;
+            self->dirty[g_5139] = false;
         }
     }
     if ((tag) != (((uint32_t)0ULL))) {
@@ -26915,12 +26915,12 @@ static SLC_UNUSED void IopCode__begin_access(IopCode* self, uint32_t addr) {
         uint32_t __lo_5157 = (uint32_t)(((uint32_t)1ULL));
         uint32_t __hi_5158 = (uint32_t)(((uint32_t)34ULL));
         for (uint32_t __cur_5159 = __lo_5157; __cur_5159 < __hi_5158; __cur_5159++) {
-            SLC_UNUSED uint32_t r_5156 = __cur_5159;
-            if (self->dirty[r_5156]) {
+            SLC_UNUSED uint32_t g_5156 = __cur_5159;
+            if (self->dirty[g_5156]) {
                 uint32_t __val_5160 = ((uint32_t)0);
-                __val_5160 = slc_fn_iop_ctx(r_5156);
+                __val_5160 = slc_fn_iop_ctx(g_5156);
                 self->at_word[n_5155] = __val_5160;
-                self->at_v[n_5155] = self->r[r_5156];
+                self->at_v[n_5155] = self->r[g_5156];
                 n_5155 = ((uint32_t)(((uint64_t)(n_5155) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
             }
         }
@@ -27319,9 +27319,9 @@ static SLC_UNUSED void IopCode__special(IopCode* self, uint32_t ins, uint32_t f,
             size_t __lo_5264 = (size_t)(((size_t)32ULL));
             size_t __hi_5265 = (size_t)(((size_t)34ULL));
             for (size_t __cur_5266 = __lo_5264; __cur_5266 < __hi_5265; __cur_5266++) {
-                SLC_UNUSED size_t r_5263 = __cur_5266;
-                self->r[r_5263] = jit__NO;
-                self->dirty[r_5263] = false;
+                SLC_UNUSED size_t g_5263 = __cur_5266;
+                self->r[g_5263] = jit__NO;
+                self->dirty[g_5263] = false;
             }
         }
         IopCode__commit(self);
@@ -27912,11 +27912,11 @@ static SLC_UNUSED void EeCode__cop1_single(EeCode* self, uint32_t f, uint32_t fs
 
 static SLC_UNUSED void RegSet__clear(RegSet* self) {
     self->count = ((uint32_t)0ULL);
-    self->has = ((uint64_t)0ULL);
+    self->members = ((uint64_t)0ULL);
 }
 
 static SLC_UNUSED bool RegSet__holds(const RegSet* self, uint32_t r) {
-    return (((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(self->has) & 18446744073709551615ULL) >> ((uint64_t)(r) & 63ULL)))) & (uint64_t)(((uint64_t)1ULL))) & 18446744073709551615ULL))) != (((uint64_t)0ULL));
+    return (((uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)(self->members) & 18446744073709551615ULL) >> ((uint64_t)(r) & 63ULL)))) & (uint64_t)(((uint64_t)1ULL))) & 18446744073709551615ULL))) != (((uint64_t)0ULL));
 }
 
 static SLC_UNUSED void RegSet__add(RegSet* self, uint32_t r) {
@@ -27925,14 +27925,14 @@ static SLC_UNUSED void RegSet__add(RegSet* self, uint32_t r) {
     }
     self->list[self->count] = r;
     self->count = ((uint32_t)(((uint64_t)(self->count) + (uint64_t)(((uint32_t)1ULL))) & 4294967295ULL));
-    self->has = ((uint64_t)(((uint64_t)(self->has) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)1ULL)) << ((uint64_t)(r) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
+    self->members = ((uint64_t)(((uint64_t)(self->members) | (uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)1ULL)) << ((uint64_t)(r) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
 }
 
 static SLC_UNUSED void RegSet__remove(RegSet* self, uint32_t r) {
     if ((!(RegSet__holds(self, r)))) {
         return;
     }
-    self->has = ((uint64_t)(((uint64_t)(self->has) & (uint64_t)(((uint64_t)((~(uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)1ULL)) << ((uint64_t)(r) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
+    self->members = ((uint64_t)(((uint64_t)(self->members) & (uint64_t)(((uint64_t)((~(uint64_t)(((uint64_t)(((uint64_t)(((uint64_t)1ULL)) << ((uint64_t)(r) & 63ULL)) & 18446744073709551615ULL)))) & 18446744073709551615ULL)))) & 18446744073709551615ULL));
     SLC_UNUSED uint32_t n_5412 = ((uint32_t)0ULL);
     {
         uint32_t __lo_5414 = (uint32_t)(((uint32_t)0ULL));
@@ -28644,7 +28644,7 @@ static SLC_UNUSED uint32_t EeCode__checked(EeCode* self, uint32_t x, uint32_t y,
     return r_5557;
 }
 
-static SLC_UNUSED void EeCode__divide(EeCode* self, uint32_t s, uint32_t t, bool slc_v_signed, uint32_t pipe) {
+static SLC_UNUSED void EeCode__emit_divide(EeCode* self, uint32_t s, uint32_t t, bool slc_v_signed, uint32_t pipe) {
     SLC_UNUSED uint32_t x_5566 = EeCode__word(self, s);
     SLC_UNUSED uint32_t y_5567 = EeCode__word(self, t);
     SLC_UNUSED uint32_t zero_5568 = jit__Ir__c((&self->b), ((int32_t)0ULL));
@@ -29021,7 +29021,7 @@ static SLC_UNUSED void EeCode__special(EeCode* self, uint32_t op, uint32_t s, ui
     case 26ULL:
     case 27ULL:
     {
-        EeCode__divide(self, s, t, (f_5638) == (((uint32_t)26ULL)), ((uint32_t)0ULL));
+        EeCode__emit_divide(self, s, t, (f_5638) == (((uint32_t)26ULL)), ((uint32_t)0ULL));
         break;
     }
     case 32ULL:
