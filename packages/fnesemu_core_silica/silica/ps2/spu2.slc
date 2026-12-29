@@ -297,7 +297,7 @@ impl Voice {
         s.flag(mut lsa_set)
         s.flag(mut end_reached)
         s.flag(mut pending_decode)
-        unsafe { s.typed(bitcast(*mut u8, &mut samples[0]), 128) }
+        s.array(samples[0..<samples.len])
         if s.load { env_full = false }
     }
 
@@ -518,7 +518,7 @@ impl SpuCore {
     }
 
     mut fn state(mut s common.St) {
-        unsafe { s.typed(bitcast(*mut u8, &mut regs[0]), 1024) }
+        s.array(regs[0..<regs.len])
         s.count(14)
         s.vu32(mut attr)
         s.vu32(mut irqa)
@@ -597,11 +597,9 @@ impl Ps2 {
 
     mut fn spu2_state(mut s common.St) {
         s.section("spu2")
-        unsafe {
-            s.typed(bitcast(*mut u8, &mut spu2.ram[0]), 0x200000)
-            s.typed(bitcast(*mut u8, &mut spu2.common[0]), 160)
-            s.typed(bitcast(*mut u8, &mut spu2.output[0]), 8192)
-        }
+        s.typed(bitcast(*mut u8, &mut spu2.ram[0]), 0x200000)
+        s.array(spu2.common[0..<spu2.common.len])
+        s.array(spu2.output[0..<spu2.output.len])
         s.count(3)
         s.vu32(mut spu2.irq_info)
         s.vu32(mut spu2.output_at)

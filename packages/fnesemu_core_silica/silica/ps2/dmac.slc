@@ -98,7 +98,7 @@ impl Ps2 {
         s.vu32(mut dma.enabler)
         s.vi(mut dma.moved)
         s.vi(mut dma.gif_left)
-        unsafe { s.typed(bitcast(*mut u8, &mut dma.quad[0]), 16) }
+        s.array(dma.quad[0..<dma.quad.len])
         s.flag(mut dma.sif0_end)
         s.flag(mut dma.sif0_irq)
         s.flag(mut dma.gif_finishing)

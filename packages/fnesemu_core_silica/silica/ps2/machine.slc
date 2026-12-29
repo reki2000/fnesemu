@@ -214,7 +214,7 @@ impl Ps2 {
 
     /// The part of a state before that of the GS.
     mut fn state_head(mut s common.St) {
-        s.typed(&mut iop.scratch[0], 1024)
+        s.array(iop.scratch[0..<iop.scratch.len])
         ee_state(mut s)
         s.section("ee io")
         s.count(2)

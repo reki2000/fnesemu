@@ -106,10 +106,8 @@ impl Ps2 {
 
     mut fn iop_state(mut s common.St) {
         s.section("iop")
-        unsafe {
-            s.typed(bitcast(*mut u8, iop.r), 128)
-            s.typed(bitcast(*mut u8, &mut iop.cop0[0]), 128)
-        }
+        s.typed(bitcast(*mut u8, iop.r), 128)
+        s.array(iop.cop0[0..<iop.cop0.len])
         s.count(10)
         s.vu32(mut iop.pc)
         s.vu32(mut iop.next_pc)

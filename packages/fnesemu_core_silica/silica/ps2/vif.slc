@@ -95,12 +95,10 @@ impl Vif {
         s.flag(mut waiting)
         s.flag(mut stop)
         s.flag(mut dbf)
-        unsafe {
-            s.typed(bitcast(*mut u8, &mut row[0]), 16)
-            s.typed(bitcast(*mut u8, &mut col[0]), 16)
-            s.typed(bitcast(*mut u8, &mut buf[0]), 4096)
-            s.typed(bitcast(*mut u8, &mut quad[0]), 16)
-        }
+        s.array(row[0..<row.len])
+        s.array(col[0..<col.len])
+        s.array(buf[0..<buf.len])
+        s.array(quad[0..<quad.len])
         fifo.state(mut s)
         held_count = s.length(held_count, VIF_HELD)
         for i in 0..<held_count { s.vu32(mut held[(held_at + i) & (VIF_HELD - 1)]) }
@@ -616,7 +614,7 @@ impl Ps2 {
 
     /// Sends the data of a code to the thread of the GS.
     mut fn vif1_finish(src *const u32, count u32) {
-        let data = unsafe { bitcast(*const u8, src) }
+        let data = bitcast(*const u8, src)
         if vif[1].cmd {
             0x30 => gs_post(.Row, data, 16)
             0x31 => gs_post(.Col, data, 16)
@@ -628,7 +626,7 @@ impl Ps2 {
 
     /// Starts VU1 at a pair, with the TOP and ITOP of VIF1.
     mut fn vu1_start(address u32) {
-        gs_post(.Start(address, vif[1].top, vif[1].itop), unsafe { bitcast(*const u8, 0.usize) }, 0)
+        gs_post(.Start(address, vif[1].top, vif[1].itop), bitcast(*const u8, 0.usize), 0)
     }
 
     mut fn vif_write(n u32, offset u32, v u32) {

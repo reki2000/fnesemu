@@ -62,4 +62,4 @@ extern "C" {
 /// Reads a raw sector. Returns its bytes, or -1 while the drive reads it. The host
 /// of a core is the function that does it.
 pub fn read_sector(host *mut u8, lba u32, to *mut u8) i32 =
-    unsafe { bitcast(fn(u32, *mut u8) i32, host) }(lba, to)
+    bitcast(fn(u32, *mut u8) i32, host)(lba, to)

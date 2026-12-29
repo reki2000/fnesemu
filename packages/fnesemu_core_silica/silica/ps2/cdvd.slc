@@ -94,7 +94,7 @@ impl Ps2 {
         s.vu32(mut cdvd.pos)
         s.flag(mut cdvd.reading)
         s.flag(mut cdvd.spinning)
-        s.typed(&mut cdvd.key[0], 15)
+        s.array(cdvd.key[0..<cdvd.key.len])
         cdvd.n_count = s.length(cdvd.n_count, 256)
         for i in 0..<cdvd.n_count { s.vu32(mut cdvd.n_params[i]) }
         cdvd.s_count = s.length(cdvd.s_count, 256)
@@ -297,11 +297,11 @@ impl Ps2 {
         if cdvd.wait < cdvd_block_cycles(cdvd.block) { return }
         let lba = cdvd.lba
         // -1: the drive has not read it yet
-        let n = unsafe { common.read_sector(host, lba, &mut cdvd.raw[0]) }
+        let n = common.read_sector(host, lba, &mut cdvd.raw[0])
         if n < 0 { return }
         var n0 i32 = 0
         if lba < 12 {
-            n0 = unsafe { common.read_sector(host, 0, &mut cdvd.first[0]) }
+            n0 = common.read_sector(host, 0, &mut cdvd.first[0])
             if n0 < 0 { return }
         }
         cdvd.wait = 0

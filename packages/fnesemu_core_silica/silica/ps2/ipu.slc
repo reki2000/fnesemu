@@ -123,7 +123,7 @@ impl Quad {
     }
 
     mut fn state(mut s common.St) {
-        unsafe { s.typed(bitcast(*mut u8, &mut q[0]), 16) }
+        s.array(q[0..<q.len])
     }
 }
 
@@ -186,14 +186,12 @@ impl Ipu {
         pending_count = s.length(pending_count, 256)
         for i in 0..<pending_count { s.vu(mut pending[i]) }
         fifo.state(mut s)
-        unsafe {
-            s.typed(bitcast(*mut u8, &mut dc[0]), 12)
-            s.typed(&mut intra_q[0], 64)
-            s.typed(&mut inter_q[0], 64)
-            s.typed(bitcast(*mut u8, &mut vq[0]), 32)
-            s.typed(bitcast(*mut u8, &mut block[0]), 256)
-            s.typed(bitcast(*mut u8, &mut mb[0]), 768)
-        }
+        s.array(dc[0..<dc.len])
+        s.array(intra_q[0..<intra_q.len])
+        s.array(inter_q[0..<inter_q.len])
+        s.array(vq[0..<vq.len])
+        s.array(block[0..<block.len])
+        s.array(mb[0..<mb.len])
     }
 
     mut fn clear_input() {

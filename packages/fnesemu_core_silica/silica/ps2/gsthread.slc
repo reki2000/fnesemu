@@ -120,7 +120,7 @@ fn gs_main(core Core, move rx thread.PipeReceiver[ToGs], move tx thread.PipeSend
     for {
         let msg = from.recv() ?? break
         let data = from.data
-        let p = if data.len == 0 { unsafe { bitcast(*const u8, 0.usize) } } else { unsafe { &data[0] } }
+        let p = if data.len == 0 { bitcast(*const u8, 0.usize) } else { &data[0] }
         unsafe { (*core.m).gs_take(msg, p, data.len.u32, mut to) }
     }
 }
@@ -175,7 +175,7 @@ impl Ps2 {
 
     mut fn path_send_quad(i u32, low u64, high u64) {
         let q = [low, high]
-        path_send(i, unsafe { bitcast(*const u32, &q[0]) }, 1)
+        path_send(i, bitcast(*const u32, &q[0]), 1)
     }
 
     /// Takes the next answer. Returns whether it was that to a `Sync`.
@@ -343,7 +343,7 @@ impl Ps2 {
     // ---- the thread ----
 
     mut fn gs_take(msg ToGs, data *const u8, bytes u32, mut to thread.PipeSender[FromGs]) {
-        let words = unsafe { bitcast(*const u32, data) }
+        let words = bitcast(*const u32, data)
         unsafe {
             let t = gst
             if msg {

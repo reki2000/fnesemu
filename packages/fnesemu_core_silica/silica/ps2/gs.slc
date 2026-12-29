@@ -541,10 +541,8 @@ impl Gs {
             for i in 0..<4 { order[i] = i }
         }
         for i in 0..<4 { vert[order[i]].state(mut s) }
-        unsafe {
-            s.typed(bitcast(*mut u8, &mut mem[0]), 4194304)
-            s.typed(bitcast(*mut u8, &mut clut[0]), 2048)
-        }
+        s.array(mem[0..<mem.len])
+        s.array(clut[0..<clut.len])
         s.count(2)
         s.vu32(mut cbp0)
         s.vu32(mut cbp1)

@@ -34,7 +34,7 @@ impl St {
 
     mut fn i32(v i32) i32 {
         var x = v
-        unsafe { raw(bitcast(*mut u8, &mut x), 4) }
+        raw(bitcast(*mut u8, &mut x), 4)
         x
     }
 
@@ -55,7 +55,7 @@ impl St {
 
     mut fn long(v i64) i64 {
         var x = v
-        unsafe { raw(bitcast(*mut u8, &mut x), 8) }
+        raw(bitcast(*mut u8, &mut x), 8)
         x
     }
 
@@ -74,9 +74,15 @@ impl St {
         raw(p, n)
     }
 
+    /// the elements of an array of numbers, as `typed` writes its bytes
+    mut fn array[T](v mut []T) {
+        let n = (v.len * sizeOf(T)).u32
+        typed(bitcast(*mut u8, &mut v[0]), n)
+    }
+
     mut fn float(mut bits u32) {
         var d = f64(bitcast(f32, bits))
-        unsafe { raw(bitcast(*mut u8, &mut d), 8) }
+        raw(bitcast(*mut u8, &mut d), 8)
         if load { bits = bitcast(u32, f32(d)) }
     }
 
@@ -87,7 +93,7 @@ impl St {
         for i in 0..<n {
             let want = name.byteAt(i).u8
             var c = want
-            unsafe { raw(&mut c, 1) }
+            raw(&mut c, 1)
             if c != want { fail = true }
         }
     }

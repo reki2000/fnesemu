@@ -21,26 +21,20 @@ fn no_lanes() Lanes = Lanes{b: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
 impl Lanes {
     @inline(always)
     fn u(width u32, i u32) i64 {
-        unsafe {
-            let p = bitcast(*const u8, &b[0])
-            if width == 1 { common.ld8(p, i) } else if width == 2 { common.ld16(p, i * 2) } else { common.ld32(p, i * 4) }
-        }
+        let p = bitcast(*const u8, &b[0])
+        if width == 1 { common.ld8(p, i) } else if width == 2 { common.ld16(p, i * 2) } else { common.ld32(p, i * 4) }
     }
 
     @inline(always)
     fn s(width u32, i u32) i64 {
-        unsafe {
-            let p = bitcast(*const u8, &b[0])
-            if width == 1 { common.ld8(p, i).i8 } else if width == 2 { common.ld16(p, i * 2).i16 } else { common.ld32(p, i * 4).i32 }
-        }
+        let p = bitcast(*const u8, &b[0])
+        if width == 1 { common.ld8(p, i).i8 } else if width == 2 { common.ld16(p, i * 2).i16 } else { common.ld32(p, i * 4).i32 }
     }
 
     @inline(always)
     mut fn set(width u32, i u32, v i64) {
-        unsafe {
-            let p = &mut b[0]
-            if width == 1 { common.st8(p, i, v.u32) } else if width == 2 { common.st16(p, i * 2, v.u32) } else { common.st32(p, i * 4, v.u32) }
-        }
+        let p = &mut b[0]
+        if width == 1 { common.st8(p, i, v.u32) } else if width == 2 { common.st16(p, i * 2, v.u32) } else { common.st32(p, i * 4, v.u32) }
     }
 }
 

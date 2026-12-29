@@ -94,12 +94,12 @@ const NO_BINDING u32 = 0xffffffff
 
 fn text(s Str) WStr {
     let bytes = s.asBytes
-    WStr{data: unsafe { &bytes[0] }, len: s.len}
+    WStr{data: &bytes[0], len: s.len}
 }
 
-fn no_text() WStr = WStr{data: unsafe { bitcast(*const u8, 0.usize) }, len: 0}
+fn no_text() WStr = WStr{data: bitcast(*const u8, 0.usize), len: 0}
 
-fn null() *mut u8 = unsafe { bitcast(*mut u8, 0.usize) }
+fn null() *mut u8 = bitcast(*mut u8, 0.usize)
 
 fn backend_name(kind u32) Str = if kind {
     3 => "Direct3D 11"
