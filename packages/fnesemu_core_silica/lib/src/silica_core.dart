@@ -42,7 +42,8 @@ final class SilicaCoreSpec {
 /// The core API on a core in native code. All of a frame runs there; this only
 /// passes the input, the media and the results.
 final class SilicaCore extends Core implements FieldOutputConfig {
-  SilicaCore(this.spec) : _api = coreApi(spec.core.index).ref {
+  SilicaCore(this.spec, [CoreApi? api])
+      : _api = api ?? coreApi(spec.core.index).ref {
     _sector = NativeCallable.isolateLocal(_readSector, exceptionalReturn: 0)
       ..keepIsolateAlive = false;
     _core = _api.create

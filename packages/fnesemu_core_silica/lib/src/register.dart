@@ -23,17 +23,20 @@ final _specs = {
 
 /// Has the app create the cores of this package instead of those of
 /// fnesemu_core for the same systems. Returns false, and changes nothing, when
-/// the build has no native code for this platform.
-bool registerSilicaCores() {
-  try {
-    coreApi(0);
-  } on ArgumentError {
-    return false;
+/// the build has no native code for this platform. `api` gives the table of
+/// another build of the same cores, such as that of fnesemu_core_zig.
+bool registerSilicaCores([CoreApi? api]) {
+  if (api == null) {
+    try {
+      coreApi(0);
+    } on ArgumentError {
+      return false;
+    }
   }
   registerCoreModules([
     for (final module in installedCoreModules)
       module.systems.any((s) => _specs.containsKey(s.id))
-          ? _SilicaModule(module)
+          ? _SilicaModule(module, api)
           : module
   ]);
   return true;
@@ -41,9 +44,10 @@ bool registerSilicaCores() {
 
 /// A module of fnesemu_core whose cores come from this package.
 class _SilicaModule extends CoreModule {
-  _SilicaModule(this._base);
+  _SilicaModule(this._base, this._api);
 
   final CoreModule _base;
+  final CoreApi? _api;
 
   @override
   List<CoreSystem> get systems => _base.systems;
@@ -63,6 +67,6 @@ class _SilicaModule extends CoreModule {
   @override
   Core create(String id) {
     final spec = _specs[id];
-    return spec == null ? _base.create(id) : SilicaCore(spec);
+    return spec == null ? _base.create(id) : SilicaCore(spec, _api);
   }
 }
