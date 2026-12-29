@@ -113,15 +113,25 @@ final class SilicaCore extends Core implements FieldOutputConfig {
   @override
   void onAudio(void Function(AudioBuffer) onAudio) => _onAudio = onAudio;
 
+  /// The buffers of the latest pictures, by turns: the memory of a new one costs
+  /// more than the copy.
+  final _pictures = List.filled(3, Uint32List(0));
+  var _picture = 0;
+
   @override
   ImageBuffer imageBuffer() {
     final width = _get(_core, CoreGet.imageWidth);
     final height = _get(_core, CoreGet.imageHeight);
     if (width == 0 || height == 0) return ImageBuffer.empty();
     // a copy, as the core makes the next picture in the same memory
-    final pixels = Uint32List.fromList(_data(_core, CoreData.image)
-        .cast<Uint32>()
-        .asTypedList(width * height));
+    final size = width * height;
+    var pixels = _pictures[_picture];
+    if (pixels.length != size) {
+      _pictures[_picture] = pixels = Uint32List(size);
+    }
+    _picture = (_picture + 1) % _pictures.length;
+    pixels.setRange(0, size,
+        _data(_core, CoreData.image).cast<Uint32>().asTypedList(size));
     return ImageBuffer(width, height, pixels,
         displayWidth_: _get(_core, CoreGet.displayWidth),
         displayHeight: _get(_core, CoreGet.displayHeight));
